@@ -27,6 +27,7 @@ import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp import guard
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.paths import data_dir, tools_dir
 
@@ -383,6 +384,10 @@ class DexHandler:
         if not class_name:
             return {"status": "error", "tool": "dex_read_pseudocode",
                     "error": "class_name is required (dotted, e.g. com.example.Foo)"}
+        try:
+            guard.check_class_name(class_name)
+        except guard.GuardError as exc:
+            return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
         jadx = shutil.which("jadx")
         if jadx is None:
             return {"status": "missing_tool", "tool": "dex_read_pseudocode",
@@ -396,6 +401,11 @@ class DexHandler:
         candidates = [cache_dir / "sources" / f"{rel}.java",
                       cache_dir / f"{rel}.java"]
         source_file = next((c for c in candidates if c.is_file()), None)
+        if source_file is not None:
+            try:
+                guard.resolve_inside(cache_dir, source_file, "the class source file")
+            except guard.GuardError as exc:
+                return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
 
         if source_file is None:
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -415,6 +425,11 @@ class DexHandler:
                                  f"{(proc.stderr or proc.stdout).strip()[:400]}",
                         "hint": "use dex_read_class_outline for the structure (smali-level)"}
             source_file = hits[0] if hits else None
+            if source_file is not None:
+                try:
+                    guard.resolve_inside(cache_dir, source_file, "the class source file")
+                except guard.GuardError as exc:
+                    return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
             if source_file is None:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": f"jadx produced no source for '{class_name}'",
