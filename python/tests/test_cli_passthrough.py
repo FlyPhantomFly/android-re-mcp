@@ -276,20 +276,22 @@ def test_omitted_argument_emits_no_cli_fragment(monkeypatch, so_file, tool, arg,
     assert not _matches(argv, fragment), argv
 
 
-def test_adb_shell_command_is_split_not_shelled(monkeypatch):
-    """The command is shlex-split into argv elements and never shell-evaluated."""
+def test_adb_shell_command_arrives_as_one_argument(monkeypatch):
+    """R7-8: the command is ONE argv element — adb joins its shell
+    arguments with spaces on the device, so splitting here loses the
+    command's own quoting. The command is never shell-evaluated by the
+    host, and device-side operators survive as data inside the string."""
     calls: dict = {}
     _prepare("adb_shell", monkeypatch, calls)
     handler = device_mod.DeviceHandler()
     result = handler.adb_shell({"command": 'pm grant "com.example app" android.permission.X'})
     assert result["status"] == "ok", result
-    assert calls["argv"][1:4] == ["shell", "pm", "grant"]
-    assert "com.example app" in calls["argv"]
+    assert calls["argv"][1:3] == ["shell", 'pm grant "com.example app" android.permission.X']
     assert "; rm -rf /" not in calls["argv"]
 
     result = handler.adb_shell({"command": "echo a; b"})
     assert result["status"] == "ok", result
-    assert "a;" in calls["argv"]  # the operator survives as data, not as syntax
+    assert calls["argv"][2] == "echo a; b"  # the operator survives as data, not as syntax
 
 
 # ── guards ────────────────────────────────────────────────────────────────

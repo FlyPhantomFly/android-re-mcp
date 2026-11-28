@@ -160,7 +160,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` matching your frida-tools version to the device | adb, frida-tools, binary in `~/tools` |
+| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (`arm64-v8a`/`armeabi-v7a` accepted) matching your frida-tools version to the device, targeted with `serial`; a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
 | `frida_spawn_hluda` | spawn `package` through the renamed hluda server so Frida port/name scans come up empty; `config` is posted to the script as a config message after load | hluda server running on the device |
 
 **Process memory (2)**

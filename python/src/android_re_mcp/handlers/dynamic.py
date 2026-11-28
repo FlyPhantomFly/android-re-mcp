@@ -59,6 +59,39 @@ def frida_endpoint() -> str | None:
     return os.environ.get("ANDROID_RE_MCP_FRIDA_ENDPOINT", "").strip() or None
 
 
+def attach_with_pid_fallback(device, package):
+    """device.attach(identifier) with the identifier→pid map fallback.
+
+    frida's attach-by-name matches the process *name* (often the app
+    label, e.g. "Termux:API"), not the package identifier
+    ("com.termux.api") — map identifier → pid via
+    enumerate_applications, then via enumerate_processes, then attach
+    by pid. Shared by frida_attach and ssl_kill_switch (R7-11).
+    """
+    try:
+        return device.attach(package)
+    except Exception:  # noqa: BLE001 — D-6: fall through to the id→pid map
+        pid = None
+        try:
+            for app in device.enumerate_applications():
+                if app.identifier == package and app.pid:
+                    pid = app.pid
+                    break
+        except Exception:  # noqa: BLE001 — enumerate may be blocked
+            pass
+        if pid is None:
+            try:
+                for proc in device.enumerate_processes():
+                    if proc.name == package:
+                        pid = proc.pid
+                        break
+            except Exception:  # noqa: BLE001
+                pass
+        if pid is None:
+            raise
+        return device.attach(pid)
+
+
 def _get_frida_device(timeout: int = 10):
     """A frida device: the configured endpoint, else USB discovery."""
     import frida  # type: ignore[import]
@@ -178,32 +211,7 @@ class DynamicHandler:
         script_config = args.get("config") or None
         try:
             device = _get_frida_device()
-            try:
-                session = device.attach(package)
-            except Exception:  # noqa: BLE001 — D-6: fall through to the id→pid map
-                # frida's attach-by-name matches the process *name* (often
-                # the app label, e.g. "Termux:API"), not the package
-                # identifier ("com.termux.api"). Map identifier → pid via
-                # enumerate_applications, then attach by pid.
-                pid = None
-                try:
-                    for app in device.enumerate_applications():
-                        if app.identifier == package and app.pid:
-                            pid = app.pid
-                            break
-                except Exception:  # noqa: BLE001 — enumerate may be blocked
-                    pass
-                if pid is None:
-                    try:
-                        for proc in device.enumerate_processes():
-                            if proc.name == package:
-                                pid = proc.pid
-                                break
-                    except Exception:  # noqa: BLE001
-                        pass
-                if pid is None:
-                    raise
-                session = device.attach(pid)
+            session = attach_with_pid_fallback(device, package)
             self._frida_device = device
             self._frida_session = session
             self._attached_package = package
@@ -506,14 +514,25 @@ class DynamicHandler:
                 token=None,
                 keepalive_interval=-1,
             )
+            server_used = "hluda-endpoint"
         except Exception:  # noqa: BLE001
             # Fall back to the standard device discovery (hluda may still be
             # reachable over USB or via the configured endpoint).
             try:
                 device = _get_frida_device(timeout=10)
+                server_used = "stock-usb-fallback"
             except Exception as exc2:  # noqa: BLE001
                 return {"status": "error", "tool": "frida_hluda", "error": str(exc2)}
 
+        if self._frida_session is not None:
+            # a new session replaces the old one — detach it first so its
+            # hooks die with it instead of leaking (R7-11)
+            try:
+                self._frida_session.detach()
+            except Exception:  # noqa: BLE001 — already gone
+                pass
+
+        pid = None
         try:
             pid = device.spawn([package])
             session = device.attach(pid)
@@ -530,6 +549,10 @@ class DynamicHandler:
             )
 
             device.resume(pid)
+            note = ("Using hluda/StrongR-Frida — Frida detection bypassed at server level"
+                    if server_used == "hluda-endpoint" else
+                    f"fallback: the hluda endpoint on port {hluda_port} was unreachable — "
+                    "using the stock device, Frida detection is NOT bypassed at server level")
             return {
                 "status": "ok",
                 "tool": "frida_hluda",
@@ -537,11 +560,18 @@ class DynamicHandler:
                     "package": package,
                     "pid": pid,
                     "hluda_port": hluda_port,
-                    "note": "Using hluda/StrongR-Frida — Frida detection bypassed at server level",
+                    "server": server_used,
+                    "note": note,
                     **result,
                 },
             }
         except Exception as exc:  # noqa: BLE001
+            if pid is not None:
+                # a failure after spawn leaves the app suspended — resume it
+                try:
+                    device.resume(pid)
+                except Exception:  # noqa: BLE001 — best effort
+                    pass
             return {"status": "error", "tool": "frida_hluda", "error": str(exc),
                     "hint": "Ensure hluda frida-server is running: adb shell /data/local/tmp/frida-server &"}
 

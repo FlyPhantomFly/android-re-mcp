@@ -433,7 +433,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "abi": {
                     "type": "string",
-                    "enum": ["arm64", "arm", "x86_64", "x86"],
+                    "enum": ["arm64", "arm", "x86_64", "x86", "arm64-v8a", "armeabi-v7a"],
                     "default": "arm64",
                 },
                 "hluda": {
@@ -444,6 +444,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "remote_path": {
                     "type": "string",
                     "default": "/data/local/tmp/frida-server",
+                },
+                "serial": {
+                    "type": "string",
+                    "description": "Target device serial (adb -s); required when several devices are attached",
                 },
             },
         },
