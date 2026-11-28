@@ -6,8 +6,13 @@ along in rasp_identify. ELF fixtures are crafted by hand — no real .so
 files needed.
 """
 
+import os
+import sys
 import zipfile
 from pathlib import Path
+
+import pytest
+
 
 from android_re_mcp.handlers.native import (
     _KNOWN_ANDROID_LIBS,
@@ -272,3 +277,56 @@ def test_disasm_target_rejects_oversized_symbol(monkeypatch):
     assert out["status"] == "error"
     out, _ = _disasm_target(monkeypatch, "a" * 196 + "@plt")
     assert out["status"] == "ok"
+
+
+# ── R7-5: _parse_readelf uses the -W columns; fallback still exists ──────
+
+def test_parse_readelf_on_real_output_fixture():
+    """A committed capture of real `readelf -W --dyn-syms` output."""
+    from android_re_mcp.handlers.native import NativeHandler
+
+    fixture = Path(__file__).parent / "fixtures" / "readelf_dynsyms.txt"
+    exports = NativeHandler()._parse_readelf(fixture.read_text())
+    assert len(exports) > 50, f"the fixture yielded {len(exports)} symbols"
+    names = {e["name"] for e in exports}
+    assert "inflateEnd" in names and "crc32_z" in names
+    assert "free" not in names and "__snprintf_chk" not in names, "UND (imports) leaked in"
+    assert not any("@" in e["name"] for e in exports), "version display suffixes not stripped"
+    for e in exports:
+        assert e["type"] in ("FUNC", "OBJECT")
+        assert e["bind"] in ("GLOBAL", "WEAK", "LOCAL")
+        assert set(e) == {"name", "type", "size", "bind"}
+
+
+def test_get_exports_uses_readelf_when_present():
+    """Real readelf + a real ELF: non-empty exports with the readelf shape."""
+    import shutil
+    import sys
+
+    from android_re_mcp.handlers import native as native_mod
+
+    if not shutil.which("readelf"):
+        pytest.skip("readelf not installed")
+    elf = Path(sys.executable)
+    if elf.read_bytes()[:4] != b"\x7fELF":
+        pytest.skip("sys.executable is not an ELF here")
+    exports = native_mod.NativeHandler()._get_exports(elf)
+    assert len(exports) > 0
+    assert {"name", "type", "size", "bind"} == set(exports[0])
+
+
+def test_get_exports_falls_back_when_readelf_yields_nothing(tmp_path, monkeypatch):
+    """A 'readelf' that succeeds and prints nothing must not be the final
+    answer when the file has a dynamic symbol table: nm/pure-ELF answer."""
+    from android_re_mcp.handlers import native as native_mod
+
+    for fake_output in ("#!/bin/sh\nexit 0\n", "#!/bin/sh\nexit 1\n"):
+        fake = tmp_path / "readelf"
+        fake.write_text(fake_output)
+        fake.chmod(0o755)
+        monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+
+        elf = tmp_path / "lib.so"
+        elf.write_bytes(Path(sys.executable).read_bytes())
+        exports = native_mod.NativeHandler()._get_exports(elf)
+        assert exports, f"the fallback chain produced nothing (readelf script: {fake_output!r})"
