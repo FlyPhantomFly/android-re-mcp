@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import shlex
 import shutil
 import subprocess
 import threading
@@ -101,10 +100,13 @@ class DeviceHandler:
             return _missing_adb()
         command = args.get("command", "")
         serial = args.get("serial")
-        # Split the command string safely so it works on both Windows and Linux
-        cmd_parts = shlex.split(command) if command else []
+        if not command or not command.strip():
+            return {"status": "error", "tool": "adb",
+                    "error": "command is empty — adb shell with no command opens an interactive shell"}
         try:
-            proc = _adb("shell", *cmd_parts, serial=serial)
+            # one argument: adb joins its shell arguments with spaces on the
+            # device, so splitting here loses the command's own quoting
+            proc = _adb("shell", command, serial=serial)
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
                 "tool": "adb",
