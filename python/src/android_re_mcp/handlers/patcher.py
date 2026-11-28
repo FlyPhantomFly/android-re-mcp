@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
 from android_re_mcp.config import load_config, signer_jar
+from android_re_mcp import guard
 from android_re_mcp.paths import tools_dir
 
 _TOOLS_DIR = tools_dir()
@@ -82,9 +83,18 @@ class PatcherHandler:
         if not class_name or not search:
             return {"status": "error", "tool": "smali_patch",
                     "error": "Provide class_name and search pattern"}
+        try:
+            guard.check_class_name(class_name)
+        except guard.GuardError as exc:
+            return {"status": "error", "tool": "smali_patch", "error": str(exc)}
 
         # Locate the .smali file
         smali_file = self._find_smali(smali_dir, class_name)
+        if smali_file is not None:
+            try:
+                guard.resolve_inside(smali_dir, smali_file, "the smali file")
+            except guard.GuardError as exc:
+                return {"status": "error", "tool": "smali_patch", "error": str(exc)}
         if smali_file is None:
             return {
                 "status": "error",
