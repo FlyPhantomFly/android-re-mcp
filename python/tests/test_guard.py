@@ -254,3 +254,40 @@ def test_disable_tools_env(monkeypatch):
 
 def test_arguments_must_be_an_object():
     refused("adb_devices", ["x"])
+
+
+# ── R7-3: the protected list covers the tool-adjacent credential files ───
+
+@pytest.mark.parametrize("rel", [
+    ".android/adbkey",
+    ".mitmproxy/mitmproxy-ca.pem", ".mitmproxy/mitmproxy-ca.p12",
+    ".mitmproxy/mitmproxy-dhparam.pem",
+    ".config/android-re-mcp", ".config/android-re-mcp/config.toml",
+    ".gradle", ".gradle/gradle.properties",
+    ".m2/settings.xml",
+    ".password-store", ".password-store/x.gpg",
+    ".bash_history", ".zsh_history", ".python_history",
+    ".mozilla",
+    ".config/gcloud", ".config/gcloud/credentials.db",
+    ".config/google-chrome", ".config/chromium",
+])
+def test_new_protected_paths_refused_for_read_and_write(isolated_env, rel):
+    refused("search_strings", {"path": str(Path.home() / rel), "pattern": "x"})
+    refused("dex_extract", {"apk_path": "/x/a.apk", "output_path": str(Path.home() / rel)})
+
+
+@pytest.mark.parametrize("rel", [
+    ".mitmproxy/mitmproxy-ca-cert.cer",  # the cert users push to a device
+    ".android/debug.keystore",           # a legitimate keystore_path
+    ".android",                          # the dir itself: build artifacts live there
+])
+def test_tool_workflows_still_accepted(isolated_env, rel):
+    # reads of tool-workflow files stay allowed (they are NOT in the list)
+    guard.validate("search_strings", {"path": str(Path.home() / rel), "pattern": "x"})
+
+
+def test_tool_own_data_dir_still_accepted(isolated_env):
+    from android_re_mcp.paths import data_dir
+    scratch = data_dir() / "jadx-cache" / "base" / "sources"
+    guard.validate("search_strings", {"path": str(scratch), "pattern": "x"})
+    guard.validate("dex_extract", {"apk_path": "/x/a.apk", "output_path": str(scratch)})
