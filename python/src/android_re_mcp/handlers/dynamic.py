@@ -17,6 +17,7 @@ Tools (new — gap #3):
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
@@ -885,12 +886,16 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 done_event.clear()
                 patched = scan_script_src
                 if search_str:
+                    # json.dumps quotes+escapes for a JS string literal; the
+                    # raw f-string splice let a value with a quote terminate
+                    # the literal and inject script (R7-14.1)
                     patched = patched.replace(
-                        'var SEARCH_STRING = "";', f'var SEARCH_STRING = "{search_str}";', 1
+                        'var SEARCH_STRING = "";',
+                        f'var SEARCH_STRING = {json.dumps(search_str)};', 1
                     )
                 if search_hex:
                     patched = patched.replace(
-                        'var SEARCH_HEX = "";', f'var SEARCH_HEX = "{search_hex}";', 1
+                        'var SEARCH_HEX = "";', f'var SEARCH_HEX = {json.dumps(search_hex)};', 1
                     )
                 patched = patched.replace(
                     'var MAX_RESULTS = 50;', f'var MAX_RESULTS = {max_results};', 1

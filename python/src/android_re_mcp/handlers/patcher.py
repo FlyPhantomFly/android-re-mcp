@@ -105,24 +105,27 @@ class PatcherHandler:
 
         original = smali_file.read_text(encoding="utf-8")
 
-        if method_name:
-            content = self._patch_in_method(original, method_name, search, replace, use_regex)
-        else:
-            content = self._do_replace(original, search, replace, use_regex)
+        try:
+            if method_name:
+                content = self._patch_in_method(original, method_name, search, replace, use_regex)
+            else:
+                content = self._do_replace(original, search, replace, use_regex)
+            changes = content != original
+            # Count replacements (R7-14.3: this ran the pattern unbounded —
+            # a bounded regex refused here must not hang on findall either)
+            if use_regex:
+                matches = self._bounded_count(search, original)
+            else:
+                matches = original.count(search)
+        except ValueError as exc:
+            return {"status": "error", "tool": "smali_patch", "error": str(exc)}
 
-        changes = content != original
         if changes:
             # Backup original
             backup = smali_file.with_suffix(".smali.bak")
             if not backup.exists():
                 backup.write_text(original, encoding="utf-8")
             smali_file.write_text(content, encoding="utf-8")
-
-        # Count replacements
-        if use_regex:
-            matches = len(re.findall(search, original))
-        else:
-            matches = original.count(search)
 
         return {
             "status": "ok",
@@ -152,10 +155,66 @@ class PatcherHandler:
         direct = smali_dir / relative
         return direct if direct.exists() else None
 
+    _MAX_REGEX_LEN = 500
+    _REGEX_TIMEOUT_S = 5
+
     def _do_replace(self, text: str, search: str, replace: str, use_regex: bool) -> str:
-        if use_regex:
-            return re.sub(search, replace, text)
-        return text.replace(search, replace)
+        if not use_regex:
+            return text.replace(search, replace)
+        # R7-14.3: re.sub with a catastrophic pattern (reproduced: (a+)+$
+        # hung on a 60-char smali line) cannot be interrupted in-process —
+        # a worker thread holds the GIL inside re's C loop, so even a
+        # timed join never wakes. The sub runs in a killable child process
+        # instead; the timeout kills it and the call answers with an error.
+        import json
+        import subprocess as sp
+        import sys
+
+        if len(search) > self._MAX_REGEX_LEN:
+            raise ValueError(f"regex pattern longer than {self._MAX_REGEX_LEN} chars — refused")
+        worker = (
+            "import json, re, sys\n"
+            "search, replace = json.loads(sys.argv[1]), json.loads(sys.argv[2])\n"
+            "text = sys.stdin.read()\n"
+            "sys.stdout.write(json.dumps(re.sub(search, replace, text)))\n"
+        )
+        try:
+            proc = sp.run(
+                [sys.executable, "-c", worker, json.dumps(search), json.dumps(replace)],
+                input=text, capture_output=True, text=True,
+                timeout=self._REGEX_TIMEOUT_S, stdin=None,
+            )
+        except sp.TimeoutExpired as exc:
+            raise ValueError(
+                f"regex took longer than {self._REGEX_TIMEOUT_S}s (catastrophic backtracking?) — refused") from exc
+        if proc.returncode != 0:
+            raise ValueError(f"bad regex: {(proc.stderr or 'unknown error').strip()[:200]}")
+        return json.loads(proc.stdout)
+
+    def _bounded_count(self, pattern: str, text: str) -> int:
+        """findall count in the same killable child as the sub (R7-14.3)."""
+        import json
+        import subprocess as sp
+        import sys
+
+        worker = (
+            "import json, re, sys\n"
+            "pattern = json.loads(sys.argv[1])\n"
+            "text = sys.stdin.read()\n"
+            "sys.stdout.write(str(len(re.findall(pattern, text))))\n"
+        )
+        try:
+            proc = sp.run(
+                [sys.executable, "-c", worker, json.dumps(pattern)],
+                input=text, capture_output=True, text=True,
+                timeout=self._REGEX_TIMEOUT_S, stdin=None,
+            )
+        except sp.TimeoutExpired as exc:
+            raise ValueError(
+                f"regex took longer than {self._REGEX_TIMEOUT_S}s (catastrophic backtracking?) — refused") from exc
+        if proc.returncode != 0:
+            raise ValueError(f"bad regex: {(proc.stderr or 'unknown error').strip()[:200]}")
+        return int(proc.stdout.strip() or 0)
 
     def _patch_in_method(self, text: str, method_name: str, search: str, replace: str,
                          use_regex: bool) -> str:

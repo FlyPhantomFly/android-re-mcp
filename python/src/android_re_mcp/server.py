@@ -1722,7 +1722,7 @@ async def _run_tool(
             result = {
                 "status": "error",
                 "tool": name,
-                "error": str(exc),
+                "error": _sanitize_error(exc),
             }
 
     return CallToolResult(
@@ -1806,6 +1806,20 @@ def _check_auth_header(scope: dict, token: str) -> bool:
     if scope.get("type") != "http" or not token:
         return True
     return _bearer_ok(dict(scope["headers"]).get(b"authorization", b""), token)
+
+
+def _sanitize_error(exc: BaseException) -> str:
+    """Type + message for a failed tool call, host paths elided (R7-14.4).
+
+    str(exc) could carry absolute home paths (a failed file read echoes
+    the path it tried); the model sees `~` instead. The full text is in
+    the log (logger.exception above).
+    """
+    home = str(Path.home())
+    message = str(exc)
+    if home and home != "/":
+        message = message.replace(home, "~")
+    return f"{type(exc).__name__}: {message}"
 
 
 def create_server() -> Server:
