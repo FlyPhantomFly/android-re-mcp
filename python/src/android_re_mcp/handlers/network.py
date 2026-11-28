@@ -171,7 +171,7 @@ class NetworkHandler:
         """Inject the ssl-kill-switch2 Frida script into the target package."""
         package = args.get("package", "")
         try:
-            import frida  # type: ignore[import]
+            import frida  # noqa: F401 — availability gate for the honest missing_tool
         except ImportError:
             return {
                 "status": "missing_tool",
@@ -180,11 +180,23 @@ class NetworkHandler:
             }
 
         try:
-            device = frida.get_usb_device(timeout=10)
-            session = device.attach(package)
-            from android_re_mcp.handlers.dynamic import attach_log_handler
+            from android_re_mcp.handlers.dynamic import (
+                _get_frida_device,
+                attach_log_handler,
+                attach_with_pid_fallback,
+            )
 
+            # 1.10.0 called frida.get_usb_device() directly: it ignored
+            # ANDROID_RE_MCP_FRIDA_ENDPOINT and had no identifier→pid
+            # fallback. Both come from the shared helpers now, and the
+            # session/script are kept on the handler so the hook is not
+            # garbage-collected mid-session.
+            device = _get_frida_device(timeout=10)
+            session = attach_with_pid_fallback(device, package)
             script = attach_log_handler(session.create_script(_SSL_KILL_SWITCH_SCRIPT))
+            self._frida_device = device
+            self._frida_session = session
+            self._ssl_kill_script = script
             messages: list[str] = []
 
             def on_message(msg: dict, _data):  # noqa: ANN001

@@ -26,6 +26,11 @@ class _FakeScript:
     def on(self, event, handler):
         self.handlers.append((event, handler))
 
+    def set_log_handler(self, handler):
+        # the real frida Script always has this (R7-1 wires it at every
+        # create_script site); record it like the other handlers
+        self.log_handler = handler
+
     def load(self):
         self.loaded = True
 

@@ -1,0 +1,202 @@
+"""Round-7 Task 11: frida_spawn_hluda honesty and ssl_kill_switch reuse.
+
+1.10.0's frida_spawn_hluda reported 'Using hluda/StrongR-Frida —
+Frida detection bypassed' even when the hluda endpoint was dead and
+the tool fell back to the stock USB device; it also left the spawned
+process suspended when attach/load failed after spawn, and replaced a
+live session without detaching it. ssl_kill_switch bypassed the
+configured ANDROID_RE_MCP_FRIDA_ENDPOINT and the id→pid attach
+fallback. All reproduced here with a fake frida module.
+"""
+
+from __future__ import annotations
+
+import sys
+import types
+
+from android_re_mcp.handlers.dynamic import DynamicHandler
+from android_re_mcp.handlers.network import NetworkHandler
+
+
+class FakeScript:
+    def __init__(self, src):
+        self.src = src
+        self.loaded = False
+        self.handler = None
+        self.posted = []
+
+    def set_log_handler(self, handler):  # noqa: ANN001
+        self.handler = handler
+
+    def on(self, kind, fn):  # noqa: ANN001
+        pass
+
+    def load(self):
+        self.loaded = True
+
+    def post(self, msg):  # noqa: ANN001
+        self.posted.append(msg)
+
+    def unload(self):
+        self.loaded = False
+
+
+class FakeSession:
+    def __init__(self, device, pid):
+        self.device = device
+        self.pid = pid
+        self.detached = False
+
+    def create_script(self, src):  # noqa: ANN001
+        return FakeScript(src)
+
+    def detach(self):
+        self.detached = True
+
+
+class FakeDevice:
+    def __init__(self, label, fail_attach=False):
+        self.label = label
+        self.fail_attach = fail_attach
+        self.spawned = []
+        self.resumed = []
+
+    def spawn(self, pkgs):  # noqa: ANN001
+        pid = 4000 + len(self.spawned)
+        self.spawned.extend(pkgs)
+        return pid
+
+    def attach(self, pkg):  # noqa: ANN001
+        if self.fail_attach:
+            raise RuntimeError("attach by name failed")
+        return FakeSession(self, None)
+
+    def resume(self, pid):  # noqa: ANN001
+        self.resumed.append(pid)
+
+
+class _FakeApp:
+    def __init__(self, identifier, pid):
+        self.identifier = identifier
+        self.pid = pid
+
+
+def install_fake_frida(monkeypatch, *, remote_ok=True, usb_fail=False):
+    """A fake frida module: remote endpoint + one USB device."""
+    usb = FakeDevice("usb")
+    remote = FakeDevice("remote") if remote_ok else None
+
+    class FakeDM:
+        def add_remote_device(self, endpoint, **kw):  # noqa: ANN001 — the real call passes kwargs
+            if remote is None:
+                raise RuntimeError(f"cannot connect to {endpoint}")
+            return remote
+
+    if usb_fail:
+        def _usb(timeout=10):  # noqa: ANN001
+            raise RuntimeError("no usb")
+    else:
+        def _usb(timeout=10):  # noqa: ANN001
+            return usb
+
+    fake = types.ModuleType("frida")
+    fake.get_device_manager = lambda: FakeDM()
+    fake.get_usb_device = _usb
+    monkeypatch.setitem(sys.modules, "frida", fake)
+    return {"usb": usb, "remote": remote}
+
+
+def test_spawn_hluda_reports_which_server_and_omits_note_on_fallback(monkeypatch):
+    install_fake_frida(monkeypatch, remote_ok=False)  # hluda endpoint dead
+    h = DynamicHandler()
+    out = h.frida_spawn_hluda({"package": "com.example.app", "script": ""})
+    assert out["status"] == "ok"
+    output = out["output"]
+    assert output.get("server") == "stock-usb-fallback", output
+    assert "Using hluda" not in output.get("note", ""), (
+        "the bypass claim must be omitted when the hluda endpoint was dead")
+    assert "NOT bypassed" in output.get("note", ""), (
+        "the fallback note must say the detection bypass is not active")
+    assert output.get("note", "").startswith("fallback") or "fallback" in output.get("note", "")
+
+
+def test_spawn_hluda_reports_hluda_when_endpoint_works(monkeypatch):
+    install_fake_frida(monkeypatch, remote_ok=True)
+    h = DynamicHandler()
+    out = h.frida_spawn_hluda({"package": "com.example.app", "script": ""})
+    assert out["status"] == "ok"
+    output = out["output"]
+    assert output.get("server") == "hluda-endpoint"
+    assert "bypassed" in output.get("note", "")
+
+
+def test_spawn_hluda_resumes_the_pid_when_load_fails(monkeypatch):
+    devices = install_fake_frida(monkeypatch, remote_ok=True)
+    remote = devices["remote"]  # kept: the resume assertions read its recorder
+    h = DynamicHandler()
+
+    def failing_load(src, config=None):  # noqa: ANN001
+        raise RuntimeError("script load failed")
+
+    h._load_script = failing_load
+    out = h.frida_spawn_hluda({"package": "com.example.app", "script": "console.log(1)"})
+    assert out["status"] == "error"
+    assert remote.resumed, "the spawned process was left suspended after the failure"
+
+
+def test_spawn_hluda_detaches_the_previous_session(monkeypatch):
+    install_fake_frida(monkeypatch, remote_ok=True)
+    h = DynamicHandler()
+    first = h.frida_spawn_hluda({"package": "com.example.app", "script": ""})
+    assert first["status"] == "ok"
+    old_session = h._frida_session
+    second = h.frida_spawn_hluda({"package": "com.example.app2", "script": ""})
+    assert second["status"] == "ok"
+    assert old_session.detached, "the previous session was replaced without detaching"
+    assert h._frida_session is not old_session
+
+
+# ── ssl_kill_switch: endpoint + id→pid fallback + session reference ──────
+
+def test_ssl_kill_switch_uses_the_endpoint_and_keeps_the_session(monkeypatch):
+    devices = install_fake_frida(monkeypatch, remote_ok=True)
+    remote = devices["remote"]
+    monkeypatch.setenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", "127.0.0.1:27043")
+
+    class Rec:
+        pass
+
+    h = Rec()
+    NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
+    # the remote (endpoint) device was used — it spawned nothing, but its
+    # attach was called; a kept reference exists on the handler
+    assert getattr(h, "_frida_session", None) is not None, "no session reference kept"
+    assert getattr(h, "_frida_device", None) is remote, "the endpoint was ignored"
+
+
+def test_ssl_kill_switch_falls_back_to_pid(monkeypatch):
+    devices = install_fake_frida(monkeypatch, remote_ok=True)
+    remote = devices["remote"]
+    monkeypatch.setenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", "127.0.0.1:27043")  # the handler must reach `remote`
+
+    calls = []
+
+    def attach_first_by_name_then_by_pid(pkg):
+        # attach-by-name fails for the identifier; attach-by-pid works
+        if isinstance(pkg, str):
+            calls.append(pkg)
+            raise RuntimeError("attach by name failed")
+        calls.append(f"pid:{pkg}")
+        return FakeSession(remote, pkg)
+
+    remote.attach = attach_first_by_name_then_by_pid
+    remote.enumerate_applications = lambda: [_FakeApp("com.example.app", 4321)]
+    remote.enumerate_processes = lambda: []
+
+    class Rec:
+        pass
+
+    h = Rec()
+    NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
+    assert getattr(h, "_frida_session", None) is not None, "no session after pid fallback"
+    assert calls == ["com.example.app", "pid:4321"], calls
