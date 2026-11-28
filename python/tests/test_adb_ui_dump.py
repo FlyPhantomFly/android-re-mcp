@@ -107,3 +107,55 @@ def test_ui_dump_missing_adb(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))  # no adb anywhere
     result = device_mod.DeviceHandler().adb_ui_dump({})
     assert result["status"] == "missing_tool"
+
+
+# ── R7-8: adb_shell passes the command as one argument ───────────────────
+
+@pytest.fixture()
+def fake_adb(tmp_path, monkeypatch):
+    """A fake adb that appends its argv (one entry per line) to a log file."""
+    log = tmp_path / "argv.log"
+    adb = tmp_path / "adb"
+    adb.write_text(f"""#!/bin/sh
+for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
+printf '%s\\n' __END__ >> {log}
+""")
+    adb.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    return log
+
+
+def _argv(fake_log):
+    if not fake_log.exists():
+        return []  # adb never ran
+    entries = [e for e in fake_log.read_text().splitlines() if e != "__END__"]
+    return entries
+
+
+def test_adb_shell_command_arrives_as_one_argument(fake_adb):
+    from android_re_mcp.handlers import device as device_mod
+
+    out = device_mod.DeviceHandler().adb_shell({"command": "sh -c 'echo a; echo b'"})
+    assert out["status"] == "ok"
+    argv = _argv(fake_adb)
+    assert argv == ["shell", "sh -c 'echo a; echo b'"], (
+        f"the command was split; adb would lose the device-side quoting: {argv}")
+
+
+def test_adb_shell_empty_command_refused_before_adb(fake_adb):
+    from android_re_mcp.handlers import device as device_mod
+
+    out = device_mod.DeviceHandler().adb_shell({"command": ""})
+    assert out["status"] == "error"
+    assert "empty" in out["error"]
+    out = device_mod.DeviceHandler().adb_shell({"command": "   "})
+    assert out["status"] == "error"
+    assert _argv(fake_adb) == [], "adb ran for an empty command"
+
+
+def test_adb_shell_unbalanced_quote_no_longer_raises(fake_adb):
+    from android_re_mcp.handlers import device as device_mod
+
+    out = device_mod.DeviceHandler().adb_shell({"command": "echo 'unbalanced"})
+    assert out["status"] == "ok"  # adb received the raw string; the device shell answers
+    assert _argv(fake_adb) == ["shell", "echo 'unbalanced"]
