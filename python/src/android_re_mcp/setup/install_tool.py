@@ -248,7 +248,7 @@ def _pip_install(display_name: str, package: str) -> dict:
     if constraints:
         cmd[4:4] = ["-c", constraints]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             return {"status": "ok", "message": f"Installed {package} into {sys.prefix}"}
         return {"status": "error", "error": (proc.stderr or proc.stdout)[-2000:]}
@@ -261,7 +261,7 @@ def _pip_install(display_name: str, package: str) -> dict:
 
 def _npm_install(display_name: str, package: str) -> dict:
     try:
-        proc = subprocess.run(["npm", "install", "-g", package], capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(["npm", "install", "-g", package], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             return {"status": "ok", "message": f"npm installed {package}"}
         return {"status": "error", "error": (proc.stderr or proc.stdout)[-2000:]}

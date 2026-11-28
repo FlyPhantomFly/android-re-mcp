@@ -218,6 +218,7 @@ class PatcherHandler:
             proc = subprocess.run(
                 ["apktool", "d", str(apk_path), "-o", str(work_dir), "-f"],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "inject_gadget",
@@ -252,6 +253,7 @@ class PatcherHandler:
             proc = subprocess.run(
                 ["apktool", "b", str(work_dir), "-o", str(out_apk_unsigned)],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "inject_gadget",
@@ -270,7 +272,7 @@ class PatcherHandler:
             sign_cmd = ["java", "-jar", jar_path, "--apks", str(out_apk_unsigned),
                         "--out", str(apk_path.parent)]
             try:
-                sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT)
+                sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
                 if sp.returncode == 0:
                     # uber-apk-signer appends -aligned-debugSigned.apk
                     for candidate in apk_path.parent.glob("*gadget_unsigned*signed*.apk"):

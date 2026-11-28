@@ -103,6 +103,7 @@ class ApiExtractorHandler:
                     capture_output=True,
                     text=True,
                     timeout=_TIMEOUT_LONG,
+                           stdin=subprocess.DEVNULL,
                 )
             except FileNotFoundError:
                 import shutil

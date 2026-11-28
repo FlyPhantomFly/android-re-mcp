@@ -92,6 +92,7 @@ def _check_binary(
     try:
         result = subprocess.run(
             [path, version_flag], capture_output=True, text=True, timeout=10,
+                     stdin=subprocess.DEVNULL,
         )
         lines = (result.stdout or result.stderr).strip().splitlines()
         version = lines[0].strip() if lines else "unknown"
@@ -142,7 +143,7 @@ def _check_medusa(used_by: Optional[list[str]] = None) -> ToolStatus:
             "(do NOT install the SSH cracker of the same name)",
         )
     try:
-        probe = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=10)
+        probe = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
         banner = (probe.stdout or probe.stderr).strip().lower()
     except Exception:  # noqa: BLE001
         banner = ""
@@ -249,7 +250,7 @@ def check_all_tools() -> dict:
     _frida_cli = find_cli("frida")
     if _frida_cli:
         try:
-            r = subprocess.run([_frida_cli, "--version"], capture_output=True, text=True, timeout=5)
+            r = subprocess.run([_frida_cli, "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
             frida_version = r.stdout.strip()
         except Exception:  # noqa: BLE001
             pass

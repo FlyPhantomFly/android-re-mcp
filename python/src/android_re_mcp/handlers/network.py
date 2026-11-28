@@ -123,6 +123,7 @@ class NetworkHandler:
                 ["mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                                  stdin=subprocess.DEVNULL,
             )
             time.sleep(1)  # Give mitmproxy a moment to bind
             return {
@@ -181,7 +182,9 @@ class NetworkHandler:
         try:
             device = frida.get_usb_device(timeout=10)
             session = device.attach(package)
-            script = session.create_script(_SSL_KILL_SWITCH_SCRIPT)
+            from android_re_mcp.handlers.dynamic import attach_log_handler
+
+            script = attach_log_handler(session.create_script(_SSL_KILL_SWITCH_SCRIPT))
             messages: list[str] = []
 
             def on_message(msg: dict, _data):  # noqa: ANN001
@@ -259,6 +262,7 @@ class NetworkHandler:
             proc = subprocess.run(
                 [sys.executable, "-c", read_script, capture_path],
                 capture_output=True, text=True, timeout=30,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "mitm_read_flows",
@@ -358,6 +362,7 @@ class NetworkHandler:
             proc2 = subprocess.run(
                 [sys.executable, "-c", har_script, capture_path, output_path],
                 capture_output=True, text=True, timeout=60,
+                        stdin=subprocess.DEVNULL,
             )
             if proc2.returncode != 0:
                 return {"status": "error", "tool": "mitm_export_har",
