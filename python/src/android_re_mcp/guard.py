@@ -55,6 +55,22 @@ _SENSITIVE_HOME = (
     ".git-credentials", ".config/gh", ".config/opencode", ".config/git", ".claude", ".claude.json",
     ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zshenv",
     ".zprofile", ".zlogin", ".config/fish", ".local/share/keyrings",
+    # R7-3: private keys and credential stores. Files, not whole dirs,
+    # where the tool's own workflows reach in: the mitmproxy CA cert
+    # (~/.mitmproxy/mitmproxy-ca-cert.cer) is pushed to devices, and
+    # ~/.android/debug.keystore is a legitimate keystore_path — so
+    # ~/.android and ~/.mitmproxy as whole directories are NOT listed.
+    ".android/adbkey",
+    ".mitmproxy/mitmproxy-ca.pem", ".mitmproxy/mitmproxy-ca.p12",
+    ".mitmproxy/mitmproxy-dhparam.pem",
+    ".config/android-re-mcp",  # plaintext [signing] passwords
+    ".gradle",  # gradle.properties can hold credentials
+    ".m2/settings.xml",  # maven credentials
+    ".password-store",
+    ".bash_history", ".zsh_history", ".python_history",
+    ".mozilla",  # browser profile: cookies, logins
+    ".config/gcloud",  # application-default credentials
+    ".config/google-chrome", ".config/chromium",
 )
 
 
