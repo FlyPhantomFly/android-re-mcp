@@ -63,7 +63,12 @@ class ApkOpsHandler:
                     capture_output=True, text=True, timeout=120,
                     stdin=subprocess.DEVNULL,
                 )
-                out["verifies"] = "DOES NOT VERIFY" not in (proc.stdout + proc.stderr)
+                # R7-7: the exit code decides — a crashing or unfamiliar-failing
+                # apksigner must not report a verified APK (1.10.0 read
+                # verifies from the absence of "DOES NOT VERIFY" in the text).
+                out["verifies"] = proc.returncode == 0
+                if proc.returncode != 0:
+                    out["verify_error"] = (proc.stderr or proc.stdout).strip()[:400]
                 out["schemes"] = self._parse_schemes(proc.stdout)
                 signers = self._parse_apksigner_certs(proc.stdout)
                 if signers:

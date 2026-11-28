@@ -242,7 +242,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `apk_read_signature` | signing metadata: scheme matrix (v1–v4, sourceStamp via apksigner), signer digests, cert subject/issuer/serial/validity/keys via openssl on the META-INF certs; unsigned → ok/verifies:false | apksigner (optional), openssl (optional) |
+| `apk_read_signature` | signing metadata: scheme matrix (v1–v4, sourceStamp via apksigner), signer digests, cert subject/issuer/serial/validity/keys via openssl on the META-INF certs; unsigned → ok/verifies:false; `verifies` is apksigner's exit status — a signer crash or failure never reads as verified (the error text comes back as `verify_error`) | apksigner (optional), openssl (optional) |
 | `zip_test` | full integrity audit: CRC every entry, duplicate names, method histogram, encrypted entries, bad entries, trailing bytes, STORE-only dex smell | nothing |
 | `zip_extract` | named entries → files: explicit entry→dest, zip-slip refused, byte-faithful, per-entry results; `overwrite` controls existing files; entries over the entry cap are refused before any read (streamed otherwise, so nothing lands in memory) | nothing |
 | `zip_update` | generalized APK-entry surgery: `add`/`replace`/`patch` (expected_hex guard)/`rename`/`delete`; untouched entries stream byte-identical (a large APK stays editable); `replace`/`patch` on an entry over the entry cap are refused into `errors` (raise `ANDROID_RE_MCP_MAX_ENTRY_MB` or set it to `0`); `expected_sha256` concurrency guard; `.bak` first | nothing |

@@ -547,3 +547,60 @@ def test_dex_swap_300mb_entry_stays_under_60mb_growth(tmp_path, monkeypatch):
     assert peak - base < 60, f"peak grew {peak - base} MB (baseline {base}, peak {peak}); " \
                              "the 300 MB entry was held in memory"
 
+
+
+# ── R7-7: apk_read_signature verifies reflects apksigner's exit code ─────
+
+class _FakeProc:
+    def __init__(self, rc, out, err):
+        self.returncode, self.stdout, self.stderr = rc, out, err
+
+
+@pytest.fixture()
+def fake_apksigner(monkeypatch):
+    """Patch subprocess.run + which() so apksigner 'runs' with canned output."""
+    import android_re_mcp.handlers.apkops as apkops_mod
+
+    holder = {}
+
+    def install(rc, out, err):
+        holder["run"] = lambda argv, **kw: _FakeProc(rc, out, err)
+        monkeypatch.setattr(apkops_mod.subprocess, "run", holder["run"])
+        monkeypatch.setattr(apkops_mod.shutil, "which",
+                            lambda name: "/usr/bin/apksigner-fake" if name == "apksigner" else None)
+
+    return install
+
+
+def _tiny_apk(tmp_path):
+    apk = tmp_path / "a.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", "<manifest/>")
+    return apk
+
+
+def test_apksigner_exit_zero_verifies(fake_apksigner, tmp_path):
+    fake_apksigner(0, "Verifies\nSigned using v2: true\n", "")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is True
+    assert "verify_error" not in out["output"]
+
+
+def test_apksigner_does_not_verify_text(fake_apksigner, tmp_path):
+    fake_apksigner(1, "DOES NOT VERIFY", "")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is False
+    assert "DOES NOT VERIFY" in out["output"]["verify_error"]
+
+
+def test_apksigner_unrelated_failure_is_not_verified(fake_apksigner, tmp_path):
+    fake_apksigner(1, "", "some unfamiliar failure")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is False
+    assert "some unfamiliar failure" in out["output"]["verify_error"]
+
+
+def test_apksigner_crash_is_not_verified(fake_apksigner, tmp_path):
+    fake_apksigner(134, "", "Aborted")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is False
