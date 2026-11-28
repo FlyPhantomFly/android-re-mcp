@@ -394,6 +394,9 @@ class ApkOpsHandler:
                 # _refuse_over_cap_target, before current_bytes is called;
                 # _read_entry applies the same cap again on the read itself
                 info = infos[source_of[name]]
+                if info.flag_bits & 0x1:
+                    raise ValueError(
+                        f"entry '{info.filename}' is encrypted — cannot read it")
                 data = _read_entry(src, info, cap_mb)
                 if data is None:
                     raise ValueError(f"cannot read entry '{info.filename}' from the source archive")
@@ -415,9 +418,10 @@ class ApkOpsHandler:
                 try:
                     if op_type == "add":
                         name = str(op.get("entry_path", ""))
+                        bad = self._entry_name_problem(name)
+                        if bad:
+                            raise ValueError(bad)
                         data = self._op_payload(op)
-                        if data is None:
-                            raise ValueError("needs from_file (absolute path) or content")
                         if name in source_of:
                             raise ValueError("entry already exists (use replace)")
                         if name.upper().startswith("META-INF/"):
@@ -430,9 +434,10 @@ class ApkOpsHandler:
                                         "after_size": len(data)})
                     elif op_type == "replace":
                         name = str(op.get("entry_path", ""))
+                        bad = self._entry_name_problem(name)
+                        if bad:
+                            raise ValueError(bad)
                         data = self._op_payload(op)
-                        if data is None:
-                            raise ValueError("needs from_file (absolute path) or content")
                         if name not in source_of:
                             raise ValueError("entry not found (use add)")
                         _refuse_over_cap_target(name)
@@ -459,6 +464,9 @@ class ApkOpsHandler:
                                         "after_size": r["after_size"]})
                     elif op_type == "rename":
                         src_name, dst_name = str(op.get("from", "")), str(op.get("to", ""))
+                        bad = self._entry_name_problem(dst_name)
+                        if bad:
+                            raise ValueError(bad)
                         if src_name.upper().startswith("META-INF/") or dst_name.upper().startswith("META-INF/"):
                             raise ValueError("renaming META-INF entries breaks signatures — refused")
                         if src_name not in source_of:
@@ -515,7 +523,8 @@ class ApkOpsHandler:
                                 with src.open(infos[src_name]) as fsrc, dst.open(new_info, "w") as fdst:
                                     shutil.copyfileobj(fsrc, fdst)
                 tmp.replace(target)
-            except (zipfile.BadZipFile, OSError) as exc:
+            except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+                # RuntimeError: an encrypted entry raises during streaming
                 return {"status": "error", "tool": "zip_update", "error": str(exc)}
             finally:
                 # a partial .tmp never survives a failed write; after a successful
@@ -533,17 +542,32 @@ class ApkOpsHandler:
         return {"status": "ok", "tool": "zip_update", "output": out}
 
     @staticmethod
-    def _op_payload(op: dict) -> bytes | None:
+    def _entry_name_problem(name: str) -> str | None:
+        """Why an entry name cannot be written, or None when it can (R7-4)."""
+        if not name:
+            return "entry name is empty"
+        if "\x00" in name or "\\" in name:
+            return f"entry name has forbidden characters: {name!r}"
+        parts = name.split("/")
+        if any(p == ".." for p in parts):
+            return f"entry name must not contain '..': {name!r}"
+        if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+            return f"entry name must be relative: {name!r}"
+        return None
+
+    @staticmethod
+    def _op_payload(op: dict) -> bytes:
+        """The op's bytes; raises ValueError with the honest reason."""
         from_file = op.get("from_file")
         if from_file:
             p = Path(from_file)
             if not p.is_file():
-                return None
+                raise ValueError(f"from_file not found: {from_file}")
             return p.read_bytes()
         content = op.get("content")
         if content is not None:
             return str(content).encode("utf-8")
-        return None
+        raise ValueError("needs from_file (absolute path) or content")
 
 
     @staticmethod
