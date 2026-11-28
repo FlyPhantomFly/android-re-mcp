@@ -213,6 +213,7 @@ class ApkOpsHandler:
                 compressed = uncompressed = 0
                 seen: set[str] = set()
                 directories = 0
+                methods_by_entry: dict[str, str] = {}
                 for info in infos:
                     if info.filename in seen:
                         duplicates.append(info.filename)
@@ -225,6 +226,7 @@ class ApkOpsHandler:
                               zipfile.ZIP_LZMA: "lzma"}.get(info.compress_type,
                                                             f"method{info.compress_type}")
                     methods[method] = methods.get(method, 0) + 1
+                    methods_by_entry[info.filename] = method
                     compressed += info.compress_size
                     uncompressed += info.file_size
                     if info.flag_bits & 0x1:
@@ -276,13 +278,12 @@ class ApkOpsHandler:
                     out["encrypted_count"] = info_["total"]
                 # APK-specific observations
                 if zip_path.lower().endswith(".apk"):
-                    store_dex = [n for n in seen
-                                 if n.startswith("classes") and n.endswith(".dex")
-                                 and methods.get("store")]
+                    # flag only dex entries that are THEMSELVES stored
+                    # (1.10.0 collected every dex name whenever ANY entry
+                    # was stored — a deflated dex got mislabeled)
+                    store_dex = [n for n, m in methods_by_entry.items()
+                                 if n.startswith("classes") and n.endswith(".dex") and m == "store"]
                     apk_warnings = []
-                    if any(n.upper().startswith("META-INF/") and n in seen
-                           for n in store_dex if n.upper().startswith("META-INF/")):
-                        pass
                     if store_dex:
                         apk_warnings.append(
                             f"STORE-only dex entries: {', '.join(sorted(store_dex)[:4])} "

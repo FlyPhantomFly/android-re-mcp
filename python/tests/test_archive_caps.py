@@ -624,3 +624,28 @@ def test_zip_test_truncates_the_crc_check_at_the_entry_cap(tmp_path, monkeypatch
     (t,) = body["truncated"]
     assert t["name"] == "assets/zero.bin"
     assert "entry cap" in t["reason"]
+
+
+# ── R7-13: zip_test flags only dex entries that are THEMSELVES stored ───
+
+def test_zip_test_no_note_for_deflated_dex_with_stored_arsc(tmp_path):
+    apk = tmp_path / "good.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        zi = zipfile.ZipInfo("classes.dex")
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(zi, b"dex\n035\0" + b"\x01" * 100)
+        stored = zipfile.ZipInfo("resources.arsc")
+        stored.compress_type = zipfile.ZIP_STORED
+        z.writestr(stored, b"arsc" * 20)
+    out = ApkOpsHandler().zip_test({"zip_path": str(apk)})
+    assert out["output"].get("apk_notes") is None, (
+        f"a deflated dex was mislabeled: {out['output'].get('apk_notes')}")
+
+
+def test_zip_test_notes_a_stored_dex(tmp_path):
+    apk = tmp_path / "stored-dex.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("classes.dex", b"dex\n035\0" + b"\x01" * 100)  # STORED (the default)
+    out = ApkOpsHandler().zip_test({"zip_path": str(apk)})
+    notes = out["output"].get("apk_notes") or []
+    assert any("STORE-only dex entries: classes.dex" in n for n in notes)
