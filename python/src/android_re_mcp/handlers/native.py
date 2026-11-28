@@ -396,6 +396,7 @@ class NativeHandler:
                 proc = subprocess.run(
                     ["strings", f"-n{min_len}", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
+                           stdin=subprocess.DEVNULL,
                 )
                 return [s.strip() for s in proc.stdout.splitlines() if s.strip()]
             except Exception:  # noqa: BLE001
@@ -464,6 +465,7 @@ class NativeHandler:
                 proc = subprocess.run(
                     ["readelf", "--dyn-syms", "--wide", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
+                           stdin=subprocess.DEVNULL,
                 )
                 return self._parse_readelf(proc.stdout)
             except Exception:  # noqa: BLE001
@@ -475,6 +477,7 @@ class NativeHandler:
                 proc = subprocess.run(
                     ["nm", "--dynamic", "--defined-only", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
+                           stdin=subprocess.DEVNULL,
                 )
                 return self._parse_nm(proc.stdout)
             except Exception:  # noqa: BLE001
@@ -613,6 +616,7 @@ class NativeHandler:
             proc = subprocess.run(
                 ["r2", "-q", "-c", r2_cmds, str(so_path)],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0 and not proc.stdout:
                 return {"status": "error", "tool": "native_disasm",
@@ -728,6 +732,7 @@ class NativeHandler:
                 capture_output=True, text=True,
                 cwd=str(out_dir),
                 timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
 
             dump_cs = out_dir / "dump.cs"

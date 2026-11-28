@@ -47,7 +47,7 @@ def _adb(*args: str, serial: Optional[str] = None, timeout: int = _TIMEOUT) -> s
     if serial:
         cmd += ["-s", serial]
     cmd += list(args)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
 
 
 class DeviceHandler:
@@ -200,6 +200,7 @@ class DeviceHandler:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                                    stdin=subprocess.DEVNULL,
             )
             self._logcat_running = True
             self._logcat_queue = queue.Queue(maxsize=50_000)
@@ -353,6 +354,7 @@ class DeviceHandler:
                 proc = subprocess.run(
                     ["hermes-dec", str(bundle_file), "-o", str(out_js)],
                     capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0 and out_js.exists():
                     return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
@@ -369,6 +371,7 @@ class DeviceHandler:
                 proc = subprocess.run(
                     ["hbctool", "disasm", str(bundle_file), str(out_dir / "hbc_disasm")],
                     capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0:
                     return {
@@ -496,6 +499,7 @@ class DeviceHandler:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
+                       stdin=subprocess.DEVNULL,
             )
             return {
                 "status": "ok",
@@ -539,7 +543,7 @@ class DeviceHandler:
         cmd += ["exec-out", "screencap", "-p"]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, timeout=15)
+            result = subprocess.run(cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
             if result.returncode != 0:
                 return {
                     "status": "error",

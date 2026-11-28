@@ -323,6 +323,7 @@ class FlutterHandler:
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
 
             # Collect outputs

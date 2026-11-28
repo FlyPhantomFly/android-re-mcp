@@ -61,6 +61,7 @@ class ApkOpsHandler:
                 proc = subprocess.run(
                     [apksigner, "verify", "--print-certs", "--verbose", apk_path],
                     capture_output=True, text=True, timeout=120,
+                    stdin=subprocess.DEVNULL,
                 )
                 out["verifies"] = "DOES NOT VERIFY" not in (proc.stdout + proc.stderr)
                 out["schemes"] = self._parse_schemes(proc.stdout)
@@ -640,6 +641,7 @@ class ApkOpsHandler:
             if aapt2:
                 proc = subprocess.run(
                     [aapt2, "compile", "--dir", str(res_dir), "-o", os.devnull],
+                    stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=300)
                 stats["resources_ok"] = proc.returncode == 0
                 if proc.returncode != 0:
@@ -715,6 +717,7 @@ class ApkOpsHandler:
     def _run_dex_info(jar: str, java: str, dex_path: str) -> dict:
         try:
             proc = subprocess.run([java, "-jar", jar, "info", dex_path],
+                       stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=300)
             parsed = json.loads(proc.stdout) if proc.stdout.strip() else {}
             if proc.returncode == 0:
@@ -775,6 +778,7 @@ class ApkOpsHandler:
                             "with build-tools/<ver>/aapt2"}
         try:
             proc = subprocess.run([aapt2, "dump", "resources", apk_path],
+                       stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "resource_table_list",

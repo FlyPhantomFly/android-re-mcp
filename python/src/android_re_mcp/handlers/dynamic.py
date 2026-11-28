@@ -68,6 +68,33 @@ def _get_frida_device(timeout: int = 10):
     return frida.get_usb_device(timeout=timeout)
 
 
+def quiet_log_handler(queue=None):
+    """A frida log handler that never writes to stdout (R7-1).
+
+    frida's `Script.default_log_handler` prints `console.log` output
+    (level `info`) to stdout — which the stdio transport uses as the
+    JSON-RPC stream, so one `console.log` from a script corrupts the
+    protocol. With a *queue*, script logs are routed into the same
+    queue as `send` messages; without one, to stderr.
+    """
+    import sys
+
+    def handler(level: str, text: str) -> None:
+        line = f"[console.{level}] {text}"
+        if queue is not None:
+            queue.put(line)
+        else:
+            print(line, file=sys.stderr)
+
+    return handler
+
+
+def attach_log_handler(script, queue=None):
+    """Create-and-set in one step; returns the script for chaining."""
+    script.set_log_handler(quiet_log_handler(queue))
+    return script
+
+
 def _missing(tool: str, hint: str = "") -> dict:
     return {
         "status": "missing_tool",
@@ -342,6 +369,7 @@ class DynamicHandler:
             proc = subprocess.run(
                 ["objection", "--gadget", package, "run", command],
                 capture_output=True, text=True, timeout=_TIMEOUT,
+                       stdin=subprocess.DEVNULL,
             )
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
@@ -533,7 +561,7 @@ class DynamicHandler:
         frida_version: Optional[str] = None
         if _check_tool("frida"):
             try:
-                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, timeout=5)
+                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
                 frida_version = r.stdout.strip()
             except Exception:  # noqa: BLE001
                 pass
@@ -591,6 +619,7 @@ class DynamicHandler:
             push = subprocess.run(
                 ["adb", "push", str(server_binary), remote_path],
                 capture_output=True, text=True, timeout=60,
+                       stdin=subprocess.DEVNULL,
             )
             if push.returncode != 0:
                 return {"status": "error", "tool": "frida_server_push",
@@ -599,6 +628,7 @@ class DynamicHandler:
             chmod = subprocess.run(
                 ["adb", "shell", "chmod", "755", remote_path],
                 capture_output=True, text=True, timeout=10,
+                        stdin=subprocess.DEVNULL,
             )
 
             if chmod.returncode != 0:
@@ -711,7 +741,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 done.set()
 
         try:
-            script = self._frida_session.create_script(dump_script)
+            script = attach_log_handler(self._frida_session.create_script(dump_script))
             script.on("message", on_message)
             script.load()
             done.wait(timeout=120)
@@ -773,7 +803,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
         config = {"SEARCH_STRING": search_str, "SEARCH_HEX": search_hex,
                   "MAX_RESULTS": max_results}
         try:
-            script = self._frida_session.create_script(scan_script_src)
+            script = attach_log_handler(self._frida_session.create_script(scan_script_src))
             script.on("message", on_message)
             script.load()
             try:
@@ -794,7 +824,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 patched = patched.replace(
                     'var MAX_RESULTS = 50;', f'var MAX_RESULTS = {max_results};', 1
                 )
-                script = self._frida_session.create_script(patched)
+                script = attach_log_handler(self._frida_session.create_script(patched))
                 script.on("message", on_message)
                 script.load()
             done_event.wait(timeout=60)
@@ -827,7 +857,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
         `var X = …` lines, which broke on quote-bearing values.
         """
         q = self._output_queue
-        script = self._frida_session.create_script(src)
+        script = attach_log_handler(self._frida_session.create_script(src), queue=q)
 
         def on_message(message: dict, data: Any) -> None:  # noqa: ARG001
             if message.get("type") == "send":

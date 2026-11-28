@@ -77,6 +77,7 @@ class StaticHandler:
                 capture_output=True,
                 text=True,
                 timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode == 0:
                 return {
@@ -116,6 +117,7 @@ class StaticHandler:
                     capture_output=True,
                     text=True,
                     timeout=_TIMEOUT_LONG,
+                           stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0:
                     return {
@@ -175,6 +177,7 @@ class StaticHandler:
                 capture_output=True,
                 text=True,
                 timeout=_TIMEOUT_DEFAULT,
+                       stdin=subprocess.DEVNULL,
             )
             try:
                 parsed = json.loads(proc.stdout)
@@ -209,6 +212,7 @@ class StaticHandler:
                 capture_output=True,
                 text=True,
                 timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             try:
                 with open(out_json) as fh:
@@ -440,6 +444,7 @@ class StaticHandler:
                 capture_output=True,
                 text=True,
                 timeout=_TIMEOUT_DEFAULT,
+                       stdin=subprocess.DEVNULL,
             )
             matches = []
             for line in proc.stdout.splitlines():

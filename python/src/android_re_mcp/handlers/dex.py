@@ -83,6 +83,7 @@ class DexHandler:
             proc = subprocess.run(
                 [java, "-jar", jar, *cli_args],
                 capture_output=True, text=True, timeout=_TIMEOUT,
+                       stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": tool,
@@ -402,6 +403,7 @@ class DexHandler:
                 proc = subprocess.run(
                     [jadx, "--single-class", class_name, "--no-res",
                      "-d", str(cache_dir), apk_path],
+                           stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=600)
             except subprocess.TimeoutExpired:
                 return {"status": "error", "tool": "dex_read_pseudocode",

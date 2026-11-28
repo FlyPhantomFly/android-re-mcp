@@ -56,7 +56,7 @@ class SigningHandler:
             ]
 
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
             signed_path = str(Path(apk_path).with_suffix("")) + "_signed.apk"
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
@@ -80,6 +80,7 @@ class SigningHandler:
             proc = subprocess.run(
                 ["apktool", "b", smali_dir, "-o", rebuilt_apk, "-f"],
                 capture_output=True, text=True, timeout=_TIMEOUT,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "apktool", "error": proc.stderr or proc.stdout}
