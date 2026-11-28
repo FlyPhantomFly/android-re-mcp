@@ -636,7 +636,7 @@ class NativeHandler:
 
         try:
             proc = subprocess.run(
-                ["r2", "-q", "-c", r2_cmds, str(so_path)],
+                ["r2", "-q", "-N", "-c", r2_cmds, str(so_path)],  # -N: no user rc files
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )

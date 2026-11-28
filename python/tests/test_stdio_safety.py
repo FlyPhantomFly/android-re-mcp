@@ -135,6 +135,27 @@ def test_every_create_script_attaches_a_log_handler():
         f"console.log to stdout (the JSON-RPC stream under stdio): {offenders}")
 
 
+def test_no_except_handler_returns_raw_str_exc():
+    """Pin the wiring: the tool-call except must build its error through
+    _sanitize_error — a raw 'error': str(exc) leaks host paths."""
+    server_src = (_SRC / "server.py").read_text(encoding="utf-8")
+    tree = ast.parse(server_src)
+    offenders = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ExceptHandler):
+            continue
+        for sub in ast.walk(node):
+            if (isinstance(sub, ast.Dict)
+                    and any(isinstance(k, ast.Constant) and k.value == "error" for k in sub.keys)):
+                for v in sub.values:
+                    if (isinstance(v, ast.Call) and isinstance(v.func, ast.Name)
+                            and v.func.id == "str"
+                            and isinstance(v.args[0], ast.Name) and v.args[0].id == "exc"):
+                        offenders.append(f"server.py:{sub.lineno}")
+    assert offenders == [], f"'error': str(exc) in an except handler leaks host paths: {offenders}"
+    assert "_sanitize_error(exc)" in server_src, "the sanitizer is not wired into the handler"
+
+
 def test_the_allow_list_stays_honest():
     """Every allow-listed site must still exist and still use input=."""
     found = 0

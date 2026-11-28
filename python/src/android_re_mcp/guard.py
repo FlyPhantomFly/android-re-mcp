@@ -216,8 +216,11 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "target", _SYMBOL, "a symbol name, an 0x offset, or a symbol with an @plt suffix", required=True)
     if tool == "frida_server_push":
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
-        if "abi" in args and args["abi"] not in _ABIS:
-            raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
+    # every 'abi' argument is one of the six spellings, whatever the tool
+    # (R7-14.5: il2cpp_dump builds a filename from it; the check used to
+    # be frida_server_push-only)
+    if "abi" in args and args["abi"] not in _ABIS:
+        raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
     for key in ("port",):
         if key in args:
             try:
