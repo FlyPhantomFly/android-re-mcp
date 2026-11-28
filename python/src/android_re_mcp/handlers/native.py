@@ -459,15 +459,18 @@ class NativeHandler:
 
     def _get_exports(self, so_path: Path) -> list[dict]:
         """Return exports via readelf → nm → pure ELF fallback."""
-        # Try readelf first
+        # readelf first; when it fails or finds nothing, fall through —
+        # a file without a dynamic symbol table yields [] everywhere anyway
         if _check("readelf"):
             try:
                 proc = subprocess.run(
                     ["readelf", "--dyn-syms", "--wide", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
-                           stdin=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
                 )
-                return self._parse_readelf(proc.stdout)
+                exports = self._parse_readelf(proc.stdout)
+                if exports:
+                    return exports
             except Exception:  # noqa: BLE001
                 pass
 
@@ -477,9 +480,11 @@ class NativeHandler:
                 proc = subprocess.run(
                     ["nm", "--dynamic", "--defined-only", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
-                           stdin=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
                 )
-                return self._parse_nm(proc.stdout)
+                exports = self._parse_nm(proc.stdout)
+                if exports:
+                    return exports
             except Exception:  # noqa: BLE001
                 pass
 
@@ -487,16 +492,32 @@ class NativeHandler:
         return self._parse_elf_exports(so_path)
 
     def _parse_readelf(self, output: str) -> list[dict]:
+        """Parse `readelf -W --dyn-syms` rows: Num: Value Size Type Bind Vis Ndx Name.
+
+        With -W the columns after split() are Type=3, Bind=4, Vis=5,
+        Ndx=6, Name=7 (1.9.0/1.10.0 tested parts[4] — the Bind — against
+        FUNC/OBJECT and returned nothing). Undefined symbols (Ndx UND)
+        are imports, not exports. The name is stripped of readelf's
+        `@VER`/`@@VER` display suffix to match the pure-Python parser's
+        bare dynstr names.
+        """
         exports = []
         for line in output.splitlines():
             parts = line.split()
-            if len(parts) >= 8 and parts[4] in ("FUNC", "OBJECT"):
-                exports.append({
-                    "name": parts[7],
-                    "type": parts[4],
-                    "size": parts[2],
-                    "bind": parts[5],
-                })
+            if len(parts) < 8 or not parts[0].rstrip(":").isdigit():
+                continue
+            sym_type, bind, ndx = parts[3], parts[4], parts[6]
+            if sym_type not in ("FUNC", "OBJECT") or ndx == "UND":
+                continue
+            name = parts[7].split("@")[0]
+            if not name:
+                continue
+            exports.append({
+                "name": name,
+                "type": sym_type,
+                "size": parts[2],
+                "bind": bind,
+            })
         return exports
 
     def _parse_nm(self, output: str) -> list[dict]:
