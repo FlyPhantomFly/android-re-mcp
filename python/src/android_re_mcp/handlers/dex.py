@@ -560,9 +560,13 @@ class DexHandler:
 
         entry = args.get("entry_name") or self._find_dex_entry(apk_path, dex_path)
         if not entry:
+            with zipfile.ZipFile(apk_path) as z:
+                dexes = sorted(n for n in z.namelist()
+                               if n.startswith("classes") and n.endswith(".dex"))
             return {"status": "error", "tool": "dex_swap",
-                    "error": "could not match the dex to an entry — pass entry_name explicitly "
-                             "(e.g. 'classes.dex')"}
+                    "error": (f"could not match {Path(dex_path).name} to a dex entry by name, "
+                              f"bytes or size; dex entries: {', '.join(dexes) or 'none'} — "
+                              "pass entry_name explicitly (e.g. 'classes.dex')")}
 
         out_path = args.get("output_apk")
         bak_note = None
@@ -613,16 +617,26 @@ class DexHandler:
 
     @staticmethod
     def _find_dex_entry(apk_path: str, dex_path: str) -> str:
-        """Match by identical bytes first (classes*.dex only), then by size."""
+        """Match: the dex file's basename as an entry name, then identical
+        bytes, then size (classes*.dex only).
+
+        An archive with more than one dex entry and no match gets NO
+        default — the caller refuses and asks for entry_name (R7-6: the
+        old dexes[0] fallback overwrote the primary dex). Only an
+        archive with exactly one dex entry may default.
+        """
         import hashlib
 
         dex_sha = hashlib.sha256(Path(dex_path).read_bytes()).hexdigest()
         dex_size = Path(dex_path).stat().st_size
+        base = Path(dex_path).name
         with zipfile.ZipFile(apk_path) as z:
             # only the dex entries are candidates — hashing every entry of a
             # 100 MB APK would be pure waste
             dexes = sorted(n for n in z.namelist()
                            if n.startswith("classes") and n.endswith(".dex"))
+            if base in dexes:
+                return base
             cap = entry_cap_mb()
             for name in dexes:
                 data = _read_entry(z, z.getinfo(name), cap)
@@ -636,5 +650,7 @@ class DexHandler:
                     continue
                 if len(data) == dex_size:
                     return name
-            return dexes[0] if dexes else ""
+            if len(dexes) == 1:
+                return dexes[0]
+            return ""
 

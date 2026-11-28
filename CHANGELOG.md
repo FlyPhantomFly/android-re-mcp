@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+- `dex_swap` no longer defaults to `classes.dex` when it cannot match the patched dex: it matches by explicit `entry_name`, by the dex file's basename as an entry name, by identical bytes, then by size — and an archive with more than one `classes*.dex` entry with no match is refused with the entry list, asking for `entry_name`. Only an archive with exactly one dex entry defaults. At 1.10.0 the `dexes[0]` fallback silently overwrote the primary dex (reproduced: a patched `classes3.dex` with no match was written into `classes.dex`).
+
+### Fixed (round-7 review)
+
 ## [1.10.0] - 2026-11-28
 
 ### Behavior changes
