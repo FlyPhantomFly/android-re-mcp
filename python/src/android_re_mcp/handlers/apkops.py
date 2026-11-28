@@ -34,8 +34,10 @@ from android_re_mcp.handlers.apkscan import (
     entry_over_cap,
     PayloadTooLarge,
     _read_entry,
+    read_file_capped,
+    sha256_file,
 )
-from android_re_mcp.paths import data_dir, tools_dir
+from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 _CRC_CHUNK = 1024 * 1024  # streamed CRC check chunk
 
 _TIMEOUT = 600
@@ -196,12 +198,17 @@ class ApkOpsHandler:
             return {"status": "error", "tool": "zip_test",
                     "error": f"zip_path '{zip_path}' not found"}
         try:
-            raw = Path(zip_path).read_bytes()
+            with open(zip_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - _CRC_CHUNK), os.SEEK_END)
+                tail = fh.read()  # the EOCD lives in the last 64 KB; 1 MB is plenty
             with zipfile.ZipFile(zip_path) as z:
                 infos = z.infolist()
                 methods: dict[str, int] = {}
                 duplicates: list[str] = []
                 bad: list[dict] = []
+                truncated_entries: list[dict] = []
                 encrypted: list[str] = []
                 compressed = uncompressed = 0
                 seen: set[str] = set()
@@ -224,21 +231,39 @@ class ApkOpsHandler:
                         encrypted.append(info.filename)
                     if not info.filename.endswith("/"):
                         try:
-                            # streamed: validates the CRC without holding the entry
+                            # streamed; stops at the entry cap (0 disables) and
+                            # reports the entry as truncated instead of CRC-ing
+                            # a zip bomb to the end (R7-12)
+                            limit_mb = entry_cap_mb()
+                            read_total = 0
+                            truncated = False
                             with z.open(info) as fh:
-                                while fh.read(_CRC_CHUNK):
-                                    pass
+                                while True:
+                                    chunk = fh.read(_CRC_CHUNK)
+                                    if not chunk:
+                                        break
+                                    read_total += len(chunk)
+                                    if limit_mb and read_total > limit_mb * (1024 * 1024):
+                                        truncated = True
+                                        break
+                            if truncated:
+                                truncated_entries.append(
+                                    {"name": info.filename,
+                                     "reason": (f"CRC check stopped at the {limit_mb} MB entry cap "
+                                                f"after {read_total // (1024 * 1024)} MB — raise "
+                                                "ANDROID_RE_MCP_MAX_ENTRY_MB to verify fully")})
                         except Exception as exc:  # noqa: BLE001
                             bad.append({"name": info.filename, "reason": str(exc)[:200]})
                 # trailing bytes after the EOCD record
-                eocd = raw.rfind(b"PK\x05\x06")
+                eocd = tail.rfind(b"PK\x05\x06")
                 trailing = 0
-                if eocd != -1 and eocd + 22 <= len(raw):
-                    comment_len = int.from_bytes(raw[eocd + 20:eocd + 22], "little")
-                    trailing = len(raw) - (eocd + 22 + comment_len)
+                if eocd != -1 and eocd + 22 <= len(tail):
+                    comment_len = int.from_bytes(tail[eocd + 20:eocd + 22], "little")
+                    trailing = size - ((size - len(tail)) + eocd + 22 + comment_len)
 
                 out: dict = {
                     "zip": zip_path, "ok": not bad and not duplicates,
+                    "truncated": truncated_entries,
                     "entries": len(infos), "directories": directories,
                     "compressed": compressed, "uncompressed": uncompressed,
                     "ratio": round(uncompressed / compressed, 3) if compressed else None,
@@ -362,7 +387,7 @@ class ApkOpsHandler:
                     "error": "ops must be a non-empty JSON array (add|replace|patch|rename|delete)"}
 
         if expected_sha:
-            actual = hashlib.sha256(Path(zip_path).read_bytes()).hexdigest()
+            actual = sha256_file(zip_path)
             if actual.lower() != expected_sha.lower():
                 return {"status": "error", "tool": "zip_update",
                         "error": f"expected_sha256 mismatch: file is {actual}"}
@@ -540,7 +565,7 @@ class ApkOpsHandler:
 
         out: dict = {"zip": zip_path, "output": str(target),
                      "results": results,
-                     "final_sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
+                     "final_sha256": sha256_file(target)}
         if errors:
             out["errors"] = errors
             out["note"] = "some ops failed — see errors; the rest were applied"
@@ -568,7 +593,10 @@ class ApkOpsHandler:
             p = Path(from_file)
             if not p.is_file():
                 raise ValueError(f"from_file not found: {from_file}")
-            return p.read_bytes()
+            try:
+                return read_file_capped(p)
+            except PayloadTooLarge as exc:
+                raise ValueError(str(exc)) from exc
         content = op.get("content")
         if content is not None:
             return str(content).encode("utf-8")
@@ -635,7 +663,12 @@ class ApkOpsHandler:
         manifest_bytes = None
         if smali_dir:
             if manifest_rel.is_file():
-                manifest_bytes = manifest_rel.read_bytes()
+                try:
+                    manifest_bytes = read_file_capped(manifest_rel)
+                except PayloadTooLarge as exc:
+                    blockers.append({"code": "MANIFEST_OVER_CAP",
+                                     "message": str(exc),
+                                     "fix_hint": "raise ANDROID_RE_MCP_MAX_FILE_MB to check it"})
             else:
                 blockers.append({"code": "MANIFEST_MISSING",
                                  "message": "AndroidManifest.xml not in the decompile",
@@ -1009,5 +1042,4 @@ class ApkOpsHandler:
 
     @staticmethod
     def _default_dir(input_path: str, suffix: str) -> str:
-        stem = Path(input_path).stem or "archive"
-        return str(data_dir() / "apkops" / f"{stem}{suffix}")
+        return str(data_dir() / "apkops" / artifact_key(input_path, suffix))

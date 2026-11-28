@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
+from android_re_mcp.handlers.apkscan import read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers.caps import cap_items
@@ -403,7 +404,7 @@ class NativeHandler:
                 pass
 
         # Pure-Python fallback (covers Windows where `strings` isn't on PATH)
-        data = so_path.read_bytes()
+        data = read_file_capped(so_path)
         printable = set(range(0x20, 0x7F)) | {0x09, 0x0A}
         current: list[int] = []
         found: list[str] = []
@@ -531,7 +532,7 @@ class NativeHandler:
     def _parse_elf_exports(self, so_path: Path) -> list[dict]:
         """Minimal ELF dynamic symbol table parser (pure Python, ARM64/x86_64)."""
         try:
-            data = so_path.read_bytes()
+            data = read_file_capped(so_path)
         except Exception:  # noqa: BLE001
             return []
 

@@ -44,6 +44,27 @@ def tools_dir() -> Path:
     return Path(env).expanduser() if env else Path.home() / "tools"
 
 
+def artifact_key(input_path: str, suffix: str = "") -> str:
+    """A collision-free cache/output key (R7-12): the file's stem plus a
+    short hash of its resolved path, size and mtime_ns. Two different
+    base.apk files get different keys; the same unchanged file keeps
+    one. Never hashes content — multi-gigabyte inputs would need a
+    full read.
+    """
+    import hashlib
+
+    p = Path(input_path)
+    stem = p.stem or "file"
+    try:
+        resolved = p.resolve()
+        st = resolved.stat()
+        identity = f"{resolved}|{st.st_size}|{st.st_mtime_ns}"
+    except OSError:
+        identity = str(p)
+    digest = hashlib.sha256(identity.encode()).hexdigest()[:10]
+    return f"{stem}-{digest}{suffix}"
+
+
 def user_config_path() -> Path:
     env = os.environ.get("ANDROID_RE_MCP_CONFIG")
     if env:

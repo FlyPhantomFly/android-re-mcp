@@ -28,8 +28,13 @@ from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp import guard
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
-from android_re_mcp.paths import data_dir, tools_dir
+from android_re_mcp.handlers.apkscan import (
+    _read_entry,
+    entry_cap_mb,
+    read_file_capped,
+    sha256_file,
+)
+from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 
 _JAR_NAME = "dexfile-cli.jar"
 _TIMEOUT = 600  # dex surgery on huge packs; the CLI itself caps at 1800s reads
@@ -104,8 +109,9 @@ class DexHandler:
         return {"status": "error", "tool": tool, "error": message, "kind": kind}
 
     def _default_dir(self, input_path: str, suffix: str) -> str:
-        stem = Path(input_path).stem or "dex"
-        return str(data_dir() / "dex" / f"{stem}{suffix}")
+        # stem+path/size/mtime key: two different base.apk files must not
+        # share results (1.10.0 keyed by stem alone — R7-12)
+        return str(data_dir() / "dex" / artifact_key(input_path, suffix))
 
     # ── dex_info ──────────────────────────────────────────────────────────
 
@@ -342,7 +348,7 @@ class DexHandler:
             targets.append(dex_path)
         elif apk_path and Path(apk_path).is_file():
             # try every classes*.dex inside the APK until the class is found
-            scratch = Path(data_dir()) / "outline"
+            scratch = Path(data_dir()) / "outline" / artifact_key(apk_path)
             try:
                 with zipfile.ZipFile(apk_path) as z:
                     for name in sorted(n for n in z.namelist()
@@ -394,8 +400,7 @@ class DexHandler:
                     "error": "jadx not found on PATH.",
                     "hint": "Run android-re-mcp --setup"}
 
-        stem = Path(apk_path).stem or "apk"
-        cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / stem))
+        cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / artifact_key(apk_path)))
         # jadx --single-class writes <out>/sources/<path>/<Class>.java
         rel = class_name.replace(".", "/")
         candidates = [cache_dir / "sources" / f"{rel}.java",
@@ -424,7 +429,10 @@ class DexHandler:
                         "error": f"jadx failed on '{class_name}': "
                                  f"{(proc.stderr or proc.stdout).strip()[:400]}",
                         "hint": "use dex_read_class_outline for the structure (smali-level)"}
-            source_file = hits[0] if hits else None
+            # A13: a same-SimpleName rglob hit is only the class's file
+            # when exactly one exists; several hits are ambiguous (the
+            # wrong package's file was returned as ok in 1.10.0)
+            source_file = hits[0] if len(hits) == 1 else None
             if source_file is not None:
                 try:
                     guard.resolve_inside(cache_dir, source_file, "the class source file")
@@ -577,7 +585,7 @@ class DexHandler:
                 shutil.copy2(apk_path, bak)
                 bak_note = str(bak)
 
-        dex_bytes = Path(dex_path).read_bytes()
+        dex_bytes = read_file_capped(dex_path)  # R7-12: capped, same rule as opening an archive
         tmp = Path(str(out_path) + ".tmp")
         replaced = False
         try:
@@ -627,7 +635,7 @@ class DexHandler:
         """
         import hashlib
 
-        dex_sha = hashlib.sha256(Path(dex_path).read_bytes()).hexdigest()
+        dex_sha = sha256_file(dex_path)
         dex_size = Path(dex_path).stat().st_size
         base = Path(dex_path).name
         with zipfile.ZipFile(apk_path) as z:

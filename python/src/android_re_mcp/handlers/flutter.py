@@ -21,7 +21,11 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 600   # Blutter can be very slow on large apps
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
+from android_re_mcp.handlers.apkscan import (
+    _read_entry,
+    entry_cap_mb,
+    read_file_capped,
+)
 from android_re_mcp.paths import scratch_dir, tools_dir
 
 _TOOLS_DIR = tools_dir()
@@ -87,7 +91,7 @@ class FlutterHandler:
         source = ""
 
         if so_path and Path(so_path).exists():
-            libflutter_data = Path(so_path).read_bytes()
+            libflutter_data = read_file_capped(so_path)
             source = so_path
         elif apk_path and Path(apk_path).exists():
             libflutter_data, source = self._extract_libflutter(apk_path, abi)
@@ -190,7 +194,7 @@ class FlutterHandler:
         data: Optional[bytes] = None
 
         if so_path and Path(so_path).exists():
-            data = Path(so_path).read_bytes()
+            data = read_file_capped(so_path)
         elif apk_path:
             try:
                 with zipfile.ZipFile(apk_path) as zf:
