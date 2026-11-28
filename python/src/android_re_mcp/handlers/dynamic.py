@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -553,9 +554,10 @@ class DynamicHandler:
         if not _check_tool("adb"):
             return _missing("adb", "Install Android SDK Platform-Tools")
 
-        abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86
+        abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86 | arm64-v8a | armeabi-v7a
         use_hluda = bool(args.get("hluda", False))
         remote_path = args.get("remote_path", "/data/local/tmp/frida-server")
+        serial = args.get("serial")
 
         # Determine frida version
         frida_version: Optional[str] = None
@@ -574,24 +576,40 @@ class DynamicHandler:
                 "hint": "pip install frida-tools",
             }
 
-        # Look for a matching server binary in ~/tools/
+        # R7-10: the guard allows the Android ABI spellings; map them all
+        # explicitly and refuse unknown values instead of defaulting to
+        # arm64 (armeabi-v7a pushed a 64-bit server to a 32-bit device).
         abi_map = {"arm64": "android-arm64", "arm": "android-arm",
-                   "x86_64": "android-x86_64", "x86": "android-x86"}
-        android_abi = abi_map.get(abi, "android-arm64")
+                   "x86_64": "android-x86_64", "x86": "android-x86",
+                   "arm64-v8a": "android-arm64", "armeabi-v7a": "android-arm"}
+        android_abi = abi_map.get(abi)
+        if android_abi is None:
+            return {"status": "error", "tool": "frida_server_push",
+                    "error": (f"unknown abi '{abi}' — expected one of "
+                              + ", ".join(sorted(abi_map)))}
 
-        # Search common locations
+        # Search common locations. The hluda flag selects the file family
+        # (hluda-server-* vs frida-server-*) — 1.10.0 pushed a stock server
+        # with hluda: true. The version must match on dot-separated tokens:
+        # a substring test made 16.1.1 match 16.1.11.
+        version_re = re.compile(rf"(?<![\d.]){re.escape(frida_version)}(?![\d.])")
         search_dirs = [_TOOLS_DIR, Path("/opt/frida")]
         server_binary: Optional[Path] = None
         for d in search_dirs:
             if not d.exists():
                 continue
             for f in d.iterdir():
-                if (("hluda" in f.name.lower() or "frida-server" in f.name.lower())
-                        and android_abi in f.name
-                        and frida_version in f.name
-                        and f.is_file()):
-                    server_binary = f
-                    break
+                lower = f.name.lower()
+                if not f.is_file():
+                    continue
+                if use_hluda and "hluda" not in lower:
+                    continue
+                if not use_hluda and "frida-server" not in lower:
+                    continue
+                if android_abi not in f.name or not version_re.search(f.name):
+                    continue
+                server_binary = f
+                break
             if server_binary:
                 break
 
@@ -614,21 +632,42 @@ class DynamicHandler:
                 "expected_abi": android_abi,
             }
 
-        # Push to device
+        # A saved .xz is decompressed with lzma first (1.10.0 pushed the
+        # compressed file and chmod'ed it as if it were the binary).
+        push_path = server_binary
+        decompressed_note = None
+        if server_binary.suffix == ".xz":
+            import lzma
+
+            from android_re_mcp.paths import scratch_dir
+
+            push_path = scratch_dir("frida-server") / server_binary.name[:-len(".xz")]
+            push_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with lzma.open(server_binary) as src, open(push_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            except Exception as exc:  # noqa: BLE001 — corrupt archive
+                return {"status": "error", "tool": "frida_server_push",
+                        "error": (f"cannot decompress {server_binary}: {exc} — "
+                                  "save the extracted binary, not the .xz")}
+            decompressed_note = f"decompressed {server_binary.name} with lzma before pushing"
+
+        # Push to device (serial goes to every adb call; 1.10.0 ignored it)
+        adb_cmd = ["adb"] + (["-s", serial] if serial else [])
         try:
             push = subprocess.run(
-                ["adb", "push", str(server_binary), remote_path],
+                adb_cmd + ["push", str(push_path), remote_path],
                 capture_output=True, text=True, timeout=60,
-                       stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
             if push.returncode != 0:
                 return {"status": "error", "tool": "frida_server_push",
                         "error": push.stderr or push.stdout}
 
             chmod = subprocess.run(
-                ["adb", "shell", "chmod", "755", remote_path],
+                adb_cmd + ["shell", "chmod", "755", remote_path],
                 capture_output=True, text=True, timeout=10,
-                        stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
 
             if chmod.returncode != 0:
@@ -639,13 +678,15 @@ class DynamicHandler:
                 "status": "ok",
                 "tool": "frida_server_push",
                 "output": {
-                    "local_binary": str(server_binary),
+                    "local_binary": str(push_path),
                     "remote_path": remote_path,
                     "frida_version": frida_version,
                     "abi": android_abi,
                     "hluda": use_hluda,
+                    "serial": serial,
                     "start_command": f"adb shell {remote_path} &",
                     "note": "Start the server then re-run your Frida tool.",
+                    **({"decompressed": decompressed_note} if decompressed_note else {}),
                 },
             }
         except subprocess.TimeoutExpired:
