@@ -320,8 +320,13 @@ class PatcherHandler:
                 encoding="utf-8",
             )
 
-        # 4. Inject System.loadLibrary("gadget") into Application.onCreate
+        # 4. Inject System.loadLibrary("gadget") into the manifest's class
         patched_class = self._inject_loadlibrary(work_dir)
+        if patched_class is None:
+            return {"status": "error", "tool": "inject_gadget",
+                    "error": ("no gadget target could be resolved from AndroidManifest.xml "
+                              "(no application class and no launcher activity) — "
+                              "inject System.loadLibrary(\"gadget\") manually")}
 
         # 5. Rebuild
         out_apk_unsigned = apk_path.parent / (apk_path.stem + "_gadget_unsigned.apk")
@@ -412,57 +417,108 @@ class PatcherHandler:
 
         return None
 
-    def _inject_loadlibrary(self, work_dir: Path) -> str:
-        """Find Application.onCreate smali and inject System.loadLibrary("gadget")."""
-        load_smali = (
-            "    const-string v0, \"gadget\"\n"
-            "    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n"
-        )
+    _LOAD_SMALI = (
+        "    const-string v0, \"gadget\"\n"
+        "    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n"
+    )
 
-        # Try to find Application.onCreate first
-        app_smali_files: list[Path] = []
-        for d in work_dir.iterdir():
-            if d.is_dir():
-                app_smali_files += list(d.glob("**/Application.smali"))
-                app_smali_files += list(d.glob("**/App.smali"))
+    def _gadget_target_smali(self, work_dir: Path) -> Optional[Path]:
+        """The class that loads the gadget: the manifest's application
+        class, else the launcher activity (R7-9b). 1.10.0 grabbed a file
+        literally named Application.smali/App.smali, else the FIRST smali
+        with a constructor — often a library class that never loads."""
+        import xml.etree.ElementTree as ET
 
-        target_file: Optional[Path] = None
-        if app_smali_files:
-            target_file = app_smali_files[0]
-        else:
-            # Fall back to main Activity
-            for d in work_dir.iterdir():
-                if d.is_dir():
-                    for smali in d.glob("**/*.smali"):
-                        content = smali.read_text(encoding="utf-8", errors="ignore")
-                        if ".method public constructor <init>" in content:
-                            target_file = smali
-                            break
-                if target_file:
+        manifest = work_dir / "AndroidManifest.xml"
+        if not manifest.is_file():
+            return None
+        try:
+            root = ET.parse(manifest).getroot()
+        except ET.ParseError:
+            return None
+        android = "{http://schemas.android.com/apk/res/android}"
+        pkg = root.get("package", "")
+
+        app_name = root.find("application").get(f"{android}name") \
+            if root.find("application") is not None else None
+        if not app_name:
+            for activity in root.iter("activity"):
+                for filt in activity.iter("intent-filter"):
+                    actions = {a.get(f"{android}name") for a in filt.findall("action")}
+                    categories = {c.get(f"{android}name") for c in filt.findall("category")}
+                    if "android.intent.action.MAIN" in actions and \
+                            "android.intent.category.LAUNCHER" in categories:
+                        app_name = activity.get(f"{android}name")
+                        break
+                if app_name:
                     break
+        if not app_name:
+            return None
 
+        # '.MyApp' is relative to the package; 'MyApp' too; otherwise absolute
+        if app_name.startswith("."):
+            class_name = pkg + app_name
+        elif "." in app_name:
+            class_name = app_name
+        else:
+            class_name = f"{pkg}.{app_name}"
+        return self._find_smali(work_dir, class_name)
+
+    @staticmethod
+    def _inject_into_clinit(content: str) -> str:
+        """The load code goes into <clinit> at its top (R7-9b).
+
+        A const-string at the top is a dead store for any existing v0 —
+        registers are always written before read in verifiable smali, so
+        nothing live is clobbered. <clinit> is created when the class
+        has none. 1.10.0 injected after 'onCreate(Landroid/os/Bundle;)V'
+        (Application's signature is onCreate()V — never matched) or,
+        failing that, before the first .method — OUTSIDE any method,
+        where apktool's build fails.
+        """
+        load_smali = PatcherHandler._LOAD_SMALI
+        clinit = re.search(
+            r"\.method static constructor <clinit>\(\)V\n", content)
+        if clinit is None:
+            new_method = (
+                ".method static constructor <clinit>()V\n"
+                "    .locals 1\n"
+                + load_smali +
+                "    return-void\n"
+                ".end method\n\n"
+            )
+            first_method = re.search(r"^(\.method )", content, re.MULTILINE)
+            if first_method:
+                return content[:first_method.start()] + new_method + content[first_method.start():]
+            # no methods at all: before .end method (the class close)
+            return content.replace("\n.end method", "\n" + new_method + ".end method", 1) \
+                if "\n.end method" in content else content + "\n" + new_method
+
+        tail_start = clinit.end()
+        locals_m = re.match(r"(    \.locals )(\d+)\n", content[tail_start:])
+        if locals_m:
+            need = max(1, int(locals_m.group(2)))
+            replaced = locals_m.group(1) + str(need) + "\n"
+            insert_at = tail_start + locals_m.end()
+            return content[:tail_start] + replaced + load_smali + content[insert_at:]
+        registers_m = re.match(r"(    \.registers )(\d+)\n", content[tail_start:])
+        if registers_m:
+            need = max(1, int(registers_m.group(2)))
+            replaced = registers_m.group(1) + str(need) + "\n"
+            insert_at = tail_start + registers_m.end()
+            return content[:tail_start] + replaced + load_smali + content[insert_at:]
+        # no locals/registers directive: the code needs one register — add it
+        return content[:tail_start] + "    .locals 1\n" + load_smali + content[tail_start:]
+
+    def _inject_loadlibrary(self, work_dir: Path) -> Optional[str]:
+        """Returns the patched smali path, or None when no target resolves."""
+        target_file = self._gadget_target_smali(work_dir)
         if target_file is None:
-            return "(could not inject — no suitable class found; inject manually)"
+            return None
 
         content = target_file.read_text(encoding="utf-8", errors="ignore")
-
-        # Insert after first .method public ... onCreate
-        insert_after = re.compile(
-            r"(\.method public onCreate\(Landroid/os/Bundle;\)V)",
-            re.MULTILINE,
-        )
-        if insert_after.search(content):
-            new_content = insert_after.sub(
-                r"\1\n" + load_smali,
-                content, count=1,
-            )
-        else:
-            # Insert at very first .method
-            first_method = re.compile(r"(\.method )", re.MULTILINE)
-            new_content = first_method.sub(
-                load_smali + r"\1",
-                content, count=1,
-            )
-
+        new_content = self._inject_into_clinit(content)
+        if new_content == content:
+            return None
         target_file.write_text(new_content, encoding="utf-8")
         return str(target_file)

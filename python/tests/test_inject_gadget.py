@@ -19,7 +19,15 @@ from pathlib import Path
 
 import pytest
 
+from android_re_mcp.paths import tools_dir as _tools_dir_fn
 from android_re_mcp.handlers.patcher import PatcherHandler
+
+# captured at import time, before the autouse isolated_env points HOME at
+# tmp_path — the jar-gated assemble test needs the real tools dir
+_REAL_TOOLS_DIR = _tools_dir_fn()
+JAR_OK = _REAL_TOOLS_DIR.joinpath("dexfile-cli.jar").is_file()
+
+from jar_gate import jar_gated
 
 
 @pytest.fixture()
@@ -31,7 +39,12 @@ def gadget_env(tmp_path, monkeypatch):
     apktool = tmp_path / "apktool"
     apktool.write_text(f"""#!/bin/sh
 for a in "$@"; do printf '%s\\n' "$a" >> {argv_log}; done
-if [ "$1" = "d" ]; then mkdir -p "$4"; fi
+if [ "$1" = "d" ]; then
+  mkdir -p "$4"
+  printf '<?xml version="1.0" encoding="utf-8"?>\\n<manifest package="com.example.app"\\n    xmlns:android="http://schemas.android.com/apk/res/android">\\n  <application android:name=".MyApp"/>\\n</manifest>\\n' > "$4/AndroidManifest.xml"
+  mkdir -p "$4/smali/com/example/app"
+  printf '.class public Lcom/example/app/MyApp;\\n.super Landroid/app/Application;\\n' > "$4/smali/com/example/app/MyApp.smali"
+fi
 if [ "$1" = "b" ]; then mkdir -p "$(dirname "$4")"; touch "$4"; fi
 exit 0
 """)
@@ -155,3 +168,150 @@ def test_sign_command_carries_the_configured_keystore(gadget_env):
     assert "--ks" in argv and "--ksPass" in argv and "--ksAlias" in argv and "--ksKeyPass" in argv
     assert "s3cret" in argv and "myalias" in argv and "k3ypass" in argv, (
         f"the configured keystore did not reach the signer: {argv}")
+
+
+# ── R7-9b: the target class + the <clinit> insertion ─────────────────────
+
+_MANIFEST_NAMED = """<?xml version="1.0"?>
+<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:name=".MyApp"/>
+</manifest>"""
+
+_MANIFEST_LAUNCHER = """<?xml version="1.0"?>
+<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <activity android:name=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>"""
+
+_MANIFEST_NO_TARGET = """<?xml version="1.0"?>
+<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android">
+  <application/>
+</manifest>"""
+
+
+def _write_decoded(tmp_path, manifest_body, smali_files):
+    work_dir = tmp_path / "decode"
+    (work_dir / "smali").mkdir(parents=True, exist_ok=True)
+    (work_dir / "AndroidManifest.xml").write_text(manifest_body)
+    for rel, content in smali_files.items():
+        f = work_dir / "smali" / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content)
+    return work_dir
+
+
+def test_named_application_class_receives_the_load(tmp_path):
+    work_dir = _write_decoded(tmp_path, _MANIFEST_NAMED, {
+        "com/example/app/MyApp.smali": ".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n"})
+    target = PatcherHandler()._inject_loadlibrary(work_dir)
+    assert target is not None and target.endswith("MyApp.smali"), target
+    content = Path(target).read_text()
+    assert ".method static constructor <clinit>()V" in content
+    assert ".locals 1" in content
+    assert 'const-string v0, "gadget"' in content
+    assert "return-void" in content
+
+
+def test_launcher_activity_is_the_fallback_target(tmp_path):
+    work_dir = _write_decoded(tmp_path, _MANIFEST_LAUNCHER, {
+        "com/example/app/MainActivity.smali":
+            ".class public Lcom/example/app/MainActivity;\n.super Landroid/app/Activity;\n"})
+    target = PatcherHandler()._inject_loadlibrary(work_dir)
+    assert target is not None and target.endswith("MainActivity.smali"), target
+
+
+def test_existing_clinit_locals_bumped_and_code_inserted_after(tmp_path):
+    body = (".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n\n"
+            ".method static constructor <clinit>()V\n"
+            "    .locals 0\n"
+            "    return-void\n"
+            ".end method\n")
+    work_dir = _write_decoded(tmp_path, _MANIFEST_NAMED,
+                              {"com/example/app/MyApp.smali": body})
+    target = PatcherHandler()._inject_loadlibrary(work_dir)
+    content = Path(target).read_text()
+    assert ".locals 1" in content, "the register was not made available"
+    lines = content.splitlines()
+    locals_i = next(i for i, l in enumerate(lines) if ".locals 1" in l)
+    assert 'const-string v0, "gadget"' in lines[locals_i + 1], "the load code must follow .locals"
+    assert lines[-1].strip() == ".end method"
+
+
+def test_clinit_with_registers_directive(tmp_path):
+    body = (".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n\n"
+            ".method static constructor <clinit>()V\n"
+            "    .registers 2\n"
+            "    return-void\n"
+            ".end method\n")
+    work_dir = _write_decoded(tmp_path, _MANIFEST_NAMED,
+                              {"com/example/app/MyApp.smali": body})
+    target = PatcherHandler()._inject_loadlibrary(work_dir)
+    content = Path(target).read_text()
+    assert ".registers 2" in content
+    assert ".locals" not in content, "a .registers method must not gain a .locals line"
+    lines = content.splitlines()
+    reg_i = next(i for i, l in enumerate(lines) if ".registers 2" in l)
+    assert 'const-string v0, "gadget"' in lines[reg_i + 1]
+
+
+def test_no_resolvable_target_is_an_error_not_ok(tmp_path):
+    work_dir = _write_decoded(tmp_path, _MANIFEST_NO_TARGET, {
+        "com/example/app/SomeClass.smali": ".class public Lcom/example/app/SomeClass;\n.super Ljava/lang/Object;\n"})
+    assert PatcherHandler()._inject_loadlibrary(work_dir) is None
+
+
+def test_inject_gadget_full_flow_errors_when_no_target(tmp_path, monkeypatch):
+    """The fake apktool decodes a manifest with NO target class: the tool
+    must return status error — never ok with a bogus patched_class."""
+    apktool = tmp_path / "apktool"
+    apktool.write_text("""#!/bin/sh
+if [ "$1" = "d" ]; then
+  mkdir -p "$4"
+  printf '<?xml version="1.0"?>\\n<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>\\n' > "$4/AndroidManifest.xml"
+fi
+if [ "$1" = "b" ]; then touch "$4"; fi
+exit 0
+""")
+    apktool.chmod(stat.S_IRWXU)
+    _fake_java(tmp_path, "ok")
+    apk = tmp_path / "app.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", "<manifest/>")
+    gadget = tmp_path / "gadget.so"
+    gadget.write_bytes(b"\x7fELF")
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    out = PatcherHandler().inject_gadget({"apk_path": str(apk), "gadget_path": str(gadget)})
+    assert out["status"] == "error"
+    assert "no gadget target" in out["error"]
+
+
+@pytest.mark.parametrize("smali_body,expect_valid", [
+    (".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n", True),
+    (".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n\n"
+     ".method static constructor <clinit>()V\n    .locals 0\n    return-void\n.end method\n", True),
+    (".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n\n"
+     ".method static constructor <clinit>()V\n    .registers 2\n    return-void\n.end method\n", True),
+])
+@jar_gated(JAR_OK, "dexfile-cli.jar not available")
+def test_patched_smali_assembles_with_the_jar(smali_body, expect_valid, tmp_path, monkeypatch):
+    """jar-gated: the patched smali must be VALID smali — dex_assemble proves it."""
+    from android_re_mcp.handlers.dex import DexHandler
+
+    work_dir = _write_decoded(tmp_path, _MANIFEST_NAMED,
+                              {"com/example/app/MyApp.smali": smali_body})
+    target = PatcherHandler()._inject_loadlibrary(work_dir)
+    assert target is not None
+    patched = Path(target).read_text()
+    if not expect_valid:
+        pytest.skip("only valid-input cases are assembled")
+    # the autouse isolated_env points HOME at tmp_path; the jar lives in the
+    # real tools dir captured at import time
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(_REAL_TOOLS_DIR))
+    out = DexHandler().dex_assemble({"smali_text": patched})
+    assert out["status"] == "ok", f"the patched smali is not valid: {out.get('error')}"
