@@ -28,7 +28,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from android_re_mcp.handlers.caps import output_cap
+from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.frida_scripts.index import (
     get_categories,
     get_script_content,
@@ -40,7 +40,10 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 from android_re_mcp.paths import data_dir, tools_dir
 
-_TOOLS_DIR = tools_dir()
+def _tools_dir() -> Path:
+    """Late-bound tools dir (1.10.0 froze it at import time, before the
+    test fixtures' isolated HOME applied)."""
+    return tools_dir()
 _MAX_RANGE_MB = 1024
 
 
@@ -624,7 +627,7 @@ class DynamicHandler:
         # with hluda: true. The version must match on dot-separated tokens:
         # a substring test made 16.1.1 match 16.1.11.
         version_re = re.compile(rf"(?<![\d.]){re.escape(frida_version)}(?![\d.])")
-        search_dirs = [_TOOLS_DIR, Path("/opt/frida")]
+        search_dirs = [_tools_dir(), Path("/opt/frida")]
         server_binary: Optional[Path] = None
         for d in search_dirs:
             if not d.exists():
@@ -658,7 +661,7 @@ class DynamicHandler:
                 "status": "missing_tool",
                 "tool": "frida_server_push",
                 "error": f"No matching frida-server binary found for version={frida_version} abi={android_abi}",
-                "hint": f"Download from: {download_url}\nSave to: {_TOOLS_DIR}/",
+                "hint": f"Download from: {download_url}\nSave to: {_tools_dir()}/",
                 "frida_version": frida_version,
                 "expected_abi": android_abi,
             }
@@ -820,8 +823,10 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
             script.unload()
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "frida_memdump", "error": str(exc)}
+        timed_out = not done.is_set()  # 1.10.0 never said the wait expired
 
         total_bytes = sum(r["size"] for r in ranges_written)
+        ranges_shown, ranges_info = cap_items(ranges_written, "dump fewer ranges per call")
         return {
             "status": "ok",
             "tool": "frida_memdump",
@@ -832,7 +837,9 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 "total_ranges": skipped_summary.get("total_ranges", len(ranges_written)),
                 "skipped_large": skipped_summary.get("skipped_large", 0),
                 "max_range_mb": max_range_mb,
-                "ranges": ranges_written,
+                "timed_out": timed_out,
+                "ranges": ranges_shown,
+                "ranges_capped": ranges_info,
             },
         }
 

@@ -58,11 +58,17 @@ def test_guard_validates_class_name_for_every_consumer(tool, args):
 @pytest.fixture()
 def traversal_env(tmp_path, monkeypatch):
     """Fake jadx (exit 1), files to steal OUTSIDE the allowed folder,
-    and ANDROID_RE_MCP_ALLOWED_DIRS limiting the server to tmp_path."""
-    outside = Path("/tmp/out")
-    outside.mkdir(exist_ok=True)
-    secret = outside / "Secret.java"
-    victim = outside / "Victim.smali"
+    and ANDROID_RE_MCP_ALLOWED_DIRS limiting the server to tmp_path.
+
+    The stolen files live under /home/dragon/tmp-opencode (never /tmp,
+    which is a tmpfs other sessions share and can be full): the
+    traversal name is crafted so `.replace('.', '/')` lands on the
+    absolute path of the outside directory.
+    """
+    outside_root = Path("/home/dragon/tmp-opencode/r7-traversal")
+    outside_root.mkdir(parents=True, exist_ok=True)
+    secret = outside_root / "Secret.java"
+    victim = outside_root / "Victim.smali"
     secret.write_text("# SECRET JAVA SOURCE\n")
     victim.write_text(".class public LVictim;\n")
     victim_bak = Path(str(victim) + ".bak")
@@ -82,14 +88,15 @@ def traversal_env(tmp_path, monkeypatch):
     monkeypatch.setenv("ANDROID_RE_MCP_ALLOWED_DIRS", str(allowed))
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     return {"secret": secret, "victim": victim, "victim_bak": victim_bak,
-            "allowed": allowed, "apk": apk}
+            "allowed": allowed, "apk": apk, "traversal_secret": ".home.dragon.tmp-opencode.r7-traversal.Secret",
+            "traversal_victim": ".home.dragon.tmp-opencode.r7-traversal.Victim"}
 
 
 def test_dex_read_pseudocode_refuses_and_leaks_nothing(traversal_env):
     env = traversal_env
     before = env["secret"].read_bytes()
     out = DexHandler().dex_read_pseudocode(
-        {"apk_path": str(env["apk"]), "class_name": ".tmp.out.Secret"})
+        {"apk_path": str(env["apk"]), "class_name": env["traversal_secret"]})
     assert out["status"] == "error"
     assert "dotted Java class name" in out["error"]
     assert env["secret"].read_bytes() == before, "the secret file was touched"
@@ -97,8 +104,9 @@ def test_dex_read_pseudocode_refuses_and_leaks_nothing(traversal_env):
 
 
 def test_dex_read_class_outline_refuses(traversal_env):
+    env = traversal_env
     out = DexHandler().dex_read_class_outline(
-        {"dex_path": "/nonexistent/x.dex", "class_name": ".tmp.out.Secret"})
+        {"dex_path": "/nonexistent/x.dex", "class_name": env["traversal_secret"]})
     # the jar gate may answer first in this sandbox (missing_tool); what
     # must hold is that the traversal name never proceeds to a read
     assert out["status"] in ("error", "missing_tool")
@@ -111,7 +119,7 @@ def test_smali_patch_refuses_and_writes_nothing(traversal_env):
     env = traversal_env
     before = env["victim"].read_bytes()
     out = PatcherHandler().smali_patch(
-        {"smali_dir": str(env["allowed"] / "smali"), "class_name": ".tmp.out.Victim",
+        {"smali_dir": str(env["allowed"] / "smali"), "class_name": env["traversal_victim"],
          "search": "LVictim;", "replace": "LPWNED;"})
     assert out["status"] == "error"
     assert "dotted Java class name" in out["error"]

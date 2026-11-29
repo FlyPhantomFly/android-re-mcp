@@ -173,11 +173,17 @@ def _install_apktool() -> dict:
 def _install_jadx() -> dict:
     def run() -> dict:
         target = tools_dir() / "jadx"
+        # download FIRST, then swap: 1.10.0 removed the working install
+        # before the download, so a failed download left nothing behind
+        staging = tools_dir() / "jadx.staging"
+        if staging.exists():
+            shutil.rmtree(staging)
+        _download_zip("jadx.zip", staging)
+        if os.name != "nt":
+            _make_executable(staging / "bin" / "jadx")
         if target.exists():
             shutil.rmtree(target)
-        _download_zip("jadx.zip", target)
-        if os.name != "nt":
-            _make_executable(target / "bin" / "jadx")
+        staging.rename(target)
         return {"status": "ok", "message": "jadx 1.5.6 installed and verified"}
 
     return _result(run)

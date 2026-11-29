@@ -268,8 +268,8 @@ def test_disasm_target_accepts_plain_symbol_offset_and_plt(monkeypatch):
     for good in ("foo", "_Z3barv", "0x1234", "0xdeadbeef", "foo@plt"):
         out, captured = _disasm_target(monkeypatch, good)
         assert out["status"] == "ok", f"{good!r} was refused: {out.get('error')}"
-        assert good in captured["argv"][3]
-        assert "@@" not in captured["argv"][3]
+        assert good in captured["argv"][4]  # argv: r2, -q, -N, -c, cmds
+        assert "@@" not in captured["argv"][4]
 
 
 def test_disasm_target_rejects_oversized_symbol(monkeypatch):

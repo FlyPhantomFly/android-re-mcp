@@ -28,7 +28,9 @@ from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.paths import scratch_dir, tools_dir
 
-_TOOLS_DIR = tools_dir()
+def _tools_dir() -> Path:
+    """Late-bound tools dir (frozen at import time in 1.10.0)."""
+    return tools_dir()
 
 
 def _check(name: str) -> bool:
@@ -682,8 +684,8 @@ class NativeHandler:
 
         # Find Il2CppDumper
         dumper_paths = [
-            _TOOLS_DIR / "il2cppdumper" / "Il2CppDumper",
-            _TOOLS_DIR / "il2cppdumper" / "Il2CppDumper.exe",
+            _tools_dir() / "il2cppdumper" / "Il2CppDumper",
+            _tools_dir() / "il2cppdumper" / "Il2CppDumper.exe",
             Path("/opt/il2cppdumper/Il2CppDumper"),
         ]
         dumper_bin: Optional[Path] = None
@@ -701,14 +703,22 @@ class NativeHandler:
                 "error": "Il2CppDumper not found",
                 "hint": (
                     "Download from https://github.com/Perfare/Il2CppDumper/releases\n"
-                    f"Extract to {_TOOLS_DIR}/il2cppdumper/"
+                    f"Extract to {_tools_dir()}/il2cppdumper/"
                 ),
             }
 
         out_dir = Path(output_dir) if output_dir else Path(apk_path).parent / "il2cpp_out"
-        out_dir.mkdir(parents=True, exist_ok=True)
+        # 1.10.0 extracted straight into out_dir: a failed extraction left a
+        # STALE global-metadata.dat next to the new .so and the dump paired
+        # them. Stage both, move only when both landed (R7-15).
+        staging = Path(str(out_dir) + ".staging")
+        staging.mkdir(parents=True, exist_ok=True)
 
-        # Extract required files from APK
+        # Extract required files from APK — into staging; both move into
+        # out_dir only when BOTH landed, so a stale global-metadata.dat can
+        # never pair with a different .so (R7-15)
+        staged_metadata = staging / "global-metadata.dat"
+        staged_so = staging / f"libil2cpp_{abi}.so"
         metadata_path = out_dir / "global-metadata.dat"
         il2cpp_so_path = out_dir / f"libil2cpp_{abi}.so"
 
@@ -722,7 +732,7 @@ class NativeHandler:
                 if meta_name:
                     data = _read_entry(zf, zf.getinfo(meta_name), entry_cap_mb())
                     if data is not None:
-                        metadata_path.write_bytes(data)
+                        staged_metadata.write_bytes(data)
 
                 il2cpp_name = next(
                     (n for n in names if f"lib/{abi}/libil2cpp.so" in n), None
@@ -730,18 +740,26 @@ class NativeHandler:
                 if il2cpp_name:
                     data = _read_entry(zf, zf.getinfo(il2cpp_name), entry_cap_mb())
                     if data is not None:
-                        il2cpp_so_path.write_bytes(data)
+                        staged_so.write_bytes(data)
 
         except Exception as exc:  # noqa: BLE001
+            shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": f"APK extraction failed: {exc}"}
 
-        if not metadata_path.exists():
+        if not staged_metadata.exists():
+            shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": "global-metadata.dat not found in APK. Is this a Unity IL2CPP app?"}
-        if not il2cpp_so_path.exists():
+        if not staged_so.exists():
+            shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": f"libil2cpp.so for abi={abi} not found in APK."}
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(staged_metadata), str(metadata_path))
+        shutil.move(str(staged_so), str(il2cpp_so_path))
+        shutil.rmtree(staging, ignore_errors=True)
 
         # Run Il2CppDumper
         try:

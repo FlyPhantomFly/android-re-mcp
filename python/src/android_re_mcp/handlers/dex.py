@@ -44,7 +44,6 @@ _VALID_FLAGS = {"PUBLIC", "PRIVATE", "PROTECTED", "STATIC", "FINAL", "SYNCHRONIZ
                 "VOLATILE", "BRIDGE", "TRANSIENT", "VARARGS", "NATIVE", "INTERFACE",
                 "ABSTRACT", "STRICT", "SYNTHETIC", "ANNOTATION", "ENUM", "CONSTRUCTOR",
                 "DECLARED_SYNCHRONIZED"}
-_VALID_VERSIONS = ("035", "036", "037", "038", "039", "040", "041")
 
 _OP_REQUIREMENTS = {
     "replace-const-string": ("old", "new"),
@@ -98,10 +97,18 @@ class DexHandler:
             return {"status": "error", "tool": tool, "error": str(exc)}
 
         stdout = proc.stdout.strip()
+        if proc.returncode == 0 and stdout and not stdout.startswith(("{", "[")):
+            # a 1.10.0 'ok' whose result was an error dict: the CLI printed
+            # something else — report it honestly instead
+            return {"status": "error", "tool": tool,
+                    "error": f"dexfile-cli printed non-JSON output: {stdout[:300]}"}
         try:
             parsed = json.loads(stdout) if stdout else {}
         except json.JSONDecodeError:
             parsed = {"error": (stdout or proc.stderr).strip()[:800]}
+        if isinstance(parsed, list):  # parsed.get would raise on an array
+            parsed = {"error": "unexpected JSON-array output from dexfile-cli",
+                      "raw": json.dumps(parsed)[:400]}
         if proc.returncode == 0:
             return {"status": "ok", "tool": tool, "result": parsed}
         kind = parsed.get("kind", "unexpected")
@@ -290,7 +297,7 @@ class DexHandler:
             return {"status": "error", "tool": "dex_assemble",
                     "error": "provide smali_text or path (a .smali file)"}
         out_path = args.get("output_path") or str(
-            data_dir() / "dex" / f"assemble-{int(time.time())}.dex")
+            data_dir() / "dex" / f"assemble-{time.time_ns()}.dex")  # ns: no same-second collision
 
         cli_args = ["assemble"]
         if args.get("api"):
@@ -302,6 +309,7 @@ class DexHandler:
         else:
             scratch = Path(data_dir())
             fd, tmp_name = tempfile.mkstemp(prefix="dex-assemble-", suffix=".smali", dir=scratch)
+            os.close(fd)  # the descriptor leaked in 1.10.0; the write path re-opens by name
             Path(tmp_name).write_text(smali_text, encoding="utf-8")
             cli_args.append(tmp_name)
 

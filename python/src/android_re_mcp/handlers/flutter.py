@@ -28,7 +28,9 @@ from android_re_mcp.handlers.apkscan import (
 )
 from android_re_mcp.paths import scratch_dir, tools_dir
 
-_TOOLS_DIR = tools_dir()
+def _tools_dir() -> Path:
+    """Late-bound tools dir (frozen at import time in 1.10.0)."""
+    return tools_dir()
 
 
 def _check(name: str) -> bool:
@@ -274,7 +276,7 @@ class FlutterHandler:
 
         # Locate blutter
         blutter_paths = [
-            _TOOLS_DIR / "blutter" / "blutter.py",
+            _tools_dir() / "blutter" / "blutter.py",
             Path("/opt/blutter/blutter.py"),
             Path.home() / "blutter" / "blutter.py",
         ]
@@ -291,7 +293,7 @@ class FlutterHandler:
                 "error": "Blutter not found",
                 "hint": (
                     "git clone https://github.com/worawit/blutter\n"
-                    f"Run setup then move/symlink to {_TOOLS_DIR}/blutter/"
+                    f"Run setup then move/symlink to {_tools_dir()}/blutter/"
                 ),
             }
 
