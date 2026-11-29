@@ -76,7 +76,7 @@ def test_scripts_still_work_from_the_repository_root(tmp_path):
         capture_output=True, text=True, timeout=300,
     )
     assert proc.returncode == 0, proc.stderr[-400:]
-    assert "jar-gated: 12" in proc.stdout
+    assert "jar-gated: 13" in proc.stdout  # 12 + the R7-9b assemble gate
 
     artifact = tmp_path / "artifact.json"
     proc = subprocess.run(
