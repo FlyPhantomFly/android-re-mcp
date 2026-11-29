@@ -189,7 +189,7 @@ class PatcherHandler:
             proc = sp.run(
                 [sys.executable, "-c", worker, json.dumps(search), json.dumps(replace)],
                 input=text, capture_output=True, text=True,
-                timeout=self._REGEX_TIMEOUT_S, stdin=None,
+                timeout=self._REGEX_TIMEOUT_S,
             )
         except sp.TimeoutExpired as exc:
             raise ValueError(
@@ -214,7 +214,7 @@ class PatcherHandler:
             proc = sp.run(
                 [sys.executable, "-c", worker, json.dumps(pattern)],
                 input=text, capture_output=True, text=True,
-                timeout=self._REGEX_TIMEOUT_S, stdin=None,
+                timeout=self._REGEX_TIMEOUT_S,
             )
         except sp.TimeoutExpired as exc:
             raise ValueError(
