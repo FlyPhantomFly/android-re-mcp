@@ -21,13 +21,13 @@ import pytest
 
 from android_re_mcp.paths import tools_dir as _tools_dir_fn
 from android_re_mcp.handlers.patcher import PatcherHandler
+from jar_gate import jar_gated
 
 # captured at import time, before the autouse isolated_env points HOME at
 # tmp_path — the jar-gated assemble test needs the real tools dir
 _REAL_TOOLS_DIR = _tools_dir_fn()
 JAR_OK = _REAL_TOOLS_DIR.joinpath("dexfile-cli.jar").is_file()
-
-from jar_gate import jar_gated
+_ASSEMBLE = jar_gated(JAR_OK, "dexfile-cli.jar not available")
 
 
 @pytest.fixture()
@@ -298,7 +298,7 @@ exit 0
     (".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n\n"
      ".method static constructor <clinit>()V\n    .registers 2\n    return-void\n.end method\n", True),
 ])
-@jar_gated(JAR_OK, "dexfile-cli.jar not available")
+@_ASSEMBLE
 def test_patched_smali_assembles_with_the_jar(smali_body, expect_valid, tmp_path, monkeypatch):
     """jar-gated: the patched smali must be VALID smali — dex_assemble proves it."""
     from android_re_mcp.handlers.dex import DexHandler
