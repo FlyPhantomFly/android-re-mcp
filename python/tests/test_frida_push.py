@@ -35,7 +35,7 @@ def push_env(tmp_path, monkeypatch):
     fake_frida.write_text("#!/bin/sh\necho 16.1.11\n")
     fake_frida.chmod(stat.S_IRWXU)
     monkeypatch.setenv("PATH", str(tmp_path) + ":" + os_path())
-    monkeypatch.setattr(dynamic_mod, "_TOOLS_DIR", tools)
+    monkeypatch.setattr(dynamic_mod, "_tools_dir", lambda: tools)
     argv_log.write_text("")
     return {"tools": tools, "argv_log": argv_log}
 

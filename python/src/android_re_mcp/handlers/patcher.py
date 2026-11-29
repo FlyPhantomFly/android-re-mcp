@@ -23,8 +23,14 @@ from android_re_mcp.config import load_config, signer_jar
 from android_re_mcp import guard
 from android_re_mcp.paths import tools_dir
 
-_TOOLS_DIR = tools_dir()
-_GADGETS_DIR = _TOOLS_DIR / "gadgets"
+def _tools_dir() -> Path:
+    """Late-bound tools dir (frozen at import time in 1.10.0, before an
+    isolated-HOME fixture could apply)."""
+    return tools_dir()
+
+
+def _gadgets_dir() -> Path:
+    return _tools_dir() / "gadgets"
 
 
 def _check(name: str) -> bool:
@@ -276,7 +282,7 @@ class PatcherHandler:
                 "tool": "inject_gadget",
                 "error": f"frida-gadget .so for abi={abi} not found",
                 "hint": (
-                    f"Download from github.com/frida/frida/releases and place in {_GADGETS_DIR}/\n"
+                    f"Download from github.com/frida/frida/releases and place in {_gadgets_dir()}/\n"
                     "OR use frida_server_push with the matching frida version."
                 ),
             }
@@ -386,8 +392,8 @@ class PatcherHandler:
         }
         arch = abi_map.get(abi, "android-arm64")
 
-        if _GADGETS_DIR.exists():
-            for f in sorted(_GADGETS_DIR.glob(f"frida-gadget-*-{arch}*.so"), reverse=True):
+        if _gadgets_dir().exists():
+            for f in sorted(_gadgets_dir().glob(f"frida-gadget-*-{arch}*.so"), reverse=True):
                 return f
 
         return None

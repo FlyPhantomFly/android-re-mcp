@@ -119,18 +119,27 @@ class NetworkHandler:
         self._mitm_capture_path = capture_path
 
         try:
+            err_file = capture_dir / "mitm.err"
+            self._mitm_err_file = err_file
             self._mitm_proc = subprocess.Popen(
                 ["mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                                  stdin=subprocess.DEVNULL,
+                stderr=open(err_file, "ab"),
+                stdin=subprocess.DEVNULL,
             )
             time.sleep(1)  # Give mitmproxy a moment to bind
+            if self._mitm_proc.poll() is not None:
+                # 1.10.0 reported started: true after the fixed sleep without
+                # checking; a proxy that died on startup now answers honestly
+                tail = err_file.read_text(errors="replace")[-300:] if err_file.exists() else ""
+                return {"status": "error", "tool": "mitmproxy",
+                        "error": f"mitmdump exited during startup (rc {self._mitm_proc.returncode}): {tail}"}
             return {
                 "status": "ok",
                 "tool": "mitmproxy",
                 "output": {
                     "started": True,
+                    "pid_alive": True,
                     "port": port,
                     "capture_path": capture_path,
                     "pid": self._mitm_proc.pid,
@@ -250,13 +259,21 @@ class NetworkHandler:
         max_flows = int(args.get("max_flows", 50))
 
         # Use mitmdump --script to export flows as JSON
+        # the filters run INSIDE the reader (1.10.0 serialized every flow —
+        # bodies included — and filtered afterwards)
         read_script = (
             "from mitmproxy import io as mio, http\n"
             "import sys, json\n"
+            "filter_url = sys.argv[2].lower()\n"
+            "filter_method = sys.argv[3].upper()\n"
             "flows = []\n"
+            "total = 0\n"
             "with open(sys.argv[1], 'rb') as fh:\n"
             "    for f in mio.FlowReader(fh).stream():\n"
             "        if not isinstance(f, http.HTTPFlow): continue\n"
+            "        total += 1\n"
+            "        if filter_url and filter_url not in f.request.pretty_url.lower(): continue\n"
+            "        if filter_method and f.request.method.upper() != filter_method: continue\n"
             "        entry = {\n"
             "            'method': f.request.method,\n"
             "            'url': f.request.pretty_url,\n"
@@ -267,37 +284,32 @@ class NetworkHandler:
             "            'response_body': f.response.get_text(strict=False)[:2000] if f.response else '',\n"
             "        }\n"
             "        flows.append(entry)\n"
-            "print(json.dumps(flows))\n"
+            "print(json.dumps({'total': total, 'flows': flows}))\n"
         )
 
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", read_script, capture_path],
+                [sys.executable, "-c", read_script, capture_path, filter_url, filter_method],
                 capture_output=True, text=True, timeout=30,
-                       stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "mitm_read_flows",
                         "error": proc.stderr[:1000]}
 
             import json as _json
-            all_flows: list[dict] = _json.loads(proc.stdout)
+            parsed = _json.loads(proc.stdout)
+            total_flows: int = parsed["total"]
+            filtered: list[dict] = parsed["flows"]
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "mitm_read_flows", "error": str(exc)}
-
-        # Apply filters
-        filtered = all_flows
-        if filter_url:
-            filtered = [f for f in filtered if filter_url.lower() in f["url"].lower()]
-        if filter_method:
-            filtered = [f for f in filtered if f["method"].upper() == filter_method]
 
         return {
             "status": "ok",
             "tool": "mitm_read_flows",
             "output": {
                 "capture_path": capture_path,
-                "total_flows": len(all_flows),
+                "total_flows": total_flows,
                 "filtered_flows": len(filtered),
                 "flows": filtered[:max_flows],
             },
@@ -338,7 +350,7 @@ class NetworkHandler:
             "    for f in mio.FlowReader(fh).stream():\n"
             "        if not isinstance(f, http.HTTPFlow) or not f.response: continue\n"
             "        entries.append({\n"
-            "            'startedDateTime': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),\n"
+            "            'startedDateTime': datetime.datetime.fromtimestamp(f.request.timestamp_start, datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),\n"
             "            'request': {\n"
             "                'method': f.request.method,\n"
             "                'url': f.request.pretty_url,\n"

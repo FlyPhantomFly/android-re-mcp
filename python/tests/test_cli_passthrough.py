@@ -83,6 +83,7 @@ EXEMPT_ARGV = {
     "search_strings": "both args required (rg -e/--); no optional flags",
     "objection_run": "positional package/command; requires an objection install",
     "frida_server_push": "abi/hluda select the binary, remote_path is an adb positional",
+    "smali_patch": "the subprocess is the R7-14.3 regex worker, not a tool CLI",
     "native_strings": "strings binary with pure-Python fallback; covered by test_native_inventory",
     "native_exports": "readelf/nm positionals; covered by test_native_inventory",
     "il2cpp_dump": "positional apk/abi; Il2CppDumper integration-gated",
@@ -190,7 +191,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
 
         def fake_scrcpy_popen(cmd, **kwargs):
             calls["argv"] = cmd
-            return SimpleNamespace(pid=4242)
+            return SimpleNamespace(pid=4242, poll=lambda: None)  # alive: mitm_start checks poll (R7-15)
 
         monkeypatch.setattr(device_mod.subprocess, "Popen", fake_scrcpy_popen)
     elif tool == "scrcpy_screenshot":
@@ -215,7 +216,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
 
         def fake_mitm_popen(cmd, **kwargs):
             calls["argv"] = cmd
-            return SimpleNamespace(pid=4242)
+            return SimpleNamespace(pid=4242, poll=lambda: None)  # alive: mitm_start checks poll (R7-15)
 
         monkeypatch.setattr(network_mod.subprocess, "Popen", fake_mitm_popen)
     elif tool == "apk_decompile":

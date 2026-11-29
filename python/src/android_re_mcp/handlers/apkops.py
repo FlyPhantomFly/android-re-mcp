@@ -729,6 +729,10 @@ class ApkOpsHandler:
                     with zipfile.ZipFile(apk_path) as z:
                         scratch = Path(data_dir()) / "build-check"
                         scratch.mkdir(parents=True, exist_ok=True)
+                        # previous runs' dexes live here too — start clean so a
+                        # stale dex never re-enters the check (R7-15)
+                        for stale in scratch.iterdir():
+                            stale.unlink(missing_ok=True)
                         cap = entry_cap_mb()
                         for name in z.namelist():
                             if name.startswith("classes") and name.endswith(".dex"):

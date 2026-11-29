@@ -360,8 +360,10 @@ class DeviceHandler:
                 )
                 if proc.returncode == 0 and out_js.exists():
                     return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
-                # hermes-dec sometimes writes to stdout instead
-                if proc.stdout:
+                # hermes-dec sometimes writes to stdout instead — only on a
+                # clean exit; a failing run's stdout is diagnostics, not a
+                # decode (1.10.0 treated ANY non-empty stdout as success)
+                if proc.returncode == 0 and proc.stdout:
                     out_js.write_text(proc.stdout, encoding="utf-8")
                     return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
             except Exception:  # noqa: BLE001
