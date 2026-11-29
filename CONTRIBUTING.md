@@ -1,5 +1,5 @@
 # Contributing
-Bug reports, new detection patterns and new tools are all welcome. For anything bigger than a small fix, open an issue first so we can agree on the approach.
+Bug reports, new detection patterns and new tools are all welcome. For anything bigger than a small fix, open an issue.
 
 ## Setting up
 ```bash
