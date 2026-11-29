@@ -167,7 +167,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap to keep the session alive | active session |
+| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap to keep the session alive; reports `timed_out` when the 120 s wait expires and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
 **Device control (12)**
@@ -188,7 +188,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `mitm_start` | start mitmdump bound to 127.0.0.1 on `port`, write a `.mitm` capture | mitmproxy |
+| `mitm_start` | start mitmdump bound to 127.0.0.1 on `port`, write a `.mitm` capture; verifies the process is alive after the bind wait (a port conflict is an error with the stderr tail from `captures/mitm.err`, not `started: true`) | mitmproxy |
 | `mitm_stop` | stop it, report the capture path | — |
 | `mitm_read_flows` | parse the capture into JSON: method, URL, bodies, status; `max_flows`, `filter_url` and `filter_method` narrow it | mitmproxy |
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
@@ -199,7 +199,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `smali_patch` | replace `search` text or regex in one `class_name` (`method_name` is optional, `use_regex` opt-in); keeps a `.bak` | a decompiled folder |
-| `inject_gadget` | full 6-step Frida-gadget embed for `abi`: decompile, copy .so, write `gadget_config`, patch loadLibrary, rebuild, sign | apktool, java, gadget .so in `~/tools/gadgets` |
+| `inject_gadget` | full 6-step Frida-gadget embed for `abi`: decompile, copy .so, write `gadget_config`, patch loadLibrary into the manifest's application class (else the launcher activity) `<clinit>`, rebuild, sign with your `[signing]` config (the same signer run `apk_sign` uses); `signed` is true only when the signer produced exactly one existing output, otherwise `signed: false` with `sign_error` | apktool, java, gadget .so in `~/tools/gadgets` |
 | `apk_sign` | sign with uber-apk-signer (debug keystore or your `[signing]` config) | java, signer jar |
 | `apk_rebuild_sign` | apktool build + sign in one step | apktool, java, signer jar |
 
