@@ -33,54 +33,87 @@ def _missing(tool: str) -> dict:
 
 
 # ssl-kill-switch2 universal Frida script
+# Covers: native SSL_CTX (first — no Java bridge needed), OkHttp, TrustKit,
+# Conscrypt via the Java bridge when the runtime has one.
+# Source: https://github.com/nabla-c0d3/ssl-kill-switch2
+#
+# R8-U3: the Java block used to run FIRST — on frida 17 the runtime has no
+# bundled Java bridge (typeof Java === "undefined"), the ReferenceError
+# killed the whole script, and the native hook below never installed. The
+# native hook now runs first and the Java leg degrades with a clear note.
 _SSL_KILL_SWITCH_SCRIPT = """\
-// ssl-kill-switch2 — universal SSL pinning bypass
-// Covers: OkHttp, TrustKit, Conscrypt, native SSL_CTX
-// Source: https://github.com/nabla-c0d3/ssl-kill-switch2
-
-Java.perform(function() {
-    // OkHttp v3/v4
-    try {
-        var Pinner = Java.use("okhttp3.CertificatePinner");
-        Pinner.check.overload("java.lang.String","java.util.List").implementation = function() {
-            console.log("[SSL-KS] OkHttp pinning bypassed");
-        };
-        Pinner["check$okhttp"].implementation = function() {};
-    } catch(e) {}
-
-    // TrustKit
-    try {
-        var TK = Java.use("com.datatheorem.android.trustkit.pinning.PinningTrustManager");
-        TK.checkServerTrusted.implementation = function() {
-            console.log("[SSL-KS] TrustKit pinning bypassed");
-        };
-    } catch(e) {}
-
-    // Trustmanager replacement
-    var X509TrustManager = Java.use("javax.net.ssl.X509TrustManager");
-    var NullTrustManager = Java.registerClass({
-        name: "com.bypass.NullTrustManager",
-        implements: [X509TrustManager],
-        methods: {
-            checkClientTrusted: function(chain, authType) {},
-            checkServerTrusted: function(chain, authType) {},
-            getAcceptedIssuers: function() { return []; }
-        }
+// Native OpenSSL / BoringSSL bypass (no Java bridge needed).
+// R8-U3, from the live run: frida 17 removed Module.findExportByName, its
+// getGlobalExportByName replacement does NOT see Conscrypt's /apex libssl
+// ("unable to find global export" — thrown), but the PER-MODULE instance
+// API finds it (libssl.so exports SSL_CTX_set_verify, GLOBAL). So:
+// enumerate the loaded modules, search the TLS libs per module, then fall
+// back to the global APIs.
+var findExportGlobal = (typeof Module.getGlobalExportByName === "function")
+    ? Module.getGlobalExportByName
+    : Module.findExportByName;
+var SSL_CTX_set_verify = null;
+try {
+    var tlsModules = Process.enumerateModules().filter(function(m) {
+        var n = m.name.toLowerCase();
+        return n.indexOf("libssl") === 0 || n.indexOf("libboringssl") === 0 || n.indexOf("libcrypto") === 0;
     });
-    var SSLContext = Java.use("javax.net.ssl.SSLContext");
-    var sslContext = SSLContext.getInstance("TLS");
-    sslContext.init(null, [NullTrustManager.$new()], null);
-    SSLContext.getDefault.implementation = function() { return sslContext; };
-    console.log("[SSL-KS] TrustManager replaced");
-});
-
-// Native OpenSSL / BoringSSL bypass
-var SSL_CTX_set_verify = Module.findExportByName(null, "SSL_CTX_set_verify");
+    for (var i = 0; i < tlsModules.length && !SSL_CTX_set_verify; i++) {
+        try { SSL_CTX_set_verify = tlsModules[i].findExportByName("SSL_CTX_set_verify"); } catch (e) {}
+    }
+} catch (e) {}
+if (!SSL_CTX_set_verify) {
+    try { SSL_CTX_set_verify = findExportGlobal("SSL_CTX_set_verify"); } catch (e) {}
+}
 if (SSL_CTX_set_verify) {
     Interceptor.attach(SSL_CTX_set_verify, {
         onEnter: function(args) { args[1] = ptr(0); }
     });
     console.log("[SSL-KS] SSL_CTX_set_verify patched");
+} else {
+    console.log("[SSL-KS] no native SSL_CTX_set_verify export in this process (yet)");
+}
+
+if (typeof Java !== "undefined" && Java.perform) {
+    Java.perform(function() {
+        // OkHttp v3/v4
+        try {
+            var Pinner = Java.use("okhttp3.CertificatePinner");
+            Pinner.check.overload("java.lang.String","java.util.List").implementation = function() {
+                console.log("[SSL-KS] OkHttp pinning bypassed");
+            };
+            Pinner["check$okhttp"].implementation = function() {};
+        } catch(e) {}
+
+        // TrustKit
+        try {
+            var TK = Java.use("com.datatheorem.android.trustkit.pinning.PinningTrustManager");
+            TK.checkServerTrusted.implementation = function() {
+                console.log("[SSL-KS] TrustKit pinning bypassed");
+            };
+        } catch(e) {}
+
+        // Trustmanager replacement
+        var X509TrustManager = Java.use("javax.net.ssl.X509TrustManager");
+        var NullTrustManager = Java.registerClass({
+            name: "com.bypass.NullTrustManager",
+            implements: [X509TrustManager],
+            methods: {
+                checkClientTrusted: function(chain, authType) {},
+                checkServerTrusted: function(chain, authType) {},
+                getAcceptedIssuers: function() { return []; }
+            }
+        });
+        var SSLContext = Java.use("javax.net.ssl.SSLContext");
+        var sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, [NullTrustManager.$new()], null);
+        SSLContext.getDefault.implementation = function() { return sslContext; };
+        console.log("[SSL-KS] TrustManager replaced");
+    });
+} else {
+    console.log("[SSL-KS] no Java bridge in this runtime (frida 17 removed the bundled "
+        + "bridges): only native-layer pinning is bypassed; Java-layer pinning "
+        + "needs a script bundled with frida-java-bridge");
 }
 """
 

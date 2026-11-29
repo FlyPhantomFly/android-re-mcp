@@ -205,9 +205,6 @@ def test_ssl_kill_switch_falls_back_to_pid(monkeypatch):
 # ── R8-U3: ssl_kill_switch surfaces the script's console.log in messages ─
 
 def test_ssl_kill_switch_console_lines_land_in_messages(monkeypatch):
-    """The ssl-kill-switch script reports ONLY via console.log; with the
-    log handler routing to stderr those lines were invisible. They must
-    land in the result's messages."""
     install_fake_frida(monkeypatch, remote_ok=True)
     monkeypatch.delenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", raising=False)
 
@@ -248,3 +245,38 @@ def test_ssl_kill_switch_console_lines_land_in_messages(monkeypatch):
     assert out["status"] == "ok"
     assert any("[SSL-KS] TrustManager replaced" in m for m in out["output"]["messages"]), (
         "the script's console.log did not reach messages")
+
+
+# ── R8-U3: the script survives frida 17 (native first, Java guarded) ────
+
+def test_ssl_script_native_hook_runs_before_the_java_block():
+    """Live finding (R8-U3): on frida 17 the Java block ran FIRST, its
+    ReferenceError killed the script, and the native SSL_CTX hook never
+    installed. The native hook must come first and the Java leg must be
+    guarded."""
+    from android_re_mcp.handlers.network import _SSL_KILL_SWITCH_SCRIPT
+
+    native_pos = _SSL_KILL_SWITCH_SCRIPT.index("SSL_CTX_set_verify")
+    java_pos = _SSL_KILL_SWITCH_SCRIPT.index("Java.perform")
+    assert native_pos < java_pos, "the Java block runs before the native hook — a frida-17 ReferenceError kills both"
+
+    assert 'typeof Java !== "undefined"' in _SSL_KILL_SWITCH_SCRIPT, (
+        "the Java block is unguarded — a runtime without the bridge kills the script")
+    assert "frida-java-bridge" in _SSL_KILL_SWITCH_SCRIPT, (
+        "the degraded path must say what is needed for Java-layer pinning")
+
+
+def test_ssl_script_resolves_the_export_per_module():
+    """Live finding: frida 17 removed Module.findExportByName and its
+    getGlobalExportByName does NOT see Conscrypt's /apex libssl — the
+    per-module instance API finds it (0x… in the live run). The script
+    must search the loaded TLS libs per module, with the global APIs only
+    as the fallback."""
+    from android_re_mcp.handlers.network import _SSL_KILL_SWITCH_SCRIPT
+
+    code = _SSL_KILL_SWITCH_SCRIPT[_SSL_KILL_SWITCH_SCRIPT.index("var findExportGlobal"):]
+    per_module = code.index("Process.enumerateModules()")
+    module_find = code.index("tlsModules[i].findExportByName(")
+    global_find = code.index("findExportGlobal(")
+    assert per_module < global_find and module_find < global_find, (
+        "the script relies on the global export search, which misses /apex libs on Android 16")
