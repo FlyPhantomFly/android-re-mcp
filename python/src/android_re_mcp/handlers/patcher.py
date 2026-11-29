@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
 from android_re_mcp.config import load_config, signer_jar
+from android_re_mcp.handlers.signing import sign_command
 from android_re_mcp import guard
 from android_re_mcp.paths import tools_dir
 
@@ -344,15 +345,28 @@ class PatcherHandler:
         signed_ok = False
         sign_error = ""
         if Path(jar_path).exists() and _check("java"):
-            sign_cmd = ["java", "-jar", jar_path, "--apks", str(out_apk_unsigned),
-                        "--out", str(apk_path.parent)]
+            # the same keystore-aware command apk_sign uses (R7-9a)
+            sign_cmd = sign_command(str(out_apk_unsigned), out_dir=str(apk_path.parent))
             try:
                 sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
                 if sp.returncode == 0:
-                    # uber-apk-signer appends -aligned-debugSigned.apk
-                    for candidate in apk_path.parent.glob("*gadget_unsigned*signed*.apk"):
-                        candidate.rename(final_apk)
-                    signed_ok = True
+                    # uber-apk-signer names the output
+                    # '<unsigned-stem>-aligned-debugSigned.apk' — capital S,
+                    # which the 1.10.0 lowercase glob never matched; find it
+                    # case-insensitively and require exactly one match that
+                    # exists before claiming the APK is signed
+                    matches = [c for c in apk_path.parent.iterdir()
+                               if c.is_file() and c.name != out_apk_unsigned.name
+                               and c.name.lower().startswith(out_apk_unsigned.stem.lower())
+                               and "signed" in c.name.lower()]
+                    if len(matches) == 1 and matches[0].exists():
+                        matches[0].rename(final_apk)
+                        signed_ok = True
+                    else:
+                        sign_error = (
+                            f"the signer exited 0 but {len(matches)} signed outputs matched "
+                            f"({', '.join(sorted(c.name for c in matches)[:3]) or 'none'}); "
+                            "expected exactly one '<unsigned>-aligned-*Signed.apk'")
                 else:
                     sign_error = sp.stderr or sp.stdout
             except Exception as exc:  # noqa: BLE001
