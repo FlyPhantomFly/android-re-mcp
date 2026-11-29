@@ -352,6 +352,11 @@ class PatcherHandler:
         if Path(jar_path).exists() and _check("java"):
             # the same keystore-aware command apk_sign uses (R7-9a)
             sign_cmd = sign_command(str(out_apk_unsigned), out_dir=str(apk_path.parent))
+            # snapshot the output dir (name, mtime_ns, size) so only a NEW
+            # or CHANGED file can count as the signed output (R8-4: a stale
+            # file from an earlier failed run was accepted verbatim)
+            before = {c.name: (c.stat().st_mtime_ns, c.stat().st_size)
+                      for c in apk_path.parent.iterdir() if c.is_file()}
             try:
                 sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
                 if sp.returncode == 0:
@@ -360,18 +365,27 @@ class PatcherHandler:
                     # which the 1.10.0 lowercase glob never matched; find it
                     # case-insensitively and require exactly one match that
                     # exists before claiming the APK is signed
+                    def is_fresh(c: Path) -> bool:
+                        now = (c.stat().st_mtime_ns, c.stat().st_size)
+                        return c.name not in before or now != before[c.name]
+
                     matches = [c for c in apk_path.parent.iterdir()
                                if c.is_file() and c.name != out_apk_unsigned.name
                                and c.name.lower().startswith(out_apk_unsigned.stem.lower())
-                               and "signed" in c.name.lower()]
+                               and "signed" in c.name.lower() and is_fresh(c)]
                     if len(matches) == 1 and matches[0].exists():
                         matches[0].rename(final_apk)
                         signed_ok = True
                     else:
+                        stale_count = sum(
+                            1 for c in apk_path.parent.iterdir()
+                            if c.is_file() and c.name != out_apk_unsigned.name
+                            and c.name.lower().startswith(out_apk_unsigned.stem.lower())
+                            and "signed" in c.name.lower())
                         sign_error = (
-                            f"the signer exited 0 but {len(matches)} signed outputs matched "
-                            f"({', '.join(sorted(c.name for c in matches)[:3]) or 'none'}); "
-                            "expected exactly one '<unsigned>-aligned-*Signed.apk'")
+                            f"the signer exited 0 but {len(matches)} fresh signed outputs matched "
+                            f"({stale_count} pre-existing file(s) not counted); expected exactly "
+                            "one new '<unsigned>-aligned-*Signed.apk'")
                 else:
                     sign_error = sp.stderr or sp.stdout
             except Exception as exc:  # noqa: BLE001

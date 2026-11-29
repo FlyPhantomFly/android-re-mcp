@@ -83,7 +83,7 @@ def _fake_java(tmp_path, behavior):
 for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
 prev=""
 for a in "$@"; do
-  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; touch "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; fi
+  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; printf 'freshly-signed-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; fi
   prev="$a"
 done
 exit 0
@@ -138,7 +138,7 @@ def test_silent_signer_is_not_reported_signed(gadget_env):
     body = out["output"]
     assert body["signed"] is False
     assert body["signed_apk"] is None and body["install_command"] is None
-    assert "0 signed outputs matched" in body["sign_error"]
+    assert "0 fresh signed outputs matched" in body["sign_error"]
 
 
 def test_two_matches_are_not_signed(gadget_env):
@@ -147,7 +147,7 @@ def test_two_matches_are_not_signed(gadget_env):
     out = _run(env)
     body = out["output"]
     assert body["signed"] is False
-    assert "2 signed outputs matched" in body["sign_error"]
+    assert "2 fresh signed outputs matched" in body["sign_error"]
 
 
 def test_failing_signer_carries_the_output(gadget_env):
@@ -315,3 +315,32 @@ def test_patched_smali_assembles_with_the_jar(smali_body, expect_valid, tmp_path
     monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(_REAL_TOOLS_DIR))
     out = DexHandler().dex_assemble({"smali_text": patched})
     assert out["status"] == "ok", f"the patched smali is not valid: {out.get('error')}"
+
+
+# ── R8-4: a stale signed output is not the result; an overwrite is ───────
+
+def test_stale_output_not_accepted_when_signer_writes_nothing(gadget_env):
+    """Reproduced pre-fix: a stale file from an earlier failed run was
+    reported as the signed result when the signer exited 0 writing
+    nothing."""
+    env = gadget_env
+    stale = env["apk"].parent / "app_gadget_unsigned-aligned-debugSigned.apk"
+    stale.write_bytes(b"STALE-OLD-SIGNED-APK")
+    _fake_java(env["tmp"], "silent")  # exits 0, writes nothing
+    out = _run(env)
+    body = out["output"]
+    assert body["signed"] is False
+    assert body["signed_apk"] is None
+    assert "fresh signed outputs matched" in body["sign_error"]
+
+
+def test_signer_overwriting_a_stale_same_name_file_is_signed(gadget_env):
+    env = gadget_env
+    stale = env["apk"].parent / "app_gadget_unsigned-aligned-debugSigned.apk"
+    stale.write_bytes(b"STALE-OLD-SIGNED-APK")
+    _fake_java(env["tmp"], "ok")  # overwrites the same name with a fresh file
+    out = _run(env)
+    body = out["output"]
+    assert body["signed"] is True, "a genuine overwrite was rejected as stale"
+    final = Path(body["signed_apk"])
+    assert final.exists() and final.read_bytes() != b"STALE-OLD-SIGNED-APK"
