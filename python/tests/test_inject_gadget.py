@@ -344,3 +344,30 @@ def test_signer_overwriting_a_stale_same_name_file_is_signed(gadget_env):
     assert body["signed"] is True, "a genuine overwrite was rejected as stale"
     final = Path(body["signed_apk"])
     assert final.exists() and final.read_bytes() != b"STALE-OLD-SIGNED-APK"
+
+
+# ── R8-U2: the real uber-apk-signer 1.3.0 naming, recorded on this host ──
+
+def test_signer_idsig_sidecar_does_not_count(gadget_env):
+    """The real signer leaves '<unsigned-stem>-aligned-debugSigned.apk'
+    PLUS '<the same>.idsig' (an apksigner v4 sidecar). The sidecar's name
+    contains 'signed' too — it must not count as a second match."""
+    env = gadget_env
+    java = env["tmp"] / "java"
+    log = env["tmp"] / "argv.log"
+    java.write_text(f"""#!/bin/sh
+for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; printf 'signed' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; printf 'idsig' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk.idsig"; fi
+  prev="$a"
+done
+exit 0
+""")
+    java.chmod(stat.S_IRWXU)
+    out = _run(env)
+    body = out["output"]
+    assert body["signed"] is True, body["sign_error"]  # exactly one .apk matched; the idsig did not count
+    final = Path(body["signed_apk"])
+    assert final.name == "app_gadget.apk"  # the signer's output was renamed to final_apk
+    assert final.read_bytes() == b"signed"  # the FRESH output moved, not the idsig

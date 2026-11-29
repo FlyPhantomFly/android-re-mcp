@@ -372,7 +372,8 @@ class PatcherHandler:
                     matches = [c for c in apk_path.parent.iterdir()
                                if c.is_file() and c.name != out_apk_unsigned.name
                                and c.name.lower().startswith(out_apk_unsigned.stem.lower())
-                               and "signed" in c.name.lower() and is_fresh(c)]
+                               and "signed" in c.name.lower() and is_fresh(c)
+                               and c.name.lower().endswith(".apk")]
                     if len(matches) == 1 and matches[0].exists():
                         matches[0].rename(final_apk)
                         signed_ok = True
