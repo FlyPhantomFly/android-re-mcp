@@ -200,3 +200,51 @@ def test_ssl_kill_switch_falls_back_to_pid(monkeypatch):
     NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
     assert getattr(h, "_frida_session", None) is not None, "no session after pid fallback"
     assert calls == ["com.example.app", "pid:4321"], calls
+
+
+# ── R8-U3: ssl_kill_switch surfaces the script's console.log in messages ─
+
+def test_ssl_kill_switch_console_lines_land_in_messages(monkeypatch):
+    """The ssl-kill-switch script reports ONLY via console.log; with the
+    log handler routing to stderr those lines were invisible. They must
+    land in the result's messages."""
+    install_fake_frida(monkeypatch, remote_ok=True)
+    monkeypatch.delenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", raising=False)
+
+    class ConsoleScript:
+        """A script whose load emits console.log through the log handler."""
+
+        def __init__(self, src):  # noqa: ANN001
+            self.handler = None
+
+        def set_log_handler(self, handler):  # noqa: ANN001
+            self.handler = handler
+
+        def on(self, kind, fn):  # noqa: ANN001
+            pass
+
+        def load(self):
+            self.handler("info", "[SSL-KS] TrustManager replaced")
+
+        def post(self, msg):  # noqa: ANN001
+            pass
+
+    session = types.SimpleNamespace(
+        create_script=lambda src: ConsoleScript(src),
+        detach=lambda: None)
+    device = types.SimpleNamespace(attach=lambda pkg: session)
+
+    # the tool imports these FROM dynamic at call time — patch the source module
+    import android_re_mcp.handlers.dynamic as dyn
+
+    monkeypatch.setattr(dyn, "_get_frida_device", lambda timeout=10: device)
+    monkeypatch.setattr(dyn, "attach_with_pid_fallback", lambda dev, pkg: session)
+
+    class Rec:
+        pass
+
+    h = Rec()
+    out = NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
+    assert out["status"] == "ok"
+    assert any("[SSL-KS] TrustManager replaced" in m for m in out["output"]["messages"]), (
+        "the script's console.log did not reach messages")

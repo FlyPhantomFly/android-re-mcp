@@ -193,6 +193,7 @@ class NetworkHandler:
                 _get_frida_device,
                 attach_log_handler,
                 attach_with_pid_fallback,
+                quiet_log_handler,
             )
 
             # 1.10.0 called frida.get_usb_device() directly: it ignored
@@ -203,10 +204,23 @@ class NetworkHandler:
             device = _get_frida_device(timeout=10)
             session = attach_with_pid_fallback(device, package)
             script = attach_log_handler(session.create_script(_SSL_KILL_SWITCH_SCRIPT))
+            messages: list[str] = []
+
+            class _ListQueue:
+                """Adapts a list to the log handler's queue.put protocol, so
+                the script's console.log lines (the only reporting the
+                ssl-kill-switch script does) land in `messages` (R8-U3)."""
+
+                def __init__(self, sink):
+                    self.sink = sink
+
+                def put(self, item):
+                    self.sink.append(item)
+
+            script.set_log_handler(quiet_log_handler(_ListQueue(messages)))
             self._frida_device = device
             self._frida_session = session
             self._ssl_kill_script = script
-            messages: list[str] = []
 
             def on_message(msg: dict, _data):  # noqa: ANN001
                 if msg.get("type") == "send":
@@ -214,6 +228,10 @@ class NetworkHandler:
 
             script.on("message", on_message)
             script.load()
+            # the script's hooks install from Java.perform callbacks, which
+            # fire asynchronously after load; give them a moment so the
+            # [SSL-KS] console lines are in `messages` (R8-U3)
+            time.sleep(1.5)
 
             return {
                 "status": "ok",
