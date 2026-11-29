@@ -73,18 +73,71 @@ _ALLOW_INPUT = {
     # openssl pkcs7 -print_certs reads the DER certificate from stdin;
     # subprocess.run(input=...) implies stdin=PIPE — that IS the pipe.
     ("apkops.py", "_openssl_cert_details"),
+    # the R7-14.3 regex workers feed the smali text on a stdin pipe;
+    # stdin=DEVNULL would break them (input= is the deliberate pipe).
+    ("patcher.py", "_do_replace"),
+    ("patcher.py", "_bounded_count"),
 }
 
+_SUBPROCESS_FUNCTIONS = ("run", "Popen", "check_output", "call", "check_call")
+# input= is a valid keyword only for run and check_output (R8-2); Popen,
+# call and check_call take stdin= only.
+_INPUT_OK = {"run", "check_output"}
+
+
+def _subprocess_names(tree):
+    """Names bound to the subprocess module or to its functions — imports
+    anywhere in the module (function-level imports included).
+    `from subprocess import *` is out of scope. Returns (module aliases,
+    {bound name: subprocess function})."""
+    module_aliases = set()
+    function_map = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "subprocess":
+                    module_aliases.add(alias.asname or "subprocess")
+        elif isinstance(node, ast.ImportFrom) and node.module == "subprocess":
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if alias.name in _SUBPROCESS_FUNCTIONS:
+                    function_map[alias.asname or alias.name] = alias.name
+    return module_aliases, function_map
+
+
+def _call_fn_name(node, function_map):
+    """The subprocess function a call invokes through a bound name, or None."""
+    if not isinstance(node, ast.Call):
+        return None
+    if isinstance(node.func, ast.Attribute) and node.func.attr in _SUBPROCESS_FUNCTIONS:
+        if isinstance(node.func.value, ast.Name):
+            return node.func.attr  # resolved by the caller against module aliases
+    if isinstance(node.func, ast.Name) and node.func.id in function_map:
+        return function_map[node.func.id]  # a from-import binding (possibly aliased)
+    return None
+
+
 def _stdin_less_calls(tree, path_name: str) -> list[tuple[str, int, str]]:
-    """subprocess.run/Popen/check_output/call sites with neither stdin= nor input=."""
+    """subprocess run/Popen/check_output/call/check_call sites whose stdin
+    is not detached: no stdin=, and input= only where it is a valid
+    keyword (run/check_output). Module aliases and from-imports count;
+    `import subprocess as sp; sp.run(...)` is caught (the round-7 scan
+    missed it — mutation M8 survived)."""
+    module_aliases, function_map = _subprocess_names(tree)
     offenders = []
     for node in ast.walk(tree):
-        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                and node.func.attr in ("run", "Popen", "check_output", "call")
-                and isinstance(node.func.value, ast.Name)
-                and node.func.value.id == "subprocess"):
+        fn_name = _call_fn_name(node, function_map)
+        if fn_name is None:
             continue
-        if any(kw.arg in ("stdin", "input") for kw in node.keywords):
+        if isinstance(node.func, ast.Attribute):
+            if node.func.value.id not in module_aliases:
+                continue
+        elif node.func.id not in function_map:
+            continue
+        has_stdin = any(kw.arg == "stdin" for kw in node.keywords)
+        has_input = any(kw.arg == "input" for kw in node.keywords)
+        if has_stdin or (has_input and fn_name in _INPUT_OK):
             continue
         enclosing = [n.name for n in ast.walk(tree)
                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -135,6 +188,54 @@ def test_every_create_script_attaches_a_log_handler():
         f"console.log to stdout (the JSON-RPC stream under stdio): {offenders}")
 
 
+def test_scan_recognizes_every_import_form():
+    """R8-2: plain, aliased module, from-imports (with and without as),
+    and function-level imports — each form flags a stdin-less call and
+    accepts a detached one."""
+    cases = [
+        ("plain",
+         "import subprocess\nsubprocess.run(['true'])\n"),
+        ("aliased-module",
+         "import subprocess as sp\nsp.run(['true'])\n"),
+        ("from-import-run",
+         "from subprocess import run\nrun(['true'])\n"),
+        ("from-import-aliased",
+         "from subprocess import Popen as P\nP(['true'])\n"),
+        ("inside-function",
+         "import subprocess as sp\ndef f():\n    sp.run(['true'])\n"),
+        ("from-inside-function",
+         "def f():\n    from subprocess import check_output\n    check_output(['true'])\n"),
+    ]
+    for name, source in cases:
+        tree = ast.parse(source)
+        assert _stdin_less_calls(tree, name), f"{name}: a stdin-less call was not flagged"
+        # the same call with input= (valid only for run/check_output)
+        if "Popen" not in source:
+            tree2 = ast.parse(source.replace("(['true'])", "(['true'], input=b'x')"))
+            assert not _stdin_less_calls(tree2, name), f"{name}: input= did not satisfy the rule"
+        # the same call detached with stdin=
+        tree3 = ast.parse(source.replace("(['true'])", "(['true'], stdin=None)"))
+        assert not _stdin_less_calls(tree3, name), f"{name}: stdin= did not satisfy the rule"
+
+
+def test_scan_rejects_input_for_popen_and_call():
+    """input= is only a valid keyword for run/check_output; Popen, call
+    and check_call need stdin= even when input= is present (which would
+    be a TypeError anyway)."""
+    for form in ("from subprocess import call\ncall(['true'], input=b'x')\n",
+                 "from subprocess import Popen\nPopen(['true'], input=b'x')\n",
+                 "import subprocess\nsubprocess.check_call(['true'], input=b'x')\n"):
+        tree = ast.parse(form)
+        assert _stdin_less_calls(tree, "x"), "input= satisfied the rule for a non-run function"
+
+
+def test_star_import_is_out_of_scope():
+    """`from subprocess import *` resolves nothing: a bare run() after a
+    star import is not flagged (documented limitation)."""
+    tree = ast.parse("from subprocess import *\nrun(['true'])\n")
+    assert _stdin_less_calls(tree, "star") == []
+
+
 def test_no_except_handler_returns_raw_str_exc():
     """Pin the wiring: the tool-call except must build its error through
     _sanitize_error — a raw 'error': str(exc) leaks host paths."""
@@ -156,28 +257,50 @@ def test_no_except_handler_returns_raw_str_exc():
     assert "_sanitize_error(exc)" in server_src, "the sanitizer is not wired into the handler"
 
 
+def _input_pipe_sites(tree, path_name: str) -> list[tuple[str, int, str]]:
+    """Sites that pipe stdin via input= (valid only for run/check_output) —
+    the allow-list's population."""
+    module_aliases, function_map = _subprocess_names(tree)
+    sites = []
+    for node in ast.walk(tree):
+        fn_name = _call_fn_name(node, function_map)
+        if fn_name is None:
+            continue
+        if isinstance(node.func, ast.Attribute):
+            if node.func.value.id not in module_aliases:
+                continue
+        elif node.func.id not in function_map:
+            continue
+        if fn_name not in _INPUT_OK:
+            continue
+        has_stdin = any(kw.arg == "stdin" for kw in node.keywords)
+        has_input = any(kw.arg == "input" for kw in node.keywords)
+        if has_stdin or not has_input:
+            continue
+        enclosing = [n.name for n in ast.walk(tree)
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= node.lineno <= n.end_lineno]
+        fn = enclosing[-1] if enclosing else "<module>"
+        sites.append((path_name, node.lineno, fn))
+    return sites
+
+
 def test_the_allow_list_stays_honest():
-    """Every allow-listed site must still exist and still use input=."""
-    found = 0
+    """Every allow-listed site must still exist and still use input=; every
+    input= site (any import form) must be allow-listed with a reason."""
+    found = set()
     for path in sorted(_SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr in ("run", "Popen", "check_output", "call")
-                    and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id == "subprocess"
-                    and any(kw.arg == "input" for kw in node.keywords)
-                    and not any(kw.arg == "stdin" for kw in node.keywords)):
-                enclosing = [n.name for n in ast.walk(tree)
-                             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                             and n.lineno <= node.lineno <= n.end_lineno]
-                fn = enclosing[-1] if enclosing else "<module>"
-                assert (path.name, fn) in _ALLOW_INPUT, (
-                    f"{path.name}:{node.lineno} in {fn} pipes stdin via input= "
-                    "but is not in the allow list with a reason")
-                found += 1
-    assert found == len(_ALLOW_INPUT), (
-        f"allow list has {len(_ALLOW_INPUT)} entries but {found} exist in src — stale entries")
+        for path_name, lineno, fn in _input_pipe_sites(tree, path.name):
+            assert (path_name, fn) in _ALLOW_INPUT, (
+                f"{path_name}:{lineno} in {fn} pipes stdin via input= "
+                "but is not in the allow list with a reason")
+            found.add((path_name, fn))
+    listed = set(_ALLOW_INPUT)
+    assert found == listed, {
+        "sites_not_listed": sorted(found - listed),
+        "stale_entries": sorted(listed - found),
+    }
 
 
 def test_the_real_pipe_survives_a_child_with_devnull():
