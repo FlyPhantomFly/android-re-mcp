@@ -211,6 +211,10 @@ class DexHandler:
         """[TOOL] Read-only dex metadata: version, target API, counts."""
         dex_path = args.get("dex_path", "")
         cli_args = ["info", dex_path]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
+        if args.get("era"):
+            cli_args += ["--era", str(args["era"])]
         if args.get("scan"):
             cli_args += ["--scan"]
         if args.get("classes"):
@@ -235,7 +239,12 @@ class DexHandler:
         """[TOOL] Pull every classes*.dex out of an APK (041 containers split)."""
         input_path = args.get("apk_path") or args.get("dex_path") or ""
         out_dir = args.get("output_dir") or self._default_dir(input_path, "_extract")
-        return self._run("dex_extract", ["extract", input_path, "--out", out_dir])
+        cli_args = ["extract", input_path, "--out", out_dir]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
+        if args.get("era"):
+            cli_args += ["--era", str(args["era"])]
+        return self._run("dex_extract", cli_args)
 
     # ── dex_convert ───────────────────────────────────────────────────────
 
@@ -415,6 +424,8 @@ class DexHandler:
         dex_path = args.get("dex_path", "")
         out_dir = args.get("output_dir") or self._default_dir(dex_path, "_split")
         cli_args = ["split", dex_path, "--out", out_dir]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
         if args.get("allow_ambiguous"):
@@ -462,8 +473,12 @@ class DexHandler:
 
         last = None
         for target in targets:
-            result = self._run("dex_read_class_outline",
-                               ["outline", target, "--class", class_name])
+            cli_args = ["outline", target, "--class", class_name]
+            if args.get("api"):
+                cli_args += ["--api", str(args["api"])]
+            if args.get("era"):
+                cli_args += ["--era", str(args["era"])]
+            result = self._run("dex_read_class_outline", cli_args)
             if result.get("status") == "ok":
                 return result
             last = result
@@ -592,6 +607,8 @@ class DexHandler:
         """[TOOL] Dex-level diagnostics: linkage + method-body analysis (DexFile ClassPath)."""
         dex_path = args.get("dex_path") or ""
         cli_args = ["validate", dex_path]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
         if args.get("max_issues"):
@@ -627,6 +644,8 @@ class DexHandler:
         cli_args = ["merge", *[str(p) for p in dex_paths]]
         if args.get("output_path"):
             cli_args += ["--out", args["output_path"]]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
         if args.get("allow_ambiguous"):
