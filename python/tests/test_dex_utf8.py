@@ -48,6 +48,61 @@ def runner(monkeypatch):
     return calls
 
 
+def test_run_old_jvm_stderr_is_missing_tool(runner, monkeypatch):
+    """B5: a JVM older than the jar's classes dies before the CLI's main()
+    runs — stderr carries UnsupportedClassVersionError / class file version
+    61.0 and stdout is empty. That is missing_tool with a JDK 17+ hint, not
+    kind=unexpected. No extra `java -version` call is made."""
+    monkeypatch.setattr(DexHandler, "_detect_utf8_locale", lambda self: None)
+
+    class OldJvmProc:
+        returncode = 1
+        stdout = ""
+        stderr = ("Exception in thread \"main\" java.lang.UnsupportedClassVersionError: "
+                  "io/github/flyphantomfly/dexfilecli/Main has been compiled by a more "
+                  "recent version of the Java Runtime (class file version 61.0), "
+                  "this version of the Java Runtime only recognizes class file "
+                  "versions up to 55.0\n")
+
+    monkeypatch.setattr(dex_mod.subprocess, "run", lambda *a, **k: OldJvmProc())
+    result = DexHandler()._run("dex_info", ["info", "/x/a.dex"])
+    assert result["status"] == "missing_tool", result
+    assert "too old" in (result["error"] or "")
+    assert "JDK 17+" in (result["hint"] or "")
+    assert all("java" not in a or a != "-version" for a in runner and []), "no version probe call"
+    assert len(runner) == 0, "the old-JVM detection needs no extra probe call"
+
+
+def test_run_old_jvm_short_stderr_form(runner, monkeypatch):
+    """Some JVMs print the class-file-version without the exception name."""
+    monkeypatch.setattr(DexHandler, "_detect_utf8_locale", lambda self: None)
+
+    class Proc:
+        returncode = 1
+        stdout = ""
+        stderr = "Error: class file version 61.0 not supported\n"
+
+    monkeypatch.setattr(dex_mod.subprocess, "run", lambda *a, **k: Proc())
+    result = DexHandler()._run("dex_info", ["info", "/x/a.dex"])
+    assert result["status"] == "missing_tool", result
+
+
+def test_run_plain_cli_error_is_not_missing_tool(runner, monkeypatch):
+    """A CLI that RAN but failed stays an error with the CLI's kind — the
+    old-JVM detection must not swallow ordinary failures."""
+    monkeypatch.setattr(DexHandler, "_detect_utf8_locale", lambda self: None)
+
+    class Proc:
+        returncode = 3
+        stdout = '{"error":"no readable dex magic found","kind":"not_a_dex"}'
+        stderr = ""
+
+    monkeypatch.setattr(dex_mod.subprocess, "run", lambda *a, **k: Proc())
+    result = DexHandler()._run("dex_info", ["info", "/x/a.dex"])
+    assert result["status"] == "error"
+    assert result["kind"] == "not_a_dex"
+
+
 def test_prepare_run_hands_utf8_locale_to_the_child(monkeypatch):
     monkeypatch.setattr(DexHandler, "_detect_utf8_locale", lambda self: "C.utf8")
     env, argv, route = DexHandler()._prepare_run(["info", "/x/ä.dex"])
