@@ -88,6 +88,16 @@ for a in "$@"; do
 done
 exit 0
 """)
+    elif behavior == "ok-idsig":
+        java.write_text(f"""#!/bin/sh
+for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; printf 'freshly-signed-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; printf 'fresh-idsig-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk.idsig"; fi
+  prev="$a"
+done
+exit 0
+""")
     elif behavior == "silent":  # exits 0 creating nothing
         java.write_text(f"""#!/bin/sh
 for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
@@ -371,3 +381,28 @@ exit 0
     final = Path(body["signed_apk"])
     assert final.name == "app_gadget.apk"  # the signer's output was renamed to final_apk
     assert final.read_bytes() == b"signed"  # the FRESH output moved, not the idsig
+
+
+def test_signer_idsig_sidecar_follows_the_apk(gadget_env):
+    """L3: apksigner's v4 sidecar is renamed next to the final APK (so
+    incremental installs keep working) and its path rides the output."""
+    env = gadget_env
+    _fake_java(env["tmp"], "ok-idsig")
+    out = _run(env)
+    assert out["status"] == "ok", out
+    assert out["output"]["signed"] is True, out["output"]
+    final = Path(out["output"]["signed_apk"])
+    assert out["output"]["idsig"] == str(final) + ".idsig"
+    assert Path(out["output"]["idsig"]).is_file(), "the idsig must follow the APK"
+    old_sidecar = final.parent / (final.stem + "-aligned-debugSigned.apk.idsig")
+    assert not old_sidecar.exists(), "the pre-rename sidecar name must be gone"
+
+
+def test_signer_without_idsig_reports_none(gadget_env):
+    """Signers that write no sidecar are unaffected: idsig is null."""
+    env = gadget_env
+    _fake_java(env["tmp"], "ok")
+    out = _run(env)
+    assert out["status"] == "ok", out
+    assert out["output"]["signed"] is True
+    assert out["output"]["idsig"] is None

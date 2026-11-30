@@ -349,6 +349,7 @@ class PatcherHandler:
 
         signed_ok = False
         sign_error = ""
+        idsig: str | None = None
         if Path(jar_path).exists() and _check("java"):
             # the same keystore-aware command apk_sign uses (R7-9a)
             sign_cmd = sign_command(str(out_apk_unsigned), out_dir=str(apk_path.parent))
@@ -375,7 +376,15 @@ class PatcherHandler:
                                and "signed" in c.name.lower() and is_fresh(c)
                                and c.name.lower().endswith(".apk")]
                     if len(matches) == 1 and matches[0].exists():
+                        # L3: the signer may also write apksigner's v4 sidecar
+                        # '<signed>.apk.idsig'; capture it before the rename so
+                        # it can follow the APK (incremental installs need it).
+                        sidecar = matches[0].with_name(matches[0].name + ".idsig")
                         matches[0].rename(final_apk)
+                        if sidecar.is_file():
+                            idsig_path = Path(str(final_apk) + ".idsig")
+                            sidecar.rename(idsig_path)
+                            idsig = str(idsig_path)
                         signed_ok = True
                     else:
                         stale_count = sum(
@@ -404,6 +413,7 @@ class PatcherHandler:
                 "unsigned_apk": str(out_apk_unsigned),
                 "signed_apk": str(final_apk) if signed_ok else None,
                 "signed": signed_ok,
+                "idsig": idsig,
                 "sign_error": sign_error or None,
                 "install_command": f"adb install -r {final_apk}" if signed_ok else None,
                 "note": (
