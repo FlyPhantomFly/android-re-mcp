@@ -22,6 +22,11 @@ from android_re_mcp.paths import tools_dir
 
 _APKTOOL = "2.12.1"
 
+# B4/E: ONE shared pin constant for dexfile-cli — the release URL and the
+# installer message must agree; bump both together (E moves this to the
+# v0.3.x round-8 build).
+_DEXFILE_CLI_VERSION = "0.2.2"
+
 # name -> (url, sha256). Hashes were taken from the upstream release files on 2026-11-02.
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
@@ -53,7 +58,8 @@ _PINNED: dict[str, tuple[str, str]] = {
         "b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5",
     ),
     "dexfile-cli.jar": (
-        "https://github.com/FlyPhantomFly/dexfile-cli/releases/download/v0.2.2/dexfile-cli.jar",
+        f"https://github.com/FlyPhantomFly/dexfile-cli/releases/download/"
+        f"v{_DEXFILE_CLI_VERSION}/dexfile-cli.jar",
         "82b57f7fc5aaeee72a0a818c147c2ede13842fd1323e38c0e648ff12ad3680c0",
     ),
 }
@@ -279,8 +285,8 @@ def _install_dexfile_cli() -> dict:
     def run() -> dict:
         td = tools_dir()
         _download("dexfile-cli.jar", td / "dexfile-cli.jar")
-        return {"status": "ok", "message": "dexfile-cli 0.2.2 installed and verified "
-                "(java 17+ required on PATH; see https://github.com/FlyPhantomFly/dexfile-cli)"}
+        return {"status": "ok", "message": f"dexfile-cli {_DEXFILE_CLI_VERSION} installed and "
+                "verified (java 17+ required on PATH; see https://github.com/FlyPhantomFly/dexfile-cli)"}
 
     return _result(run)
 
