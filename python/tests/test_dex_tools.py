@@ -117,6 +117,28 @@ def test_ops_validation_rejects_missing_fields():
     assert err and "new" in err
 
 
+def test_ops_validation_matches_the_cli_per_op_rules():
+    """C2 (wrapper half): the wrapper refuses exactly what the CLI's
+    per-op validation refuses — rename-without-name for method/field
+    targets, flip-flags without set/clear, flip-flags with both method
+    and field (all three silently produced 'null'/no-op output at the
+    CLI before its fix)."""
+    rename_no_name = [{"op": "rename", "target": "method", "class": "a.B", "new_name": "n"}]
+    err = DexHandler._validate_ops(rename_no_name)
+    assert err and "name" in err, err
+    # a class rename legitimately needs no 'name'
+    assert DexHandler._validate_ops(
+        [{"op": "rename", "target": "class", "class": "a.B", "new_name": "a.C"}]) is None
+
+    flip_no_set_clear = [{"op": "flip-flags", "class": "a.B", "method": "m"}]
+    err = DexHandler._validate_ops(flip_no_set_clear)
+    assert err and "set" in err and "clear" in err, err
+
+    flip_both = [{"op": "flip-flags", "class": "a.B", "method": "m", "field": "f", "set": ["STATIC"]}]
+    err = DexHandler._validate_ops(flip_both)
+    assert err and "not both" in err, err
+
+
 def test_ops_validation_rejects_bad_flags():
     err = DexHandler._validate_ops([{"op": "flip-flags", "class": "a.B", "set": ["NOT_A_FLAG"]}])
     assert err and "PUBLIC" in err
