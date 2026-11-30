@@ -79,22 +79,107 @@ class DexHandler:
             }
         return str(jar), java
 
+    # B1: the CLI prints UTF-8 always (0.3.x re-binds stdout/stderr to
+    # UTF-8 PrintStreams), but under a C-locale host the JVM launcher
+    # decodes ARGV and encodes FILE NAMES with sun.jnu.encoding
+    # (ANSI_X3.4-1968) — non-ASCII paths and args get mangled or rejected
+    # before main() runs. Two mitigations, in order of preference:
+    #   1. if the system has any UTF-8 locale, hand it to the child via
+    #      LC_ALL/LANG — that fixes args AND paths in one step;
+    #   2. otherwise route non-ASCII ARGUMENTS through --args-file (a
+    #      UTF-8 JSON array file; the file PATH itself stays ASCII via
+    #      mkstemp). Non-ASCII file PATHS are not repairable this way —
+    #      the CLI reports that honestly as a usage error with the
+    #      locale hint, and the wrapper passes it through.
+
+    def _detect_utf8_locale(self) -> str | None:
+        """First UTF-8 locale from `locale -a`, or None. Mockable in tests."""
+        try:
+            proc = subprocess.run(["locale", "-a"], capture_output=True, text=True,
+                                  timeout=5, stdin=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001 — no locale binary, odd OSError
+            return None
+        for line in (proc.stdout or "").splitlines():
+            name = line.strip().strip('"')
+            norm = name.replace("-", "_").lower()
+            if norm.endswith(".utf8") or norm.endswith(".utf_8"):
+                return name
+        return None
+
+    def _prepare_run(self, cli_args: list[str]) -> tuple[dict, list[str], bool]:
+        """Build the child environment and decide on --args-file routing.
+
+        Returns (env, argv_cli_args, route_through_args_file).
+        """
+        env = os.environ.copy()
+        try:
+            utf8_locale = self._detect_utf8_locale()
+        except Exception:  # noqa: BLE001 — a broken probe must not break the run
+            utf8_locale = None
+        if utf8_locale:
+            env["LC_ALL"] = utf8_locale
+            env["LANG"] = utf8_locale
+            return env, cli_args, False
+        # no UTF-8 locale on the system: the launcher will mangle non-ASCII
+        # argv — route through --args-file when there is any
+        route = any(not arg.isascii() for arg in cli_args)
+        return env, cli_args, route
+
     def _run(self, tool: str, cli_args: list[str]) -> dict:
         required = self._require(tool)
         if isinstance(required, dict):
             return required
         jar, java = required
+        env, cli_args, route_args_file = self._prepare_run(cli_args)
+
+        args_file: str | None = None
         try:
-            proc = subprocess.run(
-                [java, "-jar", jar, *cli_args],
-                capture_output=True, text=True, timeout=_TIMEOUT,
-                       stdin=subprocess.DEVNULL,
-            )
-        except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": tool,
-                    "error": f"dexfile-cli timed out after {_TIMEOUT}s"}
-        except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": tool, "error": str(exc)}
+            if route_args_file:
+                fd, name = tempfile.mkstemp(prefix="dex-args-", suffix=".json", dir=data_dir())
+                with os.fdopen(fd, "w", encoding="ascii") as fh:
+                    # ensure_ascii keeps the FILE pure ASCII (json escapes the
+                    # non-ASCII code points); the CLI reads it back as UTF-8
+                    json.dump(cli_args, fh, ensure_ascii=True)
+                args_file = name
+                call_args = [java, "-jar", jar, "--args-file", name]
+            else:
+                call_args = [java, "-jar", jar, *cli_args]
+            try:
+                proc = subprocess.run(
+                    call_args,
+                    capture_output=True, timeout=_TIMEOUT,
+                    encoding="utf-8", errors="replace",  # B1: decode the CLI's UTF-8 output
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                )
+            except subprocess.TimeoutExpired:
+                return {"status": "error", "tool": tool,
+                        "error": f"dexfile-cli timed out after {_TIMEOUT}s"}
+            except Exception as exc:  # noqa: BLE001
+                return {"status": "error", "tool": tool, "error": str(exc)}
+
+            if route_args_file and proc.returncode == 2:
+                text = (proc.stdout or "") + (proc.stderr or "")
+                if "unknown flag '--args-file'" in text:
+                    # pre-0.3.x jar without --args-file: retry with direct argv
+                    # (the non-ASCII args will mangle, but the pre-existing
+                    # behavior is the honest fallback)
+                    try:
+                        proc = subprocess.run(
+                            [java, "-jar", jar, *cli_args],
+                            capture_output=True, timeout=_TIMEOUT,
+                            encoding="utf-8", errors="replace",
+                            env=env,
+                            stdin=subprocess.DEVNULL,
+                        )
+                    except subprocess.TimeoutExpired:
+                        return {"status": "error", "tool": tool,
+                                "error": f"dexfile-cli timed out after {_TIMEOUT}s"}
+                    except Exception as exc:  # noqa: BLE001
+                        return {"status": "error", "tool": tool, "error": str(exc)}
+        finally:
+            if args_file is not None:
+                Path(args_file).unlink(missing_ok=True)
 
         stdout = proc.stdout.strip()
         if proc.returncode == 0 and stdout and not stdout.startswith(("{", "[")):
