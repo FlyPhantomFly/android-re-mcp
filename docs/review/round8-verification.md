@@ -20,7 +20,7 @@ All steps ran against the real apktool 3.0.3 on a purpose-built clean APK (`com.
 
 The signer 1.3.0 produced, verbatim: **`minapp_gadget_unsigned-aligned-debugSigned.apk`** (capital S) — exactly the name the code's comment and the case-insensitive match expect. It ALSO left **`minapp_gadget_unsigned-aligned-debugSigned.apk.idsig`** (an apksigner v4 sidecar) whose name contains "signed": the exactly-one rule counted it as a second match and reported not signed — fixed in this round (`706c0fe`): the fresh-output match requires the `.apk` suffix. Regression test: `test_signer_idsig_sidecar_does_not_count` (the sidecar present, exactly one `.apk` match → signed, the fresh bytes moved to `final_apk`); mutation: the `.apk`-suffix requirement removed → the test fails (the idsig counts as a second match). The custom-keystore output naming was not exercised (no keystore is configured on this host) — the matcher is name-agnostic (any fresh `*signed*.apk`), so a differently-suffixed keystore output still matches; recorded as unverified for the custom-keystore spelling only.
 
-## U3 — frida server push, hluda status, ssl_kill_switch: VERIFIED
+## U3 — frida server push, hluda status, ssl_kill_switch: VERIFIED (stock-server legs + hook installation live; the hluda-endpoint leg did not run)
 
 Retried 2026-11-29 with the `android-re` MCP live (the user activated the server) and the device `f982678d` attached (Android 16 / API 36, arm64-v8a, KernelSU root, SELinux Enforcing — recorded per the evidence rules). The round-8 first attempt's BLOCKED verdict is superseded by the findings below.
 
@@ -29,13 +29,13 @@ Retried 2026-11-29 with the `android-re` MCP live (the user activated the server
 - `ssl_kill_switch` with `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` (the adb forward): `status: ok, injected: true`; `frida_attach` + a script through the same endpoint delivered the script's `send` output.
 - `frida_spawn_hluda`: the stock-server leg (`output.server` = `stock-usb-fallback`, the note says the bypass is NOT active) is pinned by the R7-11 tests; the hluda-endpoint leg needs an hluda server binary this host does not have — not run live.
 
-The first attempt was BLOCKED because the script's bypass was never visible in script output. The retry found and fixed three stacked causes (commit `01b41b9`):
+The first attempt was BLOCKED because the script's bypass was never visible in script output. The retry found and fixed three stacked causes (commit `1ce98b5`):
 
 1. the script's `Java.perform` ran FIRST — frida 17 removed the bundled Java bridge (probed live: `typeof Java = undefined`), so its ReferenceError killed the whole script before anything else ran;
 2. frida 17 also removed `Module.findExportByName` ("not a function" — probed);
 3. its `getGlobalExportByName` replacement does NOT see Conscrypt's `/apex` libssl ("unable to find global export", thrown — while the pulled `/apex/com.android.conscrypt/lib64/libssl.so` DOES export `SSL_CTX_set_verify`, row 858, GLOBAL; the per-module instance API resolves it to `0x6fef6cba04`).
 
-After the fix (native hook first, the TLS libs searched per module, the global APIs as fallback, the Java block guarded with an honest degradation note): the tool's `messages` carry `[console.info] [SSL-KS] SSL_CTX_set_verify patched` + the no-Java-bridge note — **the criterion's "visible in script output" leg** — with `frida-server` in `ps` throughout, the app alive with the hook active and after detach. The Java-layer pinning leg stays unavailable on frida 17 (needs `frida-java-bridge` bundled; the tool's own degradation message says so); a Chrome check confirmed the tool's honesty the other way: Chrome statically links BoringSSL, exports nothing, and the script reports exactly that instead of pretending.
+After the fix (native hook first, the TLS libs searched per module, the global APIs as fallback, the Java block guarded with an honest degradation note): the tool's `messages` carry `[console.info] [SSL-KS] SSL_CTX_set_verify patched` + the no-Java-bridge note — **the criterion's "visible in script output" leg** — with `frida-server` in `ps` throughout, the app alive with the hook active and after detach. The "patched" message proves the hook was **installed** in the process; it is not a capture of an intercepted request from a pinned app (no such capture is claimed here). The Java-layer pinning leg stays unavailable on frida 17 (needs `frida-java-bridge` bundled; the tool's own degradation message says so); a Chrome check confirmed the tool's honesty the other way: Chrome statically links BoringSSL, exports nothing, and the script reports exactly that instead of pretending.
 
 ## U4 — the twelve Task 15 fixes: BLOCKED (one row blocked; the worst status wins)
 
