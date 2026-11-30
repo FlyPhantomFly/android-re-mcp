@@ -2,16 +2,21 @@
 handlers/dex.py — DEX surgery via the pinned dexfile-cli jar (E-PY-17).
 
 dexfile-cli (https://github.com/FlyPhantomFly/dexfile-cli, MIT) wraps
-com.v7878.dex (DexFile v1.7.0) — read, convert, patch, assemble and split
-dex files, including dex 041 containers, odex variants, hidden-API flags
-and (read-side) cdex inside packer-shuffled blobs. The jar is a pinned
-SHA-256 ``--setup`` download into ~/tools, invoked exactly like apktool.
+com.v7878.dex (DexFile; the vendored build is the b0a4837 snapshot —
+see dexfile-cli vendor/README.md) — read, convert, patch, assemble and
+split dex files, including dex 041 containers, odex variants, hidden-API
+flags and (read-side) cdex inside packer-shuffled blobs. The jar is a
+pinned SHA-256 ``--setup`` download into ~/tools, invoked exactly like
+apktool.
 
 Every call is one subprocess; one JSON object comes back on stdout, with
-exit codes 0 ok / 2 usage / 3 not-a-dex / 4 invalid-dex mapped to honest
-statuses. List outputs ride the E-PY-15 caps. The dex-patch fast loop is:
-dex_extract → dex_patch → zipfile swap → apk_sign (no apktool resource
-rebuild); the smali_patch → apk_rebuild_sign loop stays the general path.
+exit codes 0 ok / 1 unexpected / 2 usage / 3 not-a-dex / 4 invalid-dex /
+5 ambiguous-odex mapped to honest statuses (the CLI has emitted 5 for an
+ambiguous-odex refusal since 0.2.2). List outputs ride the E-PY-15
+caps; this wrapper caps each call at _TIMEOUT (the CLI has no internal
+time cap of its own). The dex-patch fast loop is: dex_extract →
+dex_patch → zipfile swap → apk_sign (no apktool resource rebuild); the
+smali_patch → apk_rebuild_sign loop stays the general path.
 """
 
 from __future__ import annotations
@@ -37,7 +42,7 @@ from android_re_mcp.handlers.apkscan import (
 from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 
 _JAR_NAME = "dexfile-cli.jar"
-_TIMEOUT = 600  # dex surgery on huge packs; the CLI itself caps at 1800s reads
+_TIMEOUT = 600  # dex surgery on huge packs; the wrapper's own cap — the CLI has none
 
 _VALID_OPS = ("replace-const-string", "rename", "retarget-invoke", "flip-flags", "replace-method-body")
 _VALID_FLAGS = {"PUBLIC", "PRIVATE", "PROTECTED", "STATIC", "FINAL", "SYNCHRONIZED",
