@@ -387,9 +387,20 @@ class DexHandler:
             for key in _OP_REQUIREMENTS[op_type]:
                 if key not in op or op[key] in ("", None):
                     return f"op '{op_type}' is missing required field '{key}'"
+            # C2 (wrapper half): mirror the CLI's per-op validation so a bad
+            # op is refused with a wrapper-side message instead of a CLI
+            # usage error after the temp file round-trip.
+            if op_type == "rename" and op.get("target") in ("method", "field"):
+                if "name" not in op or op["name"] in ("", None):
+                    return (f"rename op with target '{op['target']}' is missing "
+                            f"required field 'name'")
             if op_type == "rename" and op.get("target") not in ("class", "method", "field"):
                 return "rename op needs target: class|method|field"
             if op_type == "flip-flags":
+                if "method" in op and "field" in op:
+                    return "flip-flags takes 'method' or 'field', not both"
+                if "set" not in op and "clear" not in op:
+                    return "flip-flags needs 'set' or 'clear' (a list of flag names)"
                 for direction in ("set", "clear"):
                     flags = op.get(direction, [])
                     if not isinstance(flags, list):
