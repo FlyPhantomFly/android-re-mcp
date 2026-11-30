@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- Suite 724 passed + 2 skipped with the pinned jar (726 collected) on the round-9 verification host; the 2 skips are environment-reachability guards (a real apkid and quark-engine are installed, so their 'missing CLI' paths cannot be simulated there).
 - `frida_server_push` gains a `serial` argument: the device serial prefixes every adb call (`-s serial` on the push and the chmod — 1.10.0 ignored it), and the output reports it. Its `abi` enum now lists all six spellings the guard accepts (`arm64`, `arm`, `x86_64`, `x86`, `arm64-v8a`, `armeabi-v7a` — 1.10.0's schema refused the v8a spellings the guard allowed), unknown values are refused instead of defaulting to arm64, the hluda flag selects the hluda file family, versions match on dot-separated tokens, and a saved `.xz` is decompressed with lzma before the push.
 
 ### Behavior changes
