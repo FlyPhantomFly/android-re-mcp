@@ -84,22 +84,101 @@ def schema_count(server_path: Path) -> int | None:
     return len(value.elts)
 
 
+def _str_expr_value(node: ast.AST | None, consts: dict[str, str]) -> str | None:
+    """Evaluate a str Constant or a JoinedStr built from constants + known names."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            elif isinstance(value, ast.FormattedValue):
+                name = getattr(value.value, "id", None)
+                if name is None or name not in consts:
+                    return None
+                parts.append(consts[name])
+            else:
+                return None
+        return "".join(parts)
+    return None
+
+
+def _dexfile_entry(tree: ast.AST) -> tuple[ast.AST, ast.AST] | None:
+    """The (url_expr, sha_expr) tuple for the 'dexfile-cli.jar' dict entry."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        for key, value in zip(node.keys, node.values):
+            if isinstance(key, ast.Constant) and key.value == "dexfile-cli.jar":
+                if isinstance(value, ast.Tuple) and len(value.elts) >= 2:
+                    return value.elts[0], value.elts[1]
+    return None
+
+
+def _installer_message_version(tree: ast.AST, text: str, consts: dict[str, str]) -> str | None:
+    """The version in the installer's success message.
+
+    B4 builds it as an f-string from _DEXFILE_CLI_VERSION; evaluate the
+    JoinedStr. The legacy literal message is read with a regex (it still
+    matches directly in the source text).
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            rendered = _str_expr_value(node, consts)
+            if rendered:
+                match = re.search(r'"dexfile-cli ([\d.]+) installed', '"' + rendered)
+                if match:
+                    return match.group(1)
+    match = re.search(r'"dexfile-cli ([\d.]+) installed', text)
+    return match.group(1) if match else None
+
+
 def pin_info(install_path: Path) -> dict:
+    """Parse the dexfile-cli pin from install_tool.py.
+
+    Two layouts are supported:
+    * the B4 shared-constant layout: `_DEXFILE_CLI_VERSION = "x"`, the URL and
+      the installer message are f-strings built from it, the sha is a literal;
+    * the legacy literal layout: a `"dexfile-cli.jar": ("<url>", "<sha>")`
+      tuple with plain strings.
+    An f-string pin whose constant is missing reports found: false with the
+    reason — no crash.
+    """
     text = read(install_path)
-    match = re.search(
-        r'"dexfile-cli\.jar"\s*:\s*\(\s*"(?P<url>[^"]+)"\s*,\s*"(?P<sha>[0-9a-fA-F]{64})"',
-        text,
-    )
-    if not match:
-        return {"found": False}
-    url = match.group("url")
-    message = re.search(r'"dexfile-cli ([\d.]+) installed', text)
+    try:
+        tree: ast.AST | None = ast.parse(text)
+    except SyntaxError:
+        tree = None
+    consts: dict[str, str] = {}
+    if tree is not None:
+        node = assignment_value(tree, "_DEXFILE_CLI_VERSION")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            consts["_DEXFILE_CLI_VERSION"] = node.value
+    url = sha = None
+    entry = _dexfile_entry(tree) if tree is not None else None
+    if entry is not None:
+        url = _str_expr_value(entry[0], consts)
+        sha = _str_expr_value(entry[1], consts)
+    if url is None or sha is None:
+        # legacy literal layout (or an f-string the AST could not resolve)
+        match = re.search(
+            r'"dexfile-cli\.jar"\s*:\s*\(\s*"(?P<url>[^"]+)"\s*,\s*"(?P<sha>[0-9a-fA-F]{64})"',
+            text,
+        )
+        if not match:
+            reason = ("the dexfile-cli.jar pin uses an f-string whose constant "
+                      "could not be resolved" if entry is not None else "pin entry not found")
+            return {"found": False, "reason": reason}
+        url = match.group("url")
+        sha = match.group("sha")
+    message_version = _installer_message_version(tree, text, consts) if tree is not None else None
     return {
         "found": True,
         "url": url,
-        "sha256": match.group("sha").lower(),
+        "sha256": sha.lower(),
         "version": (re.search(r"/v([^/]+)/", url) or [None, None])[1],
-        "installer_message_version": message.group(1) if message else None,
+        "installer_message_version": message_version,
     }
 
 
