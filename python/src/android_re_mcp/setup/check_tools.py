@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -167,12 +168,22 @@ def _check_java_jar(
     used_by: Optional[list[str]] = None,
     hint: str = "",
     java_hint: str = "",
+    min_java: Optional[tuple[int, int]] = None,
 ) -> ToolStatus:
     """Check a Java JAR is present and java is available.
 
     ``hint`` and ``java_hint`` let each jar describe its own download and Java
     requirement; the uber-apk-signer defaults are not correct for every jar
     (dexfile-cli needs Java 17+, not 11+).
+
+    ``min_java`` (e.g. ``(17, 0)``) additionally verifies the java on PATH is
+    at least that version by parsing ``java -version``. dexfile-cli is compiled
+    to Java 17 bytecode (class major 61) — an older JVM dies with
+    UnsupportedClassVersionError on every invocation, which reads as a broken
+    tool; catching it here names the real cause. An unparseable ``java
+    -version`` output fails OPEN (the tool stays available, version unknown):
+    odd JVM vendors print non-standard banners and this check must not break
+    them.
     """
     used_by = used_by or []
     java_path = shutil.which("java")
@@ -182,9 +193,24 @@ def _check_java_jar(
             error="java not found on PATH — required to run the jar",
             install_hint=java_hint or "Install JDK 11+ and ensure java is on PATH",
         )
+    version_note = ""
+    if min_java is not None:
+        parsed = _probe_java_version(java_path)
+        if parsed is not None and parsed < min_java:
+            found = f"{parsed[0]}.{parsed[1]}"
+            required = f"{min_java[0]}.{min_java[1]}"
+            return ToolStatus(
+                name=display_name, kind="java_jar", available=False, used_by=used_by,
+                error=f"java {found} on PATH is too old for {display_name} "
+                      f"(requires Java {required}+; the jar's classes are Java "
+                      f"{min_java[0]} bytecode, class major {min_java[0] + 44})",
+                install_hint=java_hint or f"Install JDK {required}+ and ensure java is on PATH",
+            )
+        version_note = f"{parsed[0]}.{parsed[1]}" if parsed else "unknown (java -version unparseable)"
     jar_path = Path(jar_path_str)
     if jar_path.exists():
-        return ToolStatus(name=display_name, kind="java_jar", available=True, path=str(jar_path), used_by=used_by)
+        return ToolStatus(name=display_name, kind="java_jar", available=True,
+                          version=version_note or None, path=str(jar_path), used_by=used_by)
     return ToolStatus(
         name=display_name, kind="java_jar", available=False, used_by=used_by,
         error=f"JAR not found at '{jar_path_str}'",
@@ -193,6 +219,49 @@ def _check_java_jar(
             "and update [signing].jar_path in config.toml  OR  run setup.sh"
         ),
     )
+
+
+# `openjdk version "17.0.5" 2024-...` / `java version "1.8.0_392"`
+_JAVA_VERSION_RE = re.compile(r'version "([0-9]+(?:\.[0-9]+)*)')
+# lines some JVMs print before the banner (JAVA_TOOL_OPTIONS injection notice)
+_JAVA_BANNER_NOISE = ("picked up", "note:", "warning:", "java_tool_options", "jre_home", "java_home")
+
+
+def _probe_java_version(java_path: str) -> Optional[tuple[int, int]]:
+    """Parse `java -version` into (major, minor); None when unparseable.
+
+    Fails open by design: callers treat None as 'unknown' and stay available.
+    The stderr may start with a JAVA_TOOL_OPTIONS notice line — banner noise
+    is skipped before the version regex looks for the real `openjdk version`
+    line.
+    """
+    try:
+        proc = subprocess.run(
+            [java_path, "-version"], capture_output=True, text=True,
+            timeout=30, stdin=subprocess.DEVNULL,
+        )
+    except Exception:  # noqa: BLE001 — probe failure is not an availability verdict
+        return None
+    text = f"{proc.stderr or ''}\n{proc.stdout or ''}"
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.lower().startswith(_JAVA_BANNER_NOISE):
+            continue
+        match = _JAVA_VERSION_RE.search(s)
+        if not match:
+            continue
+        parts = match.group(1).split(".")
+        try:
+            nums = [int(p) for p in parts[:3]]
+        except ValueError:
+            return None
+        if len(nums) == 1:
+            return nums[0], 0
+        if nums[0] == 1 and len(nums) >= 2:
+            # legacy scheme: 1.8.0_392 → Java 8
+            return nums[1], nums[2] if len(nums) > 2 else 0
+        return nums[0], nums[1]
+    return None
 
 
 def _check_file(display_name: str, paths: list[str], kind: str = "binary", hint: str = "",
@@ -325,6 +394,7 @@ def check_all_tools() -> dict:
         _check_java_jar(
             "dexfile-cli",
             str(tools_dir / "dexfile-cli.jar"),
+            min_java=(17, 0),  # the jar's classes are major 61 (Java 17)
             used_by=_DEXFILE_CLI_TOOLS,
             hint=(
                 "Run android-re-mcp --setup, or install_tool dexfile-cli "
