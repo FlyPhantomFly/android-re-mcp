@@ -50,6 +50,13 @@ _VALID_FLAGS = {"PUBLIC", "PRIVATE", "PROTECTED", "STATIC", "FINAL", "SYNCHRONIZ
                 "ABSTRACT", "STRICT", "SYNTHETIC", "ANNOTATION", "ENUM", "CONSTRUCTOR",
                 "DECLARED_SYNCHRONIZED"}
 
+# B5: the JVM itself rejects the jar's classes before the CLI's main() runs.
+# OpenJDK prints e.g. "UnsupportedClassVersionError: ... class file version
+# 61.0" (Java 17 bytecode); older JVMs may print just the exception name.
+_OLD_JVM_PATTERN = re.compile(
+    r"UnsupportedClassVersionError|class file version (?:5[5-9]|6[0-9]|7[0-9])\.\d"
+)
+
 _OP_REQUIREMENTS = {
     "replace-const-string": ("old", "new"),
     "rename": ("target", "new_name"),
@@ -201,6 +208,18 @@ class DexHandler:
                       "raw": json.dumps(parsed)[:400]}
         if proc.returncode == 0:
             return {"status": "ok", "tool": tool, "result": parsed}
+        # B5: a JVM too old for the jar's classes dies before the CLI's main()
+        # runs — stdout is empty and stderr carries the UnsupportedClassVersion-
+        # Error. That is a tool-harness problem, not an unexpected CLI error:
+        # report it missing_tool-style with the JDK 17+ hint. No extra
+        # `java -version` call per invocation — the stderr pattern is enough.
+        stderr_text = (proc.stderr or "").strip()
+        if _OLD_JVM_PATTERN.search(stderr_text):
+            return {"status": "missing_tool", "tool": tool,
+                    "error": "the java on PATH is too old for dexfile-cli: "
+                             + stderr_text[:300],
+                    "hint": "Install JDK 17+ and make sure it is the java on PATH "
+                            "(the jar's classes are Java 17 bytecode, class major 61)"}
         kind = parsed.get("kind", "unexpected")
         message = str(parsed.get("error") or (proc.stderr or "jvm error").strip())[:800]
         return {"status": "error", "tool": tool, "error": message, "kind": kind}
