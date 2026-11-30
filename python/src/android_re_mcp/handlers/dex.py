@@ -32,6 +32,7 @@ import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.handlers.apkops import ApkOpsHandler
 from android_re_mcp import guard
 from android_re_mcp.handlers.apkscan import (
     _read_entry,
@@ -483,16 +484,30 @@ class DexHandler:
         apk_path = args.get("apk_path", "")
 
         targets: list[str] = []
+        skipped_entries: list[str] = []
         if dex_path:
             targets.append(dex_path)
         elif apk_path and Path(apk_path).is_file():
             # try every classes*.dex inside the APK until the class is found
             scratch = Path(data_dir()) / "outline" / artifact_key(apk_path)
+            scratch_resolved = scratch.resolve()
             try:
                 with zipfile.ZipFile(apk_path) as z:
                     for name in sorted(n for n in z.namelist()
                                        if n.startswith("classes") and n.endswith(".dex")):
-                        p = scratch / Path(apk_path).stem / name
+                        # C6: a hostile entry name ("classes/../../x.dex")
+                        # resolved outside the per-APK scratch dir (reproduced:
+                        # a crafted APK wrote escape.dex outside the intended
+                        # subdir, and a deeper ".." run resolves to a
+                        # host-controlled path). The entry-name rule is the
+                        # same one zip_update writes with; a resolved-path
+                        # check is the backstop.
+                        problem = ApkOpsHandler._entry_name_problem(name)
+                        target = scratch / Path(apk_path).stem / name
+                        if problem or not target.resolve().is_relative_to(scratch_resolved):
+                            skipped_entries.append(name)
+                            continue
+                        p = target
                         p.parent.mkdir(parents=True, exist_ok=True)
                         if not p.exists():
                             data = _read_entry(z, z.getinfo(name), entry_cap_mb())
@@ -505,6 +520,12 @@ class DexHandler:
         else:
             return {"status": "error", "tool": "dex_read_class_outline",
                     "error": "provide dex_path or apk_path"}
+
+        if not targets and skipped_entries:
+            return {"status": "error", "tool": "dex_read_class_outline",
+                    "error": (f"the APK's classes*.dex entries are all unusable "
+                              f"({len(skipped_entries)} skipped with unsafe names); "
+                              f"entry names: {', '.join(skipped_entries[:5])}")}
 
         last = None
         for target in targets:
@@ -722,6 +743,30 @@ class DexHandler:
                     "error": (f"could not match {Path(dex_path).name} to a dex entry by name, "
                               f"bytes or size; dex entries: {', '.join(dexes) or 'none'} — "
                               "pass entry_name explicitly (e.g. 'classes.dex')")}
+        # C6: the entry name becomes a zip entry name — either replaced in
+        # place or APPENDED as a new entry by the no-match path (writestr).
+        # "../slipped.dex" was accepted and appended verbatim (reproduced):
+        # a landmine for any extractor of the output APK, and any entry
+        # (AndroidManifest.xml) could be overwritten with dex bytes. The
+        # rule is the same one zip_update writes with; this tool is
+        # dex-specific, so the name must also end with .dex (zip_update
+        # handles arbitrary entries).
+        if args.get("entry_name"):
+            problem = ApkOpsHandler._entry_name_problem(entry)
+            if problem:
+                return {"status": "error", "tool": "dex_swap",
+                        "error": f"entry_name refused: {problem} — pass a plain "
+                                 "entry name like 'classes2.dex'"}
+            if not entry.endswith(".dex"):
+                return {"status": "error", "tool": "dex_swap",
+                        "error": f"entry_name '{entry}' must end with .dex — this tool "
+                                 "swaps a dex entry; use zip_update for other entries"}
+        elif problem := ApkOpsHandler._entry_name_problem(entry):
+            # auto-matched against a hostile APK ("classes/../evil.dex" matches
+            # the classes*.dex filter) — refuse instead of writing the name
+            return {"status": "error", "tool": "dex_swap",
+                    "error": f"the matched entry name is refused ({problem}); "
+                             "pass entry_name explicitly"}
 
         out_path = args.get("output_apk")
         bak_note = None
