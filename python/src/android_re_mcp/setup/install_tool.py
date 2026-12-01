@@ -346,7 +346,8 @@ def install_all_missing_tools() -> None:
     tools = check_all_tools().get("tools", {})
 
     core_tools = [
-        "apktool", "jadx", "uber-apk-signer", "il2cppdumper", "adb", "scrcpy",
+        "apktool", "jadx", "uber-apk-signer", "dexfile-cli", "il2cppdumper",
+        "adb", "scrcpy",
         "frida", "frida-tools", "objection",
         "androguard", "apkid", "apkleaks", "quark-engine", "mitmproxy",
     ]
