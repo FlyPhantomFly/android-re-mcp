@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- `mitm_install_ca` stages a PEM CA into the KernelSU system-CA module on the device (`pem_path`, `module_dir`, `serial`, `reboot`): openssl-computed `subject_hash_old` name, sha256-verified copy through `/data/local/tmp` + `su` (adb cannot write `/data/adb`), honest refusals for a missing module, an unparseable PEM and private-key locations; `reboot: true` reboots, waits for boot and verifies the cert is in the merged apex store, otherwise the result reports `reboot_required`.
+
 ### Fixed
 - `adb_logcat_start` returned success when `adb` died at once (no device, bad serial) and then answered "logcat already running" until `adb_logcat_stop` was called. It now checks the process after a short pause and reports adb's own message, and the reader clears the running flag when `adb` exits so a later start works.
 - `adb_logcat_start` merges `adb` stderr into the captured stream, so an unread stderr pipe can no longer fill up and stall `adb`; `adb_logcat_stop` waits for the child instead of leaving it unreaped.

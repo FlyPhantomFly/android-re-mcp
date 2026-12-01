@@ -1528,6 +1528,34 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["package"],
         },
     },
+    {
+        "name": "mitm_install_ca",
+        "description": (
+            "Stage a PEM CA certificate into the KernelSU system-CA module on the "
+            "device (the module merges it into the system trust store at boot, "
+            "additively). Refuses a missing module, an unparseable PEM and "
+            "private-key locations instead of guessing. Needs openssl on the "
+            "host and root on the device; a reboot activates the cert."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "pem_path": {"type": "string",
+                             "description": "Host PEM certificate to stage; defaults to "
+                                            "~/.mitmproxy/mitmproxy-ca-cert.pem of the server HOME. "
+                                            "Private-key locations are refused."},
+                "module_dir": {"type": "string",
+                               "description": "Absolute device directory of the installed "
+                                              "system-CA module; refuses when module.prop is "
+                                              "absent (default /data/adb/modules/mitm-ca-system)"},
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+                "reboot": {"type": "boolean",
+                           "description": "Only when intended: reboot after staging, wait for "
+                                          "boot and verify the cert is in the merged apex store "
+                                          "(default false: report reboot_required instead)"},
+            },
+        },
+    },
     # ── Signing ────────────────────────────────────────────────────────────
     {
         "name": "apk_sign",
@@ -1909,6 +1937,7 @@ def create_server() -> Server:
         # network
         "mitm_start": network.mitm_start,
         "mitm_stop": network.mitm_stop,
+        "mitm_install_ca": network.mitm_install_ca,
         "ssl_kill_switch": network.ssl_kill_switch,
         # signing
         "apk_sign": signing.apk_sign,
