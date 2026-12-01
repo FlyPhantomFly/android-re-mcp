@@ -22,6 +22,11 @@ from android_re_mcp.paths import tools_dir
 
 _APKTOOL = "2.12.1"
 
+# B4/E: ONE shared pin constant for dexfile-cli — the release URL and the
+# installer message must agree; bump both together (E moves this to the
+# v0.3.x round-8 build).
+_DEXFILE_CLI_VERSION = "0.3.0"
+
 # name -> (url, sha256). Hashes were taken from the upstream release files on 2026-11-02.
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
@@ -53,8 +58,9 @@ _PINNED: dict[str, tuple[str, str]] = {
         "b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5",
     ),
     "dexfile-cli.jar": (
-        "https://github.com/FlyPhantomFly/dexfile-cli/releases/download/v0.2.2/dexfile-cli.jar",
-        "82b57f7fc5aaeee72a0a818c147c2ede13842fd1323e38c0e648ff12ad3680c0",
+        f"https://github.com/FlyPhantomFly/dexfile-cli/releases/download/"
+        f"v{_DEXFILE_CLI_VERSION}/dexfile-cli.jar",
+        "e45d3598f6e9ffbde52503e64ccfe328021e090f2c2ac8c0ef49e4aed457d3d7",
     ),
 }
 
@@ -173,11 +179,17 @@ def _install_apktool() -> dict:
 def _install_jadx() -> dict:
     def run() -> dict:
         target = tools_dir() / "jadx"
+        # download FIRST, then swap: 1.10.0 removed the working install
+        # before the download, so a failed download left nothing behind
+        staging = tools_dir() / "jadx.staging"
+        if staging.exists():
+            shutil.rmtree(staging)
+        _download_zip("jadx.zip", staging)
+        if os.name != "nt":
+            _make_executable(staging / "bin" / "jadx")
         if target.exists():
             shutil.rmtree(target)
-        _download_zip("jadx.zip", target)
-        if os.name != "nt":
-            _make_executable(target / "bin" / "jadx")
+        staging.rename(target)
         return {"status": "ok", "message": "jadx 1.5.6 installed and verified"}
 
     return _result(run)
@@ -248,7 +260,7 @@ def _pip_install(display_name: str, package: str) -> dict:
     if constraints:
         cmd[4:4] = ["-c", constraints]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             return {"status": "ok", "message": f"Installed {package} into {sys.prefix}"}
         return {"status": "error", "error": (proc.stderr or proc.stdout)[-2000:]}
@@ -261,7 +273,7 @@ def _pip_install(display_name: str, package: str) -> dict:
 
 def _npm_install(display_name: str, package: str) -> dict:
     try:
-        proc = subprocess.run(["npm", "install", "-g", package], capture_output=True, text=True, timeout=300)
+        proc = subprocess.run(["npm", "install", "-g", package], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             return {"status": "ok", "message": f"npm installed {package}"}
         return {"status": "error", "error": (proc.stderr or proc.stdout)[-2000:]}
@@ -273,8 +285,8 @@ def _install_dexfile_cli() -> dict:
     def run() -> dict:
         td = tools_dir()
         _download("dexfile-cli.jar", td / "dexfile-cli.jar")
-        return {"status": "ok", "message": "dexfile-cli 0.2.2 installed and verified "
-                "(java 17+ required on PATH; see https://github.com/FlyPhantomFly/dexfile-cli)"}
+        return {"status": "ok", "message": f"dexfile-cli {_DEXFILE_CLI_VERSION} installed and "
+                "verified (java 17+ required on PATH; see https://github.com/FlyPhantomFly/dexfile-cli)"}
 
     return _result(run)
 
@@ -334,7 +346,8 @@ def install_all_missing_tools() -> None:
     tools = check_all_tools().get("tools", {})
 
     core_tools = [
-        "apktool", "jadx", "uber-apk-signer", "il2cppdumper", "adb", "scrcpy",
+        "apktool", "jadx", "uber-apk-signer", "dexfile-cli", "il2cppdumper",
+        "adb", "scrcpy",
         "frida", "frida-tools", "objection",
         "androguard", "apkid", "apkleaks", "quark-engine", "mitmproxy",
     ]

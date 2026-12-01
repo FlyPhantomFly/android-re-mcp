@@ -34,8 +34,10 @@ from android_re_mcp.handlers.apkscan import (
     entry_over_cap,
     PayloadTooLarge,
     _read_entry,
+    read_file_capped,
+    sha256_file,
 )
-from android_re_mcp.paths import data_dir, tools_dir
+from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 _CRC_CHUNK = 1024 * 1024  # streamed CRC check chunk
 
 _TIMEOUT = 600
@@ -61,8 +63,14 @@ class ApkOpsHandler:
                 proc = subprocess.run(
                     [apksigner, "verify", "--print-certs", "--verbose", apk_path],
                     capture_output=True, text=True, timeout=120,
+                    stdin=subprocess.DEVNULL,
                 )
-                out["verifies"] = "DOES NOT VERIFY" not in (proc.stdout + proc.stderr)
+                # R7-7: the exit code decides — a crashing or unfamiliar-failing
+                # apksigner must not report a verified APK (1.10.0 read
+                # verifies from the absence of "DOES NOT VERIFY" in the text).
+                out["verifies"] = proc.returncode == 0
+                if proc.returncode != 0:
+                    out["verify_error"] = (proc.stderr or proc.stdout).strip()[:400]
                 out["schemes"] = self._parse_schemes(proc.stdout)
                 signers = self._parse_apksigner_certs(proc.stdout)
                 if signers:
@@ -190,16 +198,22 @@ class ApkOpsHandler:
             return {"status": "error", "tool": "zip_test",
                     "error": f"zip_path '{zip_path}' not found"}
         try:
-            raw = Path(zip_path).read_bytes()
+            with open(zip_path, "rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - _CRC_CHUNK), os.SEEK_END)
+                tail = fh.read()  # the EOCD lives in the last 64 KB; 1 MB is plenty
             with zipfile.ZipFile(zip_path) as z:
                 infos = z.infolist()
                 methods: dict[str, int] = {}
                 duplicates: list[str] = []
                 bad: list[dict] = []
+                truncated_entries: list[dict] = []
                 encrypted: list[str] = []
                 compressed = uncompressed = 0
                 seen: set[str] = set()
                 directories = 0
+                methods_by_entry: dict[str, str] = {}
                 for info in infos:
                     if info.filename in seen:
                         duplicates.append(info.filename)
@@ -212,27 +226,46 @@ class ApkOpsHandler:
                               zipfile.ZIP_LZMA: "lzma"}.get(info.compress_type,
                                                             f"method{info.compress_type}")
                     methods[method] = methods.get(method, 0) + 1
+                    methods_by_entry[info.filename] = method
                     compressed += info.compress_size
                     uncompressed += info.file_size
                     if info.flag_bits & 0x1:
                         encrypted.append(info.filename)
                     if not info.filename.endswith("/"):
                         try:
-                            # streamed: validates the CRC without holding the entry
+                            # streamed; stops at the entry cap (0 disables) and
+                            # reports the entry as truncated instead of CRC-ing
+                            # a zip bomb to the end (R7-12)
+                            limit_mb = entry_cap_mb()
+                            read_total = 0
+                            truncated = False
                             with z.open(info) as fh:
-                                while fh.read(_CRC_CHUNK):
-                                    pass
+                                while True:
+                                    chunk = fh.read(_CRC_CHUNK)
+                                    if not chunk:
+                                        break
+                                    read_total += len(chunk)
+                                    if limit_mb and read_total > limit_mb * (1024 * 1024):
+                                        truncated = True
+                                        break
+                            if truncated:
+                                truncated_entries.append(
+                                    {"name": info.filename,
+                                     "reason": (f"CRC check stopped at the {limit_mb} MB entry cap "
+                                                f"after {read_total // (1024 * 1024)} MB — raise "
+                                                "ANDROID_RE_MCP_MAX_ENTRY_MB to verify fully")})
                         except Exception as exc:  # noqa: BLE001
                             bad.append({"name": info.filename, "reason": str(exc)[:200]})
                 # trailing bytes after the EOCD record
-                eocd = raw.rfind(b"PK\x05\x06")
+                eocd = tail.rfind(b"PK\x05\x06")
                 trailing = 0
-                if eocd != -1 and eocd + 22 <= len(raw):
-                    comment_len = int.from_bytes(raw[eocd + 20:eocd + 22], "little")
-                    trailing = len(raw) - (eocd + 22 + comment_len)
+                if eocd != -1 and eocd + 22 <= len(tail):
+                    comment_len = int.from_bytes(tail[eocd + 20:eocd + 22], "little")
+                    trailing = size - ((size - len(tail)) + eocd + 22 + comment_len)
 
                 out: dict = {
                     "zip": zip_path, "ok": not bad and not duplicates,
+                    "truncated": truncated_entries,
                     "entries": len(infos), "directories": directories,
                     "compressed": compressed, "uncompressed": uncompressed,
                     "ratio": round(uncompressed / compressed, 3) if compressed else None,
@@ -245,13 +278,12 @@ class ApkOpsHandler:
                     out["encrypted_count"] = info_["total"]
                 # APK-specific observations
                 if zip_path.lower().endswith(".apk"):
-                    store_dex = [n for n in seen
-                                 if n.startswith("classes") and n.endswith(".dex")
-                                 and methods.get("store")]
+                    # flag only dex entries that are THEMSELVES stored
+                    # (1.10.0 collected every dex name whenever ANY entry
+                    # was stored — a deflated dex got mislabeled)
+                    store_dex = [n for n, m in methods_by_entry.items()
+                                 if n.startswith("classes") and n.endswith(".dex") and m == "store"]
                     apk_warnings = []
-                    if any(n.upper().startswith("META-INF/") and n in seen
-                           for n in store_dex if n.upper().startswith("META-INF/")):
-                        pass
                     if store_dex:
                         apk_warnings.append(
                             f"STORE-only dex entries: {', '.join(sorted(store_dex)[:4])} "
@@ -356,7 +388,7 @@ class ApkOpsHandler:
                     "error": "ops must be a non-empty JSON array (add|replace|patch|rename|delete)"}
 
         if expected_sha:
-            actual = hashlib.sha256(Path(zip_path).read_bytes()).hexdigest()
+            actual = sha256_file(zip_path)
             if actual.lower() != expected_sha.lower():
                 return {"status": "error", "tool": "zip_update",
                         "error": f"expected_sha256 mismatch: file is {actual}"}
@@ -393,6 +425,9 @@ class ApkOpsHandler:
                 # _refuse_over_cap_target, before current_bytes is called;
                 # _read_entry applies the same cap again on the read itself
                 info = infos[source_of[name]]
+                if info.flag_bits & 0x1:
+                    raise ValueError(
+                        f"entry '{info.filename}' is encrypted — cannot read it")
                 data = _read_entry(src, info, cap_mb)
                 if data is None:
                     raise ValueError(f"cannot read entry '{info.filename}' from the source archive")
@@ -414,9 +449,10 @@ class ApkOpsHandler:
                 try:
                     if op_type == "add":
                         name = str(op.get("entry_path", ""))
+                        bad = self._entry_name_problem(name)
+                        if bad:
+                            raise ValueError(bad)
                         data = self._op_payload(op)
-                        if data is None:
-                            raise ValueError("needs from_file (absolute path) or content")
                         if name in source_of:
                             raise ValueError("entry already exists (use replace)")
                         if name.upper().startswith("META-INF/"):
@@ -429,9 +465,10 @@ class ApkOpsHandler:
                                         "after_size": len(data)})
                     elif op_type == "replace":
                         name = str(op.get("entry_path", ""))
+                        bad = self._entry_name_problem(name)
+                        if bad:
+                            raise ValueError(bad)
                         data = self._op_payload(op)
-                        if data is None:
-                            raise ValueError("needs from_file (absolute path) or content")
                         if name not in source_of:
                             raise ValueError("entry not found (use add)")
                         _refuse_over_cap_target(name)
@@ -458,6 +495,9 @@ class ApkOpsHandler:
                                         "after_size": r["after_size"]})
                     elif op_type == "rename":
                         src_name, dst_name = str(op.get("from", "")), str(op.get("to", ""))
+                        bad = self._entry_name_problem(dst_name)
+                        if bad:
+                            raise ValueError(bad)
                         if src_name.upper().startswith("META-INF/") or dst_name.upper().startswith("META-INF/"):
                             raise ValueError("renaming META-INF entries breaks signatures — refused")
                         if src_name not in source_of:
@@ -514,7 +554,8 @@ class ApkOpsHandler:
                                 with src.open(infos[src_name]) as fsrc, dst.open(new_info, "w") as fdst:
                                     shutil.copyfileobj(fsrc, fdst)
                 tmp.replace(target)
-            except (zipfile.BadZipFile, OSError) as exc:
+            except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+                # RuntimeError: an encrypted entry raises during streaming
                 return {"status": "error", "tool": "zip_update", "error": str(exc)}
             finally:
                 # a partial .tmp never survives a failed write; after a successful
@@ -525,24 +566,42 @@ class ApkOpsHandler:
 
         out: dict = {"zip": zip_path, "output": str(target),
                      "results": results,
-                     "final_sha256": hashlib.sha256(target.read_bytes()).hexdigest()}
+                     "final_sha256": sha256_file(target)}
         if errors:
             out["errors"] = errors
             out["note"] = "some ops failed — see errors; the rest were applied"
         return {"status": "ok", "tool": "zip_update", "output": out}
 
     @staticmethod
-    def _op_payload(op: dict) -> bytes | None:
+    def _entry_name_problem(name: str) -> str | None:
+        """Why an entry name cannot be written, or None when it can (R7-4)."""
+        if not name:
+            return "entry name is empty"
+        if "\x00" in name or "\\" in name:
+            return f"entry name has forbidden characters: {name!r}"
+        parts = name.split("/")
+        if any(p == ".." for p in parts):
+            return f"entry name must not contain '..': {name!r}"
+        if name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+            return f"entry name must be relative: {name!r}"
+        return None
+
+    @staticmethod
+    def _op_payload(op: dict) -> bytes:
+        """The op's bytes; raises ValueError with the honest reason."""
         from_file = op.get("from_file")
         if from_file:
             p = Path(from_file)
             if not p.is_file():
-                return None
-            return p.read_bytes()
+                raise ValueError(f"from_file not found: {from_file}")
+            try:
+                return read_file_capped(p)
+            except PayloadTooLarge as exc:
+                raise ValueError(str(exc)) from exc
         content = op.get("content")
         if content is not None:
             return str(content).encode("utf-8")
-        return None
+        raise ValueError("needs from_file (absolute path) or content")
 
 
     @staticmethod
@@ -605,7 +664,12 @@ class ApkOpsHandler:
         manifest_bytes = None
         if smali_dir:
             if manifest_rel.is_file():
-                manifest_bytes = manifest_rel.read_bytes()
+                try:
+                    manifest_bytes = read_file_capped(manifest_rel)
+                except PayloadTooLarge as exc:
+                    blockers.append({"code": "MANIFEST_OVER_CAP",
+                                     "message": str(exc),
+                                     "fix_hint": "raise ANDROID_RE_MCP_MAX_FILE_MB to check it"})
             else:
                 blockers.append({"code": "MANIFEST_MISSING",
                                  "message": "AndroidManifest.xml not in the decompile",
@@ -640,6 +704,7 @@ class ApkOpsHandler:
             if aapt2:
                 proc = subprocess.run(
                     [aapt2, "compile", "--dir", str(res_dir), "-o", os.devnull],
+                    stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=300)
                 stats["resources_ok"] = proc.returncode == 0
                 if proc.returncode != 0:
@@ -664,6 +729,10 @@ class ApkOpsHandler:
                     with zipfile.ZipFile(apk_path) as z:
                         scratch = Path(data_dir()) / "build-check"
                         scratch.mkdir(parents=True, exist_ok=True)
+                        # previous runs' dexes live here too — start clean so a
+                        # stale dex never re-enters the check (R7-15)
+                        for stale in scratch.iterdir():
+                            stale.unlink(missing_ok=True)
                         cap = entry_cap_mb()
                         for name in z.namelist():
                             if name.startswith("classes") and name.endswith(".dex"):
@@ -715,6 +784,7 @@ class ApkOpsHandler:
     def _run_dex_info(jar: str, java: str, dex_path: str) -> dict:
         try:
             proc = subprocess.run([java, "-jar", jar, "info", dex_path],
+                       stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=300)
             parsed = json.loads(proc.stdout) if proc.stdout.strip() else {}
             if proc.returncode == 0:
@@ -775,6 +845,7 @@ class ApkOpsHandler:
                             "with build-tools/<ver>/aapt2"}
         try:
             proc = subprocess.run([aapt2, "dump", "resources", apk_path],
+                       stdin=subprocess.DEVNULL,
                                   capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "resource_table_list",
@@ -976,5 +1047,4 @@ class ApkOpsHandler:
 
     @staticmethod
     def _default_dir(input_path: str, suffix: str) -> str:
-        stem = Path(input_path).stem or "archive"
-        return str(data_dir() / "apkops" / f"{stem}{suffix}")
+        return str(data_dir() / "apkops" / artifact_key(input_path, suffix))

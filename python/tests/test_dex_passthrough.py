@@ -32,6 +32,8 @@ BASE = {
 
 # (tool, argument, value, argv fragment that must appear)
 CASES = [
+    ("dex_info", "api", 14, ["--api", "14"]),
+    ("dex_info", "era", "art", ["--era", "art"]),
     ("dex_info", "scan", True, ["--scan"]),
     ("dex_convert", "api", 14, ["--api", "14"]),
     ("dex_convert", "era", "dalvik", ["--era", "dalvik"]),
@@ -41,11 +43,14 @@ CASES = [
     ("dex_patch", "allow_ambiguous", True, ["--allow-ambiguous-odex"]),
     ("dex_assemble", "api", 5, ["--api", "5"]),
     ("dex_assemble", "era", "dalvik", ["--era", "dalvik"]),
+    ("dex_split", "api", 14, ["--api", "14"]),
     ("dex_split", "era", "art", ["--era", "art"]),
     ("dex_split", "allow_ambiguous", True, ["--allow-ambiguous-odex"]),
+    ("dex_merge", "api", 14, ["--api", "14"]),
     ("dex_merge", "era", "dalvik", ["--era", "dalvik"]),
     ("dex_merge", "allow_ambiguous", True, ["--allow-ambiguous-odex"]),
     ("dex_merge", "allow_cdex", True, ["--allow-cdex"]),
+    ("dex_validate", "api", 14, ["--api", "14"]),
     ("dex_validate", "era", "art", ["--era", "art"]),
 ]
 
@@ -157,3 +162,23 @@ def test_dex_read_class_outline_builds_outline_argv(fake_run):
     assert result["status"] == "ok", result
     argv = fake_run["cli_args"]
     assert _contains(argv, ["outline", "/x/a.dex", "--class", "com.example.Foo"]), argv
+
+
+def test_dex_extract_forwards_api_and_era(fake_run):
+    """B2: dex_extract passes api/era through to the CLI (container parts
+    honor them; 0.3.x wires the same options into the extract write)."""
+    result = _call("dex_extract", {"apk_path": "/x/a.apk", "api": 26, "era": "art"})
+    assert result["status"] == "ok", result
+    argv = fake_run["cli_args"]
+    assert argv[0] == "extract" and argv[1] == "/x/a.apk"
+    assert _contains(argv, ["--api", "26"]) and _contains(argv, ["--era", "art"]), argv
+
+
+def test_dex_outline_forwards_api_and_era(fake_run):
+    """B2: the outline handler passes api/era on every target attempt."""
+    result = _call("dex_read_class_outline",
+                   {"dex_path": "/x/a.dex", "class_name": "com.example.Foo",
+                    "api": 26, "era": "dalvik"})
+    assert result["status"] == "ok", result
+    argv = fake_run["cli_args"]
+    assert _contains(argv, ["--api", "26"]) and _contains(argv, ["--era", "dalvik"]), argv

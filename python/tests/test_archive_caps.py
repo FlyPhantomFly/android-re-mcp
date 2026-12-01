@@ -547,3 +547,105 @@ def test_dex_swap_300mb_entry_stays_under_60mb_growth(tmp_path, monkeypatch):
     assert peak - base < 60, f"peak grew {peak - base} MB (baseline {base}, peak {peak}); " \
                              "the 300 MB entry was held in memory"
 
+
+
+# ── R7-7: apk_read_signature verifies reflects apksigner's exit code ─────
+
+class _FakeProc:
+    def __init__(self, rc, out, err):
+        self.returncode, self.stdout, self.stderr = rc, out, err
+
+
+@pytest.fixture()
+def fake_apksigner(monkeypatch):
+    """Patch subprocess.run + which() so apksigner 'runs' with canned output."""
+    import android_re_mcp.handlers.apkops as apkops_mod
+
+    holder = {}
+
+    def install(rc, out, err):
+        holder["run"] = lambda argv, **kw: _FakeProc(rc, out, err)
+        monkeypatch.setattr(apkops_mod.subprocess, "run", holder["run"])
+        monkeypatch.setattr(apkops_mod.shutil, "which",
+                            lambda name: "/usr/bin/apksigner-fake" if name == "apksigner" else None)
+
+    return install
+
+
+def _tiny_apk(tmp_path):
+    apk = tmp_path / "a.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", "<manifest/>")
+    return apk
+
+
+def test_apksigner_exit_zero_verifies(fake_apksigner, tmp_path):
+    fake_apksigner(0, "Verifies\nSigned using v2: true\n", "")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is True
+    assert "verify_error" not in out["output"]
+
+
+def test_apksigner_does_not_verify_text(fake_apksigner, tmp_path):
+    fake_apksigner(1, "DOES NOT VERIFY", "")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is False
+    assert "DOES NOT VERIFY" in out["output"]["verify_error"]
+
+
+def test_apksigner_unrelated_failure_is_not_verified(fake_apksigner, tmp_path):
+    fake_apksigner(1, "", "some unfamiliar failure")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is False
+    assert "some unfamiliar failure" in out["output"]["verify_error"]
+
+
+def test_apksigner_crash_is_not_verified(fake_apksigner, tmp_path):
+    fake_apksigner(134, "", "Aborted")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
+    assert out["output"]["verifies"] is False
+
+
+# ── R7-12: zip_test's CRC loop stops at the entry cap ────────────────────
+
+def test_zip_test_truncates_the_crc_check_at_the_entry_cap(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_ENTRY_MB", "1")
+    big = tmp_path / "bomb.apk"
+    with zipfile.ZipFile(big, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("classes.dex", b"dex\n035\0" + b"\x01" * 100)
+        with z.open("assets/zero.bin", "w", force_zip64=True) as f:
+            chunk = b"\0" * (1024 * 1024)
+            for _ in range(3):
+                f.write(chunk)  # 3 MB of zeros — 1 MB on disk
+    out = ApkOpsHandler().zip_test({"zip_path": str(big)})
+    assert out["status"] == "ok"
+    body = out["output"]
+    assert body["ok"] is True, "a truncated CRC check is not a CRC failure"
+    (t,) = body["truncated"]
+    assert t["name"] == "assets/zero.bin"
+    assert "entry cap" in t["reason"]
+
+
+# ── R7-13: zip_test flags only dex entries that are THEMSELVES stored ───
+
+def test_zip_test_no_note_for_deflated_dex_with_stored_arsc(tmp_path):
+    apk = tmp_path / "good.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        zi = zipfile.ZipInfo("classes.dex")
+        zi.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(zi, b"dex\n035\0" + b"\x01" * 100)
+        stored = zipfile.ZipInfo("resources.arsc")
+        stored.compress_type = zipfile.ZIP_STORED
+        z.writestr(stored, b"arsc" * 20)
+    out = ApkOpsHandler().zip_test({"zip_path": str(apk)})
+    assert out["output"].get("apk_notes") is None, (
+        f"a deflated dex was mislabeled: {out['output'].get('apk_notes')}")
+
+
+def test_zip_test_notes_a_stored_dex(tmp_path):
+    apk = tmp_path / "stored-dex.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("classes.dex", b"dex\n035\0" + b"\x01" * 100)  # STORED (the default)
+    out = ApkOpsHandler().zip_test({"zip_path": str(apk)})
+    notes = out["output"].get("apk_notes") or []
+    assert any("STORE-only dex entries: classes.dex" in n for n in notes)

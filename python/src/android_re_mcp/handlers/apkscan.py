@@ -74,6 +74,34 @@ def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap_mb: int) -> byte
         return None
 
 
+def sha256_file(path) -> str:
+    """SHA-256 in 1 MB chunks — never holds the whole file (R7-12)."""
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        while True:
+            chunk = fh.read(_MB)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def read_file_capped(path) -> bytes:
+    """Whole-file read under ANDROID_RE_MCP_MAX_FILE_MB (R7-12); raises
+    PayloadTooLarge over the cap — same rule as opening an archive."""
+    p = Path(path)
+    cap = _env_max_mb(FILE_CAP_ENV, DEFAULT_FILE_CAP_MB)
+    if cap:
+        size = p.stat().st_size
+        if size > cap * _MB:
+            raise PayloadTooLarge(
+                f"file is {size / _MB:.1f} MB, above the {cap} MB cap "
+                f"(raise {FILE_CAP_ENV}, or set it to 0 to disable the cap)")
+    return p.read_bytes()
+
+
 def entry_cap_mb() -> int:
     """The per-entry cap in MB (ANDROID_RE_MCP_MAX_ENTRY_MB; 0 disables)."""
     return _env_max_mb(ENTRY_CAP_ENV, DEFAULT_ENTRY_CAP_MB)

@@ -14,25 +14,7 @@ from android_re_mcp.server import (_bearer_ok, _check_auth_header,
 
 import pytest
 
-
-def _ipv6_bindable() -> bool:
-    """Whether this host can bind an IPv6 socket at all.
-
-    Some containers disable IPv6 even though ``socket.has_ipv6`` is
-    true; the check must be a real bind attempt (an ephemeral port
-    cannot conflict).
-    """
-    import socket
-
-    sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-    try:
-        sock.bind(("::", 0))
-    except OSError:
-        return False
-    finally:
-        sock.close()
-    return True
-
+from ipv6_probe import ipv6_bindable as _ipv6_bindable
 
 _ipv6_ok = pytest.mark.skipif(not _ipv6_bindable(),
                               reason="this host cannot bind an IPv6 socket")

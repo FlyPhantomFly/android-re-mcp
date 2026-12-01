@@ -29,6 +29,27 @@ def _check_tool(name: str) -> bool:
     return shutil.which(name) is not None
 
 
+def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
+    """The uber-apk-signer argv, with the configured keystore (R7-9a).
+
+    Shared by apk_sign and inject_gadget — 1.10.0's inject_gadget built
+    its own command and silently ignored the configured keystore.
+    """
+    cfg = _load_config()
+    cmd = ["java", "-jar", cfg.get("jar_path", "uber-apk-signer.jar"), "--apks", apk_path]
+    if out_dir:
+        cmd += ["--out", out_dir]
+    ks = cfg.get("keystore_path", "")
+    if ks:
+        cmd += [
+            "--ks", ks,
+            "--ksPass", cfg.get("keystore_password", ""),
+            "--ksAlias", cfg.get("key_alias", ""),
+            "--ksKeyPass", cfg.get("key_password", ""),
+        ]
+    return cmd
+
+
 class SigningHandler:
     """APK signing handler using uber-apk-signer."""
 
@@ -45,18 +66,10 @@ class SigningHandler:
                 "hint": "Run android-re-mcp --setup, or set [signing].jar_path in ~/.config/android-re-mcp/config.toml.",
             }
 
-        cmd = ["java", "-jar", jar_path, "--apks", apk_path]
-        ks = cfg.get("keystore_path", "")
-        if ks:
-            cmd += [
-                "--ks", ks,
-                "--ksPass", cfg.get("keystore_password", ""),
-                "--ksAlias", cfg.get("key_alias", ""),
-                "--ksKeyPass", cfg.get("key_password", ""),
-            ]
+        cmd = sign_command(apk_path)
 
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
             signed_path = str(Path(apk_path).with_suffix("")) + "_signed.apk"
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
@@ -80,6 +93,7 @@ class SigningHandler:
             proc = subprocess.run(
                 ["apktool", "b", smali_dir, "-o", rebuilt_apk, "-f"],
                 capture_output=True, text=True, timeout=_TIMEOUT,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "apktool", "error": proc.stderr or proc.stdout}

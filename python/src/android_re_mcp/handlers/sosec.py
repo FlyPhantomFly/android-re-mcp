@@ -139,7 +139,9 @@ def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str
     else:
         return {"status": "error", "tool": tool, "error": "provide either so_path or apk_path."}
     try:
-        return path.name, path.read_bytes()
+        from android_re_mcp.handlers.apkscan import read_file_capped
+
+        return path.name, read_file_capped(path)
     except OSError as exc:
         return {"status": "error", "tool": tool, "error": str(exc)}
 

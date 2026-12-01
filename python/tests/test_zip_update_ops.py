@@ -212,3 +212,76 @@ def test_zip_update_op_sequence(name, ops, exp_order, exp_listing, exp_results, 
     assert listing == exp_listing, name
     assert r["output"]["results"] == exp_results, name
     assert r["output"].get("errors", []) == exp_errors, name
+
+
+# ── R7-4: entry names are validated; from_file gets an honest error ──────
+
+@pytest.mark.parametrize("bad_name,why", [
+    ("", "empty"),
+    ("../../evil.txt", "'..'"),
+    ("/abs/evil.txt", "relative"),
+    ("a\\b.txt", "forbidden characters"),
+    ("bad\x00name.txt", "forbidden characters"),
+])
+def test_zip_update_refuses_bad_entry_names(bad_name, why, tmp_path):
+    apk = _fixture(tmp_path / "a.apk")
+    out_apk = tmp_path / "out.apk"
+    for op_type in ("add", "replace"):
+        ops = [{"op": op_type, "entry_path": bad_name, "content": "a"}]
+        if op_type == "replace":
+            ops = [{"op": "replace", "entry_path": "assets/a.txt", "content": "x"},
+                   {"op": "replace", "entry_path": bad_name, "content": "a"}]
+        r = ApkOpsHandler().zip_update({"zip_path": str(apk), "ops": ops,
+                                        "output_apk": str(out_apk)})
+        (err,) = r["output"]["errors"]
+        assert why in err["error"], f"{op_type} {bad_name!r}: {err}"
+    # rename's new name too
+    r = ApkOpsHandler().zip_update({"zip_path": str(apk), "ops": [
+        {"op": "rename", "from": "assets/a.txt", "to": bad_name}],
+        "output_apk": str(out_apk)})
+    (err,) = r["output"]["errors"]
+    assert why in err["error"], f"rename {bad_name!r}: {err}"
+
+
+def test_zip_update_rejects_traversal_names_in_output(tmp_path):
+    apk = _fixture(tmp_path / "a.apk")
+    out_apk = tmp_path / "out.apk"
+    ApkOpsHandler().zip_update({"zip_path": str(apk), "output_apk": str(out_apk), "ops": [
+        {"op": "add", "entry_path": "", "content": "a"},
+        {"op": "add", "entry_path": "../../evil.txt", "content": "a"},
+        {"op": "add", "entry_path": "good.txt", "content": "real"}]})
+    with zipfile.ZipFile(out_apk) as z:
+        assert z.namelist() == ["classes.dex", "assets/a.txt", "resources.arsc",
+                                "assets/keep.bin", "good.txt"]
+
+
+def test_zip_update_missing_from_file_gets_an_honest_error(tmp_path):
+    apk = _fixture(tmp_path / "a.apk")
+    r = ApkOpsHandler().zip_update({"zip_path": str(apk), "output_apk": str(tmp_path / "o.apk"),
+                                    "ops": [{"op": "add", "entry_path": "good.txt",
+                                             "from_file": "/nonexistent/file"}]})
+    (err,) = r["output"]["errors"]
+    assert err["error"] == "from_file not found: /nonexistent/file"
+    assert "needs from_file" not in err["error"]
+
+
+def test_zip_update_encrypted_entry_reports_an_error(tmp_path, monkeypatch):
+    """An encrypted untouched entry raises RuntimeError during streaming;
+    it must surface as an error result, not a crash or a corrupt output."""
+    apk = _fixture(tmp_path / "a.apk")
+    out_apk = tmp_path / "out.apk"
+
+    real_open = zipfile.ZipFile.open
+
+    def encrypted_open(self, name, mode="r", **kw):
+        if mode == "r":
+            raise RuntimeError(f"File '{name}' is encrypted, password required")
+        return real_open(self, name, mode, **kw)
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", encrypted_open)
+    r = ApkOpsHandler().zip_update({"zip_path": str(apk), "output_apk": str(out_apk),
+                                    "ops": [{"op": "add", "entry_path": "x.txt", "content": "x"}]})
+    # stream of the untouched entries hits the RuntimeError → error result
+    assert r["status"] == "error"
+    assert "encrypted" in r["error"]
+    assert not Path(str(out_apk) + ".tmp").exists()

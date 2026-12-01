@@ -22,12 +22,15 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
+from android_re_mcp.handlers.apkscan import read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.paths import scratch_dir, tools_dir
 
-_TOOLS_DIR = tools_dir()
+def _tools_dir() -> Path:
+    """Late-bound tools dir (frozen at import time in 1.10.0)."""
+    return tools_dir()
 
 
 def _check(name: str) -> bool:
@@ -396,13 +399,14 @@ class NativeHandler:
                 proc = subprocess.run(
                     ["strings", f"-n{min_len}", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
+                           stdin=subprocess.DEVNULL,
                 )
                 return [s.strip() for s in proc.stdout.splitlines() if s.strip()]
             except Exception:  # noqa: BLE001
                 pass
 
         # Pure-Python fallback (covers Windows where `strings` isn't on PATH)
-        data = so_path.read_bytes()
+        data = read_file_capped(so_path)
         printable = set(range(0x20, 0x7F)) | {0x09, 0x0A}
         current: list[int] = []
         found: list[str] = []
@@ -458,14 +462,18 @@ class NativeHandler:
 
     def _get_exports(self, so_path: Path) -> list[dict]:
         """Return exports via readelf → nm → pure ELF fallback."""
-        # Try readelf first
+        # readelf first; when it fails or finds nothing, fall through —
+        # a file without a dynamic symbol table yields [] everywhere anyway
         if _check("readelf"):
             try:
                 proc = subprocess.run(
                     ["readelf", "--dyn-syms", "--wide", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
+                    stdin=subprocess.DEVNULL,
                 )
-                return self._parse_readelf(proc.stdout)
+                exports = self._parse_readelf(proc.stdout)
+                if exports:
+                    return exports
             except Exception:  # noqa: BLE001
                 pass
 
@@ -475,8 +483,11 @@ class NativeHandler:
                 proc = subprocess.run(
                     ["nm", "--dynamic", "--defined-only", str(so_path)],
                     capture_output=True, text=True, timeout=_TIMEOUT,
+                    stdin=subprocess.DEVNULL,
                 )
-                return self._parse_nm(proc.stdout)
+                exports = self._parse_nm(proc.stdout)
+                if exports:
+                    return exports
             except Exception:  # noqa: BLE001
                 pass
 
@@ -484,16 +495,32 @@ class NativeHandler:
         return self._parse_elf_exports(so_path)
 
     def _parse_readelf(self, output: str) -> list[dict]:
+        """Parse `readelf -W --dyn-syms` rows: Num: Value Size Type Bind Vis Ndx Name.
+
+        With -W the columns after split() are Type=3, Bind=4, Vis=5,
+        Ndx=6, Name=7 (1.9.0/1.10.0 tested parts[4] — the Bind — against
+        FUNC/OBJECT and returned nothing). Undefined symbols (Ndx UND)
+        are imports, not exports. The name is stripped of readelf's
+        `@VER`/`@@VER` display suffix to match the pure-Python parser's
+        bare dynstr names.
+        """
         exports = []
         for line in output.splitlines():
             parts = line.split()
-            if len(parts) >= 8 and parts[4] in ("FUNC", "OBJECT"):
-                exports.append({
-                    "name": parts[7],
-                    "type": parts[4],
-                    "size": parts[2],
-                    "bind": parts[5],
-                })
+            if len(parts) < 8 or not parts[0].rstrip(":").isdigit():
+                continue
+            sym_type, bind, ndx = parts[3], parts[4], parts[6]
+            if sym_type not in ("FUNC", "OBJECT") or ndx == "UND":
+                continue
+            name = parts[7].split("@")[0]
+            if not name:
+                continue
+            exports.append({
+                "name": name,
+                "type": sym_type,
+                "size": parts[2],
+                "bind": bind,
+            })
         return exports
 
     def _parse_nm(self, output: str) -> list[dict]:
@@ -507,7 +534,7 @@ class NativeHandler:
     def _parse_elf_exports(self, so_path: Path) -> list[dict]:
         """Minimal ELF dynamic symbol table parser (pure Python, ARM64/x86_64)."""
         try:
-            data = so_path.read_bytes()
+            data = read_file_capped(so_path)
         except Exception:  # noqa: BLE001
             return []
 
@@ -611,8 +638,9 @@ class NativeHandler:
 
         try:
             proc = subprocess.run(
-                ["r2", "-q", "-c", r2_cmds, str(so_path)],
+                ["r2", "-q", "-N", "-c", r2_cmds, str(so_path)],  # -N: no user rc files
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0 and not proc.stdout:
                 return {"status": "error", "tool": "native_disasm",
@@ -656,8 +684,8 @@ class NativeHandler:
 
         # Find Il2CppDumper
         dumper_paths = [
-            _TOOLS_DIR / "il2cppdumper" / "Il2CppDumper",
-            _TOOLS_DIR / "il2cppdumper" / "Il2CppDumper.exe",
+            _tools_dir() / "il2cppdumper" / "Il2CppDumper",
+            _tools_dir() / "il2cppdumper" / "Il2CppDumper.exe",
             Path("/opt/il2cppdumper/Il2CppDumper"),
         ]
         dumper_bin: Optional[Path] = None
@@ -675,14 +703,22 @@ class NativeHandler:
                 "error": "Il2CppDumper not found",
                 "hint": (
                     "Download from https://github.com/Perfare/Il2CppDumper/releases\n"
-                    f"Extract to {_TOOLS_DIR}/il2cppdumper/"
+                    f"Extract to {_tools_dir()}/il2cppdumper/"
                 ),
             }
 
         out_dir = Path(output_dir) if output_dir else Path(apk_path).parent / "il2cpp_out"
-        out_dir.mkdir(parents=True, exist_ok=True)
+        # 1.10.0 extracted straight into out_dir: a failed extraction left a
+        # STALE global-metadata.dat next to the new .so and the dump paired
+        # them. Stage both, move only when both landed (R7-15).
+        staging = Path(str(out_dir) + ".staging")
+        staging.mkdir(parents=True, exist_ok=True)
 
-        # Extract required files from APK
+        # Extract required files from APK — into staging; both move into
+        # out_dir only when BOTH landed, so a stale global-metadata.dat can
+        # never pair with a different .so (R7-15)
+        staged_metadata = staging / "global-metadata.dat"
+        staged_so = staging / f"libil2cpp_{abi}.so"
         metadata_path = out_dir / "global-metadata.dat"
         il2cpp_so_path = out_dir / f"libil2cpp_{abi}.so"
 
@@ -696,7 +732,7 @@ class NativeHandler:
                 if meta_name:
                     data = _read_entry(zf, zf.getinfo(meta_name), entry_cap_mb())
                     if data is not None:
-                        metadata_path.write_bytes(data)
+                        staged_metadata.write_bytes(data)
 
                 il2cpp_name = next(
                     (n for n in names if f"lib/{abi}/libil2cpp.so" in n), None
@@ -704,18 +740,26 @@ class NativeHandler:
                 if il2cpp_name:
                     data = _read_entry(zf, zf.getinfo(il2cpp_name), entry_cap_mb())
                     if data is not None:
-                        il2cpp_so_path.write_bytes(data)
+                        staged_so.write_bytes(data)
 
         except Exception as exc:  # noqa: BLE001
+            shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": f"APK extraction failed: {exc}"}
 
-        if not metadata_path.exists():
+        if not staged_metadata.exists():
+            shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": "global-metadata.dat not found in APK. Is this a Unity IL2CPP app?"}
-        if not il2cpp_so_path.exists():
+        if not staged_so.exists():
+            shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": f"libil2cpp.so for abi={abi} not found in APK."}
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(staged_metadata), str(metadata_path))
+        shutil.move(str(staged_so), str(il2cpp_so_path))
+        shutil.rmtree(staging, ignore_errors=True)
 
         # Run Il2CppDumper
         try:
@@ -728,6 +772,7 @@ class NativeHandler:
                 capture_output=True, text=True,
                 cwd=str(out_dir),
                 timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
 
             dump_cs = out_dir / "dump.cs"

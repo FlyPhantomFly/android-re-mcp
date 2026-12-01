@@ -117,6 +117,28 @@ def test_ops_validation_rejects_missing_fields():
     assert err and "new" in err
 
 
+def test_ops_validation_matches_the_cli_per_op_rules():
+    """C2 (wrapper half): the wrapper refuses exactly what the CLI's
+    per-op validation refuses — rename-without-name for method/field
+    targets, flip-flags without set/clear, flip-flags with both method
+    and field (all three silently produced 'null'/no-op output at the
+    CLI before its fix)."""
+    rename_no_name = [{"op": "rename", "target": "method", "class": "a.B", "new_name": "n"}]
+    err = DexHandler._validate_ops(rename_no_name)
+    assert err and "name" in err, err
+    # a class rename legitimately needs no 'name'
+    assert DexHandler._validate_ops(
+        [{"op": "rename", "target": "class", "class": "a.B", "new_name": "a.C"}]) is None
+
+    flip_no_set_clear = [{"op": "flip-flags", "class": "a.B", "method": "m"}]
+    err = DexHandler._validate_ops(flip_no_set_clear)
+    assert err and "set" in err and "clear" in err, err
+
+    flip_both = [{"op": "flip-flags", "class": "a.B", "method": "m", "field": "f", "set": ["STATIC"]}]
+    err = DexHandler._validate_ops(flip_both)
+    assert err and "not both" in err, err
+
+
 def test_ops_validation_rejects_bad_flags():
     err = DexHandler._validate_ops([{"op": "flip-flags", "class": "a.B", "set": ["NOT_A_FLAG"]}])
     assert err and "PUBLIC" in err
@@ -556,3 +578,66 @@ def test_roundtrip_era_pinned_write_api_override(real_tools, tmp_path):
     assert scanned["result"]["ambiguous_odex_instructions"] == 1
     assert scanned["result"]["ambiguous_bytes"] == ["0xed"]
     assert scanned["result"]["read_api"] == 28  # the ladder's art-era misdecode
+
+
+# ── R7-6: dex_swap must not default to classes.dex ───────────────────────
+
+def _multi_dex_apk(path):
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("classes.dex", b"dex\n035\0" + b"\x01" * 100)
+        z.writestr("classes2.dex", b"dex\n035\0" + b"\x02" * 150)
+        z.writestr("classes3.dex", b"dex\n035\0" + b"\x03" * 200)
+    return path
+
+
+def test_dex_swap_multi_dex_no_match_errors_and_touches_nothing(tmp_path):
+    apk = _multi_dex_apk(tmp_path / "a.apk")
+    before = apk.read_bytes()
+    patched = tmp_path / "patched.dex"  # matches nothing: name, bytes and size all differ
+    patched.write_bytes(b"dex\n035\0" + b"\x09" * 175)
+    out = DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(patched),
+                                 "output_apk": str(tmp_path / "out.apk")})
+    assert out["status"] == "error"
+    assert "entry_name" in out["error"]
+    assert "classes.dex, classes2.dex, classes3.dex" in out["error"]
+    assert apk.read_bytes() == before, "the archive was touched"
+    with zipfile.ZipFile(apk) as z:
+        assert z.read("classes.dex") == b"dex\n035\0" + b"\x01" * 100, "the primary dex was overwritten"
+
+
+def test_dex_swap_explicit_entry_name_wins(tmp_path):
+    apk = _multi_dex_apk(tmp_path / "a.apk")
+    patched = tmp_path / "patched.dex"
+    patched.write_bytes(b"dex\n035\0" + b"\x09" * 175)
+    out = DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(patched),
+                                 "entry_name": "classes3.dex",
+                                 "output_apk": str(tmp_path / "out.apk")})
+    assert out["status"] == "ok" and out["output"]["entry"] == "classes3.dex"
+    with zipfile.ZipFile(tmp_path / "out.apk") as z:
+        assert z.read("classes3.dex") == patched.read_bytes()
+        assert z.read("classes.dex") == b"dex\n035\0" + b"\x01" * 100
+
+
+def test_dex_swap_basename_match(tmp_path):
+    apk = _multi_dex_apk(tmp_path / "a.apk")
+    patched = tmp_path / "classes3.dex"  # the basename names the entry
+    patched.write_bytes(b"dex\n035\0" + b"\x09" * 175)
+    out = DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(patched),
+                                 "output_apk": str(tmp_path / "out.apk")})
+    assert out["status"] == "ok" and out["output"]["entry"] == "classes3.dex"
+    with zipfile.ZipFile(tmp_path / "out.apk") as z:
+        assert z.read("classes.dex") == b"dex\n035\0" + b"\x01" * 100
+
+
+def test_dex_swap_single_dex_archive_still_defaults(tmp_path):
+    apk = tmp_path / "a.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", "<manifest/>")
+        z.writestr("classes.dex", b"dex\n035\0" + b"\x01" * 100)
+    patched = tmp_path / "whatever-name.dex"  # no basename/bytes/size match
+    patched.write_bytes(b"dex\n035\0" + b"\x09" * 90)
+    out = DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(patched),
+                                 "output_apk": str(tmp_path / "out.apk")})
+    assert out["status"] == "ok" and out["output"]["entry"] == "classes.dex"
+    with zipfile.ZipFile(tmp_path / "out.apk") as z:
+        assert z.read("classes.dex") == patched.read_bytes()
