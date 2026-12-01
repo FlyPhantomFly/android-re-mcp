@@ -8,6 +8,8 @@ MCP request. Jar-free: fakes only.
 
 from __future__ import annotations
 
+import pytest
+
 import ast
 import queue
 import sys
@@ -53,8 +55,13 @@ def test_handler_without_queue_writes_stderr_not_stdout(capsys):
 
 def test_frida_default_handler_reaches_stdout_but_ours_does_not(capsys):
     """The reason the helper exists: frida's own default handler prints
-    `info` to stdout (verified against the installed frida source)."""
-    import frida
+    `info` to stdout (verified against the installed frida source).
+
+    frida is an OPTIONAL extra (not in [dev]), so CI does not install it;
+    skip honestly instead of failing the matrix job (round-10 container
+    run found this failing with ModuleNotFoundError under the CI install).
+    """
+    frida = pytest.importorskip("frida")
 
     source = __import__("inspect").getsource(frida.core.Script.default_log_handler)
     assert "sys.stdout" in source
