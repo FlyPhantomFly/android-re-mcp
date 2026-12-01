@@ -61,6 +61,14 @@ _PINNED: dict[str, tuple[str, str]] = {
         f"v{_DEXFILE_CLI_VERSION}/dexfile-cli.jar",
         "e45d3598f6e9ffbde52503e64ccfe328021e090f2c2ac8c0ef49e4aed457d3d7",
     ),
+    # APKEditor 1.4.9 (REAndroid, Apache-2.0): the released fat jar bundles
+    # ARSCLib 1.3.9 while the repo HEAD ships ARSCLib 1.4.1 — the pin is the
+    # release artifact, hash-verified, and the ARSCLib split is documented in
+    # the handler. Used only by apk_merge_splits.
+    "apkeditor.jar": (
+        "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar",
+        "a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67",
+    ),
 }
 
 _PIP_TOOLS: dict[str, str] = {
@@ -202,6 +210,16 @@ def _install_uber_apk_signer() -> dict:
     return _result(run)
 
 
+def _install_apkeditor() -> dict:
+    def run() -> dict:
+        _download("apkeditor.jar", tools_dir() / "apkeditor.jar")
+        return {"status": "ok", "message": "APKEditor 1.4.9 installed and verified "
+                "(java 8+ on PATH; bundles ARSCLib 1.3.9; used by apk_merge_splits; "
+                "see https://github.com/REAndroid/APKEditor)"}
+
+    return _result(run)
+
+
 def _install_il2cppdumper() -> dict:
     def run() -> dict:
         _download_zip("il2cppdumper.zip", tools_dir() / "il2cppdumper")
@@ -302,6 +320,7 @@ _BINARY_INSTALLERS = {
     "adb": _install_adb,
     "scrcpy": _install_scrcpy,
     "dexfile-cli": _install_dexfile_cli,
+    "apkeditor": _install_apkeditor,
 }
 
 

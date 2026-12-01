@@ -50,7 +50,7 @@ jobs:
   # pin in setup/install_tool.py) and fails if any jar-gated test skips —
   # a broken download or a stale pin cannot pass silently.
   jar-gated:
-    name: Jar-gated tests (dexfile-cli)
+    name: Jar-gated tests (dexfile-cli, apkeditor)
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -73,7 +73,7 @@ jobs:
       - name: Install
         run: python -m pip install -e "./python[dev]"
 
-      - name: Install pinned dexfile-cli.jar
+      - name: Install pinned dexfile-cli.jar and apkeditor.jar
         run: |
           python - <<'EOF'
           import hashlib
@@ -82,23 +82,24 @@ jobs:
 
           from android_re_mcp.setup.install_tool import _PINNED
 
-          url, expected_sha = _PINNED["dexfile-cli.jar"]
           tools = Path.home() / "tools"
           tools.mkdir(parents=True, exist_ok=True)
-          target = tools / "dexfile-cli.jar"
-          part = target.with_name(target.name + ".part")
-          try:
-              request = urllib.request.urlopen(url, timeout=120)
-              with request as response, open(part, "wb") as fh:
-                  for chunk in iter(lambda: response.read(1024 * 1024), b""):
-                      fh.write(chunk)
-              actual = hashlib.sha256(part.read_bytes()).hexdigest()
-              if actual != expected_sha:
-                  raise SystemExit(f"jar sha256 mismatch: {actual} != {expected_sha}")
-              part.replace(target)
-              print(f"installed {url} sha256={actual[:16]}…")
-          finally:
-              part.unlink(missing_ok=True)
+          for key in ("dexfile-cli.jar", "apkeditor.jar"):
+              url, expected_sha = _PINNED[key]
+              target = tools / key
+              part = target.with_name(target.name + ".part")
+              try:
+                  request = urllib.request.urlopen(url, timeout=120)
+                  with request as response, open(part, "wb") as fh:
+                      for chunk in iter(lambda: response.read(1024 * 1024), b""):
+                          fh.write(chunk)
+                  actual = hashlib.sha256(part.read_bytes()).hexdigest()
+                  if actual != expected_sha:
+                      raise SystemExit(f"jar sha256 mismatch for {key}: {actual} != {expected_sha}")
+                  part.replace(target)
+                  print(f"installed {url} sha256={actual[:16]}…")
+              finally:
+                  part.unlink(missing_ok=True)
           EOF
 
       - name: Test (jar-gated tests must run, not skip)

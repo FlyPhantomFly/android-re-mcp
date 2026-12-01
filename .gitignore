@@ -10,6 +10,7 @@ node_modules/
 *.aab
 # ...except our own 5 KB fixture (built by tests/fixtures/build_notesdemo.sh)
 !python/tests/fixtures/notesdemo.apk
+!python/tests/fixtures/notesdemo_split.apks
 
 # apktool / decompiled output folders
 *_decompiled/

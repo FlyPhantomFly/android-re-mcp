@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?* 
 
-The assistant picks from 94 tools (93 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 95 tools (94 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -19,7 +19,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **94 tools over one Android target at a time** (93 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **95 tools over one Android target at a time** (94 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs all of those in one call and scores the protection tier.
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -194,6 +194,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
 | `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` | frida |
 | `mitm_install_ca` | stage `pem_path` (default: the server HOME's `~/.mitmproxy/mitmproxy-ca-cert.pem`) into the KernelSU system-CA module at `module_dir` (default `/data/adb/modules/mitm-ca-system`) under its openssl `subject_hash_old` name, sha256-verified, scratch copy removed; refuses a missing module, an unparseable PEM and private-key paths; `reboot: true` reboots, waits for boot and verifies the merged apex store, otherwise it reports `reboot_required`; `serial` selects the device | adb, openssl, root |
+| `apk_merge_splits` | merge a split delivery (`input_path`: .apks/.xapk/.apkm or a module-APK directory) into one standalone **unsigned** APK at `output_apk` (must not exist — output-only); wraps the pinned APKEditor `m`; always `-clean-meta` (a merged APK with the base's stale signing block fails verification), `extract_native_libs` (manifest/true/false/none), `validate_modules` (default true), `validate_resources_dir`, optional `expected_sha256`; refuses marker-protected bundles before invoking the jar; post-checks package/version via aapt2 badging when available; then `apk_sign` | apkeditor.jar (install_tool apkeditor), java |
 
 **HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, root required (the device has KernelSU):
 
@@ -262,7 +263,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `apk_read_signature` | signing metadata: scheme matrix (v1–v4, sourceStamp via apksigner), signer digests, cert subject/issuer/serial/validity/keys via openssl on the META-INF certs; unsigned → ok/verifies:false; `verifies` is apksigner's exit status — a signer crash or failure never reads as verified (the error text comes back as `verify_error`) | apksigner (optional), openssl (optional) |
-| `zip_test` | full integrity audit: CRC every entry, duplicate names, method histogram, encrypted entries, bad entries, trailing bytes, STORE-only dex smell | nothing |
+| `zip_test` | full integrity audit: CRC every entry, duplicate names, method histogram, encrypted entries, bad entries, trailing bytes, STORE-only dex smell; plus stdlib structure hostility — fake zip encryption (bit 0 set, data plain), APKEditor marker paths, path aliases, local/central header mismatches (`archive_anomalies`, `structural_ok`, `fake_encryption`) | nothing |
 | `zip_extract` | named entries → files: explicit entry→dest, zip-slip refused, byte-faithful, per-entry results; `overwrite` controls existing files; entries over the entry cap are refused before any read (streamed otherwise, so nothing lands in memory) | nothing |
 | `zip_update` | generalized APK-entry surgery: `add`/`replace`/`patch` (expected_hex guard)/`rename`/`delete`; untouched entries stream byte-identical (a large APK stays editable); `replace`/`patch` on an entry over the entry cap are refused into `errors` (raise `ANDROID_RE_MCP_MAX_ENTRY_MB` or set it to `0`); `expected_sha256` concurrency guard; `.bak` first | nothing |
 | `apk_build_check` | pre-build linting before `apk_rebuild_sign`: manifest, aapt2 resource-compile check, dex sanity (dexfile-cli), duplicate/pending-edit detection (`.bak` scan); blockers carry codes + fix hints | nothing (aapt2/dexfile-cli when present) |

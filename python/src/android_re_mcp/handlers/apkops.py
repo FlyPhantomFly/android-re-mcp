@@ -28,6 +28,7 @@ import zlib
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.handlers import zipstruct
 from android_re_mcp.handlers.apkscan import (
     ENTRY_CAP_ENV,
     entry_cap_mb,
@@ -263,8 +264,20 @@ class ApkOpsHandler:
                     comment_len = int.from_bytes(tail[eocd + 20:eocd + 22], "little")
                     trailing = size - ((size - len(tail)) + eocd + 22 + comment_len)
 
+                # structural inspection beyond CRCs (stdlib only): fake
+                # encryption, APKEditor marker paths, path aliases, header
+                # mismatches. `ok` keeps its exact semantics; structural_ok
+                # adds the hostile-archive view.
+                struct = zipstruct.inspect(zip_path)
+                anomalies = struct["anomalies"]
+                fake_enc = struct["fake_encryption"]
+                severe = bool(fake_enc["count"]) or any(
+                    a["code"] in ("PATH_DOTDOT", "BAD_LOCAL_OFFSET") for a in anomalies)
+
                 out: dict = {
                     "zip": zip_path, "ok": not bad and not duplicates,
+                    "structural_ok": not severe and not bad and not duplicates,
+                    "archive_anomalies": anomalies,
                     "truncated": truncated_entries,
                     "entries": len(infos), "directories": directories,
                     "compressed": compressed, "uncompressed": uncompressed,
@@ -276,6 +289,14 @@ class ApkOpsHandler:
                     shown, info_ = cap_items(encrypted, "narrow by reading a specific entry")
                     out["encrypted"] = shown
                     out["encrypted_count"] = info_["total"]
+                if fake_enc["count"]:
+                    shown_p, info_p = cap_items(fake_enc.get("proofs", []),
+                                                "narrow with zip_extract on one entry")
+                    out["fake_encryption"] = {"count": fake_enc["count"],
+                                              "entries": fake_enc["entries"],
+                                              "evidence": fake_enc["evidence"],
+                                              "proofs": shown_p,
+                                              "proofs_total": info_p["total"]}
                 # APK-specific observations
                 if zip_path.lower().endswith(".apk"):
                     # flag only dex entries that are THEMSELVES stored
@@ -696,6 +717,23 @@ class ApkOpsHandler:
                 blockers.append({"code": "MANIFEST_UNPARSEABLE",
                                  "message": "AndroidManifest.xml is not binary AXML",
                                  "fix_hint": "check the decompile; manifest_parse can confirm"})
+
+        # 2b. APKEditor-style archive hostility (fake encryption, marker
+        # paths, path aliases) — stdlib inspection, no jar, no aapt2
+        if apk_path and Path(apk_path).is_file():
+            struct = zipstruct.inspect(apk_path)
+            if not struct["errors"]:
+                if struct["fake_encryption"]["count"]:
+                    warnings.append({
+                        "code": "FAKE_ZIP_ENCRYPTION",
+                        "message": f"{struct['fake_encryption']['count']} entries claim "
+                                   "encryption but the data is plain — APKEditor-style "
+                                   "fake encryption; naive readers and some tools refuse it",
+                        "files": struct["fake_encryption"]["entries"][:6]})
+                for anomaly in struct["anomalies"]:
+                    warnings.append({"code": anomaly["code"],
+                                     "message": anomaly["evidence"],
+                                     "files": anomaly["entries"][:6]})
 
         # 3. resources: aapt2 compile check when a res/ dir exists and aapt2 is available
         res_dir = base / "res"

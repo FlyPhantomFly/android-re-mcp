@@ -172,6 +172,15 @@ def _dexfile_pin_sha() -> Optional[str]:
         return None
 
 
+def _apkeditor_pin_sha() -> Optional[str]:
+    """The pinned APKEditor jar's sha256, or None when the pin cannot be read."""
+    try:
+        from android_re_mcp.setup.install_tool import _PINNED
+        return _PINNED["apkeditor.jar"][1]
+    except Exception:  # noqa: BLE001 — a missing pin must not break the check
+        return None
+
+
 def _check_java_jar(
     display_name: str,
     jar_path_str: str,
@@ -430,6 +439,18 @@ def check_all_tools() -> dict:
                 "(https://github.com/FlyPhantomFly/dexfile-cli/releases); Java 17+ required"
             ),
             java_hint="Install JDK 17+ (dexfile-cli requires Java 17+) and ensure java is on PATH",
+        ),
+        _check_java_jar(
+            "apkeditor",
+            str(tools_dir / "apkeditor.jar"),
+            pin_sha=_apkeditor_pin_sha(),
+            used_by=["apk_merge_splits"],
+            hint=(
+                "Run install_tool apkeditor "
+                "(https://github.com/REAndroid/APKEditor/releases); Java 8+ required; "
+                "the released jar bundles ARSCLib 1.3.9"
+            ),
+            java_hint="Install JDK 8+ (APKEditor targets Java 8) and ensure java is on PATH",
         ),
         _check_file(
             "smali.jar", [str(tools_dir / "smali.jar")],
