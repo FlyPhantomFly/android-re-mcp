@@ -1,0 +1,454 @@
+"""
+handlers/proxypin.py — ProxyPin on-device capture, via the app's built-in MCP.
+
+ProxyPin (com.network.proxy) ships an MCP server (streamable HTTP on the
+device at 127.0.0.1:9127/mcp, bearer token on mobile, 43 tools: flows,
+search, bodies, WebSocket frames, breakpoints, rewrites, JS rules, replay).
+These handlers bridge it into this server so ProxyPin's toolset is reachable
+without a second MCP client: connect/status manage the adb forward, token
+and app lifecycle; proxypin_tools lists the live tool surface; proxypin_call
+invokes any of them after validating the name against the live tools/list
+and the arguments against its schema.
+
+The app build is pinned: the MCP surface was evaluated on ProxyPin 1.4.1
+(versionCode 42, apk sha256 731bd156d3485c41d15072e967898d36f4bafae3389b64c58da4335fbe571166).
+A different running build is reported as a pin mismatch, not refused.
+
+Token resolution order: config.toml ``[proxypin] token`` (durable; keep the
+file chmod 600) → read from the device with root (ui_config.json mcpToken).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+import time
+import urllib.error
+import urllib.request
+from importlib import metadata
+from typing import Any, Optional
+
+from android_re_mcp.handlers.caps import cap_items
+
+logger = logging.getLogger(__name__)
+
+_PROXY_PACKAGE = "com.network.proxy"
+_PROXY_MCP_PATH = "/mcp"
+_PROXY_PORT_DEFAULT = 9127
+
+# Pinned app build (evaluated 2026-12-01). A mismatch is a warning, not a
+# refusal: newer ProxyPin builds may add tools; the pin marks what this
+# bridge was verified against.
+_PINNED_VERSION = "1.4.1"
+_PINNED_VERSION_CODE = 42
+_PINNED_APK_SHA256 = "731bd156d3485c41d15072e967898d36f4bafae3389b64c58da4335fbe571166"
+
+_DEFAULT_MAX_CHARS = 20000
+_MAX_CHARS_CAP = 200000
+_START_APP_POLLS = 10  # × 1 s: monkey launch → pidof
+
+try:
+    _CLIENT_VERSION = metadata.version("android-re-mcp")
+except Exception:  # noqa: BLE001 — running from a tree without install metadata
+    _CLIENT_VERSION = "0"
+
+_TYPE_CHECKS = {
+    "string": lambda v: isinstance(v, str),
+    "integer": lambda v: isinstance(v, int) and not isinstance(v, bool),
+    "number": lambda v: isinstance(v, (int, float)) and not isinstance(v, bool),
+    "boolean": lambda v: isinstance(v, bool),
+    "array": lambda v: isinstance(v, list),
+    "object": lambda v: isinstance(v, dict),
+}
+
+
+def _request(port: int, token: str, payload: dict, timeout: float = 10.0,
+             session_id: Optional[str] = None) -> tuple[int, str, Optional[str], bytes]:
+    """One MCP streamable-HTTP POST. Returns (status, content_type,
+    mcp-session-id, body). HTTP errors come back as data, never raised:
+    the callers turn 401/403/5xx into honest tool results."""
+    url = f"http://127.0.0.1:{port}{_PROXY_MCP_PATH}"
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    if session_id:
+        headers["mcp-session-id"] = session_id
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return (resp.status, resp.headers.get_content_type(),
+                    resp.headers.get("mcp-session-id"), resp.read())
+    except urllib.error.HTTPError as exc:
+        ctype = exc.headers.get_content_type() if exc.headers is not None else ""
+        sid = exc.headers.get("mcp-session-id") if exc.headers is not None else None
+        return exc.code, ctype, sid, exc.read()
+
+
+def _parse_body(ctype: str, body: bytes) -> Optional[dict]:
+    """JSON-RPC response body; tolerates an SSE envelope (one data: line)."""
+    if not body:
+        return None
+    text = body.decode("utf-8", errors="replace")
+    if ctype == "text/event-stream":
+        for line in reversed(text.splitlines()):
+            if line.startswith("data:"):
+                text = line[5:].strip()
+                break
+    try:
+        parsed = json.loads(text)
+    except ValueError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _config() -> dict:
+    from android_re_mcp.config import load_config
+
+    section = load_config().get("proxypin", {})
+    return section if isinstance(section, dict) else {}
+
+
+class ProxyPinHandler:
+    """Stateful ProxyPin MCP bridge.
+
+    _conn caches the resolved (port, token, session, tools) per server
+    process; a 401 mid-flight re-resolves the token once.
+    """
+
+    _SERIALIZE = True
+
+    def __init__(self) -> None:
+        self._conn: Optional[dict] = None
+
+    # ── device-side helpers (adb; call-time import keeps tests patchable) ──
+
+    def _adb(self, *args: str, serial: Optional[str] = None, timeout: int = 30):
+        from android_re_mcp.handlers.device import _adb
+
+        return _adb(*args, serial=serial, timeout=timeout)
+
+    def _app_running(self, serial: Optional[str]) -> bool:
+        proc = self._adb("shell", f"pidof {_PROXY_PACKAGE}", serial=serial)
+        return bool((proc.stdout or "").strip())
+
+    def _app_pin_info(self, serial: Optional[str]) -> dict:
+        proc = self._adb("shell", f"dumpsys package {_PROXY_PACKAGE}", serial=serial, timeout=60)
+        text = proc.stdout or ""
+        version = re.search(r"versionName=([^\s]+)", text)
+        code = re.search(r"versionCode=(\d+)", text)
+        version = version.group(1) if version else None
+        version_code = int(code.group(1)) if code else None
+        return {
+            "version": version,
+            "version_code": version_code,
+            "pinned_version": _PINNED_VERSION,
+            "pin_match": version == _PINNED_VERSION and version_code == _PINNED_VERSION_CODE,
+        }
+
+    def _token_from_device(self, serial: Optional[str]) -> Optional[str]:
+        proc = self._adb(
+            "shell",
+            f"su -c 'cat /data/data/{_PROXY_PACKAGE}/files/ui_config.json'",
+            serial=serial,
+        )
+        if proc.returncode != 0:
+            return None
+        try:
+            config = json.loads((proc.stdout or "").strip())
+        except ValueError:
+            return None
+        token = config.get("mcpToken")
+        return token if isinstance(token, str) and token else None
+
+    def _start_app(self, serial: Optional[str]) -> bool:
+        self._adb("shell", f"monkey -p {_PROXY_PACKAGE} -c android.intent.category.LAUNCHER 1",
+                  serial=serial)
+        for _ in range(_START_APP_POLLS):
+            time.sleep(1)
+            if self._app_running(serial):
+                return True
+        return False
+
+    def _forward(self, port: int, serial: Optional[str]) -> Optional[str]:
+        proc = self._adb("forward", f"tcp:{port}", f"tcp:{port}", serial=serial)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip()[:160]
+            return f"adb forward tcp:{port} failed: {detail or 'rc=%d' % proc.returncode}"
+        return None
+
+    # ── MCP plumbing ───────────────────────────────────────────────────────
+
+    def _initialize(self, port: int, token: str) -> tuple[Optional[str], Optional[dict], Optional[str]]:
+        """initialize + initialized. Returns (session_id, server_info, error)."""
+        payload = {
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                       "clientInfo": {"name": "android-re-mcp", "version": _CLIENT_VERSION}},
+        }
+        try:
+            status, ctype, session_id, body = _request(port, token, payload)
+        except (urllib.error.URLError, OSError) as exc:
+            return None, None, f"MCP endpoint unreachable on 127.0.0.1:{port} ({exc})"
+        if status in (401, 403):
+            return session_id, None, f"auth rejected (HTTP {status})"
+        parsed = _parse_body(ctype, body)
+        if status != 200 or parsed is None or "result" not in parsed:
+            return session_id, None, f"initialize failed (HTTP {status})"
+        self._notify(port, token, session_id)
+        return session_id, parsed["result"].get("serverInfo"), None
+
+    def _notify(self, port: int, token: str, session_id: Optional[str]) -> None:
+        payload = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+        try:
+            _request(port, token, payload, session_id=session_id)
+        except (urllib.error.URLError, OSError):
+            pass
+
+    def _tools_list(self, port: int, token: str, session_id: Optional[str]) -> tuple[Optional[list], Optional[str]]:
+        payload = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+        try:
+            status, ctype, _sid, body = _request(port, token, payload, session_id=session_id)
+        except (urllib.error.URLError, OSError) as exc:
+            return None, f"tools/list failed ({exc})"
+        parsed = _parse_body(ctype, body)
+        if status != 200 or parsed is None or "result" not in parsed:
+            return None, f"tools/list failed (HTTP {status})"
+        return parsed["result"].get("tools") or [], None
+
+    def _resolve_token(self, serial: Optional[str], prefer_device: bool = False) -> tuple[Optional[str], str]:
+        """config.toml [proxypin] token first, then the device (root)."""
+        if not prefer_device:
+            token = (_config().get("token") or "").strip()
+            if token:
+                return token, "config [proxypin]"
+        token = self._token_from_device(serial)
+        if token:
+            return token, "device (root)"
+        return None, "unresolved"
+
+    def _connect(self, args: dict, start_app: bool) -> tuple[Optional[dict], Optional[str]]:
+        """Full connection path; returns (conn, error). conn carries port,
+        token, token_source, session_id, tools and the app/pin info."""
+        from android_re_mcp.handlers.device import _check_adb, _missing_adb
+
+        if not _check_adb():
+            return None, _missing_adb()["error"]
+        serial = args.get("serial") or None
+        port = int(args.get("port") or _config().get("port") or _PROXY_PORT_DEFAULT)
+
+        forward_error = self._forward(port, serial)
+        if forward_error:
+            return None, forward_error
+
+        token, token_source = self._resolve_token(serial)
+        session_id, _info, error = self._initialize(port, token or "")
+        re_resolved = False
+        if error and "auth rejected" in error:
+            token, token_source = self._resolve_token(serial, prefer_device=True)
+            if token:
+                re_resolved = True
+                session_id, _info, error = self._initialize(port, token)
+        if error and "unreachable" in error and start_app:
+            if not self._app_running(serial):
+                if not self._start_app(serial):
+                    return None, ("ProxyPin is not running and did not come up within "
+                                  f"{_START_APP_POLLS} s of the monkey launch")
+                token, token_source = self._resolve_token(serial)
+                session_id, _info, error = self._initialize(port, token or "")
+        if error:
+            hint = "" if self._app_running(serial) else \
+                " (the app is not running; pass start_app:true or open ProxyPin on the device)"
+            return None, f"{error}{hint}"
+
+        tools, tools_error = self._tools_list(port, token or "", session_id)
+        if tools is None:
+            return None, tools_error or "tools/list returned nothing"
+
+        conn = {
+            "port": port,
+            "token": token or "",
+            "token_source": token_source,
+            "token_re_resolved": re_resolved,
+            "session_id": session_id,
+            "tools": tools,
+            "server_info": _info,
+            "app": self._app_pin_info(serial),
+        }
+        self._conn = conn
+        return conn, None
+
+    def _rpc(self, conn: dict, method: str, params: dict, request_id: int) -> tuple[Optional[dict], Optional[str]]:
+        payload = {"jsonrpc": "2.0", "id": request_id, "method": method}
+        if params:
+            payload["params"] = params
+        try:
+            status, ctype, _sid, body = _request(
+                conn["port"], conn["token"], payload, timeout=60.0, session_id=conn["session_id"])
+        except (urllib.error.URLError, OSError) as exc:
+            return None, f"{method} failed ({exc})"
+        parsed = _parse_body(ctype, body)
+        if status != 200 or parsed is None:
+            return None, f"{method} failed (HTTP {status})"
+        if "error" in parsed:
+            return None, f"{method} error: {json.dumps(parsed['error'])[:200]}"
+        return parsed.get("result"), None
+
+    # ── tools ──────────────────────────────────────────────────────────────
+
+    def proxypin_connect(self, args: dict) -> dict:
+        conn, error = self._connect(args, start_app=bool(args.get("start_app", True)))
+        if error:
+            return {"status": "error", "tool": "proxypin_connect", "error": error}
+        return {
+            "status": "ok",
+            "tool": "proxypin_connect",
+            "output": {
+                "server": conn["server_info"],
+                "tool_count": len(conn["tools"]),
+                "port": conn["port"],
+                "token_source": conn["token_source"],
+                "app": conn["app"],
+                "pin_note": ("app build matches the pin"
+                             if conn["app"]["pin_match"]
+                             else f"PIN MISMATCH: the MCP surface was evaluated on ProxyPin "
+                                  f"{_PINNED_VERSION} (versionCode {_PINNED_VERSION_CODE}); "
+                                  "re-evaluate before trusting new behavior"),
+            },
+        }
+
+    def proxypin_status(self, args: dict) -> dict:
+        serial = args.get("serial") or None
+        app = self._app_pin_info(serial) if self._adb_ok() else {"pin_match": None}
+        conn, error = self._connect(args, start_app=False)
+        base = {
+            "app": app,
+            "app_running": self._app_running(serial) if self._adb_ok() else None,
+            "mcp_up": False,
+        }
+        if error:
+            base["reason"] = error
+            base["hint"] = "use proxypin_connect (start_app:true) to bring the app up"
+            return {"status": "ok", "tool": "proxypin_status", "output": base}
+        result, rpc_error = self._rpc(conn, "tools/call",
+                                      {"name": "get_proxy_status", "arguments": {}}, 3)
+        if rpc_error:
+            base["reason"] = rpc_error
+            return {"status": "ok", "tool": "proxypin_status", "output": base}
+        base["mcp_up"] = True
+        base["proxy"] = result.get("content", [{}])[0].get("text", "")[:500] if result else ""
+        return {"status": "ok", "tool": "proxypin_status", "output": base}
+
+    def _adb_ok(self) -> bool:
+        from android_re_mcp.handlers.device import _check_adb
+
+        return _check_adb()
+
+    def proxypin_tools(self, args: dict) -> dict:
+        conn, error = self._connect(args, start_app=bool(args.get("start_app", True)))
+        if error:
+            return {"status": "error", "tool": "proxypin_tools", "error": error}
+        rows = []
+        for tool in conn["tools"]:
+            schema = tool.get("inputSchema") or {}
+            required = schema.get("required", [])
+            rows.append({
+                "name": tool.get("name"),
+                "description": (tool.get("description") or "").split("\n")[0],
+                "required": required,
+            })
+        shown, info = cap_items(
+            rows, "raise ANDROID_RE_MCP_MAX_OUTPUT_LINES or read schemas via proxypin_call")
+        return {
+            "status": "ok",
+            "tool": "proxypin_tools",
+            "output": {"tools": shown, **info,
+                       "hint": "invoke with proxypin_call {tool, arguments}"},
+        }
+
+    def proxypin_call(self, args: dict) -> dict:
+        tool_name = args.get("tool", "")
+        if not isinstance(tool_name, str) or not tool_name:
+            return {"status": "error", "tool": "proxypin_call", "error": "'tool' must be a non-empty string"}
+        arguments = args.get("arguments", {})
+        max_chars = min(max(int(args.get("max_chars") or _DEFAULT_MAX_CHARS), 1), _MAX_CHARS_CAP)
+
+        conn, error = self._connect(args, start_app=bool(args.get("start_app", True)))
+        if error:
+            return {"status": "error", "tool": "proxypin_call", "error": error}
+
+        tools = conn["tools"]
+        schema = next((t.get("inputSchema") or {} for t in tools if t.get("name") == tool_name), None)
+        if schema is None:
+            # one refresh before refusing: the app may have gained tools
+            refreshed, tools_error = self._tools_list(conn["port"], conn["token"], conn["session_id"])
+            if refreshed is not None:
+                conn["tools"] = refreshed
+                self._conn = conn
+                schema = next((t.get("inputSchema") or {} for t in refreshed
+                               if t.get("name") == tool_name), None)
+            if schema is None:
+                names = sorted(t.get("name", "") for t in conn["tools"])
+                return {
+                    "status": "error",
+                    "tool": "proxypin_call",
+                    "error": f"'{tool_name}' is not a ProxyPin tool ({len(names)} available). "
+                             f"Use proxypin_tools; some names: {', '.join(names[:12])}…",
+                }
+
+        invalid = _validate_arguments(schema, arguments)
+        if invalid:
+            return {"status": "error", "tool": "proxypin_call", "error": invalid}
+
+        result, rpc_error = self._rpc(conn, "tools/call",
+                                      {"name": tool_name, "arguments": arguments}, 4)
+        if rpc_error:
+            return {"status": "error", "tool": "proxypin_call", "error": rpc_error}
+        if result is None:
+            return {"status": "error", "tool": "proxypin_call", "error": "empty tools/call result"}
+
+        content = result.get("content") or []
+        blocks = []
+        for block in content:
+            text = block.get("text", "")
+            truncated = False
+            if len(text) > max_chars:
+                text = text[:max_chars]
+                truncated = True
+            try:
+                data = json.loads(text)
+            except ValueError:
+                data = None
+            blocks.append({"type": block.get("type", "text"), "truncated": truncated,
+                           "text": None if data is not None else text, "data": data})
+        return {
+            "status": "ok",
+            "tool": "proxypin_call",
+            "output": {"called": tool_name, "is_error": bool(result.get("isError")),
+                       "content": blocks},
+        }
+
+
+def _validate_arguments(schema: dict, arguments: Any) -> Optional[str]:
+    """Upstream-schema argument check: required keys present, and the basic
+    JSON-schema types honest. Returns an error message or None."""
+    if arguments is None:
+        arguments = {}
+    if not isinstance(arguments, dict):
+        return "'arguments' must be an object"
+    properties = schema.get("properties", {})
+    for required in schema.get("required", []):
+        if required not in arguments:
+            return f"missing required argument '{required}'"
+    for key, value in arguments.items():
+        prop = properties.get(key)
+        if not isinstance(prop, dict):
+            continue
+        expected = prop.get("type")
+        check = _TYPE_CHECKS.get(expected)
+        if check and not check(value):
+            return f"'{key}' must be {expected}"
+    return None

@@ -43,6 +43,7 @@ from android_re_mcp.handlers.flutter import FlutterHandler
 from android_re_mcp.handlers.memory import MemoryHandler
 from android_re_mcp.handlers.native import NativeHandler
 from android_re_mcp.handlers.network import NetworkHandler
+from android_re_mcp.handlers.proxypin import ProxyPinHandler
 from android_re_mcp.handlers.patcher import PatcherHandler
 from android_re_mcp.handlers.rasp import RaspHandler
 from android_re_mcp.handlers.signing import SigningHandler
@@ -1556,6 +1557,89 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
     },
+    # ── ProxyPin bridge (on-device capture app, MCP over loopback HTTP) ───
+    {
+        "name": "proxypin_connect",
+        "description": (
+            "Reach the ProxyPin app's built-in MCP server on the device: adb "
+            "forward + bearer token (config [proxypin] token, else read off the "
+            "device with root). Starts the app via monkey when the endpoint is "
+            "down unless start_app is false. Reports the server info, live tool "
+            "count, app version against the pinned build (mismatch is a warning, "
+            "not a refusal) and the token source."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "start_app": {"type": "boolean",
+                              "description": "launch com.network.proxy via monkey when the MCP "
+                                             "endpoint is unreachable (default true)"},
+                "port": {"type": "integer", "description": "MCP port, default 9127 "
+                                                           "(config.toml [proxypin] port)"},
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+            },
+        },
+    },
+    {
+        "name": "proxypin_status",
+        "description": (
+            "ProxyPin capture state without starting anything: MCP endpoint up "
+            "or down (with the reason and a hint when down), the app's running "
+            "state and version against the pin, and get_proxy_status when "
+            "reachable (recording, proxy port, SSL interception, buffered flows)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "port": {"type": "integer", "description": "MCP port, default 9127"},
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+            },
+        },
+    },
+    {
+        "name": "proxypin_tools",
+        "description": (
+            "List ProxyPin's live MCP tools: name, first description line and "
+            "required arguments, capped server-wide. Invoke them with proxypin_call."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "start_app": {"type": "boolean",
+                              "description": "launch the app when the MCP endpoint is down "
+                                             "(default true)"},
+                "port": {"type": "integer", "description": "MCP port, default 9127"},
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+            },
+        },
+    },
+    {
+        "name": "proxypin_call",
+        "description": (
+            "Call any ProxyPin MCP tool by name with an arguments object. The "
+            "name is validated against the live tools/list (one refresh before "
+            "refusing) and the arguments against that tool's schema (required "
+            "keys and basic types are checked, refusing instead of forwarding "
+            "a malformed call). Text blocks are capped at max_chars with an "
+            "honest truncation marker; isError is passed through."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "description": "ProxyPin tool name, e.g. list_flows"},
+                "arguments": {"type": "object", "description": "arguments for that tool "
+                                                               "(validated against its live schema)"},
+                "max_chars": {"type": "integer", "description": "cap per returned text block, "
+                                                                "default 20000, hard cap 200000"},
+                "start_app": {"type": "boolean",
+                              "description": "launch the app when the MCP endpoint is down "
+                                             "(default true)"},
+                "port": {"type": "integer", "description": "MCP port, default 9127"},
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+            },
+            "required": ["tool"],
+        },
+    },
     # ── Signing ────────────────────────────────────────────────────────────
     {
         "name": "apk_sign",
@@ -1877,6 +1961,7 @@ def create_server() -> Server:
     rasp = RaspHandler()
     device = DeviceHandler()
     network = NetworkHandler()
+    proxypin = ProxyPinHandler()
     signing = SigningHandler()
     memory = MemoryHandler()
     native = NativeHandler()
@@ -1939,6 +2024,11 @@ def create_server() -> Server:
         "mitm_stop": network.mitm_stop,
         "mitm_install_ca": network.mitm_install_ca,
         "ssl_kill_switch": network.ssl_kill_switch,
+        # proxypin — on-device capture app bridge (MCP over loopback HTTP)
+        "proxypin_connect": proxypin.proxypin_connect,
+        "proxypin_status": proxypin.proxypin_status,
+        "proxypin_tools": proxypin.proxypin_tools,
+        "proxypin_call": proxypin.proxypin_call,
         # signing
         "apk_sign": signing.apk_sign,
         "apk_rebuild_sign": signing.apk_rebuild_sign,

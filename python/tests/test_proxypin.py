@@ -1,0 +1,267 @@
+"""proxypin bridge: jar-free tests for the ProxyPin MCP client.
+
+The HTTP layer is faked at ``proxypin_mod._request`` (a canned MCP server),
+the adb layer at ``device_mod._adb``; no app, device or network involved.
+Covers connect (token sources, app start, pin check), status (down state),
+tools (cap), call (forwarding, upstream-schema validation, truncation) and
+the guard's automatic port check.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+
+import pytest
+
+from android_re_mcp.guard import GuardError, validate
+from android_re_mcp.handlers import device as device_mod
+from android_re_mcp.handlers import proxypin as proxypin_mod
+from android_re_mcp.handlers.proxypin import ProxyPinHandler
+
+GOOD_TOKEN = "tok-good"
+SERVER_INFO = {"name": "proxypin", "version": "1.0.0"}
+
+
+def _rpc(result, ident=1, error=None):
+    body = {"jsonrpc": "2.0", "id": ident}
+    body["result" if error is None else "error"] = error if error is not None else result
+    return body
+
+
+def _mcp_server(tools, auth_token=GOOD_TOKEN, up=None):
+    """A canned ProxyPin MCP server: dispatches on the JSON-RPC method.
+    ``up`` is a callable; when it returns False the endpoint is down
+    (connection refused), which is what the device shows with the app dead."""
+
+    def request(port, token, payload, timeout=10.0, session_id=None):
+        method = payload.get("method", "")
+        calls.append((port, token, method))
+        if up is not None and not up():
+            raise urllib.error.URLError("Connection refused")
+        if token != auth_token:
+            return 401, "text/plain", None, b"unauthorized"
+        if method == "initialize":
+            return 200, "application/json", "sess-1", json.dumps(
+                _rpc({"serverInfo": SERVER_INFO, "protocolVersion": "2024-11-05"})).encode()
+        if method == "notifications/initialized":
+            return 202, "text/plain", None, b""
+        if method == "tools/list":
+            return 200, "application/json", None, json.dumps(
+                _rpc({"tools": tools})).encode()
+        if method == "tools/call":
+            name = payload["params"]["name"]
+            if name == "big_output":
+                return 200, "application/json", None, json.dumps(
+                    _rpc({"content": [{"type": "text", "text": "x" * 30000}]})).encode()
+            return 200, "application/json", None, json.dumps(
+                _rpc({"content": [{"type": "text", "text": json.dumps({"echo": payload["params"]})}]})).encode()
+        return 400, "text/plain", None, b"bad request"
+
+    calls: list = []
+    request.calls = calls  # type: ignore[attr-defined]
+    return request
+
+
+TOOLS = [
+    {"name": "get_proxy_status", "description": "Get ProxyPin capture status: recording, port.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "toggle_recording", "description": "Start or stop traffic recording.",
+     "inputSchema": {"type": "object", "properties": {"enabled": {"type": "boolean"}},
+                     "required": ["enabled"]}},
+    {"name": "big_output", "description": "Returns a huge text block.",
+     "inputSchema": {"type": "object", "properties": {}}},
+]
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path, isolated_env):
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    app = {"running": True}
+    adb_calls: list[list[str]] = []
+
+    def fake_adb(*args, serial=None, timeout=30):
+        adb_calls.append(list(args))
+        joined = " ".join(args)
+        if joined.startswith("forward "):
+            return type("P", (), {"returncode": 0, "stdout": "9099", "stderr": ""})()
+        if "pidof" in joined:
+            out = "16483\n" if app["running"] else ""
+            return type("P", (), {"returncode": 0 if app["running"] else 1, "stdout": out, "stderr": ""})()
+        if "dumpsys" in joined:
+            return type("P", (), {"returncode": 0, "stdout":
+                                  "  versionCode=42 minSdk=24 targetSdk=36\n  versionName=1.4.1\n",
+                                  "stderr": ""})()
+        if "monkey" in joined:
+            app["running"] = True
+            return type("P", (), {"returncode": 0, "stdout": "Events injected: 1", "stderr": ""})()
+        if "su -c" in joined and "ui_config.json" in joined:
+            return type("P", (), {"returncode": 0,
+                                  "stdout": json.dumps({"mcpToken": GOOD_TOKEN}),
+                                  "stderr": ""})()
+        raise AssertionError(f"unexpected adb call: {joined}")
+
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    return {"app": app, "adb_calls": adb_calls}
+
+
+def _mount(monkeypatch, server):
+    monkeypatch.setattr(proxypin_mod, "_request", server)
+
+
+def test_connect_reports_server_tools_and_pin(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    o = out["output"]
+    assert o["server"] == SERVER_INFO
+    assert o["tool_count"] == 3
+    assert o["token_source"] == "device (root)"
+    assert o["app"]["pin_match"] is True
+    assert o["pin_note"] == "app build matches the pin"
+    assert (9127, GOOD_TOKEN, "initialize") in [(p, t, m) for p, t, m in server.calls]
+
+
+def test_connect_starts_the_app_when_down(env, monkeypatch):
+    env["app"]["running"] = False
+    server = _mcp_server(TOOLS, up=lambda: env["app"]["running"])
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    assert any("monkey" in " ".join(c) for c in env["adb_calls"]), "the app was launched"
+    # at least two initialize attempts: the unreachable probe, then the retry
+    assert sum(1 for _p, _t, m in server.calls if m == "initialize") >= 2
+
+
+def test_connect_401_with_stale_config_token_falls_back_to_device(env, monkeypatch, tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text('[proxypin]\nport = 9127\ntoken = "stale-token"\n')
+    monkeypatch.setenv("ANDROID_RE_MCP_CONFIG", str(config))
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    o = out["output"]
+    assert o["token_source"] == "device (root)"
+    assert (9127, "stale-token", "initialize") in [(p, t, m) for p, t, m in server.calls]
+    assert (9127, GOOD_TOKEN, "initialize") in [(p, t, m) for p, t, m in server.calls]
+
+
+def test_token_priority_config_first(env, monkeypatch, tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(f'[proxypin]\nport = 9127\ntoken = "{GOOD_TOKEN}"\n')
+    monkeypatch.setenv("ANDROID_RE_MCP_CONFIG", str(config))
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    assert out["output"]["token_source"] == "config [proxypin]"
+
+
+def test_status_reports_down_state_without_starting(env, monkeypatch):
+    env["app"]["running"] = False
+    server = _mcp_server(TOOLS, up=lambda: env["app"]["running"])
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_status({})
+    assert out["status"] == "ok"
+    o = out["output"]
+    assert o["mcp_up"] is False
+    assert "unreachable" in o["reason"]
+    assert "proxypin_connect" in o["hint"]
+    assert not any("monkey" in " ".join(c) for c in env["adb_calls"]), \
+        "status never launches the app"
+
+
+def test_status_when_up_reports_get_proxy_status(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_status({})
+    assert out["status"] == "ok"
+    o = out["output"]
+    assert o["mcp_up"] is True
+    assert json.loads(o["proxy"])["echo"]["name"] == "get_proxy_status"
+
+
+def test_tools_lists_and_caps(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_tools({})
+    assert out["status"] == "ok"
+    o = out["output"]
+    assert [t["name"] for t in o["tools"]] == ["get_proxy_status", "toggle_recording", "big_output"]
+    assert o["total"] == 3 and o["truncated"] is False
+
+
+def test_call_forwards_and_parses(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_call({"tool": "toggle_recording", "arguments": {"enabled": True}})
+    assert out["status"] == "ok", out
+    o = out["output"]
+    assert o["called"] == "toggle_recording" and o["is_error"] is False
+    assert o["content"][0]["data"] == {"echo": {"name": "toggle_recording", "arguments": {"enabled": True}}}
+
+
+def test_call_refuses_unknown_tool(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_call({"tool": "nope"})
+    assert out["status"] == "error"
+    assert "not a ProxyPin tool" in out["error"] and "3 available" in out["error"]
+
+
+def test_call_refuses_missing_required_argument(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_call({"tool": "toggle_recording", "arguments": {}})
+    assert out["status"] == "error"
+    assert "missing required argument 'enabled'" in out["error"]
+
+
+def test_call_refuses_wrong_type(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_call({"tool": "toggle_recording", "arguments": {"enabled": "yes"}})
+    assert out["status"] == "error"
+    assert "'enabled' must be boolean" in out["error"]
+
+
+def test_call_truncates_to_max_chars(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_call({"tool": "big_output", "max_chars": 100})
+    assert out["status"] == "ok"
+    block = out["output"]["content"][0]
+    assert block["truncated"] is True
+    assert len(block["text"]) == 100 and block["data"] is None
+
+
+def test_pin_mismatch_is_a_warning_not_a_refusal(env, monkeypatch):
+    def fake_adb(*args, serial=None, timeout=30):
+        joined = " ".join(args)
+        if joined.startswith("forward "):
+            return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        if "pidof" in joined:
+            return type("P", (), {"returncode": 0, "stdout": "1\n", "stderr": ""})()
+        if "dumpsys" in joined:
+            return type("P", (), {"returncode": 0, "stdout":
+                                  "  versionCode=43\n  versionName=1.5.0\n", "stderr": ""})()
+        if "su -c" in joined:
+            return type("P", (), {"returncode": 0,
+                                  "stdout": json.dumps({"mcpToken": GOOD_TOKEN}), "stderr": ""})()
+        raise AssertionError(joined)
+
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    _mount(monkeypatch, _mcp_server(TOOLS))
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok"
+    assert out["output"]["app"]["pin_match"] is False
+    assert "PIN MISMATCH" in out["output"]["pin_note"]
+
+
+def test_guard_automatic_port_check_for_proxypin_call():
+    with pytest.raises(GuardError):
+        validate("proxypin_call", {"tool": "list_flows", "port": 80})
+    args = validate("proxypin_call", {"tool": "list_flows", "port": 9127})
+    assert args["port"] == 9127

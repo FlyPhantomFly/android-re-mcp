@@ -39,14 +39,25 @@ def signer_jar() -> Path:
 
 
 _SIGNING_PASSWORD_KEYS = ("keystore_password", "key_password")
+# Config sections that hold plaintext secrets and must live on a chmod 600 file.
+_SECRET_KEYS = {"signing": _SIGNING_PASSWORD_KEYS, "proxypin": ("token",)}
+
+
+def _holds_secrets(data: dict) -> bool:
+    for section, keys in _SECRET_KEYS.items():
+        values = data.get(section, {})
+        if isinstance(values, dict) and any(values.get(key) for key in keys):
+            return True
+    return False
 
 
 def config_permission_warning() -> str | None:
     """Warning text when the user config.toml is group/world-readable (R4-6).
 
-    ``[signing]`` passwords live in plaintext there, so a file other local
-    users can read exposes them. ``None`` when the file is absent, is
-    readable only by its owner, or parses and holds no password.
+    ``[signing]`` passwords and the ``[proxypin]`` token live in plaintext
+    there, so a file other local users can read exposes them. ``None`` when
+    the file is absent, is readable only by its owner, or parses and holds
+    no secret.
     """
     path = user_config_path()
     if not path.is_file():
@@ -60,14 +71,15 @@ def config_permission_warning() -> str | None:
     try:
         import tomllib
 
-        signing = tomllib.loads(path.read_text(encoding="utf-8")).get("signing", {})
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        signing = None  # cannot parse: warn anyway, the file may still hold secrets
-    if signing is not None and not any(signing.get(k) for k in _SIGNING_PASSWORD_KEYS):
+        data = None  # cannot parse: warn anyway, the file may still hold secrets
+    if data is not None and not _holds_secrets(data):
         return None
     return (
-        f"{path} is group/world-readable (mode 0{mode:o}) and holds [signing] "
-        "keystore passwords other local users can read. Fix: chmod 600 "
-        f"{path} — note the passwords still reach uber-apk-signer as command-line "
-        "arguments, visible to local users in the process list."
+        f"{path} is group/world-readable (mode 0{mode:o}) and holds plaintext "
+        "secrets ([signing] keystore passwords or the [proxypin] token) other "
+        f"local users can read. Fix: chmod 600 {path} — note the passwords "
+        "still reach uber-apk-signer as command-line arguments, visible to "
+        "local users in the process list."
     )
