@@ -10,6 +10,7 @@ and the TUI dashboard both use identical data.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import json
 import re
@@ -162,6 +163,15 @@ def _check_medusa(used_by: Optional[list[str]] = None) -> ToolStatus:
     )
 
 
+def _dexfile_pin_sha() -> Optional[str]:
+    """The pinned jar's sha256, or None when the pin cannot be read."""
+    try:
+        from android_re_mcp.setup.install_tool import _PINNED
+        return _PINNED["dexfile-cli.jar"][1]
+    except Exception:  # noqa: BLE001 — a missing pin must not break the check
+        return None
+
+
 def _check_java_jar(
     display_name: str,
     jar_path_str: str,
@@ -169,6 +179,7 @@ def _check_java_jar(
     hint: str = "",
     java_hint: str = "",
     min_java: Optional[tuple[int, int]] = None,
+    pin_sha: Optional[str] = None,
 ) -> ToolStatus:
     """Check a Java JAR is present and java is available.
 
@@ -209,6 +220,23 @@ def _check_java_jar(
         version_note = f"{parsed[0]}.{parsed[1]}" if parsed else "unknown (java -version unparseable)"
     jar_path = Path(jar_path_str)
     if jar_path.exists():
+        if pin_sha:
+            # an existing jar is not necessarily the PINNED jar: after a pin
+            # bump, --setup must reinstall a stale file, not skip it because
+            # the path exists (round 10 upgrade-path fix)
+            try:
+                digest = hashlib.sha256(jar_path.read_bytes()).hexdigest()
+            except OSError as exc:
+                digest = f"unreadable ({exc})"
+            if digest != pin_sha.lower():
+                return ToolStatus(
+                    name=display_name, kind="java_jar", available=False, used_by=used_by,
+                    error=(f"installed jar is stale: sha256={digest} "
+                           f"does not match the pinned {pin_sha.lower()}"),
+                    install_hint=hint or (
+                        "Run android-re-mcp --setup or install_tool dexfile-cli to "
+                        "replace the stale jar"),
+                )
         return ToolStatus(name=display_name, kind="java_jar", available=True,
                           version=version_note or None, path=str(jar_path), used_by=used_by)
     return ToolStatus(
@@ -395,6 +423,7 @@ def check_all_tools() -> dict:
             "dexfile-cli",
             str(tools_dir / "dexfile-cli.jar"),
             min_java=(17, 0),  # the jar's classes are major 61 (Java 17)
+            pin_sha=_dexfile_pin_sha(),
             used_by=_DEXFILE_CLI_TOOLS,
             hint=(
                 "Run android-re-mcp --setup, or install_tool dexfile-cli "
