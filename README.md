@@ -188,11 +188,18 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `mitm_start` | start mitmdump bound to 127.0.0.1 on `port`, write a `.mitm` capture; verifies the process is alive after the bind wait (a port conflict is an error with the stderr tail from `captures/mitm.err`, not `started: true`) | mitmproxy |
+| `mitm_start` | start mitmdump bound to 127.0.0.1 on `port`, write a `.mitm` capture; verifies the process is alive after the bind wait (a port conflict is an error with the stderr tail from `captures/mitm.err`, not `started: true`). HTTPS interception needs the CA setup below | mitmproxy |
 | `mitm_stop` | stop it, report the capture path | — |
 | `mitm_read_flows` | parse the capture into JSON: method, URL, bodies, status; `max_flows`, `filter_url` and `filter_method` narrow it | mitmproxy |
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
 | `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` | frida |
+
+**HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, root required (the device has KernelSU):
+
+1. Run `mitm_start` once: mitmdump creates its CA in `~/.mitmproxy/mitmproxy-ca-cert.pem` of the server's HOME (that HOME must stay stable — the CA on the device must keep matching it).
+2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT, every script read line by line before install): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+.
+
+After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still need `ssl_kill_switch`.
 
 **Patching and signing (4)**
 
