@@ -44,6 +44,7 @@ OUTPUT_SUFFIXES = {
 # Android symbol names have no versioned '@@' forms (bionic does not symbol-version).
 SYMBOL_PATTERN = r"(0x[0-9a-fA-F]{1,16}|[A-Za-z0-9_.]{1,196}(?:@plt)?)"
 _SYMBOL = re.compile(SYMBOL_PATTERN)
+_CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
 _SERIAL = re.compile(r"[A-Za-z0-9._:\-]{1,100}")
 _REMOTE_PATH = re.compile(r"/[A-Za-z0-9._/\-]{1,200}")
@@ -54,11 +55,62 @@ _SENSITIVE_HOME = (
     ".git-credentials", ".config/gh", ".config/opencode", ".config/git", ".claude", ".claude.json",
     ".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".profile", ".zshrc", ".zshenv",
     ".zprofile", ".zlogin", ".config/fish", ".local/share/keyrings",
+    # R7-3: private keys and credential stores. Files, not whole dirs,
+    # where the tool's own workflows reach in: the mitmproxy CA cert
+    # (~/.mitmproxy/mitmproxy-ca-cert.cer) is pushed to devices, and
+    # ~/.android/debug.keystore is a legitimate keystore_path — so
+    # ~/.android and ~/.mitmproxy as whole directories are NOT listed.
+    ".android/adbkey",
+    ".mitmproxy/mitmproxy-ca.pem", ".mitmproxy/mitmproxy-ca.p12",
+    ".mitmproxy/mitmproxy-dhparam.pem",
+    ".config/android-re-mcp",  # plaintext [signing] passwords
+    ".gradle",  # gradle.properties can hold credentials
+    ".m2/settings.xml",  # maven credentials
+    ".password-store",
+    ".bash_history", ".zsh_history", ".python_history",
+    ".mozilla",  # browser profile: cookies, logins
+    ".config/gcloud",  # application-default credentials
+    ".config/google-chrome", ".config/chromium",
 )
 
 
 class GuardError(ValueError):
     """Raised when a tool call is refused."""
+
+
+def check_class_name(value: Any, key: str = "class_name") -> str:
+    """Validate a dotted Java class name before it becomes a path (R7-2).
+
+    Dotted names only — the smali form `Lcom/example/Foo;` is not
+    accepted. Segments are non-empty word-character runs (plus `$` for
+    obfuscated inner classes; digit-leading segments like `a.1.b` exist
+    in obfuscated output and are fine). A leading dot would make
+    `.tmp.x.Secret` an absolute path when joined, so it is refused
+    along with trailing dots, empty segments, `..`, slashes, backslash
+    and NUL.
+    """
+    bad = f"'{key}' must be a dotted Java class name (e.g. com.example.Foo)"
+    if not isinstance(value, str) or not value:
+        raise GuardError(bad)
+    if any(c in value for c in ("/", "\\", "\x00", " ")):
+        raise GuardError(bad)
+    if not _CLASS_NAME.fullmatch(value):
+        raise GuardError(bad)
+    return value
+
+
+def resolve_inside(base, candidate, what: str = "path") -> Path:
+    """Resolve *candidate* and require it to stay inside *base* (R7-2).
+
+    Defense in depth on top of check_class_name: a symlink inside the
+    cache or smali directory pointing outside resolves outside base and
+    is refused.
+    """
+    base_resolved = Path(base).resolve()
+    resolved = Path(candidate).resolve()
+    if resolved != base_resolved and base_resolved not in resolved.parents:
+        raise GuardError(f"{what} resolves outside {base_resolved}")
+    return resolved
 
 
 def _csv(name: str) -> set[str]:
@@ -158,12 +210,17 @@ def validate(tool: str, args: Any) -> dict:
                     check_path(operation[subkey], f"{key}[{index}].{subkey}", tool)
     _match(args, "serial", _SERIAL, "a device serial")
     _match(args, "package", _PACKAGE, "an Android package name")
+    if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch"):
+        _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":
         _match(args, "target", _SYMBOL, "a symbol name, an 0x offset, or a symbol with an @plt suffix", required=True)
     if tool == "frida_server_push":
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
-        if "abi" in args and args["abi"] not in _ABIS:
-            raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
+    # every 'abi' argument is one of the six spellings, whatever the tool
+    # (R7-14.5: il2cpp_dump builds a filename from it; the check used to
+    # be frida_server_push-only)
+    if "abi" in args and args["abi"] not in _ABIS:
+        raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
     for key in ("port",):
         if key in args:
             try:

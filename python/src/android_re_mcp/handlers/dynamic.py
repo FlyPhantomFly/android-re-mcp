@@ -17,16 +17,18 @@ Tools (new — gap #3):
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from android_re_mcp.handlers.caps import output_cap
+from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.frida_scripts.index import (
     get_categories,
     get_script_content,
@@ -38,7 +40,10 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 from android_re_mcp.paths import data_dir, tools_dir
 
-_TOOLS_DIR = tools_dir()
+def _tools_dir() -> Path:
+    """Late-bound tools dir (1.10.0 froze it at import time, before the
+    test fixtures' isolated HOME applied)."""
+    return tools_dir()
 _MAX_RANGE_MB = 1024
 
 
@@ -58,6 +63,39 @@ def frida_endpoint() -> str | None:
     return os.environ.get("ANDROID_RE_MCP_FRIDA_ENDPOINT", "").strip() or None
 
 
+def attach_with_pid_fallback(device, package):
+    """device.attach(identifier) with the identifier→pid map fallback.
+
+    frida's attach-by-name matches the process *name* (often the app
+    label, e.g. "Termux:API"), not the package identifier
+    ("com.termux.api") — map identifier → pid via
+    enumerate_applications, then via enumerate_processes, then attach
+    by pid. Shared by frida_attach and ssl_kill_switch (R7-11).
+    """
+    try:
+        return device.attach(package)
+    except Exception:  # noqa: BLE001 — D-6: fall through to the id→pid map
+        pid = None
+        try:
+            for app in device.enumerate_applications():
+                if app.identifier == package and app.pid:
+                    pid = app.pid
+                    break
+        except Exception:  # noqa: BLE001 — enumerate may be blocked
+            pass
+        if pid is None:
+            try:
+                for proc in device.enumerate_processes():
+                    if proc.name == package:
+                        pid = proc.pid
+                        break
+            except Exception:  # noqa: BLE001
+                pass
+        if pid is None:
+            raise
+        return device.attach(pid)
+
+
 def _get_frida_device(timeout: int = 10):
     """A frida device: the configured endpoint, else USB discovery."""
     import frida  # type: ignore[import]
@@ -66,6 +104,33 @@ def _get_frida_device(timeout: int = 10):
     if endpoint:
         return frida.get_device_manager().add_remote_device(endpoint)
     return frida.get_usb_device(timeout=timeout)
+
+
+def quiet_log_handler(queue=None):
+    """A frida log handler that never writes to stdout (R7-1).
+
+    frida's `Script.default_log_handler` prints `console.log` output
+    (level `info`) to stdout — which the stdio transport uses as the
+    JSON-RPC stream, so one `console.log` from a script corrupts the
+    protocol. With a *queue*, script logs are routed into the same
+    queue as `send` messages; without one, to stderr.
+    """
+    import sys
+
+    def handler(level: str, text: str) -> None:
+        line = f"[console.{level}] {text}"
+        if queue is not None:
+            queue.put(line)
+        else:
+            print(line, file=sys.stderr)
+
+    return handler
+
+
+def attach_log_handler(script, queue=None):
+    """Create-and-set in one step; returns the script for chaining."""
+    script.set_log_handler(quiet_log_handler(queue))
+    return script
 
 
 def _missing(tool: str, hint: str = "") -> dict:
@@ -150,32 +215,7 @@ class DynamicHandler:
         script_config = args.get("config") or None
         try:
             device = _get_frida_device()
-            try:
-                session = device.attach(package)
-            except Exception:  # noqa: BLE001 — D-6: fall through to the id→pid map
-                # frida's attach-by-name matches the process *name* (often
-                # the app label, e.g. "Termux:API"), not the package
-                # identifier ("com.termux.api"). Map identifier → pid via
-                # enumerate_applications, then attach by pid.
-                pid = None
-                try:
-                    for app in device.enumerate_applications():
-                        if app.identifier == package and app.pid:
-                            pid = app.pid
-                            break
-                except Exception:  # noqa: BLE001 — enumerate may be blocked
-                    pass
-                if pid is None:
-                    try:
-                        for proc in device.enumerate_processes():
-                            if proc.name == package:
-                                pid = proc.pid
-                                break
-                    except Exception:  # noqa: BLE001
-                        pass
-                if pid is None:
-                    raise
-                session = device.attach(pid)
+            session = attach_with_pid_fallback(device, package)
             self._frida_device = device
             self._frida_session = session
             self._attached_package = package
@@ -342,6 +382,7 @@ class DynamicHandler:
             proc = subprocess.run(
                 ["objection", "--gadget", package, "run", command],
                 capture_output=True, text=True, timeout=_TIMEOUT,
+                       stdin=subprocess.DEVNULL,
             )
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
@@ -477,14 +518,25 @@ class DynamicHandler:
                 token=None,
                 keepalive_interval=-1,
             )
+            server_used = "hluda-endpoint"
         except Exception:  # noqa: BLE001
             # Fall back to the standard device discovery (hluda may still be
             # reachable over USB or via the configured endpoint).
             try:
                 device = _get_frida_device(timeout=10)
+                server_used = "stock-usb-fallback"
             except Exception as exc2:  # noqa: BLE001
                 return {"status": "error", "tool": "frida_hluda", "error": str(exc2)}
 
+        if self._frida_session is not None:
+            # a new session replaces the old one — detach it first so its
+            # hooks die with it instead of leaking (R7-11)
+            try:
+                self._frida_session.detach()
+            except Exception:  # noqa: BLE001 — already gone
+                pass
+
+        pid = None
         try:
             pid = device.spawn([package])
             session = device.attach(pid)
@@ -501,6 +553,10 @@ class DynamicHandler:
             )
 
             device.resume(pid)
+            note = ("Using hluda/StrongR-Frida — Frida detection bypassed at server level"
+                    if server_used == "hluda-endpoint" else
+                    f"fallback: the hluda endpoint on port {hluda_port} was unreachable — "
+                    "using the stock device, Frida detection is NOT bypassed at server level")
             return {
                 "status": "ok",
                 "tool": "frida_hluda",
@@ -508,11 +564,18 @@ class DynamicHandler:
                     "package": package,
                     "pid": pid,
                     "hluda_port": hluda_port,
-                    "note": "Using hluda/StrongR-Frida — Frida detection bypassed at server level",
+                    "server": server_used,
+                    "note": note,
                     **result,
                 },
             }
         except Exception as exc:  # noqa: BLE001
+            if pid is not None:
+                # a failure after spawn leaves the app suspended — resume it
+                try:
+                    device.resume(pid)
+                except Exception:  # noqa: BLE001 — best effort
+                    pass
             return {"status": "error", "tool": "frida_hluda", "error": str(exc),
                     "hint": "Ensure hluda frida-server is running: adb shell /data/local/tmp/frida-server &"}
 
@@ -525,15 +588,16 @@ class DynamicHandler:
         if not _check_tool("adb"):
             return _missing("adb", "Install Android SDK Platform-Tools")
 
-        abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86
+        abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86 | arm64-v8a | armeabi-v7a
         use_hluda = bool(args.get("hluda", False))
         remote_path = args.get("remote_path", "/data/local/tmp/frida-server")
+        serial = args.get("serial")
 
         # Determine frida version
         frida_version: Optional[str] = None
         if _check_tool("frida"):
             try:
-                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, timeout=5)
+                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
                 frida_version = r.stdout.strip()
             except Exception:  # noqa: BLE001
                 pass
@@ -546,24 +610,40 @@ class DynamicHandler:
                 "hint": "pip install frida-tools",
             }
 
-        # Look for a matching server binary in ~/tools/
+        # R7-10: the guard allows the Android ABI spellings; map them all
+        # explicitly and refuse unknown values instead of defaulting to
+        # arm64 (armeabi-v7a pushed a 64-bit server to a 32-bit device).
         abi_map = {"arm64": "android-arm64", "arm": "android-arm",
-                   "x86_64": "android-x86_64", "x86": "android-x86"}
-        android_abi = abi_map.get(abi, "android-arm64")
+                   "x86_64": "android-x86_64", "x86": "android-x86",
+                   "arm64-v8a": "android-arm64", "armeabi-v7a": "android-arm"}
+        android_abi = abi_map.get(abi)
+        if android_abi is None:
+            return {"status": "error", "tool": "frida_server_push",
+                    "error": (f"unknown abi '{abi}' — expected one of "
+                              + ", ".join(sorted(abi_map)))}
 
-        # Search common locations
-        search_dirs = [_TOOLS_DIR, Path("/opt/frida")]
+        # Search common locations. The hluda flag selects the file family
+        # (hluda-server-* vs frida-server-*) — 1.10.0 pushed a stock server
+        # with hluda: true. The version must match on dot-separated tokens:
+        # a substring test made 16.1.1 match 16.1.11.
+        version_re = re.compile(rf"(?<![\d.]){re.escape(frida_version)}(?![\d.])")
+        search_dirs = [_tools_dir(), Path("/opt/frida")]
         server_binary: Optional[Path] = None
         for d in search_dirs:
             if not d.exists():
                 continue
             for f in d.iterdir():
-                if (("hluda" in f.name.lower() or "frida-server" in f.name.lower())
-                        and android_abi in f.name
-                        and frida_version in f.name
-                        and f.is_file()):
-                    server_binary = f
-                    break
+                lower = f.name.lower()
+                if not f.is_file():
+                    continue
+                if use_hluda and "hluda" not in lower:
+                    continue
+                if not use_hluda and "frida-server" not in lower:
+                    continue
+                if android_abi not in f.name or not version_re.search(f.name):
+                    continue
+                server_binary = f
+                break
             if server_binary:
                 break
 
@@ -581,24 +661,47 @@ class DynamicHandler:
                 "status": "missing_tool",
                 "tool": "frida_server_push",
                 "error": f"No matching frida-server binary found for version={frida_version} abi={android_abi}",
-                "hint": f"Download from: {download_url}\nSave to: {_TOOLS_DIR}/",
+                "hint": f"Download from: {download_url}\nSave to: {_tools_dir()}/",
                 "frida_version": frida_version,
                 "expected_abi": android_abi,
             }
 
-        # Push to device
+        # A saved .xz is decompressed with lzma first (1.10.0 pushed the
+        # compressed file and chmod'ed it as if it were the binary).
+        push_path = server_binary
+        decompressed_note = None
+        if server_binary.suffix == ".xz":
+            import lzma
+
+            from android_re_mcp.paths import scratch_dir
+
+            push_path = scratch_dir("frida-server") / server_binary.name[:-len(".xz")]
+            push_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                with lzma.open(server_binary) as src, open(push_path, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+            except Exception as exc:  # noqa: BLE001 — corrupt archive
+                return {"status": "error", "tool": "frida_server_push",
+                        "error": (f"cannot decompress {server_binary}: {exc} — "
+                                  "save the extracted binary, not the .xz")}
+            decompressed_note = f"decompressed {server_binary.name} with lzma before pushing"
+
+        # Push to device (serial goes to every adb call; 1.10.0 ignored it)
+        adb_cmd = ["adb"] + (["-s", serial] if serial else [])
         try:
             push = subprocess.run(
-                ["adb", "push", str(server_binary), remote_path],
+                adb_cmd + ["push", str(push_path), remote_path],
                 capture_output=True, text=True, timeout=60,
+                stdin=subprocess.DEVNULL,
             )
             if push.returncode != 0:
                 return {"status": "error", "tool": "frida_server_push",
                         "error": push.stderr or push.stdout}
 
             chmod = subprocess.run(
-                ["adb", "shell", "chmod", "755", remote_path],
+                adb_cmd + ["shell", "chmod", "755", remote_path],
                 capture_output=True, text=True, timeout=10,
+                stdin=subprocess.DEVNULL,
             )
 
             if chmod.returncode != 0:
@@ -609,13 +712,15 @@ class DynamicHandler:
                 "status": "ok",
                 "tool": "frida_server_push",
                 "output": {
-                    "local_binary": str(server_binary),
+                    "local_binary": str(push_path),
                     "remote_path": remote_path,
                     "frida_version": frida_version,
                     "abi": android_abi,
                     "hluda": use_hluda,
+                    "serial": serial,
                     "start_command": f"adb shell {remote_path} &",
                     "note": "Start the server then re-run your Frida tool.",
+                    **({"decompressed": decompressed_note} if decompressed_note else {}),
                 },
             }
         except subprocess.TimeoutExpired:
@@ -711,15 +816,17 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 done.set()
 
         try:
-            script = self._frida_session.create_script(dump_script)
+            script = attach_log_handler(self._frida_session.create_script(dump_script))
             script.on("message", on_message)
             script.load()
             done.wait(timeout=120)
             script.unload()
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "frida_memdump", "error": str(exc)}
+        timed_out = not done.is_set()  # 1.10.0 never said the wait expired
 
         total_bytes = sum(r["size"] for r in ranges_written)
+        ranges_shown, ranges_info = cap_items(ranges_written, "dump fewer ranges per call")
         return {
             "status": "ok",
             "tool": "frida_memdump",
@@ -730,7 +837,9 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 "total_ranges": skipped_summary.get("total_ranges", len(ranges_written)),
                 "skipped_large": skipped_summary.get("skipped_large", 0),
                 "max_range_mb": max_range_mb,
-                "ranges": ranges_written,
+                "timed_out": timed_out,
+                "ranges": ranges_shown,
+                "ranges_capped": ranges_info,
             },
         }
 
@@ -773,7 +882,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
         config = {"SEARCH_STRING": search_str, "SEARCH_HEX": search_hex,
                   "MAX_RESULTS": max_results}
         try:
-            script = self._frida_session.create_script(scan_script_src)
+            script = attach_log_handler(self._frida_session.create_script(scan_script_src))
             script.on("message", on_message)
             script.load()
             try:
@@ -784,17 +893,21 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                 done_event.clear()
                 patched = scan_script_src
                 if search_str:
+                    # json.dumps quotes+escapes for a JS string literal; the
+                    # raw f-string splice let a value with a quote terminate
+                    # the literal and inject script (R7-14.1)
                     patched = patched.replace(
-                        'var SEARCH_STRING = "";', f'var SEARCH_STRING = "{search_str}";', 1
+                        'var SEARCH_STRING = "";',
+                        f'var SEARCH_STRING = {json.dumps(search_str)};', 1
                     )
                 if search_hex:
                     patched = patched.replace(
-                        'var SEARCH_HEX = "";', f'var SEARCH_HEX = "{search_hex}";', 1
+                        'var SEARCH_HEX = "";', f'var SEARCH_HEX = {json.dumps(search_hex)};', 1
                     )
                 patched = patched.replace(
                     'var MAX_RESULTS = 50;', f'var MAX_RESULTS = {max_results};', 1
                 )
-                script = self._frida_session.create_script(patched)
+                script = attach_log_handler(self._frida_session.create_script(patched))
                 script.on("message", on_message)
                 script.load()
             done_event.wait(timeout=60)
@@ -827,7 +940,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
         `var X = …` lines, which broke on quote-bearing values.
         """
         q = self._output_queue
-        script = self._frida_session.create_script(src)
+        script = attach_log_handler(self._frida_session.create_script(src), queue=q)
 
         def on_message(message: dict, data: Any) -> None:  # noqa: ARG001
             if message.get("type") == "send":

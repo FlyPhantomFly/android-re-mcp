@@ -16,7 +16,7 @@ repo=$(git rev-parse --show-toplevel)
 python "$repo/.opencode/skills/android-re-mcp-release-check/scripts/release_check.py" --repo "$repo"
 ```
 
-It reads versions from `python/pyproject.toml` and the top `CHANGELOG.md` entry, tool counts from `README.md` and `server.py`, the dexfile-cli pin and installer message from `setup/install_tool.py`, and compares the topmost "Suite N passed + M skipped" line (case-insensitive, `now` optional) with what pytest collects here. The Unreleased line wins over historical summaries.
+It reads versions from `python/pyproject.toml` and the top `CHANGELOG.md` entry, tool counts from `README.md` and `server.py`, the dexfile-cli pin and installer message from `setup/install_tool.py` (parsed with `ast`: the shared `_DEXFILE_CLI_VERSION` constant and the f-string URL/message built from it, with the legacy literal tuple layout still supported), and compares the topmost "Suite N passed + M skipped" line (case-insensitive, `now` optional) with what pytest collects here. The Unreleased line wins over historical summaries.
 
 ### 2. Inspect every issue
 

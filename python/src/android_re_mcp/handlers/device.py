@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import shlex
 import shutil
 import subprocess
 import threading
@@ -47,7 +46,7 @@ def _adb(*args: str, serial: Optional[str] = None, timeout: int = _TIMEOUT) -> s
     if serial:
         cmd += ["-s", serial]
     cmd += list(args)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
 
 
 class DeviceHandler:
@@ -101,10 +100,13 @@ class DeviceHandler:
             return _missing_adb()
         command = args.get("command", "")
         serial = args.get("serial")
-        # Split the command string safely so it works on both Windows and Linux
-        cmd_parts = shlex.split(command) if command else []
+        if not command or not command.strip():
+            return {"status": "error", "tool": "adb",
+                    "error": "command is empty — adb shell with no command opens an interactive shell"}
         try:
-            proc = _adb("shell", *cmd_parts, serial=serial)
+            # one argument: adb joins its shell arguments with spaces on the
+            # device, so splitting here loses the command's own quoting
+            proc = _adb("shell", command, serial=serial)
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
                 "tool": "adb",
@@ -200,6 +202,7 @@ class DeviceHandler:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
+                                    stdin=subprocess.DEVNULL,
             )
             self._logcat_running = True
             self._logcat_queue = queue.Queue(maxsize=50_000)
@@ -353,11 +356,14 @@ class DeviceHandler:
                 proc = subprocess.run(
                     ["hermes-dec", str(bundle_file), "-o", str(out_js)],
                     capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0 and out_js.exists():
                     return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
-                # hermes-dec sometimes writes to stdout instead
-                if proc.stdout:
+                # hermes-dec sometimes writes to stdout instead — only on a
+                # clean exit; a failing run's stdout is diagnostics, not a
+                # decode (1.10.0 treated ANY non-empty stdout as success)
+                if proc.returncode == 0 and proc.stdout:
                     out_js.write_text(proc.stdout, encoding="utf-8")
                     return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
             except Exception:  # noqa: BLE001
@@ -369,6 +375,7 @@ class DeviceHandler:
                 proc = subprocess.run(
                     ["hbctool", "disasm", str(bundle_file), str(out_dir / "hbc_disasm")],
                     capture_output=True, text=True, timeout=120,
+                           stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0:
                     return {
@@ -496,6 +503,7 @@ class DeviceHandler:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
+                       stdin=subprocess.DEVNULL,
             )
             return {
                 "status": "ok",
@@ -539,7 +547,7 @@ class DeviceHandler:
         cmd += ["exec-out", "screencap", "-p"]
 
         try:
-            result = subprocess.run(cmd, capture_output=True, timeout=15)
+            result = subprocess.run(cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
             if result.returncode != 0:
                 return {
                     "status": "error",

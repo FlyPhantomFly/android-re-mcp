@@ -2,16 +2,21 @@
 handlers/dex.py — DEX surgery via the pinned dexfile-cli jar (E-PY-17).
 
 dexfile-cli (https://github.com/FlyPhantomFly/dexfile-cli, MIT) wraps
-com.v7878.dex (DexFile v1.7.0) — read, convert, patch, assemble and split
-dex files, including dex 041 containers, odex variants, hidden-API flags
-and (read-side) cdex inside packer-shuffled blobs. The jar is a pinned
-SHA-256 ``--setup`` download into ~/tools, invoked exactly like apktool.
+com.v7878.dex (DexFile; the vendored build is the b0a4837 snapshot —
+see dexfile-cli vendor/README.md) — read, convert, patch, assemble and
+split dex files, including dex 041 containers, odex variants, hidden-API
+flags and (read-side) cdex inside packer-shuffled blobs. The jar is a
+pinned SHA-256 ``--setup`` download into ~/tools, invoked exactly like
+apktool.
 
 Every call is one subprocess; one JSON object comes back on stdout, with
-exit codes 0 ok / 2 usage / 3 not-a-dex / 4 invalid-dex mapped to honest
-statuses. List outputs ride the E-PY-15 caps. The dex-patch fast loop is:
-dex_extract → dex_patch → zipfile swap → apk_sign (no apktool resource
-rebuild); the smali_patch → apk_rebuild_sign loop stays the general path.
+exit codes 0 ok / 1 unexpected / 2 usage / 3 not-a-dex / 4 invalid-dex /
+5 ambiguous-odex mapped to honest statuses (the CLI has emitted 5 for an
+ambiguous-odex refusal since 0.2.2). List outputs ride the E-PY-15
+caps; this wrapper caps each call at _TIMEOUT (the CLI has no internal
+time cap of its own). The dex-patch fast loop is: dex_extract →
+dex_patch → zipfile swap → apk_sign (no apktool resource rebuild); the
+smali_patch → apk_rebuild_sign loop stays the general path.
 """
 
 from __future__ import annotations
@@ -27,18 +32,31 @@ import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
-from android_re_mcp.paths import data_dir, tools_dir
+from android_re_mcp.handlers.apkops import ApkOpsHandler
+from android_re_mcp import guard
+from android_re_mcp.handlers.apkscan import (
+    _read_entry,
+    entry_cap_mb,
+    read_file_capped,
+    sha256_file,
+)
+from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 
 _JAR_NAME = "dexfile-cli.jar"
-_TIMEOUT = 600  # dex surgery on huge packs; the CLI itself caps at 1800s reads
+_TIMEOUT = 600  # dex surgery on huge packs; the wrapper's own cap — the CLI has none
 
 _VALID_OPS = ("replace-const-string", "rename", "retarget-invoke", "flip-flags", "replace-method-body")
 _VALID_FLAGS = {"PUBLIC", "PRIVATE", "PROTECTED", "STATIC", "FINAL", "SYNCHRONIZED",
                 "VOLATILE", "BRIDGE", "TRANSIENT", "VARARGS", "NATIVE", "INTERFACE",
                 "ABSTRACT", "STRICT", "SYNTHETIC", "ANNOTATION", "ENUM", "CONSTRUCTOR",
                 "DECLARED_SYNCHRONIZED"}
-_VALID_VERSIONS = ("035", "036", "037", "038", "039", "040", "041")
+
+# B5: the JVM itself rejects the jar's classes before the CLI's main() runs.
+# OpenJDK prints e.g. "UnsupportedClassVersionError: ... class file version
+# 61.0" (Java 17 bytecode); older JVMs may print just the exception name.
+_OLD_JVM_PATTERN = re.compile(
+    r"UnsupportedClassVersionError|class file version (?:5[5-9]|6[0-9]|7[0-9])\.\d"
+)
 
 _OP_REQUIREMENTS = {
     "replace-const-string": ("old", "new"),
@@ -74,36 +92,143 @@ class DexHandler:
             }
         return str(jar), java
 
+    # B1: the CLI prints UTF-8 always (0.3.x re-binds stdout/stderr to
+    # UTF-8 PrintStreams), but under a C-locale host the JVM launcher
+    # decodes ARGV and encodes FILE NAMES with sun.jnu.encoding
+    # (ANSI_X3.4-1968) — non-ASCII paths and args get mangled or rejected
+    # before main() runs. Two mitigations, in order of preference:
+    #   1. if the system has any UTF-8 locale, hand it to the child via
+    #      LC_ALL/LANG — that fixes args AND paths in one step;
+    #   2. otherwise route non-ASCII ARGUMENTS through --args-file (a
+    #      UTF-8 JSON array file; the file PATH itself stays ASCII via
+    #      mkstemp). Non-ASCII file PATHS are not repairable this way —
+    #      the CLI reports that honestly as a usage error with the
+    #      locale hint, and the wrapper passes it through.
+
+    def _detect_utf8_locale(self) -> str | None:
+        """First UTF-8 locale from `locale -a`, or None. Mockable in tests."""
+        try:
+            proc = subprocess.run(["locale", "-a"], capture_output=True, text=True,
+                                  timeout=5, stdin=subprocess.DEVNULL)
+        except Exception:  # noqa: BLE001 — no locale binary, odd OSError
+            return None
+        for line in (proc.stdout or "").splitlines():
+            name = line.strip().strip('"')
+            norm = name.replace("-", "_").lower()
+            if norm.endswith(".utf8") or norm.endswith(".utf_8"):
+                return name
+        return None
+
+    def _prepare_run(self, cli_args: list[str]) -> tuple[dict, list[str], bool]:
+        """Build the child environment and decide on --args-file routing.
+
+        Returns (env, argv_cli_args, route_through_args_file).
+        """
+        env = os.environ.copy()
+        try:
+            utf8_locale = self._detect_utf8_locale()
+        except Exception:  # noqa: BLE001 — a broken probe must not break the run
+            utf8_locale = None
+        if utf8_locale:
+            env["LC_ALL"] = utf8_locale
+            env["LANG"] = utf8_locale
+            return env, cli_args, False
+        # no UTF-8 locale on the system: the launcher will mangle non-ASCII
+        # argv — route through --args-file when there is any
+        route = any(not arg.isascii() for arg in cli_args)
+        return env, cli_args, route
+
     def _run(self, tool: str, cli_args: list[str]) -> dict:
         required = self._require(tool)
         if isinstance(required, dict):
             return required
         jar, java = required
+        env, cli_args, route_args_file = self._prepare_run(cli_args)
+
+        args_file: str | None = None
         try:
-            proc = subprocess.run(
-                [java, "-jar", jar, *cli_args],
-                capture_output=True, text=True, timeout=_TIMEOUT,
-            )
-        except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": tool,
-                    "error": f"dexfile-cli timed out after {_TIMEOUT}s"}
-        except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": tool, "error": str(exc)}
+            if route_args_file:
+                fd, name = tempfile.mkstemp(prefix="dex-args-", suffix=".json", dir=data_dir())
+                with os.fdopen(fd, "w", encoding="ascii") as fh:
+                    # ensure_ascii keeps the FILE pure ASCII (json escapes the
+                    # non-ASCII code points); the CLI reads it back as UTF-8
+                    json.dump(cli_args, fh, ensure_ascii=True)
+                args_file = name
+                call_args = [java, "-jar", jar, "--args-file", name]
+            else:
+                call_args = [java, "-jar", jar, *cli_args]
+            try:
+                proc = subprocess.run(
+                    call_args,
+                    capture_output=True, timeout=_TIMEOUT,
+                    encoding="utf-8", errors="replace",  # B1: decode the CLI's UTF-8 output
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                )
+            except subprocess.TimeoutExpired:
+                return {"status": "error", "tool": tool,
+                        "error": f"dexfile-cli timed out after {_TIMEOUT}s"}
+            except Exception as exc:  # noqa: BLE001
+                return {"status": "error", "tool": tool, "error": str(exc)}
+
+            if route_args_file and proc.returncode == 2:
+                text = (proc.stdout or "") + (proc.stderr or "")
+                if "unknown flag '--args-file'" in text:
+                    # pre-0.3.x jar without --args-file: retry with direct argv
+                    # (the non-ASCII args will mangle, but the pre-existing
+                    # behavior is the honest fallback)
+                    try:
+                        proc = subprocess.run(
+                            [java, "-jar", jar, *cli_args],
+                            capture_output=True, timeout=_TIMEOUT,
+                            encoding="utf-8", errors="replace",
+                            env=env,
+                            stdin=subprocess.DEVNULL,
+                        )
+                    except subprocess.TimeoutExpired:
+                        return {"status": "error", "tool": tool,
+                                "error": f"dexfile-cli timed out after {_TIMEOUT}s"}
+                    except Exception as exc:  # noqa: BLE001
+                        return {"status": "error", "tool": tool, "error": str(exc)}
+        finally:
+            if args_file is not None:
+                Path(args_file).unlink(missing_ok=True)
 
         stdout = proc.stdout.strip()
+        if proc.returncode == 0 and stdout and not stdout.startswith(("{", "[")):
+            # a 1.10.0 'ok' whose result was an error dict: the CLI printed
+            # something else — report it honestly instead
+            return {"status": "error", "tool": tool,
+                    "error": f"dexfile-cli printed non-JSON output: {stdout[:300]}"}
         try:
             parsed = json.loads(stdout) if stdout else {}
         except json.JSONDecodeError:
             parsed = {"error": (stdout or proc.stderr).strip()[:800]}
+        if isinstance(parsed, list):  # parsed.get would raise on an array
+            parsed = {"error": "unexpected JSON-array output from dexfile-cli",
+                      "raw": json.dumps(parsed)[:400]}
         if proc.returncode == 0:
             return {"status": "ok", "tool": tool, "result": parsed}
+        # B5: a JVM too old for the jar's classes dies before the CLI's main()
+        # runs — stdout is empty and stderr carries the UnsupportedClassVersion-
+        # Error. That is a tool-harness problem, not an unexpected CLI error:
+        # report it missing_tool-style with the JDK 17+ hint. No extra
+        # `java -version` call per invocation — the stderr pattern is enough.
+        stderr_text = (proc.stderr or "").strip()
+        if _OLD_JVM_PATTERN.search(stderr_text):
+            return {"status": "missing_tool", "tool": tool,
+                    "error": "the java on PATH is too old for dexfile-cli: "
+                             + stderr_text[:300],
+                    "hint": "Install JDK 17+ and make sure it is the java on PATH "
+                            "(the jar's classes are Java 17 bytecode, class major 61)"}
         kind = parsed.get("kind", "unexpected")
         message = str(parsed.get("error") or (proc.stderr or "jvm error").strip())[:800]
         return {"status": "error", "tool": tool, "error": message, "kind": kind}
 
     def _default_dir(self, input_path: str, suffix: str) -> str:
-        stem = Path(input_path).stem or "dex"
-        return str(data_dir() / "dex" / f"{stem}{suffix}")
+        # stem+path/size/mtime key: two different base.apk files must not
+        # share results (1.10.0 keyed by stem alone — R7-12)
+        return str(data_dir() / "dex" / artifact_key(input_path, suffix))
 
     # ── dex_info ──────────────────────────────────────────────────────────
 
@@ -111,6 +236,10 @@ class DexHandler:
         """[TOOL] Read-only dex metadata: version, target API, counts."""
         dex_path = args.get("dex_path", "")
         cli_args = ["info", dex_path]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
+        if args.get("era"):
+            cli_args += ["--era", str(args["era"])]
         if args.get("scan"):
             cli_args += ["--scan"]
         if args.get("classes"):
@@ -135,7 +264,12 @@ class DexHandler:
         """[TOOL] Pull every classes*.dex out of an APK (041 containers split)."""
         input_path = args.get("apk_path") or args.get("dex_path") or ""
         out_dir = args.get("output_dir") or self._default_dir(input_path, "_extract")
-        return self._run("dex_extract", ["extract", input_path, "--out", out_dir])
+        cli_args = ["extract", input_path, "--out", out_dir]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
+        if args.get("era"):
+            cli_args += ["--era", str(args["era"])]
+        return self._run("dex_extract", cli_args)
 
     # ── dex_convert ───────────────────────────────────────────────────────
 
@@ -254,9 +388,20 @@ class DexHandler:
             for key in _OP_REQUIREMENTS[op_type]:
                 if key not in op or op[key] in ("", None):
                     return f"op '{op_type}' is missing required field '{key}'"
+            # C2 (wrapper half): mirror the CLI's per-op validation so a bad
+            # op is refused with a wrapper-side message instead of a CLI
+            # usage error after the temp file round-trip.
+            if op_type == "rename" and op.get("target") in ("method", "field"):
+                if "name" not in op or op["name"] in ("", None):
+                    return (f"rename op with target '{op['target']}' is missing "
+                            f"required field 'name'")
             if op_type == "rename" and op.get("target") not in ("class", "method", "field"):
                 return "rename op needs target: class|method|field"
             if op_type == "flip-flags":
+                if "method" in op and "field" in op:
+                    return "flip-flags takes 'method' or 'field', not both"
+                if "set" not in op and "clear" not in op:
+                    return "flip-flags needs 'set' or 'clear' (a list of flag names)"
                 for direction in ("set", "clear"):
                     flags = op.get(direction, [])
                     if not isinstance(flags, list):
@@ -282,7 +427,7 @@ class DexHandler:
             return {"status": "error", "tool": "dex_assemble",
                     "error": "provide smali_text or path (a .smali file)"}
         out_path = args.get("output_path") or str(
-            data_dir() / "dex" / f"assemble-{int(time.time())}.dex")
+            data_dir() / "dex" / f"assemble-{time.time_ns()}.dex")  # ns: no same-second collision
 
         cli_args = ["assemble"]
         if args.get("api"):
@@ -294,6 +439,7 @@ class DexHandler:
         else:
             scratch = Path(data_dir())
             fd, tmp_name = tempfile.mkstemp(prefix="dex-assemble-", suffix=".smali", dir=scratch)
+            os.close(fd)  # the descriptor leaked in 1.10.0; the write path re-opens by name
             Path(tmp_name).write_text(smali_text, encoding="utf-8")
             cli_args.append(tmp_name)
 
@@ -314,6 +460,8 @@ class DexHandler:
         dex_path = args.get("dex_path", "")
         out_dir = args.get("output_dir") or self._default_dir(dex_path, "_split")
         cli_args = ["split", dex_path, "--out", out_dir]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
         if args.get("allow_ambiguous"):
@@ -336,16 +484,30 @@ class DexHandler:
         apk_path = args.get("apk_path", "")
 
         targets: list[str] = []
+        skipped_entries: list[str] = []
         if dex_path:
             targets.append(dex_path)
         elif apk_path and Path(apk_path).is_file():
             # try every classes*.dex inside the APK until the class is found
-            scratch = Path(data_dir()) / "outline"
+            scratch = Path(data_dir()) / "outline" / artifact_key(apk_path)
+            scratch_resolved = scratch.resolve()
             try:
                 with zipfile.ZipFile(apk_path) as z:
                     for name in sorted(n for n in z.namelist()
                                        if n.startswith("classes") and n.endswith(".dex")):
-                        p = scratch / Path(apk_path).stem / name
+                        # C6: a hostile entry name ("classes/../../x.dex")
+                        # resolved outside the per-APK scratch dir (reproduced:
+                        # a crafted APK wrote escape.dex outside the intended
+                        # subdir, and a deeper ".." run resolves to a
+                        # host-controlled path). The entry-name rule is the
+                        # same one zip_update writes with; a resolved-path
+                        # check is the backstop.
+                        problem = ApkOpsHandler._entry_name_problem(name)
+                        target = scratch / Path(apk_path).stem / name
+                        if problem or not target.resolve().is_relative_to(scratch_resolved):
+                            skipped_entries.append(name)
+                            continue
+                        p = target
                         p.parent.mkdir(parents=True, exist_ok=True)
                         if not p.exists():
                             data = _read_entry(z, z.getinfo(name), entry_cap_mb())
@@ -359,10 +521,20 @@ class DexHandler:
             return {"status": "error", "tool": "dex_read_class_outline",
                     "error": "provide dex_path or apk_path"}
 
+        if not targets and skipped_entries:
+            return {"status": "error", "tool": "dex_read_class_outline",
+                    "error": (f"the APK's classes*.dex entries are all unusable "
+                              f"({len(skipped_entries)} skipped with unsafe names); "
+                              f"entry names: {', '.join(skipped_entries[:5])}")}
+
         last = None
         for target in targets:
-            result = self._run("dex_read_class_outline",
-                               ["outline", target, "--class", class_name])
+            cli_args = ["outline", target, "--class", class_name]
+            if args.get("api"):
+                cli_args += ["--api", str(args["api"])]
+            if args.get("era"):
+                cli_args += ["--era", str(args["era"])]
+            result = self._run("dex_read_class_outline", cli_args)
             if result.get("status") == "ok":
                 return result
             last = result
@@ -382,19 +554,27 @@ class DexHandler:
         if not class_name:
             return {"status": "error", "tool": "dex_read_pseudocode",
                     "error": "class_name is required (dotted, e.g. com.example.Foo)"}
+        try:
+            guard.check_class_name(class_name)
+        except guard.GuardError as exc:
+            return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
         jadx = shutil.which("jadx")
         if jadx is None:
             return {"status": "missing_tool", "tool": "dex_read_pseudocode",
                     "error": "jadx not found on PATH.",
                     "hint": "Run android-re-mcp --setup"}
 
-        stem = Path(apk_path).stem or "apk"
-        cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / stem))
+        cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / artifact_key(apk_path)))
         # jadx --single-class writes <out>/sources/<path>/<Class>.java
         rel = class_name.replace(".", "/")
         candidates = [cache_dir / "sources" / f"{rel}.java",
                       cache_dir / f"{rel}.java"]
         source_file = next((c for c in candidates if c.is_file()), None)
+        if source_file is not None:
+            try:
+                guard.resolve_inside(cache_dir, source_file, "the class source file")
+            except guard.GuardError as exc:
+                return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
 
         if source_file is None:
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -402,6 +582,7 @@ class DexHandler:
                 proc = subprocess.run(
                     [jadx, "--single-class", class_name, "--no-res",
                      "-d", str(cache_dir), apk_path],
+                           stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=600)
             except subprocess.TimeoutExpired:
                 return {"status": "error", "tool": "dex_read_pseudocode",
@@ -412,7 +593,15 @@ class DexHandler:
                         "error": f"jadx failed on '{class_name}': "
                                  f"{(proc.stderr or proc.stdout).strip()[:400]}",
                         "hint": "use dex_read_class_outline for the structure (smali-level)"}
-            source_file = hits[0] if hits else None
+            # A13: a same-SimpleName rglob hit is only the class's file
+            # when exactly one exists; several hits are ambiguous (the
+            # wrong package's file was returned as ok in 1.10.0)
+            source_file = hits[0] if len(hits) == 1 else None
+            if source_file is not None:
+                try:
+                    guard.resolve_inside(cache_dir, source_file, "the class source file")
+                except guard.GuardError as exc:
+                    return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
             if source_file is None:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": f"jadx produced no source for '{class_name}'",
@@ -474,6 +663,8 @@ class DexHandler:
         """[TOOL] Dex-level diagnostics: linkage + method-body analysis (DexFile ClassPath)."""
         dex_path = args.get("dex_path") or ""
         cli_args = ["validate", dex_path]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
         if args.get("max_issues"):
@@ -509,6 +700,8 @@ class DexHandler:
         cli_args = ["merge", *[str(p) for p in dex_paths]]
         if args.get("output_path"):
             cli_args += ["--out", args["output_path"]]
+        if args.get("api"):
+            cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
         if args.get("allow_ambiguous"):
@@ -543,9 +736,37 @@ class DexHandler:
 
         entry = args.get("entry_name") or self._find_dex_entry(apk_path, dex_path)
         if not entry:
+            with zipfile.ZipFile(apk_path) as z:
+                dexes = sorted(n for n in z.namelist()
+                               if n.startswith("classes") and n.endswith(".dex"))
             return {"status": "error", "tool": "dex_swap",
-                    "error": "could not match the dex to an entry — pass entry_name explicitly "
-                             "(e.g. 'classes.dex')"}
+                    "error": (f"could not match {Path(dex_path).name} to a dex entry by name, "
+                              f"bytes or size; dex entries: {', '.join(dexes) or 'none'} — "
+                              "pass entry_name explicitly (e.g. 'classes.dex')")}
+        # C6: the entry name becomes a zip entry name — either replaced in
+        # place or APPENDED as a new entry by the no-match path (writestr).
+        # "../slipped.dex" was accepted and appended verbatim (reproduced):
+        # a landmine for any extractor of the output APK, and any entry
+        # (AndroidManifest.xml) could be overwritten with dex bytes. The
+        # rule is the same one zip_update writes with; this tool is
+        # dex-specific, so the name must also end with .dex (zip_update
+        # handles arbitrary entries).
+        if args.get("entry_name"):
+            problem = ApkOpsHandler._entry_name_problem(entry)
+            if problem:
+                return {"status": "error", "tool": "dex_swap",
+                        "error": f"entry_name refused: {problem} — pass a plain "
+                                 "entry name like 'classes2.dex'"}
+            if not entry.endswith(".dex"):
+                return {"status": "error", "tool": "dex_swap",
+                        "error": f"entry_name '{entry}' must end with .dex — this tool "
+                                 "swaps a dex entry; use zip_update for other entries"}
+        elif problem := ApkOpsHandler._entry_name_problem(entry):
+            # auto-matched against a hostile APK ("classes/../evil.dex" matches
+            # the classes*.dex filter) — refuse instead of writing the name
+            return {"status": "error", "tool": "dex_swap",
+                    "error": f"the matched entry name is refused ({problem}); "
+                             "pass entry_name explicitly"}
 
         out_path = args.get("output_apk")
         bak_note = None
@@ -556,7 +777,7 @@ class DexHandler:
                 shutil.copy2(apk_path, bak)
                 bak_note = str(bak)
 
-        dex_bytes = Path(dex_path).read_bytes()
+        dex_bytes = read_file_capped(dex_path)  # R7-12: capped, same rule as opening an archive
         tmp = Path(str(out_path) + ".tmp")
         replaced = False
         try:
@@ -596,16 +817,26 @@ class DexHandler:
 
     @staticmethod
     def _find_dex_entry(apk_path: str, dex_path: str) -> str:
-        """Match by identical bytes first (classes*.dex only), then by size."""
+        """Match: the dex file's basename as an entry name, then identical
+        bytes, then size (classes*.dex only).
+
+        An archive with more than one dex entry and no match gets NO
+        default — the caller refuses and asks for entry_name (R7-6: the
+        old dexes[0] fallback overwrote the primary dex). Only an
+        archive with exactly one dex entry may default.
+        """
         import hashlib
 
-        dex_sha = hashlib.sha256(Path(dex_path).read_bytes()).hexdigest()
+        dex_sha = sha256_file(dex_path)
         dex_size = Path(dex_path).stat().st_size
+        base = Path(dex_path).name
         with zipfile.ZipFile(apk_path) as z:
             # only the dex entries are candidates — hashing every entry of a
             # 100 MB APK would be pure waste
             dexes = sorted(n for n in z.namelist()
                            if n.startswith("classes") and n.endswith(".dex"))
+            if base in dexes:
+                return base
             cap = entry_cap_mb()
             for name in dexes:
                 data = _read_entry(z, z.getinfo(name), cap)
@@ -619,5 +850,7 @@ class DexHandler:
                     continue
                 if len(data) == dex_size:
                     return name
-            return dexes[0] if dexes else ""
+            if len(dexes) == 1:
+                return dexes[0]
+            return ""
 

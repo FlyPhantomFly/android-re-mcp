@@ -1,0 +1,87 @@
+"""Round-9 L4 (spec B5): the CLI's additive payloads reach the caller.
+
+Behavior already present — this file is test-only. `_run` parses the
+CLI's stdout and returns it verbatim as `result`, so `dex_extract`'s
+`skipped` array (A1) rides through untouched, and a CLI
+`kind:"usage"` error reaches the caller with its message and kind.
+The tests drive a fake `java` that prints those exact JSON shapes, so
+they are hermetic (no jar, no real JVM).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+
+import pytest
+
+from android_re_mcp.handlers import dex as dex_mod
+from android_re_mcp.handlers.dex import DexHandler
+
+
+@pytest.fixture
+def fake_cli(tmp_path, monkeypatch):
+    """tools dir with a jar placeholder + a fake `java` script.
+
+    Returns a setter: set(stdout_json, exit_code) installs the response.
+    """
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    (tools / "dexfile-cli.jar").write_bytes(b"PK\x03\x04")
+    monkeypatch.setattr(dex_mod, "tools_dir", lambda: tools)
+    fake = tmp_path / "java"
+    # prepend, do not replace: the script's shebang and the tools it may
+    # call still need the system PATH; tmp comes first so which("java")
+    # resolves the fake
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ.get("PATH", ""))
+    state = {"stdout": "{}", "exit": 0}
+
+    def set_response(payload: dict, exit_code: int = 0) -> None:
+        state["stdout"] = json.dumps(payload)
+        state["exit"] = exit_code
+        fake.write_text(
+            "#!/bin/sh\n"
+            # printf is a shell builtin: works even on a minimal PATH
+            f"printf '%s\\n' '{state['stdout'].replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'\n"
+            f"exit {state['exit']}\n")
+        fake.chmod(stat.S_IRWXU)
+
+    set_response({}, 0)
+    return set_response
+
+
+def test_dex_extract_surfaces_the_cli_skipped_array(fake_cli):
+    fake_cli({
+        "input": "/x/a.apk",
+        "out_dir": "/x/out",
+        "dex_files": [{"name": "classes.dex", "path": "/x/out/classes.dex"}],
+        "dex_count": 1,
+        "skipped": [
+            {"name": "../evil.dex", "reason": "escapes_out_dir"},
+            {"name": "assets/../../x.dex", "reason": "escapes_out_dir"},
+        ],
+    }, 0)
+    result = DexHandler().dex_extract({"apk_path": "/x/a.apk", "output_dir": "/x/out"})
+    assert result["status"] == "ok", result
+    assert result["result"]["skipped"] == [
+        {"name": "../evil.dex", "reason": "escapes_out_dir"},
+        {"name": "assets/../../x.dex", "reason": "escapes_out_dir"},
+    ]
+    assert result["result"]["dex_count"] == 1
+
+
+def test_cli_usage_error_reaches_the_caller(fake_cli):
+    fake_cli({"error": "--out expects a value", "kind": "usage"}, 2)
+    result = DexHandler().dex_info({"dex_path": "/x/a.dex"})
+    assert result["status"] == "error", result
+    assert result["kind"] == "usage"
+    assert result["error"] == "--out expects a value"
+
+
+def test_cli_unexpected_error_keeps_its_kind(fake_cli):
+    fake_cli({"error": "boom", "kind": "unexpected"}, 1)
+    result = DexHandler().dex_validate({"dex_path": "/x/a.dex"})
+    assert result["status"] == "error"
+    assert result["kind"] == "unexpected"
+    assert result["error"] == "boom"

@@ -433,7 +433,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "abi": {
                     "type": "string",
-                    "enum": ["arm64", "arm", "x86_64", "x86"],
+                    "enum": ["arm64", "arm", "x86_64", "x86", "arm64-v8a", "armeabi-v7a"],
                     "default": "arm64",
                 },
                 "hluda": {
@@ -444,6 +444,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "remote_path": {
                     "type": "string",
                     "default": "/data/local/tmp/frida-server",
+                },
+                "serial": {
+                    "type": "string",
+                    "description": "Target device serial (adb -s); required when several devices are attached",
                 },
             },
         },
@@ -733,6 +737,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "dex_path": {"type": "string", "description": "Absolute path to a dex/container/vdex file"},
                 "classes": {"type": "boolean", "description": "Also list class names (capped)"},
                 "limit": {"type": "integer", "default": 200},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read ladder"},
+                "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
                 "scan": {"type": "boolean", "default": False, "description": "Walk instruction bodies and report odex/era-ambiguity counts (forces a full read)"},
             },
             "required": ["dex_path"],
@@ -751,6 +757,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string", "description": "Absolute path to the APK"},
                 "dex_path": {"type": "string", "description": "Or: a single dex/container file"},
                 "output_dir": {"type": "string", "description": "Defaults under the data dir"},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation on read and write (container parts too)"},
+                "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read and write"},
             },
         },
     },
@@ -858,6 +866,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "dex_path": {"type": "string"},
                 "output_dir": {"type": "string", "description": "Defaults under the data dir"},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation on read and write"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read AND write"},
                 "allow_ambiguous": {"type": "boolean", "default": False, "description": "Proceed past an ambiguous_odex refusal — prefer era pinning first"},
             },
@@ -898,6 +907,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "dex_path": {"type": "string", "description": "Absolute path to a dex file"},
                 "apk_path": {"type": "string", "description": "Or: the APK (all classes*.dex searched)"},
                 "class_name": {"type": "string", "description": "Dotted name, e.g. com.example.Foo"},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
+                "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
             },
             "required": ["class_name"],
         },
@@ -942,6 +953,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "dex_path": {"type": "string"},
                 "max_issues": {"type": "integer", "default": 200},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read ladder"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era for the read ladder"},
             },
             "required": ["dex_path"],
@@ -968,6 +980,7 @@ TOOL_SCHEMAS: list[dict] = [
                 },
                 "output_path": {"type": "string",
                                 "description": "Default: <first-stem>.merged.dex next to the first input"},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation on read and write"},
                 "allow_cdex": {"type": "boolean", "default": False,
                                "description": "Write standalone cdex (analysis artifact)"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read AND write"},
@@ -1718,7 +1731,7 @@ async def _run_tool(
             result = {
                 "status": "error",
                 "tool": name,
-                "error": str(exc),
+                "error": _sanitize_error(exc),
             }
 
     return CallToolResult(
@@ -1802,6 +1815,20 @@ def _check_auth_header(scope: dict, token: str) -> bool:
     if scope.get("type") != "http" or not token:
         return True
     return _bearer_ok(dict(scope["headers"]).get(b"authorization", b""), token)
+
+
+def _sanitize_error(exc: BaseException) -> str:
+    """Type + message for a failed tool call, host paths elided (R7-14.4).
+
+    str(exc) could carry absolute home paths (a failed file read echoes
+    the path it tried); the model sees `~` instead. The full text is in
+    the log (logger.exception above).
+    """
+    home = str(Path.home())
+    message = str(exc)
+    if home and home != "/":
+        message = message.replace(home, "~")
+    return f"{type(exc).__name__}: {message}"
 
 
 def create_server() -> Server:

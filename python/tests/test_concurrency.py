@@ -127,4 +127,4 @@ def test_handler_exception_is_reported_not_raised():
 
     res = asyncio.run(_run_tool("boom", {}, {"boom": boom}, {}))
     assert res.isError is False
-    assert _result(res) == {"status": "error", "tool": "boom", "error": "kaboom"}
+    assert _result(res) == {"status": "error", "tool": "boom", "error": "RuntimeError: kaboom"}

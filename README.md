@@ -51,7 +51,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46 and dexfile-cli 0.2.2 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46 and dexfile-cli 0.3.0 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
 
 ### Connect it
 
@@ -160,14 +160,14 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` matching your frida-tools version to the device | adb, frida-tools, binary in `~/tools` |
+| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (`arm64-v8a`/`armeabi-v7a` accepted) matching your frida-tools version to the device, targeted with `serial`; a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
 | `frida_spawn_hluda` | spawn `package` through the renamed hluda server so Frida port/name scans come up empty; `config` is posted to the script as a config message after load | hluda server running on the device |
 
 **Process memory (2)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap to keep the session alive | active session |
+| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap to keep the session alive; reports `timed_out` when the 120 s wait expires and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
 **Device control (12)**
@@ -188,7 +188,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `mitm_start` | start mitmdump bound to 127.0.0.1 on `port`, write a `.mitm` capture | mitmproxy |
+| `mitm_start` | start mitmdump bound to 127.0.0.1 on `port`, write a `.mitm` capture; verifies the process is alive after the bind wait (a port conflict is an error with the stderr tail from `captures/mitm.err`, not `started: true`) | mitmproxy |
 | `mitm_stop` | stop it, report the capture path | — |
 | `mitm_read_flows` | parse the capture into JSON: method, URL, bodies, status; `max_flows`, `filter_url` and `filter_method` narrow it | mitmproxy |
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
@@ -199,7 +199,7 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `smali_patch` | replace `search` text or regex in one `class_name` (`method_name` is optional, `use_regex` opt-in); keeps a `.bak` | a decompiled folder |
-| `inject_gadget` | full 6-step Frida-gadget embed for `abi`: decompile, copy .so, write `gadget_config`, patch loadLibrary, rebuild, sign | apktool, java, gadget .so in `~/tools/gadgets` |
+| `inject_gadget` | full 6-step Frida-gadget embed for `abi`: decompile, copy .so, write `gadget_config`, patch loadLibrary into the manifest's application class (else the launcher activity) `<clinit>`, rebuild, sign with your `[signing]` config (the same signer run `apk_sign` uses); `signed` is true only when the signer produced exactly one existing output, otherwise `signed: false` with `sign_error` | apktool, java, gadget .so in `~/tools/gadgets` |
 | `apk_sign` | sign with uber-apk-signer (debug keystore or your `[signing]` config) | java, signer jar |
 | `apk_rebuild_sign` | apktool build + sign in one step | apktool, java, signer jar |
 
@@ -222,27 +222,27 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 | `native_crypto_constants` | AES s-box, SHA-256/512 IVs, MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
 
-**DEX surgery (11)** — added in the DexFile integration review ([dexfile-cli 0.2.2](https://github.com/FlyPhantomFly/dexfile-cli))
+**DEX surgery (11)** — added in the DexFile integration review ([dexfile-cli 0.3.0](https://github.com/FlyPhantomFly/dexfile-cli))
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `dex_info` | version, target API, class/method/string counts, class list; magic-scans flat dex, 041 containers, wrapped cdex/dex (vdex parts incl. modern-era vdex, packer blobs, dey odex wrappers); optional `scan` walks instruction bodies (odex/era-ambiguity counts) | dexfile-cli.jar, java 17+ |
-| `dex_extract` | pull every `classes*.dex` out of an APK (041 containers split per part) | dexfile-cli.jar |
+| `dex_info` | version, target API, class/method/string counts, class list; magic-scans flat dex, 041 containers, wrapped cdex/dex (vdex parts incl. modern-era vdex, packer blobs, dey odex wrappers); optional `scan` walks instruction bodies (odex/era-ambiguity counts); optional `api`/`era` pin the read interpretation | dexfile-cli.jar, java 17+ |
+| `dex_extract` | pull every `classes*.dex` out of an APK (041 containers split per part); optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
 | `dex_convert` | read any version → write the target (vdex/cdex → 037 by default — dex037 was introduced in API 24 and covers the cdex era; flat dex → 035 for jadx; 035 → 041 container); odex instructions written verbatim **except era-ambiguous ones** (refused with kind `ambiguous_odex` when the write api/era differs from the read; optional `api`/`era` pin the interpretation on read and write, `allow_ambiguous` proceeds with a warning); cdex001 write requires `allow_unloadable=true` (standalone/analysis artifact) | dexfile-cli.jar |
 | `dex_patch` | surgical dex-model edits: `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, `replace-method-body` (smali text); `.bak` on first in-place modify; per-op matched counts; optional `api`/`era`/`allow_ambiguous` pin or override the interpretation. | dexfile-cli.jar |
 | `dex_assemble` | one smali class → dex (`SmaliIO`; the text must carry `.locals` and `.end method`); optional `api`/`era` for era-pinned instructions. | dexfile-cli.jar |
-| `dex_split` | shard a class list across dex files under the 64K-reference limit (`DexIO.balanceAll`); optional `era`/`allow_ambiguous`. | dexfile-cli.jar |
-| `dex_swap` | swap a patched dex back into an APK copy, other entries byte-identical (pure Python, no jar) | nothing |
-| `dex_read_class_outline` | per-class dex outline (`class_name`) without decompiling: super, interfaces, access flags, fields (name/type/flags), methods (name/descriptor/flags/registers) | dexfile-cli.jar |
+| `dex_split` | shard a class list across dex files under the 64K-reference limit (`DexIO.balanceAll`); optional `api`/`era`/`allow_ambiguous`. | dexfile-cli.jar |
+| `dex_swap` | swap a patched dex back into an APK copy, other entries byte-identical (pure Python, no jar); matches the entry by `entry_name`, the dex file's basename, identical bytes or size — a multi-dex APK with no match is refused with the entry list instead of guessing | nothing |
+| `dex_read_class_outline` | per-class dex outline (`class_name`) without decompiling: super, interfaces, access flags, fields (name/type/flags), methods (name/descriptor/flags/registers); optional `api`/`era` pin the read; archive entries with `..`/absolute names are skipped (never written outside the scratch dir) | dexfile-cli.jar |
 | `dex_read_pseudocode` | targeted Java pseudocode for `class_name` via jadx `--single-class` (fast incremental cache); line paging, `method` gives a brace-matched slice | jadx |
-| `dex_validate` | dex-level diagnostics — the analog of smali_diagnostics, from DexFile's ClassPath/analysis package: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures; references whose hierarchy leaves the dex are counted `references_unknown`, never flagged; `issues_total`/`truncated` keep caps honest; optional `era` pins the read ladder. | dexfile-cli.jar |
-| `dex_merge` | merge multiple dex files into one (reverse of `dex_split`): class-collision detection, era-consistent target, `allow_cdex` opt-in for standalone cdex output; 64K failures name the section and suggest sharding the inputs; optional `era`/`allow_ambiguous`. | dexfile-cli.jar |
+| `dex_validate` | dex-level diagnostics — the analog of smali_diagnostics, from DexFile's ClassPath/analysis package: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures; references whose hierarchy leaves the dex are counted `references_unknown`, never flagged; `issues_total`/`truncated` keep caps honest; optional `api`/`era` pin the read ladder. | dexfile-cli.jar |
+| `dex_merge` | merge multiple dex files into one (reverse of `dex_split`): class-collision detection, era-consistent target, `allow_cdex` opt-in for standalone cdex output; 64K failures name the section and suggest sharding the inputs; optional `api`/`era`/`allow_ambiguous`. | dexfile-cli.jar |
 
 **APK/zip surgery & checks (8)** — the MT-MCP adoption batch
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `apk_read_signature` | signing metadata: scheme matrix (v1–v4, sourceStamp via apksigner), signer digests, cert subject/issuer/serial/validity/keys via openssl on the META-INF certs; unsigned → ok/verifies:false | apksigner (optional), openssl (optional) |
+| `apk_read_signature` | signing metadata: scheme matrix (v1–v4, sourceStamp via apksigner), signer digests, cert subject/issuer/serial/validity/keys via openssl on the META-INF certs; unsigned → ok/verifies:false; `verifies` is apksigner's exit status — a signer crash or failure never reads as verified (the error text comes back as `verify_error`) | apksigner (optional), openssl (optional) |
 | `zip_test` | full integrity audit: CRC every entry, duplicate names, method histogram, encrypted entries, bad entries, trailing bytes, STORE-only dex smell | nothing |
 | `zip_extract` | named entries → files: explicit entry→dest, zip-slip refused, byte-faithful, per-entry results; `overwrite` controls existing files; entries over the entry cap are refused before any read (streamed otherwise, so nothing lands in memory) | nothing |
 | `zip_update` | generalized APK-entry surgery: `add`/`replace`/`patch` (expected_hex guard)/`rename`/`delete`; untouched entries stream byte-identical (a large APK stays editable); `replace`/`patch` on an entry over the entry cap are refused into `errors` (raise `ANDROID_RE_MCP_MAX_ENTRY_MB` or set it to `0`); `expected_sha256` concurrency guard; `.bak` first | nothing |
@@ -298,7 +298,7 @@ Eight bypass/monitor scripts ship with the package (`ssl_pinning_universal`, `ro
 - Notes, captures and scratch files: `~/.local/share/android-re-mcp` (`ANDROID_RE_MCP_HOME` to move; created `0700`)
 - Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — today just `[signing]` keystore paths and passwords. Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
 - Downloaded tools: `~/tools` (`ANDROID_RE_MCP_TOOLS_DIR`); subfolders (jadx, platform-tools, il2cppdumper, scrcpy) are appended to the server's PATH if present
-- `ANDROID_RE_MCP_ALLOWED_DIRS` — folders (separated by `:`) that all file arguments must stay inside
+- `ANDROID_RE_MCP_ALLOWED_DIRS` — folders (separated by `:`) that all file arguments must stay inside. **Empty by default**: without it, the denylist of sensitive locations below is the only confinement, so set it to the folders you actually analyze
 - `HOME` must resolve on the host running the server — the guard refuses path arguments when it cannot (arbitrary-UID containers with `HOME` unset fail here)
 - `ANDROID_RE_MCP_DISABLE_TOOLS` — comma-separated tools to switch off, e.g. `adb_shell,adb_push,adb_pull`
 - `ANDROID_RE_MCP_MAX_OUTPUT_LINES` — per-call cap for heavy list outputs (default 200; `0` disables) — the total stays honest and the result names how to narrow

@@ -83,6 +83,7 @@ EXEMPT_ARGV = {
     "search_strings": "both args required (rg -e/--); no optional flags",
     "objection_run": "positional package/command; requires an objection install",
     "frida_server_push": "abi/hluda select the binary, remote_path is an adb positional",
+    "smali_patch": "the subprocess is the R7-14.3 regex worker, not a tool CLI",
     "native_strings": "strings binary with pure-Python fallback; covered by test_native_inventory",
     "native_exports": "readelf/nm positionals; covered by test_native_inventory",
     "il2cpp_dump": "positional apk/abi; Il2CppDumper integration-gated",
@@ -190,7 +191,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
 
         def fake_scrcpy_popen(cmd, **kwargs):
             calls["argv"] = cmd
-            return SimpleNamespace(pid=4242)
+            return SimpleNamespace(pid=4242, poll=lambda: None)  # alive: mitm_start checks poll (R7-15)
 
         monkeypatch.setattr(device_mod.subprocess, "Popen", fake_scrcpy_popen)
     elif tool == "scrcpy_screenshot":
@@ -215,7 +216,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
 
         def fake_mitm_popen(cmd, **kwargs):
             calls["argv"] = cmd
-            return SimpleNamespace(pid=4242)
+            return SimpleNamespace(pid=4242, poll=lambda: None)  # alive: mitm_start checks poll (R7-15)
 
         monkeypatch.setattr(network_mod.subprocess, "Popen", fake_mitm_popen)
     elif tool == "apk_decompile":
@@ -276,20 +277,22 @@ def test_omitted_argument_emits_no_cli_fragment(monkeypatch, so_file, tool, arg,
     assert not _matches(argv, fragment), argv
 
 
-def test_adb_shell_command_is_split_not_shelled(monkeypatch):
-    """The command is shlex-split into argv elements and never shell-evaluated."""
+def test_adb_shell_command_arrives_as_one_argument(monkeypatch):
+    """R7-8: the command is ONE argv element — adb joins its shell
+    arguments with spaces on the device, so splitting here loses the
+    command's own quoting. The command is never shell-evaluated by the
+    host, and device-side operators survive as data inside the string."""
     calls: dict = {}
     _prepare("adb_shell", monkeypatch, calls)
     handler = device_mod.DeviceHandler()
     result = handler.adb_shell({"command": 'pm grant "com.example app" android.permission.X'})
     assert result["status"] == "ok", result
-    assert calls["argv"][1:4] == ["shell", "pm", "grant"]
-    assert "com.example app" in calls["argv"]
+    assert calls["argv"][1:3] == ["shell", 'pm grant "com.example app" android.permission.X']
     assert "; rm -rf /" not in calls["argv"]
 
     result = handler.adb_shell({"command": "echo a; b"})
     assert result["status"] == "ok", result
-    assert "a;" in calls["argv"]  # the operator survives as data, not as syntax
+    assert calls["argv"][2] == "echo a; b"  # the operator survives as data, not as syntax
 
 
 # ── guards ────────────────────────────────────────────────────────────────

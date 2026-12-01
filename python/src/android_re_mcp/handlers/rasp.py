@@ -299,6 +299,7 @@ class RaspHandler:
                     capture_output=True,
                     text=True,
                     timeout=120,
+                           stdin=subprocess.DEVNULL,
                 )
                 output_lower = proc.stdout.lower()
                 for vendor in _RASP_SIGNATURES:

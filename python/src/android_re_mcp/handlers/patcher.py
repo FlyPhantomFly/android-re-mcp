@@ -20,10 +20,18 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
 from android_re_mcp.config import load_config, signer_jar
+from android_re_mcp.handlers.signing import sign_command
+from android_re_mcp import guard
 from android_re_mcp.paths import tools_dir
 
-_TOOLS_DIR = tools_dir()
-_GADGETS_DIR = _TOOLS_DIR / "gadgets"
+def _tools_dir() -> Path:
+    """Late-bound tools dir (frozen at import time in 1.10.0, before an
+    isolated-HOME fixture could apply)."""
+    return tools_dir()
+
+
+def _gadgets_dir() -> Path:
+    return _tools_dir() / "gadgets"
 
 
 def _check(name: str) -> bool:
@@ -82,9 +90,18 @@ class PatcherHandler:
         if not class_name or not search:
             return {"status": "error", "tool": "smali_patch",
                     "error": "Provide class_name and search pattern"}
+        try:
+            guard.check_class_name(class_name)
+        except guard.GuardError as exc:
+            return {"status": "error", "tool": "smali_patch", "error": str(exc)}
 
         # Locate the .smali file
         smali_file = self._find_smali(smali_dir, class_name)
+        if smali_file is not None:
+            try:
+                guard.resolve_inside(smali_dir, smali_file, "the smali file")
+            except guard.GuardError as exc:
+                return {"status": "error", "tool": "smali_patch", "error": str(exc)}
         if smali_file is None:
             return {
                 "status": "error",
@@ -95,24 +112,27 @@ class PatcherHandler:
 
         original = smali_file.read_text(encoding="utf-8")
 
-        if method_name:
-            content = self._patch_in_method(original, method_name, search, replace, use_regex)
-        else:
-            content = self._do_replace(original, search, replace, use_regex)
+        try:
+            if method_name:
+                content = self._patch_in_method(original, method_name, search, replace, use_regex)
+            else:
+                content = self._do_replace(original, search, replace, use_regex)
+            changes = content != original
+            # Count replacements (R7-14.3: this ran the pattern unbounded —
+            # a bounded regex refused here must not hang on findall either)
+            if use_regex:
+                matches = self._bounded_count(search, original)
+            else:
+                matches = original.count(search)
+        except ValueError as exc:
+            return {"status": "error", "tool": "smali_patch", "error": str(exc)}
 
-        changes = content != original
         if changes:
             # Backup original
             backup = smali_file.with_suffix(".smali.bak")
             if not backup.exists():
                 backup.write_text(original, encoding="utf-8")
             smali_file.write_text(content, encoding="utf-8")
-
-        # Count replacements
-        if use_regex:
-            matches = len(re.findall(search, original))
-        else:
-            matches = original.count(search)
 
         return {
             "status": "ok",
@@ -142,10 +162,66 @@ class PatcherHandler:
         direct = smali_dir / relative
         return direct if direct.exists() else None
 
+    _MAX_REGEX_LEN = 500
+    _REGEX_TIMEOUT_S = 5
+
     def _do_replace(self, text: str, search: str, replace: str, use_regex: bool) -> str:
-        if use_regex:
-            return re.sub(search, replace, text)
-        return text.replace(search, replace)
+        if not use_regex:
+            return text.replace(search, replace)
+        # R7-14.3: re.sub with a catastrophic pattern (reproduced: (a+)+$
+        # hung on a 60-char smali line) cannot be interrupted in-process —
+        # a worker thread holds the GIL inside re's C loop, so even a
+        # timed join never wakes. The sub runs in a killable child process
+        # instead; the timeout kills it and the call answers with an error.
+        import json
+        import subprocess as sp
+        import sys
+
+        if len(search) > self._MAX_REGEX_LEN:
+            raise ValueError(f"regex pattern longer than {self._MAX_REGEX_LEN} chars — refused")
+        worker = (
+            "import json, re, sys\n"
+            "search, replace = json.loads(sys.argv[1]), json.loads(sys.argv[2])\n"
+            "text = sys.stdin.read()\n"
+            "sys.stdout.write(json.dumps(re.sub(search, replace, text)))\n"
+        )
+        try:
+            proc = sp.run(
+                [sys.executable, "-c", worker, json.dumps(search), json.dumps(replace)],
+                input=text, capture_output=True, text=True,
+                timeout=self._REGEX_TIMEOUT_S,
+            )
+        except sp.TimeoutExpired as exc:
+            raise ValueError(
+                f"regex took longer than {self._REGEX_TIMEOUT_S}s (catastrophic backtracking?) — refused") from exc
+        if proc.returncode != 0:
+            raise ValueError(f"bad regex: {(proc.stderr or 'unknown error').strip()[:200]}")
+        return json.loads(proc.stdout)
+
+    def _bounded_count(self, pattern: str, text: str) -> int:
+        """findall count in the same killable child as the sub (R7-14.3)."""
+        import json
+        import subprocess as sp
+        import sys
+
+        worker = (
+            "import json, re, sys\n"
+            "pattern = json.loads(sys.argv[1])\n"
+            "text = sys.stdin.read()\n"
+            "sys.stdout.write(str(len(re.findall(pattern, text))))\n"
+        )
+        try:
+            proc = sp.run(
+                [sys.executable, "-c", worker, json.dumps(pattern)],
+                input=text, capture_output=True, text=True,
+                timeout=self._REGEX_TIMEOUT_S,
+            )
+        except sp.TimeoutExpired as exc:
+            raise ValueError(
+                f"regex took longer than {self._REGEX_TIMEOUT_S}s (catastrophic backtracking?) — refused") from exc
+        if proc.returncode != 0:
+            raise ValueError(f"bad regex: {(proc.stderr or 'unknown error').strip()[:200]}")
+        return int(proc.stdout.strip() or 0)
 
     def _patch_in_method(self, text: str, method_name: str, search: str, replace: str,
                          use_regex: bool) -> str:
@@ -207,7 +283,7 @@ class PatcherHandler:
                 "tool": "inject_gadget",
                 "error": f"frida-gadget .so for abi={abi} not found",
                 "hint": (
-                    f"Download from github.com/frida/frida/releases and place in {_GADGETS_DIR}/\n"
+                    f"Download from github.com/frida/frida/releases and place in {_gadgets_dir()}/\n"
                     "OR use frida_server_push with the matching frida version."
                 ),
             }
@@ -218,6 +294,7 @@ class PatcherHandler:
             proc = subprocess.run(
                 ["apktool", "d", str(apk_path), "-o", str(work_dir), "-f"],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "inject_gadget",
@@ -243,8 +320,13 @@ class PatcherHandler:
                 encoding="utf-8",
             )
 
-        # 4. Inject System.loadLibrary("gadget") into Application.onCreate
+        # 4. Inject System.loadLibrary("gadget") into the manifest's class
         patched_class = self._inject_loadlibrary(work_dir)
+        if patched_class is None:
+            return {"status": "error", "tool": "inject_gadget",
+                    "error": ("no gadget target could be resolved from AndroidManifest.xml "
+                              "(no application class and no launcher activity) — "
+                              "inject System.loadLibrary(\"gadget\") manually")}
 
         # 5. Rebuild
         out_apk_unsigned = apk_path.parent / (apk_path.stem + "_gadget_unsigned.apk")
@@ -252,6 +334,7 @@ class PatcherHandler:
             proc = subprocess.run(
                 ["apktool", "b", str(work_dir), "-o", str(out_apk_unsigned)],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                       stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "inject_gadget",
@@ -266,18 +349,61 @@ class PatcherHandler:
 
         signed_ok = False
         sign_error = ""
+        idsig: str | None = None
         if Path(jar_path).exists() and _check("java"):
-            sign_cmd = ["java", "-jar", jar_path, "--apks", str(out_apk_unsigned),
-                        "--out", str(apk_path.parent)]
+            # the same keystore-aware command apk_sign uses (R7-9a)
+            sign_cmd = sign_command(str(out_apk_unsigned), out_dir=str(apk_path.parent))
+            # snapshot the output dir (name, mtime_ns, size) so only a NEW
+            # or CHANGED file can count as the signed output (R8-4: a stale
+            # file from an earlier failed run was accepted verbatim)
+            before = {c.name: (c.stat().st_mtime_ns, c.stat().st_size)
+                      for c in apk_path.parent.iterdir() if c.is_file()}
             try:
-                sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT)
+                sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
                 if sp.returncode == 0:
-                    # uber-apk-signer appends -aligned-debugSigned.apk
-                    for candidate in apk_path.parent.glob("*gadget_unsigned*signed*.apk"):
-                        candidate.rename(final_apk)
-                    signed_ok = True
+                    # uber-apk-signer names the output
+                    # '<unsigned-stem>-aligned-debugSigned.apk' — capital S,
+                    # which the 1.10.0 lowercase glob never matched; find it
+                    # case-insensitively and require exactly one match that
+                    # exists before claiming the APK is signed
+                    def is_fresh(c: Path) -> bool:
+                        now = (c.stat().st_mtime_ns, c.stat().st_size)
+                        return c.name not in before or now != before[c.name]
+
+                    matches = [c for c in apk_path.parent.iterdir()
+                               if c.is_file() and c.name != out_apk_unsigned.name
+                               and c.name.lower().startswith(out_apk_unsigned.stem.lower())
+                               and "signed" in c.name.lower() and is_fresh(c)
+                               and c.name.lower().endswith(".apk")]
+                    if len(matches) == 1 and matches[0].exists():
+                        # L3: the signer may also write apksigner's v4 sidecar
+                        # '<signed>.apk.idsig'; capture it before the rename so
+                        # it can follow the APK (incremental installs need it).
+                        sidecar = matches[0].with_name(matches[0].name + ".idsig")
+                        matches[0].rename(final_apk)
+                        if sidecar.is_file():
+                            idsig_path = Path(str(final_apk) + ".idsig")
+                            sidecar.rename(idsig_path)
+                            idsig = str(idsig_path)
+                        signed_ok = True
+                    else:
+                        stale_count = sum(
+                            1 for c in apk_path.parent.iterdir()
+                            if c.is_file() and c.name != out_apk_unsigned.name
+                            and c.name.lower().startswith(out_apk_unsigned.stem.lower())
+                            and "signed" in c.name.lower())
+                        sign_error = (
+                            f"the signer exited 0 but {len(matches)} fresh signed outputs matched "
+                            f"({stale_count} pre-existing file(s) not counted); expected exactly "
+                            "one new '<unsigned>-aligned-*Signed.apk'")
                 else:
-                    sign_error = sp.stderr or sp.stdout
+                    # strip the JVM's 'Picked up JAVA_TOOL_OPTIONS…' banner
+                    # (and any other 'Picked up ' notice) so the real signer
+                    # error is the first thing the caller reads; the full
+                    # text otherwise stays untruncated.
+                    sign_error = "\n".join(
+                        line for line in (sp.stderr or sp.stdout or "").splitlines()
+                        if not line.startswith("Picked up "))
             except Exception as exc:  # noqa: BLE001
                 sign_error = str(exc)
         else:
@@ -293,6 +419,7 @@ class PatcherHandler:
                 "unsigned_apk": str(out_apk_unsigned),
                 "signed_apk": str(final_apk) if signed_ok else None,
                 "signed": signed_ok,
+                "idsig": idsig,
                 "sign_error": sign_error or None,
                 "install_command": f"adb install -r {final_apk}" if signed_ok else None,
                 "note": (
@@ -315,63 +442,114 @@ class PatcherHandler:
         }
         arch = abi_map.get(abi, "android-arm64")
 
-        if _GADGETS_DIR.exists():
-            for f in sorted(_GADGETS_DIR.glob(f"frida-gadget-*-{arch}*.so"), reverse=True):
+        if _gadgets_dir().exists():
+            for f in sorted(_gadgets_dir().glob(f"frida-gadget-*-{arch}*.so"), reverse=True):
                 return f
 
         return None
 
-    def _inject_loadlibrary(self, work_dir: Path) -> str:
-        """Find Application.onCreate smali and inject System.loadLibrary("gadget")."""
-        load_smali = (
-            "    const-string v0, \"gadget\"\n"
-            "    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n"
-        )
+    _LOAD_SMALI = (
+        "    const-string v0, \"gadget\"\n"
+        "    invoke-static {v0}, Ljava/lang/System;->loadLibrary(Ljava/lang/String;)V\n"
+    )
 
-        # Try to find Application.onCreate first
-        app_smali_files: list[Path] = []
-        for d in work_dir.iterdir():
-            if d.is_dir():
-                app_smali_files += list(d.glob("**/Application.smali"))
-                app_smali_files += list(d.glob("**/App.smali"))
+    def _gadget_target_smali(self, work_dir: Path) -> Optional[Path]:
+        """The class that loads the gadget: the manifest's application
+        class, else the launcher activity (R7-9b). 1.10.0 grabbed a file
+        literally named Application.smali/App.smali, else the FIRST smali
+        with a constructor — often a library class that never loads."""
+        import xml.etree.ElementTree as ET
 
-        target_file: Optional[Path] = None
-        if app_smali_files:
-            target_file = app_smali_files[0]
-        else:
-            # Fall back to main Activity
-            for d in work_dir.iterdir():
-                if d.is_dir():
-                    for smali in d.glob("**/*.smali"):
-                        content = smali.read_text(encoding="utf-8", errors="ignore")
-                        if ".method public constructor <init>" in content:
-                            target_file = smali
-                            break
-                if target_file:
+        manifest = work_dir / "AndroidManifest.xml"
+        if not manifest.is_file():
+            return None
+        try:
+            root = ET.parse(manifest).getroot()
+        except ET.ParseError:
+            return None
+        android = "{http://schemas.android.com/apk/res/android}"
+        pkg = root.get("package", "")
+
+        app_name = root.find("application").get(f"{android}name") \
+            if root.find("application") is not None else None
+        if not app_name:
+            for activity in root.iter("activity"):
+                for filt in activity.iter("intent-filter"):
+                    actions = {a.get(f"{android}name") for a in filt.findall("action")}
+                    categories = {c.get(f"{android}name") for c in filt.findall("category")}
+                    if "android.intent.action.MAIN" in actions and \
+                            "android.intent.category.LAUNCHER" in categories:
+                        app_name = activity.get(f"{android}name")
+                        break
+                if app_name:
                     break
+        if not app_name:
+            return None
 
+        # '.MyApp' is relative to the package; 'MyApp' too; otherwise absolute
+        if app_name.startswith("."):
+            class_name = pkg + app_name
+        elif "." in app_name:
+            class_name = app_name
+        else:
+            class_name = f"{pkg}.{app_name}"
+        return self._find_smali(work_dir, class_name)
+
+    @staticmethod
+    def _inject_into_clinit(content: str) -> str:
+        """The load code goes into <clinit> at its top (R7-9b).
+
+        A const-string at the top is a dead store for any existing v0 —
+        registers are always written before read in verifiable smali, so
+        nothing live is clobbered. <clinit> is created when the class
+        has none. 1.10.0 injected after 'onCreate(Landroid/os/Bundle;)V'
+        (Application's signature is onCreate()V — never matched) or,
+        failing that, before the first .method — OUTSIDE any method,
+        where apktool's build fails.
+        """
+        load_smali = PatcherHandler._LOAD_SMALI
+        clinit = re.search(
+            r"\.method static constructor <clinit>\(\)V\n", content)
+        if clinit is None:
+            new_method = (
+                ".method static constructor <clinit>()V\n"
+                "    .locals 1\n"
+                + load_smali +
+                "    return-void\n"
+                ".end method\n\n"
+            )
+            first_method = re.search(r"^(\.method )", content, re.MULTILINE)
+            if first_method:
+                return content[:first_method.start()] + new_method + content[first_method.start():]
+            # no methods at all: before .end method (the class close)
+            return content.replace("\n.end method", "\n" + new_method + ".end method", 1) \
+                if "\n.end method" in content else content + "\n" + new_method
+
+        tail_start = clinit.end()
+        locals_m = re.match(r"(    \.locals )(\d+)\n", content[tail_start:])
+        if locals_m:
+            need = max(1, int(locals_m.group(2)))
+            replaced = locals_m.group(1) + str(need) + "\n"
+            insert_at = tail_start + locals_m.end()
+            return content[:tail_start] + replaced + load_smali + content[insert_at:]
+        registers_m = re.match(r"(    \.registers )(\d+)\n", content[tail_start:])
+        if registers_m:
+            need = max(1, int(registers_m.group(2)))
+            replaced = registers_m.group(1) + str(need) + "\n"
+            insert_at = tail_start + registers_m.end()
+            return content[:tail_start] + replaced + load_smali + content[insert_at:]
+        # no locals/registers directive: the code needs one register — add it
+        return content[:tail_start] + "    .locals 1\n" + load_smali + content[tail_start:]
+
+    def _inject_loadlibrary(self, work_dir: Path) -> Optional[str]:
+        """Returns the patched smali path, or None when no target resolves."""
+        target_file = self._gadget_target_smali(work_dir)
         if target_file is None:
-            return "(could not inject — no suitable class found; inject manually)"
+            return None
 
         content = target_file.read_text(encoding="utf-8", errors="ignore")
-
-        # Insert after first .method public ... onCreate
-        insert_after = re.compile(
-            r"(\.method public onCreate\(Landroid/os/Bundle;\)V)",
-            re.MULTILINE,
-        )
-        if insert_after.search(content):
-            new_content = insert_after.sub(
-                r"\1\n" + load_smali,
-                content, count=1,
-            )
-        else:
-            # Insert at very first .method
-            first_method = re.compile(r"(\.method )", re.MULTILINE)
-            new_content = first_method.sub(
-                load_smali + r"\1",
-                content, count=1,
-            )
-
+        new_content = self._inject_into_clinit(content)
+        if new_content == content:
+            return None
         target_file.write_text(new_content, encoding="utf-8")
         return str(target_file)

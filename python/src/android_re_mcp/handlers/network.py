@@ -33,54 +33,87 @@ def _missing(tool: str) -> dict:
 
 
 # ssl-kill-switch2 universal Frida script
+# Covers: native SSL_CTX (first — no Java bridge needed), OkHttp, TrustKit,
+# Conscrypt via the Java bridge when the runtime has one.
+# Source: https://github.com/nabla-c0d3/ssl-kill-switch2
+#
+# R8-U3: the Java block used to run FIRST — on frida 17 the runtime has no
+# bundled Java bridge (typeof Java === "undefined"), the ReferenceError
+# killed the whole script, and the native hook below never installed. The
+# native hook now runs first and the Java leg degrades with a clear note.
 _SSL_KILL_SWITCH_SCRIPT = """\
-// ssl-kill-switch2 — universal SSL pinning bypass
-// Covers: OkHttp, TrustKit, Conscrypt, native SSL_CTX
-// Source: https://github.com/nabla-c0d3/ssl-kill-switch2
-
-Java.perform(function() {
-    // OkHttp v3/v4
-    try {
-        var Pinner = Java.use("okhttp3.CertificatePinner");
-        Pinner.check.overload("java.lang.String","java.util.List").implementation = function() {
-            console.log("[SSL-KS] OkHttp pinning bypassed");
-        };
-        Pinner["check$okhttp"].implementation = function() {};
-    } catch(e) {}
-
-    // TrustKit
-    try {
-        var TK = Java.use("com.datatheorem.android.trustkit.pinning.PinningTrustManager");
-        TK.checkServerTrusted.implementation = function() {
-            console.log("[SSL-KS] TrustKit pinning bypassed");
-        };
-    } catch(e) {}
-
-    // Trustmanager replacement
-    var X509TrustManager = Java.use("javax.net.ssl.X509TrustManager");
-    var NullTrustManager = Java.registerClass({
-        name: "com.bypass.NullTrustManager",
-        implements: [X509TrustManager],
-        methods: {
-            checkClientTrusted: function(chain, authType) {},
-            checkServerTrusted: function(chain, authType) {},
-            getAcceptedIssuers: function() { return []; }
-        }
+// Native OpenSSL / BoringSSL bypass (no Java bridge needed).
+// R8-U3, from the live run: frida 17 removed Module.findExportByName, its
+// getGlobalExportByName replacement does NOT see Conscrypt's /apex libssl
+// ("unable to find global export" — thrown), but the PER-MODULE instance
+// API finds it (libssl.so exports SSL_CTX_set_verify, GLOBAL). So:
+// enumerate the loaded modules, search the TLS libs per module, then fall
+// back to the global APIs.
+var findExportGlobal = (typeof Module.getGlobalExportByName === "function")
+    ? Module.getGlobalExportByName
+    : Module.findExportByName;
+var SSL_CTX_set_verify = null;
+try {
+    var tlsModules = Process.enumerateModules().filter(function(m) {
+        var n = m.name.toLowerCase();
+        return n.indexOf("libssl") === 0 || n.indexOf("libboringssl") === 0 || n.indexOf("libcrypto") === 0;
     });
-    var SSLContext = Java.use("javax.net.ssl.SSLContext");
-    var sslContext = SSLContext.getInstance("TLS");
-    sslContext.init(null, [NullTrustManager.$new()], null);
-    SSLContext.getDefault.implementation = function() { return sslContext; };
-    console.log("[SSL-KS] TrustManager replaced");
-});
-
-// Native OpenSSL / BoringSSL bypass
-var SSL_CTX_set_verify = Module.findExportByName(null, "SSL_CTX_set_verify");
+    for (var i = 0; i < tlsModules.length && !SSL_CTX_set_verify; i++) {
+        try { SSL_CTX_set_verify = tlsModules[i].findExportByName("SSL_CTX_set_verify"); } catch (e) {}
+    }
+} catch (e) {}
+if (!SSL_CTX_set_verify) {
+    try { SSL_CTX_set_verify = findExportGlobal("SSL_CTX_set_verify"); } catch (e) {}
+}
 if (SSL_CTX_set_verify) {
     Interceptor.attach(SSL_CTX_set_verify, {
         onEnter: function(args) { args[1] = ptr(0); }
     });
     console.log("[SSL-KS] SSL_CTX_set_verify patched");
+} else {
+    console.log("[SSL-KS] no native SSL_CTX_set_verify export in this process (yet)");
+}
+
+if (typeof Java !== "undefined" && Java.perform) {
+    Java.perform(function() {
+        // OkHttp v3/v4
+        try {
+            var Pinner = Java.use("okhttp3.CertificatePinner");
+            Pinner.check.overload("java.lang.String","java.util.List").implementation = function() {
+                console.log("[SSL-KS] OkHttp pinning bypassed");
+            };
+            Pinner["check$okhttp"].implementation = function() {};
+        } catch(e) {}
+
+        // TrustKit
+        try {
+            var TK = Java.use("com.datatheorem.android.trustkit.pinning.PinningTrustManager");
+            TK.checkServerTrusted.implementation = function() {
+                console.log("[SSL-KS] TrustKit pinning bypassed");
+            };
+        } catch(e) {}
+
+        // Trustmanager replacement
+        var X509TrustManager = Java.use("javax.net.ssl.X509TrustManager");
+        var NullTrustManager = Java.registerClass({
+            name: "com.bypass.NullTrustManager",
+            implements: [X509TrustManager],
+            methods: {
+                checkClientTrusted: function(chain, authType) {},
+                checkServerTrusted: function(chain, authType) {},
+                getAcceptedIssuers: function() { return []; }
+            }
+        });
+        var SSLContext = Java.use("javax.net.ssl.SSLContext");
+        var sslContext = SSLContext.getInstance("TLS");
+        sslContext.init(null, [NullTrustManager.$new()], null);
+        SSLContext.getDefault.implementation = function() { return sslContext; };
+        console.log("[SSL-KS] TrustManager replaced");
+    });
+} else {
+    console.log("[SSL-KS] no Java bridge in this runtime (frida 17 removed the bundled "
+        + "bridges): only native-layer pinning is bypassed; Java-layer pinning "
+        + "needs a script bundled with frida-java-bridge");
 }
 """
 
@@ -119,17 +152,27 @@ class NetworkHandler:
         self._mitm_capture_path = capture_path
 
         try:
+            err_file = capture_dir / "mitm.err"
+            self._mitm_err_file = err_file
             self._mitm_proc = subprocess.Popen(
                 ["mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=open(err_file, "ab"),
+                stdin=subprocess.DEVNULL,
             )
             time.sleep(1)  # Give mitmproxy a moment to bind
+            if self._mitm_proc.poll() is not None:
+                # 1.10.0 reported started: true after the fixed sleep without
+                # checking; a proxy that died on startup now answers honestly
+                tail = err_file.read_text(errors="replace")[-300:] if err_file.exists() else ""
+                return {"status": "error", "tool": "mitmproxy",
+                        "error": f"mitmdump exited during startup (rc {self._mitm_proc.returncode}): {tail}"}
             return {
                 "status": "ok",
                 "tool": "mitmproxy",
                 "output": {
                     "started": True,
+                    "pid_alive": True,
                     "port": port,
                     "capture_path": capture_path,
                     "pid": self._mitm_proc.pid,
@@ -170,7 +213,7 @@ class NetworkHandler:
         """Inject the ssl-kill-switch2 Frida script into the target package."""
         package = args.get("package", "")
         try:
-            import frida  # type: ignore[import]
+            import frida  # noqa: F401 — availability gate for the honest missing_tool
         except ImportError:
             return {
                 "status": "missing_tool",
@@ -179,10 +222,38 @@ class NetworkHandler:
             }
 
         try:
-            device = frida.get_usb_device(timeout=10)
-            session = device.attach(package)
-            script = session.create_script(_SSL_KILL_SWITCH_SCRIPT)
+            from android_re_mcp.handlers.dynamic import (
+                _get_frida_device,
+                attach_log_handler,
+                attach_with_pid_fallback,
+                quiet_log_handler,
+            )
+
+            # 1.10.0 called frida.get_usb_device() directly: it ignored
+            # ANDROID_RE_MCP_FRIDA_ENDPOINT and had no identifier→pid
+            # fallback. Both come from the shared helpers now, and the
+            # session/script are kept on the handler so the hook is not
+            # garbage-collected mid-session.
+            device = _get_frida_device(timeout=10)
+            session = attach_with_pid_fallback(device, package)
+            script = attach_log_handler(session.create_script(_SSL_KILL_SWITCH_SCRIPT))
             messages: list[str] = []
+
+            class _ListQueue:
+                """Adapts a list to the log handler's queue.put protocol, so
+                the script's console.log lines (the only reporting the
+                ssl-kill-switch script does) land in `messages` (R8-U3)."""
+
+                def __init__(self, sink):
+                    self.sink = sink
+
+                def put(self, item):
+                    self.sink.append(item)
+
+            script.set_log_handler(quiet_log_handler(_ListQueue(messages)))
+            self._frida_device = device
+            self._frida_session = session
+            self._ssl_kill_script = script
 
             def on_message(msg: dict, _data):  # noqa: ANN001
                 if msg.get("type") == "send":
@@ -190,6 +261,10 @@ class NetworkHandler:
 
             script.on("message", on_message)
             script.load()
+            # the script's hooks install from Java.perform callbacks, which
+            # fire asynchronously after load; give them a moment so the
+            # [SSL-KS] console lines are in `messages` (R8-U3)
+            time.sleep(1.5)
 
             return {
                 "status": "ok",
@@ -235,13 +310,21 @@ class NetworkHandler:
         max_flows = int(args.get("max_flows", 50))
 
         # Use mitmdump --script to export flows as JSON
+        # the filters run INSIDE the reader (1.10.0 serialized every flow —
+        # bodies included — and filtered afterwards)
         read_script = (
             "from mitmproxy import io as mio, http\n"
             "import sys, json\n"
+            "filter_url = sys.argv[2].lower()\n"
+            "filter_method = sys.argv[3].upper()\n"
             "flows = []\n"
+            "total = 0\n"
             "with open(sys.argv[1], 'rb') as fh:\n"
             "    for f in mio.FlowReader(fh).stream():\n"
             "        if not isinstance(f, http.HTTPFlow): continue\n"
+            "        total += 1\n"
+            "        if filter_url and filter_url not in f.request.pretty_url.lower(): continue\n"
+            "        if filter_method and f.request.method.upper() != filter_method: continue\n"
             "        entry = {\n"
             "            'method': f.request.method,\n"
             "            'url': f.request.pretty_url,\n"
@@ -252,36 +335,32 @@ class NetworkHandler:
             "            'response_body': f.response.get_text(strict=False)[:2000] if f.response else '',\n"
             "        }\n"
             "        flows.append(entry)\n"
-            "print(json.dumps(flows))\n"
+            "print(json.dumps({'total': total, 'flows': flows}))\n"
         )
 
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", read_script, capture_path],
+                [sys.executable, "-c", read_script, capture_path, filter_url, filter_method],
                 capture_output=True, text=True, timeout=30,
+                stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "mitm_read_flows",
                         "error": proc.stderr[:1000]}
 
             import json as _json
-            all_flows: list[dict] = _json.loads(proc.stdout)
+            parsed = _json.loads(proc.stdout)
+            total_flows: int = parsed["total"]
+            filtered: list[dict] = parsed["flows"]
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "mitm_read_flows", "error": str(exc)}
-
-        # Apply filters
-        filtered = all_flows
-        if filter_url:
-            filtered = [f for f in filtered if filter_url.lower() in f["url"].lower()]
-        if filter_method:
-            filtered = [f for f in filtered if f["method"].upper() == filter_method]
 
         return {
             "status": "ok",
             "tool": "mitm_read_flows",
             "output": {
                 "capture_path": capture_path,
-                "total_flows": len(all_flows),
+                "total_flows": total_flows,
                 "filtered_flows": len(filtered),
                 "flows": filtered[:max_flows],
             },
@@ -322,7 +401,7 @@ class NetworkHandler:
             "    for f in mio.FlowReader(fh).stream():\n"
             "        if not isinstance(f, http.HTTPFlow) or not f.response: continue\n"
             "        entries.append({\n"
-            "            'startedDateTime': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),\n"
+            "            'startedDateTime': datetime.datetime.fromtimestamp(f.request.timestamp_start, datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),\n"
             "            'request': {\n"
             "                'method': f.request.method,\n"
             "                'url': f.request.pretty_url,\n"
@@ -358,6 +437,7 @@ class NetworkHandler:
             proc2 = subprocess.run(
                 [sys.executable, "-c", har_script, capture_path, output_path],
                 capture_output=True, text=True, timeout=60,
+                        stdin=subprocess.DEVNULL,
             )
             if proc2.returncode != 0:
                 return {"status": "error", "tool": "mitm_export_har",
