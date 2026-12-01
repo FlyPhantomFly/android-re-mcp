@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 
@@ -85,6 +84,3 @@ def ensure_tools_on_path() -> None:
     if add:
         os.environ["PATH"] = os.pathsep.join(current + add)
 
-
-def python_executable() -> str:
-    return sys.executable or "python3"

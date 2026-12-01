@@ -22,12 +22,11 @@ from android_re_mcp.paths import tools_dir
 
 _APKTOOL = "2.12.1"
 
-# B4/E: ONE shared pin constant for dexfile-cli — the release URL and the
-# installer message must agree; bump both together (E moves this to the
-# v0.3.x round-8 build).
+# One shared pin constant for dexfile-cli: the release URL and the installer
+# message must agree, so bump both together.
 _DEXFILE_CLI_VERSION = "0.3.0"
 
-# name -> (url, sha256). Hashes were taken from the upstream release files on 2026-11-02.
+# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.3.0 hash on 2026-11-30, the rest on 2026-11-02).
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
         f"https://github.com/iBotPeaches/Apktool/releases/download/v{_APKTOOL}/apktool_{_APKTOOL}.jar",

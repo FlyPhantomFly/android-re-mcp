@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `adb_logcat_start` returned success when `adb` died at once (no device, bad serial) and then answered "logcat already running" until `adb_logcat_stop` was called. It now checks the process after a short pause and reports adb's own message, and the reader clears the running flag when `adb` exits so a later start works.
+- `adb_logcat_start` merges `adb` stderr into the captured stream, so an unread stderr pipe can no longer fill up and stall `adb`; `adb_logcat_stop` waits for the child instead of leaving it unreaped.
+- `mitm_start` closes the parent's copy of the `mitmdump` stderr file handle explicitly, right after the spawn, instead of leaving it to refcounting (on CPython the handle was already released when the statement ended; the explicit close also covers a failed spawn and non-refcounting interpreters).
+- `native_exports` reads names from the string table the dynamic symbol table links to (`sh_link`) instead of the first string table in the file. On a library whose first string table is not `.dynstr` it returned the wrong names.
+
+### Removed
+- The unused `paths.python_executable()` helper, and a few leftovers: an unused unpack in `dex_read_class_outline`, redundant ELF32/ELF64 conditionals in `native_exports`, a stray planning note in `install_tool.py`.
+
+### Docs
+- `SECURITY.md` lists 1.11.x as the supported line (it still said 1.9.x).
+- `docs/code-review-and-extensions.md` is labeled as a 2026-11-10 snapshot.
+
 ## [1.11.0] - 2026-11-30
 
 ### Changed
