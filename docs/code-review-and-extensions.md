@@ -1,6 +1,6 @@
 # Code review and extension proposals — android-re-mcp (PyPI server; the retired npm server)
 
-Reviewed 2026-11-10. Method: full read of both codebases, plus **live smoke tests against both running MCP servers** (the ones this repo publishes), with a real device attached and a real APK (`TermuxBoot_v0.8.1_GitHub.apk`, package `com.termux.boot`, 3 DEX files, r8-compiled).
+Reviewed 2026-11-10, and kept as a snapshot: the counts and behavior described below are as of that review (the suite has grown well past the 28 tests mentioned here). Method: full read of both codebases, plus **live smoke tests against both running MCP servers** (the ones this repo publishes), with a real device attached and a real APK (`TermuxBoot_v0.8.1_GitHub.apk`, package `com.termux.boot`, 3 DEX files, r8-compiled).
 
 Every finding below is tagged: **[verified live]** (reproduced in a fresh tool call during this review), **[code]** (read from source), or **[test]** (established by the existing test suite).
 
