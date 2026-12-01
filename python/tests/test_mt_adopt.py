@@ -356,7 +356,9 @@ def test_build_check_flags_bak_and_missing_manifest(tmp_path):
 
 # ── resource tools (androguard-gated) ─────────────────────────────────────
 
-REAL_APK = "/home/dragon/Documents/appcloner_368_reffree_NOFCALL_signed.apk"
+# A real APK for the androguard-gated checks; supplied via the environment so
+# no developer's home path is committed (the tests skip when it is absent).
+REAL_APK = os.environ.get("ANDROID_RE_MCP_TEST_APK", "")
 REAL = pytest.mark.skipif(not Path(REAL_APK).is_file(), reason="real APK not present")
 
 
