@@ -397,7 +397,13 @@ class PatcherHandler:
                             f"({stale_count} pre-existing file(s) not counted); expected exactly "
                             "one new '<unsigned>-aligned-*Signed.apk'")
                 else:
-                    sign_error = sp.stderr or sp.stdout
+                    # strip the JVM's 'Picked up JAVA_TOOL_OPTIONS…' banner
+                    # (and any other 'Picked up ' notice) so the real signer
+                    # error is the first thing the caller reads; the full
+                    # text otherwise stays untruncated.
+                    sign_error = "\n".join(
+                        line for line in (sp.stderr or sp.stdout or "").splitlines()
+                        if not line.startswith("Picked up "))
             except Exception as exc:  # noqa: BLE001
                 sign_error = str(exc)
         else:

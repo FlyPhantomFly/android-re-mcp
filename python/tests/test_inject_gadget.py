@@ -406,3 +406,23 @@ def test_signer_without_idsig_reports_none(gadget_env):
     assert out["status"] == "ok", out
     assert out["output"]["signed"] is True
     assert out["output"]["idsig"] is None
+
+
+def test_sign_error_strips_the_jvm_tool_options_banner(gadget_env):
+    """Round 10: the failing signer's stderr starts with the JVM's
+    'Picked up JAVA_TOOL_OPTIONS…' notice; it must not pollute sign_error
+    (the real error stays, untruncated)."""
+    env = gadget_env
+    java = env["tmp"] / "java"
+    java.write_text(
+        "#!/bin/sh\n"
+        'echo "Picked up JAVA_TOOL_OPTIONS: -XX:+IgnoreUnrecognizedVMOptions" >&2\n'
+        'echo "could not verify x.apk: Unable to determine APK signature scheme" >&2\n'
+        "exit 1\n")
+    java.chmod(stat.S_IRWXU)
+    out = _run(env)
+    assert out["status"] == "ok"
+    assert out["output"]["signed"] is False
+    error = out["output"]["sign_error"]
+    assert "Picked up" not in error
+    assert "Unable to determine APK signature scheme" in error
