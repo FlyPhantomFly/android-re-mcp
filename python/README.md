@@ -57,7 +57,7 @@ The main groups:
 | Native and cross-platform | `native_strings`, `native_exports`, `native_disasm`, `so_xrefs`, `native_patch_string`, `il2cpp_dump`, `blutter_extract` | radare2, capstone, Il2CppDumper, Blutter |
 | Protections and workflow | `rasp_identify`, `rasp_bypass`, `memory_read`, `memory_write`, `check_tools` | none |
 
-The Frida script library behind `frida_list_scripts` is empty until you add scripts of your own to `~/.local/share/android-re-mcp/frida_scripts`. The bypass scripts in `rasp_bypass` are built in.
+Eight hook scripts ship with the package (SSL pinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner and a method tracer); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.
 
 ## Staying safe
 This server can run commands on your phone and your computer, so treat its tools with care.

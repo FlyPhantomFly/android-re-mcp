@@ -11,7 +11,7 @@ You point it at a real device and a target app, then just ask: *what is this app
 
 The assistant picks from 89 tools (88 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
-It's one package: PyPI: `android-re-mcp`
+One package, on PyPI as `android-re-mcp`.
 
 ---
 
@@ -46,7 +46,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 | `[static]` | androguard, apkid, apkleaks | `manifest_parse`, `analyze_code`, `find_crypto_usage`, `find_urls`, `apk_identify`, `apk_scan_secrets`, `apk_analyze_full` |
 | `[network]` | mitmproxy | `mitm_start/stop/read_flows/export_har` |
 | `[analysis]` | quark-engine | `quark_scan` (also a best-effort stage of `apk_analyze_full`) |
-| `[native]` | capstone | `so_xrefs`, `rop_gadgets` |
+| `[native]` | capstone, keystone-engine | `so_xrefs`, `rop_gadgets`, `native_patch_instructions` |
 | `[all]` | everything above | — |
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
