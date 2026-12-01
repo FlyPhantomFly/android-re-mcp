@@ -108,6 +108,9 @@ EXEMPT_ARGV = {
     "proxypin_tools": "same bridge: MCP tools/list over HTTP (test_proxypin)",
     "proxypin_call": "same bridge: arguments validated against the live schema, then MCP over HTTP (test_proxypin)",
     "rasp_identify": "positional only",
+    "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
+                        "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "
+                        "fake-_run assertions in test_apkeditor.py",
     "hermes_decode": "positional paths; bundled decoder pipeline",
     "apk_rebuild_sign": "positional smali_dir; apktool build + sign pipeline",
     "apk_sign": "positional; keystore resolved from config",

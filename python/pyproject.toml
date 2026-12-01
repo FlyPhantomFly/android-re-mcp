@@ -50,7 +50,7 @@ include = ["src", "tests", "README.md", "LICENSE", "NOTICE.md", "pyproject.toml"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-  "jar_gated: the test requires the pinned dexfile-cli.jar (used by CI jar-gated enforcement)",
+  "jar_gated: the test requires the pinned jars (dexfile-cli, apkeditor) enforced by the CI jar job",
 ]
 
 [tool.ruff]

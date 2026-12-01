@@ -16,7 +16,7 @@ from typing import Any
 # Host-side file arguments, by tool argument name.
 PATH_KEYS = {
     "apk_path", "bundle_path", "cache_dir", "capture_path", "dex_path", "from_file", "gadget_path",
-    "in_path", "local", "new_path", "old_path", "output_apk", "output_dir", "output_path", "path",
+    "in_path", "input_path", "local", "new_path", "old_path", "output_apk", "output_dir", "output_path", "path",
     "record_file", "rules_dir", "smali_dir", "so_path", "zip_path",
 }
 # Array-valued path arguments: every element is a host path (dex_merge's
@@ -37,6 +37,7 @@ OUTPUT_SUFFIXES = {
     "dex_assemble": {"output_path": {".dex", ".jar"}},
     "dex_merge": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
     "dex_swap": {"output_apk": {".apk"}},
+    "apk_merge_splits": {"output_apk": {".apk"}},
 }
 
 # One symbol rule for the guard and the native handler (R5-2): '@' is allowed

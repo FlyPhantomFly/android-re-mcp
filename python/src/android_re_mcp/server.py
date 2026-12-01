@@ -45,6 +45,7 @@ from android_re_mcp.handlers.native import NativeHandler
 from android_re_mcp.handlers.network import NetworkHandler
 from android_re_mcp.handlers.proxypin import ProxyPinHandler
 from android_re_mcp.handlers.patcher import PatcherHandler
+from android_re_mcp.handlers.apkeditor import ApkEditorHandler
 from android_re_mcp.handlers.rasp import RaspHandler
 from android_re_mcp.handlers.signing import SigningHandler
 from android_re_mcp.handlers.apkdiff import ApkDiffHandler
@@ -1140,6 +1141,50 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["resource_id", "smali_dir"],
         },
     },
+    # ── APKEditor bridge — split-delivery merge (pinned jar, Apache-2.0) ───
+    {
+        "name": "apk_merge_splits",
+        "description": (
+            "Merge a split APK delivery (.apks/.xapk/.apkm or a directory of "
+            "module APKs) into one standalone, UNSIGNED APK, so apk_decompile/"
+            "apktool/androguard can consume it. Wraps the pinned APKEditor 'm' "
+            "command. Always passes -clean-meta (the merged output otherwise "
+            "inherits the base module's stale signing block and fails "
+            "verification) and refuses marker-protected bundles before "
+            "invoking the jar. Sign with apk_sign afterwards."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "input_path": {"type": "string",
+                               "description": "Absolute path to a .apks/.xapk/.apkm file or a "
+                                              "directory of module APKs"},
+                "output_apk": {"type": "string",
+                               "description": "Absolute path for the new APK; must not exist "
+                                              "(output-only; there is no in-place mode)"},
+                "extract_native_libs": {
+                    "type": "string", "enum": ["manifest", "true", "false", "none"],
+                    "default": "manifest",
+                    "description": "Value for -extractNativeLibs; 'none' leaves the "
+                                   "manifest attribute unchanged",
+                },
+                "validate_modules": {
+                    "type": "boolean", "default": True,
+                    "description": "Pass -validate-modules to reject base/split version "
+                                   "code mismatches",
+                },
+                "validate_resources_dir": {
+                    "type": "boolean", "default": False,
+                    "description": "Pass -vrd to validate the merged resources directory",
+                },
+                "expected_sha256": {
+                    "type": "string",
+                    "description": "Optional SHA-256 of the input file; refuses on mismatch",
+                },
+            },
+            "required": ["input_path", "output_apk"],
+        },
+    },
     # ── Flutter / Dart — Gap #2 ────────────────────────────────────────────
     {
         "name": "flutter_version",
@@ -1969,6 +2014,7 @@ def create_server() -> Server:
     sosec = SoSecHandler()
     dex = DexHandler()
     apkops = ApkOpsHandler()
+    apkeditor = ApkEditorHandler()
     patcher = PatcherHandler()
 
     # Dispatch table: tool_name → callable(args) → dict
@@ -2074,6 +2120,8 @@ def create_server() -> Server:
         "resource_table_list": apkops.resource_table_list,
         "resource_read": apkops.resource_read,
         "resource_xref": apkops.resource_xref,
+        # APKEditor bridge — split-delivery merge
+        "apk_merge_splits": apkeditor.apk_merge_splits,
         # flutter (Gap #2)
         "flutter_version": flutter.flutter_version,
         "dart_snapshot_info": flutter.dart_snapshot_info,

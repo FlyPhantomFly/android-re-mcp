@@ -14,3 +14,8 @@ key_password = ""
 [proxypin]
 port = 9127
 token = ""
+
+# APKEditor jar override for apk_merge_splits (split-delivery merge).
+# Empty resolves to <tools>/apkeditor.jar (install with install_tool apkeditor).
+[apkeditor]
+jar_path = ""
