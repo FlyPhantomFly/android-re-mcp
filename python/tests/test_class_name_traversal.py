@@ -60,12 +60,14 @@ def traversal_env(tmp_path, monkeypatch):
     """Fake jadx (exit 1), files to steal OUTSIDE the allowed folder,
     and ANDROID_RE_MCP_ALLOWED_DIRS limiting the server to tmp_path.
 
-    The stolen files live under /home/dragon/tmp-opencode (never /tmp,
-    which is a tmpfs other sessions share and can be full): the
-    traversal name is crafted so `.replace('.', '/')` lands on the
-    absolute path of the outside directory.
+    The outside directory is a SIBLING of the allowed dir under
+    tmp_path (round 10: it lived under a hard-coded /home/<user> path,
+    which cannot be created on a CI runner — the fixture now writes
+    only inside the test sandbox). The crafted traversal names are
+    derived from that absolute path at runtime, so `.replace('.', '/')`
+    still lands on the outside directory.
     """
-    outside_root = Path("/home/dragon/tmp-opencode/r7-traversal")
+    outside_root = tmp_path / "outside"
     outside_root.mkdir(parents=True, exist_ok=True)
     secret = outside_root / "Secret.java"
     victim = outside_root / "Victim.smali"
@@ -87,9 +89,11 @@ def traversal_env(tmp_path, monkeypatch):
 
     monkeypatch.setenv("ANDROID_RE_MCP_ALLOWED_DIRS", str(allowed))
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    dotted_outside = str(outside_root).replace("/", ".")
     return {"secret": secret, "victim": victim, "victim_bak": victim_bak,
-            "allowed": allowed, "apk": apk, "traversal_secret": ".home.dragon.tmp-opencode.r7-traversal.Secret",
-            "traversal_victim": ".home.dragon.tmp-opencode.r7-traversal.Victim"}
+            "allowed": allowed, "apk": apk,
+            "traversal_secret": dotted_outside + ".Secret",
+            "traversal_victim": dotted_outside + ".Victim"}
 
 
 def test_dex_read_pseudocode_refuses_and_leaks_nothing(traversal_env):
