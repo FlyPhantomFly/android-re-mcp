@@ -25,7 +25,7 @@ _APKTOOL = "2.12.1"
 # B4/E: ONE shared pin constant for dexfile-cli — the release URL and the
 # installer message must agree; bump both together (E moves this to the
 # v0.3.x round-8 build).
-_DEXFILE_CLI_VERSION = "0.2.2"
+_DEXFILE_CLI_VERSION = "0.3.0"
 
 # name -> (url, sha256). Hashes were taken from the upstream release files on 2026-11-02.
 _PINNED: dict[str, tuple[str, str]] = {
@@ -60,7 +60,7 @@ _PINNED: dict[str, tuple[str, str]] = {
     "dexfile-cli.jar": (
         f"https://github.com/FlyPhantomFly/dexfile-cli/releases/download/"
         f"v{_DEXFILE_CLI_VERSION}/dexfile-cli.jar",
-        "82b57f7fc5aaeee72a0a818c147c2ede13842fd1323e38c0e648ff12ad3680c0",
+        "e45d3598f6e9ffbde52503e64ccfe328021e090f2c2ac8c0ef49e4aed457d3d7",
     ),
 }
 

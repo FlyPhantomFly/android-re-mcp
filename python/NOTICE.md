@@ -3,7 +3,8 @@ The Python server in this package is derived from `mobile-security-mcp` 0.1.4 on
 This project is not affiliated with or endorsed by the original authors.
 
 The `dexfile-cli.jar` this server downloads into `~/tools` (`--setup`,
-SHA-256-pinned) bundles third-party components of its own: DexFile,
+SHA-256-pinned; 0.3.0 since 2026-11-30) bundles third-party components of
+its own: DexFile,
 Smali and AndroidMisc by Vladimir Kozelkov (MIT, per dexfile-cli's
 LICENSE) and the ANTLR 4 runtime `org.antlr:antlr4-runtime:4.13.2`
 (BSD 3-Clause — its notice and license text ride inside the jar at
