@@ -103,6 +103,10 @@ EXEMPT_ARGV = {
     "mitm_export_har": "capture/output positionals via the mitmproxy io library",
     "mitm_install_ca": "pem_path is the host PEM source; the push argv carrying it is proven by "
                        "test_mitm_install_ca.py::test_stages_the_cert_and_verifies_the_copy",
+    "proxypin_connect": "no tool CLI: adb side calls are forward/pidof/dumpsys/monkey; MCP calls ride HTTP (test_proxypin)",
+    "proxypin_status": "same bridge: adb pidof/dumpsys + MCP over HTTP (test_proxypin)",
+    "proxypin_tools": "same bridge: MCP tools/list over HTTP (test_proxypin)",
+    "proxypin_call": "same bridge: arguments validated against the live schema, then MCP over HTTP (test_proxypin)",
     "rasp_identify": "positional only",
     "hermes_decode": "positional paths; bundled decoder pipeline",
     "apk_rebuild_sign": "positional smali_dir; apktool build + sign pipeline",

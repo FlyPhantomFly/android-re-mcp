@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?* 
 
-The assistant picks from 90 tools (89 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 94 tools (93 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -19,7 +19,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **90 tools over one Android target at a time** (89 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **94 tools over one Android target at a time** (93 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs all of those in one call and scores the protection tier.
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -201,6 +201,17 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT, every script read line by line before install): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+. Or let `mitm_install_ca` do this step: it stages and sha-verifies the PEM into the module's `certs/` dir, and with `reboot: true` reboots and verifies the merged store.
 
 After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still need `ssl_kill_switch`.
+
+**ProxyPin — on-device capture via its built-in MCP (4 tools).** ProxyPin (installed app, `com.network.proxy`) runs its own MCP server on the phone (`127.0.0.1:9127/mcp`, bearer token, 43 tools: flows, full-text body search, WebSocket frames, breakpoints, rewrite rules, JS rules, replay). This server bridges it — no second MCP client needed:
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `proxypin_connect` | reach ProxyPin's MCP server: `port` (default 9127, config `[proxypin] port`) via adb forward, bearer token from config `[proxypin] token` or read off the device with root; starts the app via monkey when the endpoint is down unless `start_app: false`; reports server info, live tool count, app version against the pin and the token source; `serial` picks the device | ProxyPin app, root for the token fallback |
+| `proxypin_status` | endpoint/app state without starting anything: MCP up/down with reason and hint, app running state and version vs the pin, and `get_proxy_status` when reachable; `port`/`serial` | ProxyPin app |
+| `proxypin_tools` | list ProxyPin's live MCP tools (name, description, required args), capped server-wide; `start_app`/`port`/`serial` | ProxyPin app |
+| `proxypin_call` | invoke any ProxyPin MCP tool: `tool` validated against the live list, `arguments` checked against its schema (required keys, basic types) before forwarding; `max_chars` caps each text block (default 20000); `start_app`/`port`/`serial` | ProxyPin app |
+
+Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d15072e967898d36f4bafae3389b64c58da4335fbe571166`); other running builds are reported as a pin mismatch, not refused. Its CA (`CN=ProxyPin CA`, staged as `243f0bfb.0` in the same `mitm-ca-system` module as the mitmproxy CA) makes ProxyPin's MITM system-trusted — a freshly pulled `ca.crt` can be staged the same way with `mitm_install_ca`. The token lives durably in `~/.config/android-re-mcp/config.toml` under `[proxypin]` (keep that file chmod 600 — the server warns when it holds secrets and is group/world-readable).
 
 **Patching and signing (4)**
 
