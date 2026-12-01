@@ -1,12 +1,14 @@
 """
 handlers/network.py — Network interception handlers.
 
-Tools: mitm_start, mitm_stop, ssl_kill_switch, mitm_read_flows, mitm_export_har
+Tools: mitm_start, mitm_stop, mitm_install_ca, ssl_kill_switch, mitm_read_flows, mitm_export_har
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import re
 import subprocess
 import sys
 import time
@@ -16,6 +18,17 @@ from typing import Optional
 from android_re_mcp.paths import captures_dir
 
 logger = logging.getLogger(__name__)
+
+# Defaults for mitm_install_ca: the CA mitmdump generates for the server
+# HOME, and the system-CA module from the verified setup (README:
+# "HTTPS interception needs the mitmproxy CA on the device"). adb cannot
+# write /data/adb, so the PEM travels through the world-writable scratch and
+# is copied into place by su, then sha256-verified.
+_MITM_CA_DEFAULT = "~/.mitmproxy/mitmproxy-ca-cert.pem"
+_MITM_MODULE_DEFAULT = "/data/adb/modules/mitm-ca-system"
+_MITM_SCRATCH_PEM = "/data/local/tmp/mitm_install_ca.pem"
+_BOOT_POLL_SECONDS = 3
+_BOOT_POLL_MAX = 50  # ~150 s, then the honest failure
 
 
 def _check_tool(name: str) -> bool:
@@ -208,6 +221,153 @@ class NetworkHandler:
             "status": "ok",
             "tool": "mitmproxy",
             "output": {"stopped": True, "capture_path": capture_path},
+        }
+
+    # ── mitm_install_ca ────────────────────────────────────────────────────
+
+    def mitm_install_ca(self, args: dict) -> dict:
+        """Stage a PEM CA into the KernelSU system-CA module (additive merge
+        at the module's next boot), so the device trusts HTTPS interception.
+
+        openssl computes the Android ``<subject_hash_old>.0`` name, the copy
+        is sha256-verified on the device, and the scratch copy is removed.
+        The reboot only happens with ``reboot: true``; otherwise the result
+        says ``reboot_required``. Refusals are honest: missing module, an
+        unparseable PEM, and private-key locations (guard + repeated here so
+        the handler is honest on direct calls too).
+        """
+        from android_re_mcp.guard import GuardError, check_pem_path
+        from android_re_mcp.handlers.device import _adb, _check_adb, _missing_adb
+
+        if not _check_adb():
+            return _missing_adb()
+
+        serial = args.get("serial") or None
+        module_dir = args.get("module_dir") or _MITM_MODULE_DEFAULT
+        pem_path = args.get("pem_path") or _MITM_CA_DEFAULT
+
+        try:
+            check_pem_path(str(pem_path), "pem_path", "mitm_install_ca")
+        except GuardError as exc:
+            return {"status": "error", "tool": "mitm_install_ca", "error": str(exc)}
+        pem = Path(str(pem_path)).expanduser()
+        try:
+            data = pem.read_bytes()
+        except OSError as exc:
+            return {
+                "status": "error",
+                "tool": "mitm_install_ca",
+                "error": f"cannot read CA PEM at {pem}: {exc}. "
+                         f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).",
+            }
+
+        if not _check_tool("openssl"):
+            return _missing("openssl")
+        subject = subprocess.run(
+            ["openssl", "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject"],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        )
+        if subject.returncode != 0:
+            return {
+                "status": "error",
+                "tool": "mitm_install_ca",
+                "error": "not a parseable PEM certificate: "
+                         f"{(subject.stderr or subject.stdout or '').strip()[:200]}",
+            }
+        hashed = subprocess.run(
+            ["openssl", "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject_hash_old"],
+            capture_output=True, text=True, stdin=subprocess.DEVNULL,
+        )
+        cert_hash = (hashed.stdout or "").strip()
+        if hashed.returncode != 0 or not re.fullmatch(r"[0-9a-f]{8}", cert_hash):
+            return {
+                "status": "error",
+                "tool": "mitm_install_ca",
+                "error": f"openssl -subject_hash_old failed: {(hashed.stderr or '').strip()[:200]}",
+            }
+        cert_file = f"{cert_hash}.0"
+        sha = hashlib.sha256(data).hexdigest()
+
+        probe = _adb("shell", f"su -c 'ls {module_dir}/module.prop'", serial=serial)
+        if probe.returncode != 0:
+            detail = (probe.stderr or probe.stdout or "").strip()[:160]
+            return {
+                "status": "error",
+                "tool": "mitm_install_ca",
+                "error": f"no KernelSU system-CA module at {module_dir} ({detail or 'ls failed'}). "
+                         "Install bapirex/mitm-ca-system first (README: HTTPS interception setup).",
+            }
+
+        already = _adb("shell", f"su -c 'sha256sum {module_dir}/certs/{cert_file}'", serial=serial)
+        staged_now = not (already.returncode == 0 and sha in (already.stdout or ""))
+        live = _adb("shell", f"su -c 'ls /apex/com.android.conscrypt/cacerts/{cert_file}'", serial=serial)
+        activated = live.returncode == 0
+
+        if staged_now:
+            push = _adb("push", str(pem), _MITM_SCRATCH_PEM, serial=serial, timeout=60)
+            if push.returncode != 0:
+                detail = (push.stderr or push.stdout or "").strip()[:160]
+                return {"status": "error", "tool": "mitm_install_ca", "error": f"adb push failed: {detail}"}
+            stage_cmd = (
+                f"cp {_MITM_SCRATCH_PEM} {module_dir}/certs/{cert_file} && "
+                f"chown root:root {module_dir}/certs/{cert_file} && "
+                f"chmod 644 {module_dir}/certs/{cert_file} && "
+                f"rm -f {_MITM_SCRATCH_PEM}"
+            )
+            stage = _adb("shell", f"su -c '{stage_cmd}'", serial=serial)
+            if stage.returncode != 0:
+                detail = (stage.stderr or stage.stdout or "").strip()[:160]
+                return {"status": "error", "tool": "mitm_install_ca", "error": f"su staging failed: {detail}"}
+
+        verify = _adb("shell", f"su -c 'sha256sum {module_dir}/certs/{cert_file}'", serial=serial)
+        device_sha = (verify.stdout or "").split()[0] if verify.returncode == 0 else ""
+        if device_sha != sha:
+            return {
+                "status": "error",
+                "tool": "mitm_install_ca",
+                "error": f"staged copy does not match the host PEM "
+                         f"(device sha256 {device_sha or 'unavailable'}, host {sha})",
+            }
+
+        rebooted = False
+        if args.get("reboot"):
+            rb = _adb("reboot", serial=serial, timeout=30)
+            if rb.returncode != 0:
+                detail = (rb.stderr or rb.stdout or "").strip()[:160]
+                return {"status": "error", "tool": "mitm_install_ca", "error": f"adb reboot failed: {detail}"}
+            rebooted = True
+            _adb("wait-for-device", serial=serial, timeout=120)
+            boot_completed = False
+            for _ in range(_BOOT_POLL_MAX):
+                time.sleep(_BOOT_POLL_SECONDS)
+                boot = _adb("shell", "getprop sys.boot_completed", serial=serial, timeout=30)
+                if (boot.stdout or "").strip() == "1":
+                    boot_completed = True
+                    break
+            if not boot_completed:
+                return {
+                    "status": "error",
+                    "tool": "mitm_install_ca",
+                    "error": "device did not finish booting within 150 s; the cert is staged, "
+                             "check the module log once it does",
+                }
+            live = _adb("shell", f"su -c 'ls /apex/com.android.conscrypt/cacerts/{cert_file}'", serial=serial)
+            activated = live.returncode == 0
+
+        return {
+            "status": "ok",
+            "tool": "mitm_install_ca",
+            "output": {
+                "staged": f"{module_dir}/certs/{cert_file}",
+                "subject": (subject.stdout or "").strip(),
+                "sha256": sha,
+                "already_staged": not staged_now,
+                "rebooted": rebooted,
+                "activated_in_apex_store": activated,
+                "reboot_required": not activated,
+                "note": ("the module merges the staged cert into the system trust store at boot; "
+                         "uninstall the module and reboot to restore stock trust"),
+            },
         }
 
     # ── ssl_kill_switch ────────────────────────────────────────────────────

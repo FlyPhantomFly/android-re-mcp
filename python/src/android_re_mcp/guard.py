@@ -178,6 +178,30 @@ def check_path(value: Any, key: str, tool: str) -> None:
         raise GuardError(f"'{key}' must end with one of: {', '.join(sorted(suffixes))}")
 
 
+def check_pem_path(value: Any, key: str, tool: str) -> None:
+    """``mitm_install_ca``'s ``pem_path`` is deliberately outside PATH_KEYS
+    (R7-3: the mitmproxy CA lives in ~/.mitmproxy, outside ALLOWED_DIRS), but
+    it must still never point at protected home material and never carry
+    NULs or a leading dash. Parseability is the handler's job (openssl)."""
+    if not isinstance(value, str) or not value:
+        raise GuardError(f"'{key}' must be a non-empty string")
+    if "\x00" in value:
+        raise GuardError(f"'{key}' contains a NUL byte")
+    try:
+        resolved = Path(value).expanduser().resolve()
+    except (OSError, RuntimeError) as exc:
+        raise GuardError(f"'{key}' cannot be resolved: {exc}") from exc
+    try:
+        home = Path.home().resolve()
+    except (OSError, RuntimeError) as exc:
+        # Fail closed: without a resolvable HOME the protected-home list
+        # cannot be checked, so the path argument is refused outright.
+        raise GuardError(f"'{key}' cannot resolve HOME: {exc}") from exc
+    for rel in _SENSITIVE_HOME:
+        if _inside(resolved, home / rel):
+            raise GuardError(f"'{key}' points into a protected location ({rel})")
+
+
 def validate(tool: str, args: Any) -> dict:
     """Return the checked arguments or raise GuardError."""
     if tool in disabled_tools():
@@ -216,6 +240,10 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "target", _SYMBOL, "a symbol name, an 0x offset, or a symbol with an @plt suffix", required=True)
     if tool == "frida_server_push":
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
+    if tool == "mitm_install_ca":
+        _match(args, "module_dir", _REMOTE_PATH, "an absolute device path")
+        if "pem_path" in args:
+            check_pem_path(args["pem_path"], "pem_path", tool)
     # every 'abi' argument is one of the six spellings, whatever the tool
     # (R7-14.5: il2cpp_dump builds a filename from it; the check used to
     # be frida_server_push-only)

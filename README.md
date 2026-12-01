@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?* 
 
-The assistant picks from 89 tools (88 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 90 tools (89 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -19,7 +19,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **89 tools over one Android target at a time** (88 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **90 tools over one Android target at a time** (89 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs all of those in one call and scores the protection tier.
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -193,11 +193,12 @@ The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` co
 | `mitm_read_flows` | parse the capture into JSON: method, URL, bodies, status; `max_flows`, `filter_url` and `filter_method` narrow it | mitmproxy |
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
 | `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` | frida |
+| `mitm_install_ca` | stage `pem_path` (default: the server HOME's `~/.mitmproxy/mitmproxy-ca-cert.pem`) into the KernelSU system-CA module at `module_dir` (default `/data/adb/modules/mitm-ca-system`) under its openssl `subject_hash_old` name, sha256-verified, scratch copy removed; refuses a missing module, an unparseable PEM and private-key paths; `reboot: true` reboots, waits for boot and verifies the merged apex store, otherwise it reports `reboot_required`; `serial` selects the device | adb, openssl, root |
 
 **HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, root required (the device has KernelSU):
 
 1. Run `mitm_start` once: mitmdump creates its CA in `~/.mitmproxy/mitmproxy-ca-cert.pem` of the server's HOME (that HOME must stay stable — the CA on the device must keep matching it).
-2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT, every script read line by line before install): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+.
+2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT, every script read line by line before install): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+. Or let `mitm_install_ca` do this step: it stages and sha-verifies the PEM into the module's `certs/` dir, and with `reboot: true` reboots and verifies the merged store.
 
 After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still need `ssl_kill_switch`.
 

@@ -10,6 +10,7 @@ tool that shells out cannot ship unclassified.
 from __future__ import annotations
 
 import ast
+import hashlib
 import io
 import shutil
 from pathlib import Path
@@ -48,6 +49,9 @@ CASES = [
     ("native_disasm", "mode", "graph", "agf @ sym.main"),
     ("native_disasm", "mode", "pseudocode", "pdg @ sym.main"),
     ("mitm_start", "port", 9999, ["-p", "9999"]),
+    ("mitm_install_ca", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("mitm_install_ca", "module_dir", "/data/adb/modules/other", "sha256sum /data/adb/modules/other/certs/"),
+    ("mitm_install_ca", "reboot", True, "reboot"),
     ("apk_decompile", "mode", "resources_only", ["--no-src"]),
     ("apk_decompile", "mode", "smali_only", ["--no-res"]),
 ]
@@ -65,12 +69,15 @@ BASE = {
     "scrcpy_screenshot": {},
     "native_disasm": {"so_path": "{SO}", "target": "main"},
     "mitm_start": {},
+    "mitm_install_ca": {"pem_path": "{SO}"},
     "apk_decompile": {"apk_path": "/x/a.apk"},
 }
 
 # Required/positional arguments of the covered tools: forwarding is proven by
 # the base call itself (they are always in argv) or by a dedicated test.
-PROP_EXEMPT = {"apk_path", "command", "remote", "local", "so_path", "target", "output_path"}
+# pem_path: the host PEM source; the push argv carrying it is proven by
+# test_mitm_install_ca.py::test_stages_the_cert_and_verifies_the_copy.
+PROP_EXEMPT = {"apk_path", "command", "remote", "local", "so_path", "target", "output_path", "pem_path"}
 
 # Other tools whose handler path reaches subprocess, each with the reason it
 # has no parametrized cases here (the drift checker still proves every schema
@@ -94,6 +101,8 @@ EXEMPT_ARGV = {
     "inject_gadget": "pure-Python zip surgery; paths select entries, not argv",
     "mitm_read_flows": "filters ride a generated mitmdump --script, not argv",
     "mitm_export_har": "capture/output positionals via the mitmproxy io library",
+    "mitm_install_ca": "pem_path is the host PEM source; the push argv carrying it is proven by "
+                       "test_mitm_install_ca.py::test_stages_the_cert_and_verifies_the_copy",
     "rasp_identify": "positional only",
     "hermes_decode": "positional paths; bundled decoder pipeline",
     "apk_rebuild_sign": "positional smali_dir; apktool build + sign pipeline",
@@ -112,6 +121,7 @@ _CLASSES = {
     "scrcpy_screenshot": device_mod.DeviceHandler,
     "native_disasm": native_mod.NativeHandler,
     "mitm_start": network_mod.NetworkHandler,
+    "mitm_install_ca": network_mod.NetworkHandler,
     "apk_decompile": static_mod.StaticHandler,
 }
 
@@ -222,6 +232,46 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
             return SimpleNamespace(pid=4242, poll=lambda: None)  # alive: mitm_start checks poll (R7-15)
 
         monkeypatch.setattr(network_mod.subprocess, "Popen", fake_mitm_popen)
+    elif tool == "mitm_install_ca":
+        monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
+        monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+        monkeypatch.setattr(network_mod.time, "sleep", lambda seconds: None)
+        # several adb calls per run: record the whole history (concatenated)
+        # so argv fragments from any call match; openssl is not recorded.
+        state: dict = {"pem": None}
+
+        def fake_install_adb(*args, serial=None, timeout=120):  # noqa: ARG001
+            cmd = ["adb"] + (["-s", serial] if serial else []) + list(args)
+            calls.setdefault("argv", []).extend(cmd)
+            head = args[0] if args else ""
+            joined = " ".join(args)
+            if head == "push":
+                state["pem"] = args[1]
+                return SimpleNamespace(returncode=0, stdout="pushed", stderr="")
+            if head in ("reboot", "wait-for-device"):
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if "module.prop" in joined:
+                return SimpleNamespace(returncode=0, stdout="module.prop", stderr="")
+            if "sha256sum" in joined:
+                if state["pem"] is None:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="not staged")
+                digest = hashlib.sha256(Path(state["pem"]).read_bytes()).hexdigest()
+                return SimpleNamespace(returncode=0, stdout=f"{digest}  x", stderr="")
+            if "getprop sys.boot_completed" in joined:
+                return SimpleNamespace(returncode=0, stdout="1", stderr="")
+            if "cp " in joined:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if "cacerts" in joined:
+                return SimpleNamespace(returncode=0, stdout="staged", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        def fake_install_openssl(cmd, **kwargs):  # noqa: ARG001
+            if "-subject_hash_old" in " ".join(cmd):
+                return SimpleNamespace(returncode=0, stdout="c8750f0d\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="subject=CN=mitmproxy, O=mitmproxy\n", stderr="")
+
+        monkeypatch.setattr(device_mod, "_adb", fake_install_adb)
+        monkeypatch.setattr(network_mod.subprocess, "run", fake_install_openssl)
     elif tool == "apk_decompile":
         monkeypatch.setattr(static_mod, "_check_tool", lambda name: True)
 
