@@ -550,13 +550,13 @@ class NativeHandler:
 
         if is_64:
             e_shoff, = struct.unpack_from(endian + "Q", data, 40)
-            e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(endian + "HHH", data, 58)
+            e_shentsize, e_shnum, _e_shstrndx = struct.unpack_from(endian + "HHH", data, 58)
             sh_fmt = endian + "IIQQQQIIQQ"
             sym_fmt = endian + "IBBHQQ"
             sym_size = 24
         else:
             e_shoff, = struct.unpack_from(endian + "I", data, 32)
-            e_shentsize, e_shnum, e_shstrndx = struct.unpack_from(endian + "HHH", data, 48)
+            e_shentsize, e_shnum, _e_shstrndx = struct.unpack_from(endian + "HHH", data, 48)
             sh_fmt = endian + "IIIIIIIIII"
             sym_fmt = endian + "IIIBBH"
             sym_size = 16
@@ -570,21 +570,28 @@ class NativeHandler:
                 sh = struct.unpack_from(sh_fmt, data, off)
                 sections.append(sh)
 
-            strtab_data = b""
-            dynsym_section = None
+            SHT_DYNSYM = 11
+            SHT_STRTAB = 3
+            # Section header fields (identical indices for ELF32 and ELF64):
+            # [1] sh_type, [4] sh_offset, [5] sh_size, [6] sh_link.
+            dynsym_section = next((sh for sh in sections if sh[1] == SHT_DYNSYM), None)
 
-            for sh in sections:
-                SHT_DYNSYM = 11
-                SHT_STRTAB = 3
-                if sh[1] == SHT_DYNSYM:
-                    dynsym_section = sh
-                elif sh[1] == SHT_STRTAB and strtab_data == b"":
-                    strtab_off, strtab_sz = (sh[4], sh[5]) if is_64 else (sh[4], sh[5])
-                    strtab_data = data[strtab_off: strtab_off + strtab_sz]
+            # The names live in the string table the symbol table links to (sh_link),
+            # not in whichever SHT_STRTAB happens to come first in the file.
+            strtab_section = None
+            if dynsym_section is not None and dynsym_section[6] < len(sections):
+                linked = sections[dynsym_section[6]]
+                if linked[1] == SHT_STRTAB:
+                    strtab_section = linked
+            if strtab_section is None:
+                strtab_section = next((sh for sh in sections if sh[1] == SHT_STRTAB), None)
+            strtab_data = b""
+            if strtab_section is not None:
+                strtab_data = data[strtab_section[4]: strtab_section[4] + strtab_section[5]]
 
             if dynsym_section:
-                ds_off = dynsym_section[4] if is_64 else dynsym_section[4]
-                ds_sz = dynsym_section[5] if is_64 else dynsym_section[5]
+                ds_off = dynsym_section[4]
+                ds_sz = dynsym_section[5]
                 count = ds_sz // sym_size
                 for i in range(count):
                     sym = struct.unpack_from(sym_fmt, data, ds_off + i * sym_size)

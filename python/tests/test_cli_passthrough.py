@@ -180,10 +180,13 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
         monkeypatch.setattr(device_mod, "_adb", fake_adb)
     elif tool == "adb_logcat_start":
         monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+        monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
 
         def fake_popen(cmd, **kwargs):
             calls["argv"] = cmd
-            return SimpleNamespace(stdout=io.StringIO(""), stderr=io.StringIO(""), pid=4242)
+            # alive: adb_logcat_start checks poll after the startup pause
+            return SimpleNamespace(stdout=io.StringIO(""), stderr=io.StringIO(""), pid=4242,
+                                   poll=lambda: None)
 
         monkeypatch.setattr(device_mod.subprocess, "Popen", fake_popen)
     elif tool == "scrcpy_start":

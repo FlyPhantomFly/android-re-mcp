@@ -475,7 +475,6 @@ class DexHandler:
         required = self._require("dex_read_class_outline")
         if isinstance(required, dict):
             return required
-        jar, java = required
         class_name = args.get("class_name", "")
         if not class_name:
             return {"status": "error", "tool": "dex_read_class_outline",

@@ -154,12 +154,15 @@ class NetworkHandler:
         try:
             err_file = capture_dir / "mitm.err"
             self._mitm_err_file = err_file
-            self._mitm_proc = subprocess.Popen(
-                ["mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
-                stdout=subprocess.DEVNULL,
-                stderr=open(err_file, "ab"),
-                stdin=subprocess.DEVNULL,
-            )
+            # The child inherits its own copy of the descriptor; the parent's copy
+            # closes here instead of lingering for the life of the server.
+            with open(err_file, "ab") as err_fh:
+                self._mitm_proc = subprocess.Popen(
+                    ["mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_fh,
+                    stdin=subprocess.DEVNULL,
+                )
             time.sleep(1)  # Give mitmproxy a moment to bind
             if self._mitm_proc.poll() is not None:
                 # 1.10.0 reported started: true after the fixed sleep without

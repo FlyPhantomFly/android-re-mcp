@@ -13,6 +13,7 @@ import queue
 import shutil
 import subprocess
 import threading
+import time
 import zipfile
 from pathlib import Path
 from typing import Optional
@@ -197,23 +198,41 @@ class DeviceHandler:
         cmd += ["logcat", filter_str]
 
         try:
-            self._logcat_proc = subprocess.Popen(
+            # stderr rides the same pipe as stdout: adb's own diagnostics ("device
+            # offline", "no devices/emulators found") then reach the caller as log
+            # lines, and an unread stderr pipe can never fill up and stall adb.
+            proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
                 text=True,
-                                    stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
+            time.sleep(0.5)  # a bad serial or no device makes adb exit at once
+            if proc.poll() is not None:
+                tail = ""
+                try:
+                    tail = (proc.stdout.read() or "").strip()[-300:]  # type: ignore[union-attr]
+                except Exception:  # noqa: BLE001
+                    pass
+                return {"status": "error", "tool": "adb",
+                        "error": f"adb logcat exited during startup (rc {proc.returncode}): {tail}"}
+
+            self._logcat_proc = proc
             self._logcat_running = True
             self._logcat_queue = queue.Queue(maxsize=50_000)
 
             def _reader():
-                assert self._logcat_proc is not None
-                for line in self._logcat_proc.stdout:  # type: ignore[union-attr]
-                    if not self._logcat_running:
-                        break
+                for line in proc.stdout:  # type: ignore[union-attr]
+                    if self._logcat_proc is not proc:
+                        return  # stopped, or replaced by a newer capture
                     if not self._logcat_queue.full():
                         self._logcat_queue.put(line.rstrip("\n"))
+                # EOF: adb went away (device unplugged, adb server killed). Clear the
+                # flag so the next adb_logcat_start starts a capture instead of
+                # answering "already running" for a dead process.
+                if self._logcat_proc is proc:
+                    self._logcat_running = False
 
             self._logcat_thread = threading.Thread(target=_reader, daemon=True)
             self._logcat_thread.start()
@@ -265,8 +284,12 @@ class DeviceHandler:
         if self._logcat_proc:
             try:
                 self._logcat_proc.terminate()
+                self._logcat_proc.wait(timeout=5)
             except Exception:  # noqa: BLE001
-                pass
+                try:
+                    self._logcat_proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
             self._logcat_proc = None
 
         # Drain remaining buffer
@@ -503,7 +526,7 @@ class DeviceHandler:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 start_new_session=True,
-                       stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
             return {
                 "status": "ok",
@@ -536,7 +559,6 @@ class DeviceHandler:
         if not _check_adb():
             return _missing_adb()
 
-        import time
         output_path = args.get("output_path",
                                str(scratch_dir("screenshots") / f"screenshot_{int(time.time())}.png"))
         serial = args.get("serial", "")
