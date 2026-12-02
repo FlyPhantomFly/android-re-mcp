@@ -1,0 +1,381 @@
+"""
+handlers/mapping.py — R8/ProGuard mapping.txt parsing and symbol resolution.
+
+A release build shrunk by R8 or ProGuard renames classes and members; the
+build's ``mapping.txt`` maps original names to the obfuscated ones that the
+DEX actually contains. Without it, pseudocode from an R8 build is a dead end:
+every class is ``a.b.c`` and every member ``a``.
+
+This module is the remedy:
+
+- ``parse_mapping`` reads the file once into original→obfuscated records,
+  keeping header facts (compiler, compiler_version, min_api, map_version,
+  ``pg_map_id``/``pg_map_hash`` when present) and a bounded sample of
+  malformed lines instead of failing the whole parse,
+- ``mapping_lookup`` resolves observed (obfuscated) selectors to originals.
+  A class needs one record for its raw name; a method must also match its
+  DEX prototype (descriptor) and a field its DEX type — a name match whose
+  descriptor does not verify is never reported as mapped,
+- ``annotate_result`` builds the clearly-marked ``mapping`` block the
+  ``dex_read_pseudocode`` / ``dex_read_class_outline`` outputs carry when a
+  ``mapping_path`` is supplied. The decompiled text keeps the raw names;
+  the block carries the deobfuscated identity.
+
+Statuses are honest facts, not best guesses:
+
+- ``mapped`` — exactly one record matched, and every available check
+  (descriptor, field type) verified,
+- ``ambiguous`` — several records or a verification mismatch; the result
+  lists candidate originals and a reason (``multiple-records``,
+  ``descriptor-mismatch``, ``type-mismatch``), never a winner,
+- ``unmapped`` — nothing matched; that is a fact about the mapping file,
+  not an error.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+from typing import Any, Optional
+
+_MAX_MAPPING_BYTES = 256 * 1024 * 1024  # honest cap, named in the error
+_MALFORMED_SAMPLES = 8
+_MAX_CANDIDATES = 32
+
+_HEADER_KEYS = ("compiler", "compiler_version", "min_api", "map_version",
+                "pg_map_id", "pg_map_hash")
+
+_CLASS_LINE = re.compile(r"^(\S+)\s*->\s*(\S+):\s*$")
+_METHOD_LINE = re.compile(
+    r"^(\S+)\s+(\S+)\((.*)\)(?::(-?\d+)(?::(-?\d+))?)?\s*->\s*(\S+)\s*$")
+_FIELD_LINE = re.compile(r"^(\S+)\s+(\S+)\s*->\s*(\S+)\s*$")
+_FRAME_LINE = re.compile(r"^:\d+(?::\d+)?\s*$")
+
+_PRIMITIVES = {"void": "V", "boolean": "Z", "byte": "B", "short": "S",
+               "char": "C", "int": "I", "long": "J", "float": "F", "double": "D"}
+
+
+def _java_type_to_descriptor(java_type: str) -> str:
+    """`java.lang.String[]` → `[Ljava/lang/String;`; primitives map directly.
+    Generics are stripped (a mapping signature's erasure is what DEX has)."""
+    java_type = java_type.strip()
+    dims = 0
+    while java_type.endswith("[]"):
+        dims += 1
+        java_type = java_type[:-2].strip()
+    base = java_type.split("<", 1)[0].strip()
+    if base in _PRIMITIVES:
+        desc = _PRIMITIVES[base]
+    else:
+        desc = "L" + base.replace(".", "/") + ";"
+    return "[" * dims + desc
+
+
+def _split_args(args: str) -> list[str]:
+    """Split a signature's argument list on top-level commas only."""
+    out: list[str] = []
+    depth = 0
+    current = ""
+    for ch in args:
+        if ch == "<":
+            depth += 1
+        elif ch == ">":
+            depth = max(0, depth - 1)
+        if ch == "," and depth == 0:
+            out.append(current.strip())
+            current = ""
+        else:
+            current += ch
+    if current.strip():
+        out.append(current.strip())
+    return [a for a in out if a]
+
+
+class MethodRecord:
+    __slots__ = ("ret", "name", "args", "line_start", "line_end", "obfuscated", "line_no")
+
+    def __init__(self, ret: str, name: str, args: str, line_start: Optional[str],
+                 line_end: Optional[str], obfuscated: str, line_no: int) -> None:
+        self.ret = ret
+        self.name = name
+        self.args = args
+        self.line_start = line_start
+        self.line_end = line_end
+        self.obfuscated = obfuscated
+        self.line_no = line_no
+
+    @property
+    def descriptor(self) -> str:
+        args = "".join(_java_type_to_descriptor(a) for a in _split_args(self.args))
+        return "(" + args + ")" + _java_type_to_descriptor(self.ret)
+
+    def as_dict(self) -> dict:
+        return {"original": f"{self.ret} {self.name}({self.args})", "name": self.name,
+                "descriptor": self.descriptor, "obfuscated": self.obfuscated,
+                "line_no": self.line_no,
+                **({"source_line": int(self.line_start), "target_line": int(self.line_end)}
+                   if self.line_start and self.line_end else {})}
+
+
+class FieldRecord:
+    __slots__ = ("type", "name", "obfuscated", "line_no")
+
+    def __init__(self, type_: str, name: str, obfuscated: str, line_no: int) -> None:
+        self.type = type_
+        self.name = name
+        self.obfuscated = obfuscated
+        self.line_no = line_no
+
+    @property
+    def descriptor(self) -> str:
+        return _java_type_to_descriptor(self.type)
+
+    def as_dict(self) -> dict:
+        return {"original": f"{self.type} {self.name}", "name": self.name,
+                "type": self.descriptor, "obfuscated": self.obfuscated,
+                "line_no": self.line_no}
+
+
+class ClassRecord:
+    __slots__ = ("original", "obfuscated", "line_no", "methods", "fields")
+
+    def __init__(self, original: str, obfuscated: str, line_no: int) -> None:
+        self.original = original
+        self.obfuscated = obfuscated
+        self.line_no = line_no
+        self.methods: list[MethodRecord] = []
+        self.fields: list[FieldRecord] = []
+
+
+class ParsedMapping:
+    def __init__(self) -> None:
+        self.header: dict[str, str] = {}
+        self.classes: list[ClassRecord] = []
+        self.by_obfuscated: dict[str, list[ClassRecord]] = {}
+        self.malformed: list[dict[str, Any]] = []
+        self.malformed_count = 0
+        self.frame_count = 0
+        self.sha256: str = ""
+        self.size: int = 0
+
+    def summary(self, path: str) -> dict:
+        methods = sum(len(c.methods) for c in self.classes)
+        fields = sum(len(c.fields) for c in self.classes)
+        return {
+            "path": path, "sha256": self.sha256, "size": self.size,
+            "header": dict(self.header),
+            "classes": len(self.classes), "methods": methods, "fields": fields,
+            "inline_frames": self.frame_count,
+            "malformed": {"count": self.malformed_count,
+                          "sampled": len(self.malformed),
+                          "samples": self.malformed},
+        }
+
+    def resolve_class(self, obfuscated: str) -> tuple[Optional[ClassRecord], str, list[str]]:
+        """Returns (record_or_None, status, candidate_originals)."""
+        hits = self.by_obfuscated.get(obfuscated, [])
+        if not hits:
+            return None, "unmapped", []
+        if len(hits) == 1:
+            return hits[0], "mapped", []
+        return None, "ambiguous", [c.original for c in hits]
+
+
+def parse_mapping(path: str | Path) -> ParsedMapping:
+    """Parse mapping.txt, keeping what parses and sampling what does not.
+
+    A file with no class record at all raises ValueError (usage.txt and
+    seeds.txt are not mapping files)."""
+    source = Path(path)
+    size = source.stat().st_size
+    if size > _MAX_MAPPING_BYTES:
+        raise ValueError(f"mapping file is {size / (1024 * 1024):.0f} MB, above the "
+                         f"{_MAX_MAPPING_BYTES // (1024 * 1024)} MB cap")
+    data = source.read_bytes()
+    parsed = ParsedMapping()
+    parsed.sha256 = hashlib.sha256(data).hexdigest()
+    parsed.size = size
+    current: Optional[ClassRecord] = None
+    for line_no, raw in enumerate(data.decode("utf-8", errors="replace").splitlines(), 1):
+        line = raw.rstrip()
+        if not line.strip():
+            continue
+        if line.startswith("#"):
+            body = line.lstrip("#").strip()
+            match = re.match(r"^([A-Za-z_][\w-]*):?\s+(.+)$", body)
+            if match and match.group(1) in _HEADER_KEYS:
+                parsed.header[match.group(1)] = match.group(2).strip()
+            continue
+        if _FRAME_LINE.match(line.strip()):
+            parsed.frame_count += 1  # inline-stack continuation of the last method
+            continue
+        class_match = _CLASS_LINE.match(line)
+        if class_match:
+            current = ClassRecord(class_match.group(1), class_match.group(2), line_no)
+            parsed.classes.append(current)
+            parsed.by_obfuscated.setdefault(current.obfuscated, []).append(current)
+            continue
+        member_line = line.strip()
+        method_match = _METHOD_LINE.match(member_line)
+        if method_match and current is not None:
+            record = MethodRecord(method_match.group(1), method_match.group(2),
+                                  method_match.group(3), method_match.group(4),
+                                  method_match.group(5), method_match.group(6), line_no)
+            current.methods.append(record)
+            continue
+        field_match = _FIELD_LINE.match(member_line)
+        if field_match and current is not None and "(" not in member_line.split("->")[0]:
+            record = FieldRecord(field_match.group(1), field_match.group(2),
+                                 field_match.group(3), line_no)
+            current.fields.append(record)
+            continue
+        # a member line before any class line is order-dependent junk;
+        # anything else unparseable is malformed, sampled with its line number
+        parsed.malformed_count += 1
+        if len(parsed.malformed) < _MALFORMED_SAMPLES:
+            parsed.malformed.append({"line": line_no, "text": line[:160]})
+    if not parsed.classes:
+        raise ValueError("no class records parsed — is this really mapping.txt? "
+                         "(usage.txt and seeds.txt have no class records)")
+    return parsed
+
+
+def _member_result(records: list[Any], obfuscated: str, want_descriptor: Optional[str],
+                   kind: str) -> dict:
+    """Shared member resolution: name match, then descriptor/type verification.
+    A name match whose descriptor does not verify is never `mapped`."""
+    candidates = [r.as_dict() for r in records[:_MAX_CANDIDATES]]
+    if want_descriptor is not None:
+        verified = [r for r in records if r.descriptor == want_descriptor]
+        if len(verified) == 1:
+            return {"status": "mapped", "verified_by": kind,
+                    "original": verified[0].as_dict(), "candidate_count": len(records)}
+        reason = "multiple-records" if len(verified) > 1 else "descriptor-mismatch" \
+            if kind == "method" else "type-mismatch"
+        return {"status": "ambiguous", "reason": reason,
+                "candidate_count": len(records), "candidates": candidates}
+    if len(records) == 1:
+        return {"status": "mapped", "verified_by": f"unique-{kind}-name",
+                "original": records[0].as_dict(), "candidate_count": 1}
+    return {"status": "ambiguous", "reason": "multiple-records",
+            "candidate_count": len(records), "candidates": candidates,
+            "hint": f"pass {'descriptor' if kind == 'method' else 'field_type'} to disambiguate"}
+
+
+def mapping_block(parsed: ParsedMapping, path: str, raw_class: str,
+                  method_name: Optional[str] = None,
+                  descriptor: Optional[str] = None,
+                  max_candidates: int = 8) -> dict:
+    """The clearly-marked `mapping` block the dex_* tools attach."""
+    record, status, candidates = parsed.resolve_class(raw_class)
+    block: dict[str, Any] = {
+        "raw_class": raw_class,
+        "status": status,
+        "note": ("deobfuscated identity from mapping.txt — the code text keeps "
+                 "the raw (obfuscated) names"),
+    }
+    if status == "mapped":
+        block["original_class"] = record.original  # type: ignore[union-attr]
+        block["mapping_line"] = record.line_no  # type: ignore[union-attr]
+        if method_name and record is not None:
+            hits = [m for m in record.methods if m.obfuscated == method_name]
+            block["method"] = _member_result(hits, method_name, descriptor, "method")
+    elif status == "ambiguous":
+        shown = candidates[:max(1, min(max_candidates, _MAX_CANDIDATES))]
+        block["reason"] = "multiple-records"
+        block["candidate_count"] = len(candidates)
+        block["candidates"] = shown
+        block["hint"] = "several classes share this obfuscated name; pick via a member query"
+    return block
+
+
+def annotate_result(result: dict, mapping_path: str, class_name: str,
+                    method_name: Optional[str] = None,
+                    descriptor: Optional[str] = None) -> dict:
+    """Attach the mapping block to a dex_* result, or return an honest error.
+
+    Shared by dex_read_pseudocode and dex_read_class_outline: a missing or
+    unreadable mapping is an error naming the path; a parseable-but-messy
+    mapping is surfaced (malformed samples) with the resolution."""
+    source = Path(mapping_path)
+    if not source.is_file():
+        return {"status": "error",
+                "error": f"mapping_path '{mapping_path}' does not exist",
+                "hint": "mapping.txt ships next to the release APK (R8: --pg-map-output)"}
+    try:
+        parsed = parse_mapping(source)
+    except ValueError as exc:
+        return {"status": "error", "error": str(exc)}
+    result["mapping"] = parsed.summary(str(source))
+    result["mapping"]["resolution"] = mapping_block(
+        parsed, str(source), class_name, method_name, descriptor)
+    return result
+
+
+def mapping_lookup(args: dict) -> dict:
+    """[TOOL] Resolve observed (obfuscated) symbols against mapping.txt."""
+    mapping_path = args.get("mapping_path", "")
+    if not mapping_path:
+        return {"status": "error", "tool": "mapping_lookup",
+                "error": "mapping_path is required (absolute path to mapping.txt)"}
+    source = Path(mapping_path)
+    if not source.is_file():
+        return {"status": "error", "tool": "mapping_lookup",
+                "error": f"mapping_path '{mapping_path}' does not exist",
+                "hint": "mapping.txt ships next to the release APK (R8: --pg-map-output)"}
+    try:
+        parsed = parse_mapping(source)
+    except ValueError as exc:
+        return {"status": "error", "tool": "mapping_lookup", "error": str(exc)}
+
+    class_name = args.get("class_name") or ""
+    method_name = args.get("method_name") or None
+    field_name = args.get("field_name") or None
+    descriptor = args.get("descriptor") or None
+    field_type = args.get("field_type") or None
+    max_candidates = max(1, min(int(args.get("max_candidates") or 8), _MAX_CANDIDATES))
+
+    output: dict[str, Any] = {"mapping": parsed.summary(str(source))}
+    if not class_name:
+        output["hint"] = ("pass class_name (the obfuscated name from the DEX) to resolve; "
+                          "add method_name/descriptor or field_name/field_type for members")
+        return {"status": "ok", "tool": "mapping_lookup", "output": output}
+
+    record, status, candidates = parsed.resolve_class(class_name)
+    class_result: dict[str, Any] = {"raw": class_name, "status": status}
+    if status == "mapped":
+        class_result["original"] = record.original  # type: ignore[union-attr]
+        class_result["verified_by"] = "class"
+        class_result["mapping_line"] = record.line_no  # type: ignore[union-attr]
+    elif status == "ambiguous":
+        class_result["reason"] = "multiple-records"
+        class_result["candidate_count"] = len(candidates)
+        class_result["candidates"] = candidates[:max_candidates]
+    output["class"] = class_result
+
+    if method_name or field_name:
+        if record is None:
+            output["member"] = {
+                "status": "unmapped" if status == "unmapped" else "ambiguous",
+                "note": "the class itself is unresolved; a member lookup cannot verify",
+            }
+        elif method_name:
+            hits = [m for m in record.methods if m.obfuscated == method_name]
+            output["member"] = _member_result(hits, method_name, descriptor, "method")
+        else:
+            hits = [f for f in record.fields if f.obfuscated == field_name]
+            output["member"] = _member_result(hits, field_name, field_type, "field")
+
+    statuses = [class_result["status"]] + ([output["member"]["status"]]
+                                           if "member" in output else [])
+    output["coverage"] = {s: statuses.count(s) for s in ("mapped", "ambiguous", "unmapped")
+                          if statuses.count(s)}
+    return {"status": "ok", "tool": "mapping_lookup", "output": output}
+
+
+class MappingHandler:
+    """Stateless mapping.txt resolver (the parser lives at module level)."""
+
+    def mapping_lookup(self, args: dict) -> dict:
+        return mapping_lookup(args)
