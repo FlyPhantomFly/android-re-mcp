@@ -76,7 +76,6 @@ def main() -> None:
 
         installer._PLAN_ONLY = True
         try:
-            installer.build_setup_plan()
             installer.install_all_missing_tools()
         except Exception as exc:  # noqa: BLE001 — planning errors are the CLI's to report
             print(f"[*] Setup plan failed: {exc}", file=sys.stderr)

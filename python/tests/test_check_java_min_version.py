@@ -41,7 +41,8 @@ def test_new_scheme_version_parsed(java_env, monkeypatch):
     fake_version(monkeypatch, 'openjdk version "17.0.5" 2024-10-15\n')
     status = ct._check_java_jar("dexfile-cli", str(java_env), min_java=(17, 0))
     assert status.available is True
-    assert status.version == "17.0"
+    assert status.java_version == "17.0"
+    assert status.version is None, "no artifact version is known for a bare jar check"
 
 
 def test_legacy_scheme_parsed(java_env, monkeypatch):
@@ -60,14 +61,14 @@ def test_java_tool_options_noise_skipped(java_env, monkeypatch):
     fake_version(monkeypatch, stderr)
     status = ct._check_java_jar("dexfile-cli", str(java_env), min_java=(17, 0))
     assert status.available is True
-    assert status.version == "21.0", "the banner line after the noise is the real version"
+    assert status.java_version == "21.0", "the banner line after the noise is the real version"
 
 
 def test_unparseable_fails_open(java_env, monkeypatch):
     fake_version(monkeypatch, "some entirely nonstandard vm banner\n")
     status = ct._check_java_jar("dexfile-cli", str(java_env), min_java=(17, 0))
     assert status.available is True, "an odd JVM banner must not break availability"
-    assert "unknown" in (status.version or "")
+    assert "unknown" in (status.java_version or "")
 
 
 def test_java_not_found_branch_distinct(java_env, monkeypatch):
@@ -83,3 +84,16 @@ def test_jar_missing_still_reports_jar_error(java_env, monkeypatch):
     status = ct._check_java_jar("dexfile-cli", "/nonexistent/dexfile-cli.jar", min_java=(17, 0))
     assert status.available is False
     assert "JAR not found" in (status.error or "")
+
+
+def test_known_artifact_version_is_not_replaced_by_the_jvm_version(java_env, monkeypatch):
+    """apktool's row used to say "21.0" (the JVM) instead of 2.12.1."""
+    fake_version(monkeypatch, 'openjdk version "21.0.13.1" 2026-11-17\n')
+    status = ct._check_java_jar(
+        "apktool", str(java_env), min_java=(8, 0), tool_version="2.12.1"
+    )
+    assert status.available is True
+    assert status.version == "2.12.1"
+    assert status.java_version == "21.0"
+    payload = status.to_dict()
+    assert payload["version"] == "2.12.1" and payload["java_version"] == "21.0"

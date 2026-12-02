@@ -24,11 +24,6 @@ def _load_config() -> dict:
     return cfg
 
 
-def _check_tool(name: str) -> bool:
-    import shutil
-    return shutil.which(name) is not None
-
-
 def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
     """The uber-apk-signer argv, with the configured keystore (R7-9a).
 
@@ -69,7 +64,7 @@ class SigningHandler:
         cmd = sign_command(apk_path)
 
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
             signed_path = str(Path(apk_path).with_suffix("")) + "_signed.apk"
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
@@ -96,7 +91,7 @@ class SigningHandler:
         try:
             proc = subprocess.run(
                 [*prefix, "b", smali_dir, "-o", rebuilt_apk, "-f"],
-                capture_output=True, text=True, timeout=_TIMEOUT,
+                capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                        stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:

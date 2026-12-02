@@ -57,13 +57,20 @@ def test_short_name_unicode_escape():
     assert jni_mangled_short("com.example.Foo", "aé") == "Java_com_example_Foo_a_000e9"
 
 
+def test_supplementary_plane_uses_two_utf16_units():
+    """javac -h emits a surrogate pair for U+20000, not _020000."""
+    assert jni_mangled_short("com.example.Foo", "x\U00020000") == \
+        "Java_com_example_Foo_x_0d840_0dc00"
+
+
 def test_long_name_mangles_args():
     assert jni_mangled_long("com.example.Foo", "bar", ["I", "Z"]) == "Java_com_example_Foo_bar__IZ"
     assert jni_mangled_long("com.example.Foo", "bar", ["Ljava/lang/String;"]) == \
         "Java_com_example_Foo_bar__Ljava_lang_String_2"
     assert jni_mangled_long("com.example.Foo", "bar", ["[B", "[Ljava/lang/Object;"]) == \
         "Java_com_example_Foo_bar___3B_3Ljava_lang_Object_2"
-    assert jni_mangled_long("com.example.Foo", "bar", []) == "Java_com_example_Foo_bar"
+    # an overloaded zero-argument method still carries the "__" separator
+    assert jni_mangled_long("com.example.Foo", "bar", []) == "Java_com_example_Foo_bar__"
 
 
 def test_descriptor_args_split():
@@ -157,10 +164,14 @@ def test_linking_statuses_on_the_fixture(fixture_apk):
     read_tag = rows[("JniBridge", "readTag", "(I)Ljava/lang/String;")]
     assert read_tag["status"] == "ambiguous"
     assert [c["kind"] for c in read_tag["candidates"]] == ["short", "long"]
-    # unmatched under a complete scan is a fact: no export, no table entry
-    assert rows[("JniBridge", "absentEverywhere", "(Ljava/lang/String;)V")]["status"] == "unmatched"
+    # no export, but a unique JNINativeMethod table row attributes it: the
+    # binding and the attribution half must agree
+    absent = rows[("JniBridge", "absentEverywhere", "(Ljava/lang/String;)V")]
+    assert absent["status"] == "matched", absent
+    assert absent["table_attributions"], absent
+    # Other.hidden has no export and the table row is ambiguous across classes
     assert rows[("Other", "hidden", "(Ljava/lang/String;)V")]["status"] == "unmatched"
-    assert o["coverage"] == {"matched": 5, "ambiguous": 1, "unmatched": 2}
+    assert o["coverage"] == {"matched": 6, "ambiguous": 1, "unmatched": 1}
 
 
 def test_table_attribution_honesty(fixture_apk):
@@ -219,9 +230,26 @@ def test_missing_and_non_zip_apk_are_honest_errors(tmp_path):
     assert "not a readable zip" in out["error"]
 
 
-def test_guard_refuses_an_unknown_abi_shape():
-    from android_re_mcp.guard import validate
+def test_missing_androguard_is_a_named_missing_tool(fixture_apk, monkeypatch):
+    import sys
 
-    # abis must be an array of strings; the schema says array
+    monkeypatch.setitem(sys.modules, "androguard", None)
+    monkeypatch.setitem(sys.modules, "androguard.core.dex", None)
+    out = JniHandler().jni_bindings({"apk_path": str(fixture_apk)})
+    assert out["status"] == "missing_tool"
+    assert "androguard" in out["hint"]
+
+
+def test_guard_refuses_an_unknown_abi_shape():
+    import pytest
+
+    from android_re_mcp.guard import GuardError, validate
+
+    with pytest.raises(GuardError, match="array of non-empty strings"):
+        validate("jni_bindings", {"apk_path": "/x/a.apk", "abis": "arm64-v8a"})
+    with pytest.raises(GuardError, match="abis"):
+        validate("jni_bindings", {"apk_path": "/x/a.apk", "abis": ["riscv64"]})
+    with pytest.raises(GuardError, match="array of non-empty strings"):
+        validate("jni_bindings", {"apk_path": "/x/a.apk", "method_names": "foo"})
     args = validate("jni_bindings", {"apk_path": "/x/a.apk", "abis": ["arm64-v8a"]})
     assert args["abis"] == ["arm64-v8a"]

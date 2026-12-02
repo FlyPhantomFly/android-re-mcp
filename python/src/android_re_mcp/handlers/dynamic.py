@@ -45,22 +45,46 @@ def _tools_dir() -> Path:
     test fixtures' isolated HOME applied)."""
     return tools_dir()
 _MAX_RANGE_MB = 1024
+_DEFAULT_DUMP_TOTAL_MB = 512
+_MAX_DUMP_TOTAL_MB = 4096
+
+
+def _dump_total_mb() -> int:
+    """Whole-dump cap (ANDROID_RE_MCP_MAX_DUMP_MB); per-range cap still applies."""
+    try:
+        value = int(os.environ.get("ANDROID_RE_MCP_MAX_DUMP_MB",
+                                   str(_DEFAULT_DUMP_TOTAL_MB)))
+    except (TypeError, ValueError):
+        value = _DEFAULT_DUMP_TOTAL_MB
+    return min(max(1, value), _MAX_DUMP_TOTAL_MB)
 
 
 def _check_tool(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-def frida_endpoint() -> str | None:
-    """The configured remote frida endpoint, if any (stealth-server setups).
+_STEALTH_ENDPOINT = "127.0.0.1:31337"
 
-    A frida-server running under a non-default name on a non-default port
-    (renamed binary listening on 0.0.0.0:31337, reached via
-    `adb forward tcp:31337 tcp:31337`) is invisible to frida's USB
-    discovery. Set ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337 and every
-    frida_* tool connects through that endpoint instead of USB.
+
+def frida_endpoint() -> str | None:
+    """The explicitly configured remote frida endpoint, if any.
+
+    Resolution: ANDROID_RE_MCP_FRIDA_ENDPOINT wins, then the user config
+    ``[frida] endpoint``. Empty means "auto": ``_get_frida_device`` probes
+    the stealth endpoint (127.0.0.1:31337) and falls back to USB discovery.
+    A stealth server is a renamed frida-server on a non-default port, reached
+    through the setup script's ``adb forward tcp:31337 tcp:31337``.
     """
-    return os.environ.get("ANDROID_RE_MCP_FRIDA_ENDPOINT", "").strip() or None
+    env = os.environ.get("ANDROID_RE_MCP_FRIDA_ENDPOINT", "").strip()
+    if env:
+        return env
+    try:
+        from android_re_mcp.config import load_config
+
+        configured = str(load_config().get("frida", {}).get("endpoint", "") or "").strip()
+        return configured or None
+    except Exception:  # noqa: BLE001 — config must not break Frida
+        return None
 
 
 def attach_with_pid_fallback(device, package):
@@ -97,13 +121,23 @@ def attach_with_pid_fallback(device, package):
 
 
 def _get_frida_device(timeout: int = 10):
-    """A frida device: the configured endpoint, else USB discovery."""
+    """Stealth-first device selection.
+
+    Explicit endpoint (env/config) wins. Otherwise probe the stealth
+    endpoint the setup script creates; if it is not answering, fall back to
+    frida's normal USB discovery (27042).
+    """
     import frida  # type: ignore[import]
 
     endpoint = frida_endpoint()
     if endpoint:
         return frida.get_device_manager().add_remote_device(endpoint)
-    return frida.get_usb_device(timeout=timeout)
+    try:
+        stealth = frida.get_device_manager().add_remote_device(_STEALTH_ENDPOINT)
+        stealth.enumerate_processes()  # add_remote_device is lazy
+        return stealth
+    except Exception:  # noqa: BLE001 — no stealth server: normal USB fallback
+        return frida.get_usb_device(timeout=timeout)
 
 
 def quiet_log_handler(queue=None):
@@ -333,25 +367,23 @@ class DynamicHandler:
         info["usb_device"] = usb
 
         endpoint = frida_endpoint()
-        if endpoint:
-            info["frida_endpoint"] = endpoint
+        info["frida_endpoint"] = endpoint or "auto (stealth 127.0.0.1:31337, then USB)"
 
-        if usb is not None or endpoint:
-            try:
-                device = _get_frida_device(timeout=5)
-                # A single cheap RPC proves frida-server is alive and
-                # answering; enumerate_processes would be much heavier.
-                front = device.get_frontmost_application()
-                info["frida_server_responsive"] = True
-                if front is not None:
-                    info["frontmost_application"] = {
-                        "identifier": front.identifier,
-                        "name": front.name,
-                        "pid": front.pid,
-                    }
-            except Exception as exc:  # noqa: BLE001
-                info["frida_server_responsive"] = False
-                info["frida_server_error"] = str(exc)
+        try:
+            device = _get_frida_device(timeout=5)
+            # A single cheap RPC proves frida-server is alive and answering;
+            # enumerate_processes would be much heavier.
+            front = device.get_frontmost_application()
+            info["frida_server_responsive"] = True
+            if front is not None:
+                info["frontmost_application"] = {
+                    "identifier": front.identifier,
+                    "name": front.name,
+                    "pid": front.pid,
+                }
+        except Exception as exc:  # noqa: BLE001
+            info["frida_server_responsive"] = False
+            info["frida_server_error"] = str(exc)
 
         # Handler-local state (no device round-trip).
         if self._frida_session is None:
@@ -378,10 +410,22 @@ class DynamicHandler:
 
         package = args.get("package", "")
         command = args.get("command", "")
+        # Honor the same endpoint the frida_* tools use. Without this,
+        # objection always talks to USB discovery — on a stealth-server setup
+        # (ANDROID_RE_MCP_FRIDA_ENDPOINT) that is a different server, or the
+        # jailed default server, so every objection call failed.
+        cmd = ["objection"]
+        endpoint = frida_endpoint()
+        if endpoint:
+            host, _, port = endpoint.rpartition(":")
+            if not host:
+                host, port = endpoint, "27042"
+            cmd += ["-N", "-h", host, "-P", port]
+        cmd += ["-n", package, "run", command]
         try:
             proc = subprocess.run(
-                ["objection", "--gadget", package, "run", command],
-                capture_output=True, text=True, timeout=_TIMEOUT,
+                cmd,
+                capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                        stdin=subprocess.DEVNULL,
             )
             return {
@@ -493,10 +537,13 @@ class DynamicHandler:
     # =========================================================================
 
     def frida_spawn_hluda(self, args: dict) -> dict:
-        """Spawn via hluda (StrongR-Frida) server on a non-standard port.
+        """Spawn via a hluda (StrongR-Frida) server on a non-standard port.
 
-        Hluda renames Frida internals, defeating port-scan and
-        module-name based Frida detection used by enterprise RASP SDKs.
+        Hluda renames Frida internals to evade port/module-name detection.
+        Important: StrongR-Frida published binaries only through 16.1.11;
+        its 17.x tags are source-only, so a Frida 17 client needs a locally
+        built hluda server. Otherwise this falls back to the stealth device
+        and says the hluda-level bypass is not active.
         """
         try:
             import frida  # type: ignore[import]
@@ -518,13 +565,18 @@ class DynamicHandler:
                 token=None,
                 keepalive_interval=-1,
             )
+            # add_remote_device is lazy — it succeeds even when nothing is
+            # listening. Probe once so a dead endpoint falls back instead of
+            # surfacing as a spawn failure (and so a live stock server on the
+            # same port is not silently labelled hluda).
+            device.enumerate_processes()
             server_used = "hluda-endpoint"
         except Exception:  # noqa: BLE001
             # Fall back to the standard device discovery (hluda may still be
             # reachable over USB or via the configured endpoint).
             try:
                 device = _get_frida_device(timeout=10)
-                server_used = "stock-usb-fallback"
+                server_used = "default-device-fallback"
             except Exception as exc2:  # noqa: BLE001
                 return {"status": "error", "tool": "frida_hluda", "error": str(exc2)}
 
@@ -553,10 +605,16 @@ class DynamicHandler:
             )
 
             device.resume(pid)
-            note = ("Using hluda/StrongR-Frida — Frida detection bypassed at server level"
-                    if server_used == "hluda-endpoint" else
-                    f"fallback: the hluda endpoint on port {hluda_port} was unreachable — "
-                    "using the stock device, Frida detection is NOT bypassed at server level")
+            note = (
+                f"connected to 127.0.0.1:{hluda_port}; a StrongR-Frida/hluda "
+                "server is expected there, but the Frida API does not expose "
+                "the server build, so the detection bypass is expected, not "
+                "verified — confirm the binary when the claim matters"
+                if server_used == "hluda-endpoint" else
+                f"fallback: the hluda endpoint on port {hluda_port} was unreachable — "
+                "using the default device; Frida detection is NOT bypassed at the "
+                "hluda level"
+            )
             return {
                 "status": "ok",
                 "tool": "frida_hluda",
@@ -565,6 +623,7 @@ class DynamicHandler:
                     "pid": pid,
                     "hluda_port": hluda_port,
                     "server": server_used,
+                    "server_build_verified": False,
                     "note": note,
                     **result,
                 },
@@ -577,7 +636,9 @@ class DynamicHandler:
                 except Exception:  # noqa: BLE001 — best effort
                     pass
             return {"status": "error", "tool": "frida_hluda", "error": str(exc),
-                    "hint": "Ensure hluda frida-server is running: adb shell /data/local/tmp/frida-server &"}
+                    "hint": ("Start a matching hluda server on port 27043. StrongR-Frida has "
+                             "no published 17.x binaries; use the stealth msgsvc setup or a "
+                             "locally built 17.x hluda server.")}
 
     def frida_server_push(self, args: dict) -> dict:
         """Push frida-server (or hluda variant) to the device via adb.
@@ -590,14 +651,17 @@ class DynamicHandler:
 
         abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86 | arm64-v8a | armeabi-v7a
         use_hluda = bool(args.get("hluda", False))
-        remote_path = args.get("remote_path", "/data/local/tmp/frida-server")
+        # Same naming/port policy as ~/tools/setup_device.sh: a stealth name
+        # and a non-default port, so process/port scans do not see "frida".
+        stealth_remote = "/data/local/tmp/hluda-server" if use_hluda else "/data/local/tmp/msgsvc"
+        remote_path = args.get("remote_path") or stealth_remote
         serial = args.get("serial")
 
         # Determine frida version
         frida_version: Optional[str] = None
         if _check_tool("frida"):
             try:
-                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
                 frida_version = r.stdout.strip()
             except Exception:  # noqa: BLE001
                 pass
@@ -648,15 +712,26 @@ class DynamicHandler:
                 break
 
         if server_binary is None:
+            if use_hluda:
+                return {
+                    "status": "missing_tool",
+                    "tool": "frida_server_push",
+                    "error": (f"No local hluda-server binary matched version={frida_version} "
+                              f"abi={android_abi}"),
+                    "hint": (
+                        "StrongR-Frida/hluda publishes built server binaries only through "
+                        "16.1.11; its 17.x tags are source-only (the hluwa repository is "
+                        "gone). Use the stealth msgsvc server (setup_device.sh), or provide "
+                        "a locally built hluda-server matching your Frida client.\n"
+                        "Releases: https://github.com/hzzheyang/strongR-frida-android/releases"
+                    ),
+                    "frida_version": frida_version,
+                    "expected_abi": android_abi,
+                }
             download_url = (
                 f"https://github.com/frida/frida/releases/download/{frida_version}/"
                 f"frida-server-{frida_version}-{android_abi}.xz"
             )
-            if use_hluda:
-                download_url = (
-                    f"https://github.com/hluwa/strongR-frida-android/releases/download/"
-                    f"{frida_version}/hluda-server-{frida_version}-{android_abi}"
-                )
             return {
                 "status": "missing_tool",
                 "tool": "frida_server_push",
@@ -691,7 +766,7 @@ class DynamicHandler:
         try:
             push = subprocess.run(
                 adb_cmd + ["push", str(push_path), remote_path],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, errors="replace", timeout=60,
                 stdin=subprocess.DEVNULL,
             )
             if push.returncode != 0:
@@ -700,7 +775,7 @@ class DynamicHandler:
 
             chmod = subprocess.run(
                 adb_cmd + ["shell", "chmod", "755", remote_path],
-                capture_output=True, text=True, timeout=10,
+                capture_output=True, text=True, errors="replace", timeout=10,
                 stdin=subprocess.DEVNULL,
             )
 
@@ -718,8 +793,13 @@ class DynamicHandler:
                     "abi": android_abi,
                     "hluda": use_hluda,
                     "serial": serial,
-                    "start_command": f"adb shell {remote_path} &",
-                    "note": "Start the server then re-run your Frida tool.",
+                    "port": 27043 if use_hluda else 31337,
+                    "start_command": (
+                        f"adb shell \"su -c '{remote_path} -l 0.0.0.0:"
+                        f"{27043 if use_hluda else 31337} >/dev/null 2>&1 &'\""),
+                    "note": ("Start the server with the returned command (root), then re-run "
+                             "your Frida tool. The stealth name/port is the default; pass "
+                             "remote_path for a stock /data/local/tmp/frida-server install."),
                     **({"decompressed": decompressed_note} if decompressed_note else {}),
                 },
             }
@@ -758,14 +838,19 @@ class DynamicHandler:
             # OverflowError: int(float('inf')) raises it, not ValueError
             max_range_mb = 32
         max_range_bytes = max_range_mb * 1024 * 1024
+        max_total_mb = _dump_total_mb()
+        max_total_bytes = max_total_mb * 1024 * 1024
 
         dump_script = f"""
 var MAX_RANGE = {max_range_bytes};
+var MAX_TOTAL = {max_total_bytes};
 var ranges = Process.enumerateRanges('rw-');
 var skipped = 0;
-var results = [];
+var skipped_cap = 0;
+var sent = 0;
 ranges.forEach(function(range) {{
     if (range.size > MAX_RANGE) {{ skipped++; return; }}
+    if (sent + range.size > MAX_TOTAL) {{ skipped_cap++; return; }}
     try {{
         var data = range.base.readByteArray(range.size);
         if (data) {{
@@ -778,13 +863,16 @@ ranges.forEach(function(range) {{
                     catch(_){{ return ''; }}
                 }})()
             }}, data);
+            sent += range.size;
         }}
     }} catch(_) {{}}
 }});
-send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
+send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
+       skipped_cap: skipped_cap, sent_bytes: sent}});
 """
 
         ranges_written: list[dict] = []
+        write_errors: list[dict] = []
         skipped_summary: dict = {}
         done = threading.Event()
 
@@ -795,8 +883,12 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
             ptype = payload.get("type")
             if ptype == "range" and data:
                 base = payload["base"]
-                mod = payload.get("module", "")
-                filename = output_dir / f"{base}_{mod or 'anon'}.bin"
+                mod = str(payload.get("module", ""))
+                # module names come from the target: keep them as a bounded,
+                # filesystem-safe suffix instead of letting a long/unusual
+                # name silently drop the range or escape the output dir.
+                safe_mod = re.sub(r"[^A-Za-z0-9_.-]", "_", mod)[:64] or "anon"
+                filename = output_dir / f"{base}_{safe_mod}.bin"
                 try:
                     with open(filename, "wb") as fh:
                         fh.write(data)
@@ -806,12 +898,15 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
                         "module": mod,
                         "file": str(filename),
                     })
-                except Exception:  # noqa: BLE001
-                    pass
+                except Exception as exc:  # noqa: BLE001
+                    write_errors.append({"base": base, "module": mod,
+                                         "error": str(exc)})
             elif ptype == "done":
                 skipped_summary.update(
                     total_ranges=payload.get("total_ranges", 0),
                     skipped_large=payload.get("skipped_large", 0),
+                    skipped_cap=payload.get("skipped_cap", 0),
+                    sent_bytes=payload.get("sent_bytes", 0),
                 )
                 done.set()
 
@@ -827,21 +922,25 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped}});
 
         total_bytes = sum(r["size"] for r in ranges_written)
         ranges_shown, ranges_info = cap_items(ranges_written, "dump fewer ranges per call")
-        return {
-            "status": "ok",
-            "tool": "frida_memdump",
-            "output": {
-                "output_dir": str(output_dir),
-                "ranges_written": len(ranges_written),
-                "total_bytes": total_bytes,
-                "total_ranges": skipped_summary.get("total_ranges", len(ranges_written)),
-                "skipped_large": skipped_summary.get("skipped_large", 0),
-                "max_range_mb": max_range_mb,
-                "timed_out": timed_out,
-                "ranges": ranges_shown,
-                "ranges_capped": ranges_info,
-            },
+        output = {
+            "output_dir": str(output_dir),
+            "ranges_written": len(ranges_written),
+            "total_bytes": total_bytes,
+            "total_ranges": skipped_summary.get("total_ranges", len(ranges_written)),
+            "skipped_large": skipped_summary.get("skipped_large", 0),
+            "skipped_cap": skipped_summary.get("skipped_cap", 0),
+            "max_range_mb": max_range_mb,
+            "max_total_mb": max_total_mb,
+            "timed_out": timed_out,
+            "ranges": ranges_shown,
+            "ranges_capped": ranges_info,
+            "write_errors": write_errors,
         }
+        if write_errors:
+            return {"status": "error", "tool": "frida_memdump",
+                    "error": f"{len(write_errors)} memory ranges could not be written",
+                    "output": output}
+        return {"status": "ok", "tool": "frida_memdump", "output": output}
 
     def frida_find_bytes(self, args: dict) -> dict:
         """Search all rw- process memory for a byte pattern or UTF-8 string."""

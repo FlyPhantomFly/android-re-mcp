@@ -7,12 +7,12 @@ The question "does dexfile-cli work?" has several layers. Passing one layer does
 Inspect `python/src/android_re_mcp/setup/install_tool.py`:
 
 - `_PINNED["dexfile-cli.jar"]` has an https URL and a 64-hex SHA-256.
-- The URL version matches the pin documented in `CHANGELOG.md` and `README.md`. Read it from the URL rather than memorizing it (v0.1.9 at 1.8.0; earlier releases used 0.1.6).
+- The URL version matches the pin documented in `CHANGELOG.md` and `README.md`. Read it from the URL (or `_DEXFILE_CLI_VERSION`) rather than memorizing it; the pin moves with every dexfile-cli release.
 - `_download` refuses non-https, hashes the stream, and only then `os.replace`s.
 - `_install_dexfile_cli` writes to `tools_dir() / "dexfile-cli.jar"` and its message names the same version as the pin. A stale message is a Low finding.
 - `_INSTALLERS` registers the recipe under `"dexfile-cli"`.
 
-Run the preflight helper. It reports the actual jar path, actual SHA-256, expected SHA-256 parsed from the installer, whether they match, and whether the installer's success message version matches the pin. It also flags the generic `JDK 11+` jar hint when the dex handler requires Java 17+.
+Run the preflight helper. It reports the actual jar path, actual SHA-256, expected SHA-256 parsed from the installer, whether they match, and whether the installer's success message version matches the pin. It also reports whether the dexfile-cli row names Java 17+ and whether the dex handler does.
 
 ## Layer 2 — discovery and reporting
 
@@ -20,7 +20,7 @@ Inspect `python/src/android_re_mcp/setup/check_tools.py`:
 
 - `check_all_tools()` calls `_check_java_jar("dexfile-cli", ...)`.
 - `_check_java_jar` checks `java` first, then the jar, and returns distinct errors for each.
-- The `used_by` list names every tool that cannot work without the jar. Compare it against `DexHandler` methods that call `_require` or `_run`. Direct `_require` callers are the easy ones to miss: at 1.8.0 `dex_read_class_outline`, `dex_validate`, and `dex_merge` are all absent from the list. The registry checker reports each omission as `incomplete-used-by`.
+- The `used_by` list names every tool that cannot work without the jar. Compare it against `DexHandler` methods that call `_require` or `_run`; direct `_require` callers are the easy ones to miss. The registry checker reports each omission as `incomplete-used-by` — trust it over a remembered list.
 
 Run the live checker (from the repo, with `PYTHONPATH=python/src`):
 

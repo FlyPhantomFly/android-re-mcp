@@ -93,7 +93,9 @@ Read the statuses as facts, not conclusions:
   complete; a partial scan — an unexamined ABI, a library that failed to
   parse, a dex above the entry cap — turns the same absence into `unknown`,
   and the scan scope (`scan_scope.complete` plus the per-side counts and
-  unknowns) is part of every result.
+  unknowns) is part of every result. A binding with no exported candidate but
+  a unique table attribution is `matched` with its `table_attributions`; the
+  two halves of the result never contradict each other.
 - A unique `(name, descriptor)` pair in the complete inventory is what lets a
   table row be attributed to one class — and even then the output says
   "candidate presence, not proof of registration". A class filter on the

@@ -64,7 +64,7 @@ class ApkOpsHandler:
             try:
                 proc = subprocess.run(
                     [apksigner, "verify", "--print-certs", "--verbose", apk_path],
-                    capture_output=True, text=True, timeout=120,
+                    capture_output=True, text=True, errors="replace", timeout=120,
                     stdin=subprocess.DEVNULL,
                 )
                 # R7-7: the exit code decides — a crashing or unfamiliar-failing
@@ -376,22 +376,41 @@ class ApkOpsHandler:
                         result.update({"ok": False, "error": "symlink in the way"})
                         results.append(result)
                         continue
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    # stream: the entry is never held in memory
-                    with z.open(info) as src, open(target, "wb") as fh:
-                        shutil.copyfileobj(src, fh)
-                    result.update({"ok": True, "path": str(target), "bytes": info.file_size})
+                    if info.is_dir() or entry.endswith("/"):
+                        # Directory entries are directories, not zero-byte
+                        # files: creating a file here makes the next child
+                        # entry fail with FileExistsError.
+                        try:
+                            target.mkdir(parents=True, exist_ok=True)
+                            result.update({"ok": True, "directory": True,
+                                           "path": str(target)})
+                        except OSError as exc:
+                            result.update({"ok": False, "error": str(exc)})
+                        results.append(result)
+                        continue
+                    try:
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        # stream: the entry is never held in memory
+                        with z.open(info) as src, open(target, "wb") as fh:
+                            shutil.copyfileobj(src, fh)
+                        result.update({"ok": True, "path": str(target),
+                                       "bytes": info.file_size})
+                    except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                        # one bad entry never aborts the batch or hides prior writes
+                        result.update({"ok": False, "error": str(exc)})
                     results.append(result)
         except zipfile.BadZipFile as exc:
             return {"status": "error", "tool": "zip_extract", "error": f"bad zip: {exc}"}
         except OSError as exc:
             return {"status": "error", "tool": "zip_extract", "error": str(exc)}
 
-        ok_count = sum(1 for r in results if r.get("ok"))
+        ok_count = sum(1 for r in results if r.get("ok") and not r.get("directory"))
+        directories = sum(1 for r in results if r.get("ok") and r.get("directory"))
         out = {"zip": zip_path, "out_dir": out_dir, "results": results,
-               "extracted": ok_count, "total": len(results)}
-        if ok_count < len(results):
-            out["note"] = f"{len(results) - ok_count} entries failed — per-entry errors above, prior entries kept"
+               "extracted": ok_count, "directories": directories, "total": len(results)}
+        failed = sum(1 for r in results if not r.get("ok"))
+        if failed:
+            out["note"] = f"{failed} entries failed — per-entry errors above, prior entries kept"
         return {"status": "ok", "tool": "zip_extract", "output": out}
 
     # ── zip_update ────────────────────────────────────────────────────────
@@ -744,7 +763,7 @@ class ApkOpsHandler:
                 proc = subprocess.run(
                     [aapt2, "compile", "--dir", str(res_dir), "-o", os.devnull],
                     stdin=subprocess.DEVNULL,
-                    capture_output=True, text=True, timeout=300)
+                    capture_output=True, text=True, errors="replace", timeout=300)
                 stats["resources_ok"] = proc.returncode == 0
                 if proc.returncode != 0:
                     blockers.append({"code": "RESOURCES_COMPILE_FAILED",
@@ -824,7 +843,7 @@ class ApkOpsHandler:
         try:
             proc = subprocess.run([java, "-jar", jar, "info", dex_path],
                        stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=300)
+                                  capture_output=True, text=True, errors="replace", timeout=300)
             parsed = json.loads(proc.stdout) if proc.stdout.strip() else {}
             if proc.returncode == 0:
                 return {"status": "ok"}
@@ -885,7 +904,7 @@ class ApkOpsHandler:
         try:
             proc = subprocess.run([aapt2, "dump", "resources", apk_path],
                        stdin=subprocess.DEVNULL,
-                                  capture_output=True, text=True, timeout=300)
+                                  capture_output=True, text=True, errors="replace", timeout=300)
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "resource_table_list",
                     "error": "aapt2 dump resources timed out after 300s"}

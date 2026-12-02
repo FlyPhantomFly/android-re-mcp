@@ -30,7 +30,7 @@ class _FakeDevice:
 def fake_frida(monkeypatch):
     mod = types.ModuleType("frida")
     mod.__version__ = "17.9.1-test"
-    usb = _FakeDevice("f982678d", "CPH2487", "usb")
+    usb = _FakeDevice("emulator-5554", "sdk_gphone64", "usb")
     local = _FakeDevice("local", "Local System", "local")
     mod.enumerate_devices = lambda: [local, usb]
     mod.get_usb_device = lambda timeout=5: usb
@@ -52,7 +52,7 @@ def test_frida_status_detached_handler(fake_frida):
     out = result["output"]
     assert out["frida_version"] == "17.9.1-test"
     assert [d["type"] for d in out["devices"]] == ["local", "usb"]
-    assert out["usb_device"]["id"] == "f982678d"
+    assert out["usb_device"]["id"] == "emulator-5554"
     assert out["frida_server_responsive"] is True
     assert out["frontmost_application"]["identifier"] == "com.example.app"
     assert out["session"] is None
@@ -98,8 +98,8 @@ def test_frida_status_handles_old_session_objects(fake_frida):
     assert result["output"]["session"]["script_loaded"] is False
 
 
-def test_frida_status_skips_device_probe_without_usb(fake_frida, monkeypatch):
-    """No usb device in the list → no responsiveness probe at all."""
+def test_frida_status_probes_the_stealth_endpoint_without_a_listed_usb(fake_frida, monkeypatch):
+    """The stealth endpoint can answer even when enumerate_devices has no USB entry."""
     monkeypatch.setattr(
         fake_frida, "enumerate_devices",
         lambda: [_FakeDevice("local", "Local System", "local")]
@@ -107,4 +107,5 @@ def test_frida_status_skips_device_probe_without_usb(fake_frida, monkeypatch):
     result = dynamic_mod.DynamicHandler().frida_status({})
     out = result["output"]
     assert out["usb_device"] is None
-    assert out["frida_server_responsive"] is None
+    assert out["frida_server_responsive"] is True
+    assert out["frida_endpoint"].startswith("auto")

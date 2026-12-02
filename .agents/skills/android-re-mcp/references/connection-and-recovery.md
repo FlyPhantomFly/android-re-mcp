@@ -33,10 +33,18 @@ Raise the client's per-call timeout instead of re-issuing long work.
   `adb reverse` (per session, gone after a reboot) and the device proxy
   setting; the tools' outputs state both requirements.
 - **Frida failures**: stock-server detection is a known pattern —
-  `frida_spawn_hluda` is the documented alternative; RASP-protected targets
-  need `rasp_identify` first and may need `s15_stopread`-style late attach.
+  `frida_spawn_hluda` is the documented alternative, but StrongR-Frida has no
+  published 17.x binaries (built releases stop at 16.1.11; 17.x tags are
+  source-only), so a Frida 17 client needs a locally built hluda server.
+  RASP-protected targets need `rasp_identify` first and may need
+  `s15_stopread`-style late attach.
   A spawn failure right after app updates is usually the wrong ABI server:
-  `frida_server_push` re-derives it.
+  `frida_server_push` re-derives it. Pushing does not start it — run the
+  returned `start_command` as root. The tools are stealth-first: they probe
+  `127.0.0.1:31337` (the `setup_device.sh` stealth server) and fall back to
+  normal USB/27042 only when it is not answering. "need Gadget to attach on
+  jailed Android" means no root server is reachable through either path, not
+  that the device lacks root.
 - **A port conflict** (mitm/proxypin): the tool reports the listener with the
   stderr tail; stop the old process (`mitm_stop`) or change the port. Do not
   kill unknown processes.

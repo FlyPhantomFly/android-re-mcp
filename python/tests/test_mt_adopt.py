@@ -200,6 +200,26 @@ def test_zip_extract_refuses_zip_slip(tmp_path):
     assert not (tmp_path / "escape.txt").exists()
 
 
+def test_zip_extract_directory_entries_are_directories_not_zero_byte_files(tmp_path):
+    archive = tmp_path / "dirs.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("assets/", b"")
+        z.writestr("assets/a.txt", "a")
+        z.writestr("top.txt", "top")
+    out_dir = tmp_path / "out"
+    result = ApkOpsHandler().zip_extract({
+        "zip_path": str(archive),
+        "entries": ["top.txt", "assets/", "assets/a.txt"],
+        "output_dir": str(out_dir)})
+    out = result["output"]
+    assert result["status"] == "ok", result
+    assert out["extracted"] == 2, out
+    assert out["directories"] == 1, out
+    assert (out_dir / "assets").is_dir()
+    assert (out_dir / "assets" / "a.txt").read_text() == "a"
+    assert (out_dir / "top.txt").read_text() == "top"
+
+
 def test_zip_extract_partial_failure_keeps_prior_entries(tmp_path):
     apk = _three_entry_zip(tmp_path)
     out_dir = tmp_path / "out"

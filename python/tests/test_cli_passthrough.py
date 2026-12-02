@@ -69,7 +69,7 @@ BASE = {
     "scrcpy_screenshot": {},
     "native_disasm": {"so_path": "{SO}", "target": "main"},
     "mitm_start": {},
-    "mitm_install_ca": {"pem_path": "{SO}"},
+    "mitm_install_ca": {"pem_path": "{PEM}"},
     "apk_decompile": {"apk_path": "/x/a.apk"},
 }
 
@@ -302,10 +302,18 @@ def so_file(tmp_path):
     return path
 
 
-def _call(tool: str, args: dict, monkeypatch, so_file) -> tuple[dict, list]:
+@pytest.fixture
+def pem_file(tmp_path):
+    path = tmp_path / "ca.pem"
+    path.write_bytes(b"-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n")
+    return path
+
+
+def _call(tool: str, args: dict, monkeypatch, so_file, pem_file) -> tuple[dict, list]:
     calls: dict = {}
     _prepare(tool, monkeypatch, calls)
-    resolved = {key: str(value).replace("{SO}", str(so_file)) for key, value in args.items()}
+    resolved = {key: str(value).replace("{SO}", str(so_file)).replace("{PEM}", str(pem_file))
+                for key, value in args.items()}
     result = getattr(_CLASSES[tool](), tool)(resolved)
     return result, calls.get("argv", [])
 
@@ -324,8 +332,8 @@ def _matches(argv: list, fragment) -> bool:
     CASES,
     ids=[f"{tool}-{arg}" for tool, arg, _value, _fragment in CASES],
 )
-def test_argument_reaches_cli_argv(monkeypatch, so_file, tool, arg, value, fragment):
-    result, argv = _call(tool, {**BASE[tool], arg: value}, monkeypatch, so_file)
+def test_argument_reaches_cli_argv(monkeypatch, so_file, pem_file, tool, arg, value, fragment):
+    result, argv = _call(tool, {**BASE[tool], arg: value}, monkeypatch, so_file, pem_file)
     assert result.get("status") == "ok", result
     assert _matches(argv, fragment), argv
 
@@ -335,8 +343,9 @@ def test_argument_reaches_cli_argv(monkeypatch, so_file, tool, arg, value, fragm
     CASES,
     ids=[f"{tool}-{arg}" for tool, arg, _value, _fragment in CASES],
 )
-def test_omitted_argument_emits_no_cli_fragment(monkeypatch, so_file, tool, arg, value, fragment):
-    result, argv = _call(tool, BASE[tool], monkeypatch, so_file)
+def test_omitted_argument_emits_no_cli_fragment(monkeypatch, so_file, pem_file,
+                                                tool, arg, value, fragment):
+    result, argv = _call(tool, BASE[tool], monkeypatch, so_file, pem_file)
     assert result.get("status") == "ok", result
     assert not _matches(argv, fragment), argv
 

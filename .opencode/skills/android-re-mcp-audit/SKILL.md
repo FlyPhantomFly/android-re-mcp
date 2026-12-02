@@ -87,13 +87,13 @@ The helper sets `PYTHONPATH=python/src` and runs pytest from `python/`. Run test
 
 ### 4.5 Verify the live MCP surface (when available)
 
-If the `android-re` MCP namespace is connected, call `check_tools` through it and confirm the dexfile-cli entry is available. Compare the exposed tool count with `TOOL_SCHEMAS` minus `guard.disabled_tools()` — at 1.8.0 that is 89 schemas and 88 exposed tools because `install_tool` is off by default. This proves the running server matches the source; a clean pytest run alone does not. If the namespace is not connected, skip this step and say so in the log.
+If the `android-re` MCP namespace is connected, call `check_tools` through it and confirm the dexfile-cli entry is available. Compare the exposed tool count with `TOOL_SCHEMAS` minus `guard.disabled_tools()` — `install_tool` is off by default, so the live count is one lower. Read both numbers from the code and the live session; a running server can be older than HEAD. This proves the running server matches the source; a clean pytest run alone does not. If the namespace is not connected, skip this step and say so in the log.
 
 ### 5. Dexfile-cli deep dive
 
 Follow `references/dexfile-cli.md`. At minimum, prove:
 
-- the pinned jar exists and its SHA-256 matches the pin (read the pin from code; it moves every few releases — v0.2.2 at the time of this review);
+- the pinned jar exists and its SHA-256 matches the pin (read the pin from `_PINNED` / `_DEXFILE_CLI_VERSION`; it moves with every release);
 - `java` is present and the jar runs;
 - `check_tools` reports the entry and its `used_by` list covers every jar-dependent `DexHandler` method;
 - every dex tool schema has a dispatch target and a handler, including `dex_validate` and `dex_merge`;
@@ -102,7 +102,7 @@ Follow `references/dexfile-cli.md`. At minimum, prove:
 - `dex_swap` works without the jar, because it is pure Python;
 - in-place patch/swap backup discipline and zip compression preservation still hold.
 
-Tool and test counts change across releases (89 tools at 1.8.0). Read them from the code and the live test run; never carry an old number into a new audit.
+Tool and test counts change across releases. Read them from `TOOL_SCHEMAS`, the live session and the test run; never carry a number from an older audit into a new one.
 
 ### 6. Write the log and ignore it
 

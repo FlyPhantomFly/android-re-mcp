@@ -71,6 +71,25 @@ def test_arm64_v8a_maps_to_arm64(push_env):
     assert out["output"]["abi"] == "android-arm64"
 
 
+def test_default_push_is_stealth_named_and_on_31337(push_env):
+    env = push_env
+    (env["tools"] / "frida-server-16.1.11-android-arm64").write_bytes(b"\x7fELF")
+    out = DynamicHandler().frida_server_push({"abi": "arm64"})
+    assert out["status"] == "ok"
+    assert out["output"]["remote_path"] == "/data/local/tmp/msgsvc"
+    assert "31337" in out["output"]["start_command"]
+    assert any("msgsvc" in line for line in adb_argvs(env["argv_log"]))
+
+
+def test_hluda_without_a_local_binary_is_honest_about_17x(push_env):
+    env = push_env
+    (env["tools"].parent / "frida").write_text("#!/bin/sh\necho 17.27.1\n")
+    out = DynamicHandler().frida_server_push({"abi": "arm64", "hluda": True})
+    assert out["status"] == "missing_tool"
+    assert "16.1.11" in out["hint"] and "source-only" in out["hint"]
+    assert "hluwa/strongR" not in out["hint"]
+
+
 def test_unknown_abi_is_refused_not_defaulted(push_env):
     out = DynamicHandler().frida_server_push({"abi": "mips"})
     assert out["status"] == "error"

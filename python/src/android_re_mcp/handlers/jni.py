@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import re
 import struct
+import time
 import zipfile
 from pathlib import Path
 from typing import Any, Optional
@@ -51,7 +52,12 @@ def _escape(text: str) -> str:
         if ch in _ESCAPES:
             out.append(_ESCAPES[ch])
         elif ord(ch) > 127:
-            out.append("_0%04x" % ord(ch))
+            # JNI escapes UTF-16 code units, one _0xxxx per unit. A
+            # supplementary-plane character is a surrogate pair in UTF-16
+            # (javac -h emits _0d840_0dc00 for U+20000), not one 5-digit run.
+            encoded = ch.encode("utf-16-be")
+            for i in range(0, len(encoded), 2):
+                out.append("_0%04x" % int.from_bytes(encoded[i:i + 2], "big"))
         else:
             out.append(ch)
     return "".join(out)
@@ -90,9 +96,13 @@ def _mangle_arg(descriptor: str) -> str:
 
 def jni_mangled_long(class_dotted: str, method_name: str,
                      arg_descriptors: list[str]) -> str:
-    """``Java_..._name__II`` — the long (signature-suffixed) JNI form."""
-    if not arg_descriptors:
-        return jni_mangled_short(class_dotted, method_name)
+    """``Java_..._name__II`` — the long (signature-suffixed) JNI form.
+
+    An overloaded method with zero arguments still carries the ``__``
+    separator (``javac -h`` emits ``Java_p_Foo_bar__``); a non-overloaded
+    zero-argument method uses the short form, which the linker checks
+    separately.
+    """
     suffix = "__" + "".join(_mangle_arg(a) for a in arg_descriptors)
     return jni_mangled_short(class_dotted, method_name) + suffix
 
@@ -131,11 +141,28 @@ def _split_class(descriptor: str) -> str:
 
 def collect_declarations(apk_path: str) -> dict[str, Any]:
     """ACC_NATIVE methods from the APK's root classes*.dex members."""
-    from androguard.core.dex import DEX  # noqa: PLC0415 — heavy import, call time
+    try:
+        from androguard.core.dex import DEX  # noqa: PLC0415 — heavy import, call time
+    except ImportError:
+        return {
+            "missing_tool": "androguard",
+            "scope": "apk-root-dex-declarations", "methods": [],
+            "coverage": {"dex_entries": 0, "examined_dex_entries": 0,
+                         "examined_classes": 0, "examined_methods": 0},
+            "unknowns": ["androguard is not installed — install the [static] extra "
+                         "(or: pip install androguard) to read native declarations"],
+        }
+    # androguard 4.x logs through loguru (not stdlib logging); a DEBUG flood on
+    # the server's stderr is noise, not a result.
+    try:
+        from loguru import logger as _loguru
+
+        _loguru.disable("androguard")
+    except Exception:  # noqa: BLE001 — loguru absent is fine
+        pass
 
     declarations: list[dict[str, Any]] = []
     unknowns: list[str] = []
-    dex_entries: list[str] = []
     examined = 0
     examined_classes = 0
     examined_methods = 0
@@ -145,13 +172,12 @@ def collect_declarations(apk_path: str) -> dict[str, Any]:
         dex_names = [(idx, info) for idx, info in enumerate(infos)
                      if info.filename.startswith("classes") and info.filename.endswith(".dex")]
         dex_entries = [info.filename for _idx, info in dex_names]
+        from android_re_mcp.handlers.apkscan import _read_entry, entry_over_cap
         for dex_ordinal, (_zip_index, info) in enumerate(dex_names):
-            if info.file_size > cap_mb * 1024 * 1024:
+            if entry_over_cap(info, cap_mb):
                 unknowns.append(f"{info.filename}: {info.file_size / (1024*1024):.0f} MB is above the "
                                 f"{cap_mb} MB entry cap — not examined")
                 continue
-            from android_re_mcp.handlers.apkscan import _read_entry
-
             data = _read_entry(z, info, cap_mb)
             if data is None:
                 unknowns.append(f"{info.filename}: could not be read (entry cap)")
@@ -237,7 +263,9 @@ def collect_libraries(apk_path: str, abis: Optional[list[str]] = None,
                     "table_rows": [], "table_unknowns": [],
                 })
                 continue
-            target = work / Path(lib["path"]).name
+            # unique per call: two concurrent jni_bindings calls shared
+            # <scratch>/jni/<basename>.so and could analyze each other's bytes
+            target = work / f"{Path(lib['path']).name}.{time.time_ns()}"
             target.write_bytes(data)
             try:
                 exports, export_error = _elf_exports(target)
@@ -331,20 +359,23 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                         or k.endswith("_ABS") or k in ("R_X86_64_64", "R_X86_64_32",
                                                        "R_X86_64_32S")}
 
+            segments = [(seg["p_vaddr"], seg["p_filesz"], seg["p_offset"])
+                        for seg in elf.iter_segments() if seg["p_type"] == "PT_LOAD"]
+            sections = [(section["sh_addr"], max(section["sh_size"], 1),
+                         section["sh_flags"], section.name)
+                        for section in elf.iter_sections()]
+
             def read_at(vaddr: int, size: int) -> Optional[bytes]:
-                for seg in elf.iter_segments():
-                    if seg["p_type"] != "PT_LOAD":
-                        continue
-                    v = seg["p_vaddr"]
-                    if v <= vaddr < v + seg["p_filesz"]:
-                        return seg.data()[vaddr - v:vaddr - v + size]
+                for v, filesz, offset in segments:
+                    if v <= vaddr < v + filesz:
+                        fh.seek(offset + (vaddr - v))
+                        return fh.read(size)
                 return None
 
             def section_of(vaddr: int):
-                for section in elf.iter_sections():
-                    addr = section["sh_addr"]
-                    if addr and addr <= vaddr < addr + max(section["sh_size"], 1):
-                        return section
+                for addr, size, flags, name in sections:
+                    if addr and addr <= vaddr < addr + size:
+                        return {"sh_flags": flags, "name": name}
                 return None
 
             # relocation map: vaddr -> (resolved value | None, kind, note)
@@ -354,7 +385,19 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                              if s.name in (".data.rel.ro", ".data") and s["sh_size"]]
             scanned_ranges = [(s["sh_addr"], s["sh_addr"] + s["sh_size"]) for s in data_sections]
             for section in elf.iter_sections():
+                # Android's packed relocation formats (APS2) are not a
+                # pyelftools RelocationSection; the table pointers they write
+                # are unknown, but that must be said, not silently skipped.
+                if section["sh_type"] in ("SHT_ANDROID_REL", "SHT_ANDROID_RELA"):
+                    unknowns.append(f"{section.name}: Android packed relocations "
+                                    f"({section['sh_type']}) are not decoded — table pointers "
+                                    "written by them are unknown")
+                    continue
                 if not isinstance(section, RelocationSection):
+                    if section.name in (".rel.dyn", ".rela.dyn"):
+                        unknowns.append(f"{section.name}: relocation section type "
+                                        f"{section['sh_type']} is not decoded — table pointers "
+                                        "written by it are unknown")
                     continue
                 symtab = elf.get_section(section["sh_link"])
                 has_addend = section["sh_type"] == "SHT_RELA"
@@ -364,8 +407,13 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                     if rtype in relative:
                         if has_addend:
                             relocs[offset] = (rel.entry["r_addend"], "relative")
-                        else:  # REL: value comes from the storage area at runtime
-                            relocs[offset] = (None, "relative-REL-needs-storage")
+                        else:
+                            # SHT_REL stores the addend in the relocated word;
+                            # for ARM32 a JNI table pointer lives there. Reading
+                            # it is the only way to see the target.
+                            blob = read_at(offset, word)
+                            value = struct.unpack(word_fmt, blob)[0] if blob and len(blob) == word else None
+                            relocs[offset] = (value, "relative")
                     elif rtype in absolute:
                         sym_idx = rel["r_info_sym"]
                         value = None
@@ -384,34 +432,38 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                 if not section["sh_addr"]:
                     continue
                 base = section["sh_addr"]
-                raw = section.data()[:_TABLE_SCAN_CAP]
+                size = section["sh_size"]
+                if size > _TABLE_SCAN_CAP:
+                    unknowns.append(f"{section.name}: {size / (1024*1024):.0f} MB exceeds the "
+                                    f"{_TABLE_SCAN_CAP // (1024*1024)} MB table scan cap — "
+                                    "rows beyond it were not examined")
+                fh.seek(section["sh_offset"])
+                raw = fh.read(min(size, _TABLE_SCAN_CAP))
                 count = len(raw) // word
                 if count < 3:
                     continue
                 for i in range(count - 2):
                     triple = []
-                    resolved = True
                     for j in range(3):
                         vaddr = base + (i + j) * word
                         if vaddr in relocs:
                             value, kind = relocs[vaddr]
-                            if value is None:
-                                resolved = False
-                                break
                             triple.append({"vaddr": vaddr, "value": value, "how": kind})
                         else:
                             blob = raw[(i + j) * word:(i + j) * word + word]
                             if len(blob) < word:
-                                resolved = False
+                                triple.append({"vaddr": vaddr, "value": None, "how": "truncated"})
                                 break
                             triple.append({"vaddr": vaddr,
                                            "value": struct.unpack(word_fmt, blob)[0],
                                            "how": "file"})
-                    if not resolved:
+                    if len(triple) != 3:
                         continue
                     name_ptr, sig_ptr, fn_ptr = (t["value"] for t in triple)
-                    name_blob = read_at(name_ptr, 128) if name_ptr else None
-                    sig_blob = read_at(sig_ptr, 128) if sig_ptr else None
+                    if not name_ptr or not sig_ptr:
+                        continue
+                    name_blob = read_at(name_ptr, 128)
+                    sig_blob = read_at(sig_ptr, 128)
                     try:
                         name = name_blob.split(b"\x00", 1)[0].decode("utf-8") if name_blob else None
                         sig = sig_blob.split(b"\x00", 1)[0].decode("utf-8") if sig_blob else None
@@ -431,7 +483,9 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                         "fn_executable": executable,
                         "status": "candidate" if executable else "unknown",
                         "unknown_reason": None if executable else
-                        "function pointer does not resolve into an executable section",
+                        ("function pointer does not resolve (relocation target unknown)"
+                         if fn_ptr is None else
+                         "function pointer does not resolve into an executable section"),
                         "pointers": triple,
                     })
             seen: set[tuple] = set()
@@ -552,10 +606,42 @@ def link(rows_source: list[dict[str, Any]], full_declarations: list[dict[str, An
                 "fn_executable": row["fn_executable"],
                 "attribution": attribution,
             })
+    # A binding with no exported candidate can still have a table row that
+    # attributes this exact (name, descriptor) to this class. Leaving the
+    # binding "unmatched" while table_attributions says "attributed" made the
+    # two halves of one result disagree.
+    table_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in attributions:
+        attribution = row["attribution"]
+        if attribution["status"] == "attributed":
+            table_by_key.setdefault((row["name"], row["descriptor"]), []).append(row)
+    for row in rows:
+        if row["status"] != "unmatched":
+            continue
+        hits = table_by_key.get((row["method_name"], row["descriptor"]))
+        if not hits:
+            continue
+        class_hits = [h for h in hits if h["attribution"].get("class_name") == row["class_name"]]
+        if not class_hits:
+            continue
+        row["status"] = "matched"
+        row["note"] = ("a JNINativeMethod table row attributes this (name, descriptor) "
+                       "to this class — candidate presence, not proof of registration")
+        row["table_attributions"] = [
+            {"library": h["library"], "abi": h["abi"],
+             "fn_address": h["fn_address"], "fn_executable": h["fn_executable"]}
+            for h in class_hits
+        ]
     counts: dict[str, int] = {}
     for row in rows:
         counts[row["status"]] = counts.get(row["status"], 0) + 1
     return rows, attributions, counts
+
+
+def _page_keys(prefix: str, info: dict) -> dict:
+    """Per-list pagination keys; three lists sharing total/shown made the
+    last one overwrite the others."""
+    return {f"{prefix}_{key}": value for key, value in info.items()}
 
 
 class JniHandler:
@@ -580,11 +666,15 @@ class JniHandler:
         descriptor_filter = set(args.get("descriptors") or [])
 
         dex = collect_declarations(apk_path)
+        if dex.get("missing_tool"):
+            return {"status": "missing_tool", "tool": "jni_bindings",
+                    "error": "androguard is required for native declarations",
+                    "hint": "pip install androguard (the [static] extra), or install_tool androguard"}
         libraries = collect_libraries(apk_path, abis=abis, library_paths=library_paths)
 
         dex_complete = (dex["coverage"]["examined_dex_entries"] == dex["coverage"]["dex_entries"]
                         and not dex["unknowns"])
-        libs_complete = not libraries["unexamined"] and \
+        libs_complete = bool(libraries["examined"]) and not libraries["unexamined"] and \
             all(lib["export_error"] is None for lib in libraries["examined"])
         scope_complete = dex_complete and libs_complete
 
@@ -633,16 +723,20 @@ class JniHandler:
                              "(e.g. RegisterNatives from code paths this scan does not read) "
                              "can still bind such declarations"),
                 },
-                "declarations": decl_rows, **decl_info,
+                "declarations": decl_rows, **_page_keys("declarations", decl_info),
                 "libraries": [{
                     "path": lib["path"], "abi": lib["abi"], "sha256": lib["sha256"],
                     "export_count": lib["export_count"],
                     "jni_export_count": lib["jni_export_count"],
                     "jni_exports": lib["exports"], "export_error": lib["export_error"],
-                    "table_rows": lib["table_rows"], "table_unknowns": lib["table_unknowns"],
+                    "table_rows": lib["table_rows"][:_ROWS_SHOWN],
+                    "table_rows_total": len(lib["table_rows"]),
+                    "table_rows_truncated": len(lib["table_rows"]) > _ROWS_SHOWN,
+                    "table_unknowns": lib["table_unknowns"],
                 } for lib in libraries["examined"]],
-                "bindings": shown_rows, **rows_info,
-                "table_attributions": shown_attribution, **attribution_info,
+                "bindings": shown_rows, **_page_keys("bindings", rows_info),
+                "table_attributions": shown_attribution,
+                **_page_keys("table_attributions", attribution_info),
                 "coverage": counts,
                 "unknowns": unknowns,
             },

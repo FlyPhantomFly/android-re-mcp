@@ -54,11 +54,10 @@ def _run_writes_output(self, java, jar_path, argv, timeout):
 @pytest.fixture
 def jar(tmp_path, monkeypatch):
     """A fake apkeditor.jar + java, without touching the real tools dir."""
-    import android_re_mcp.handlers.apkeditor as mod
-
     fake = tmp_path / "apkeditor.jar"
     fake.write_bytes(b"PK fake jar")
-    monkeypatch.setattr(mod, "tools_dir", lambda: tmp_path)
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(tmp_path))
+    monkeypatch.delenv("ANDROID_RE_MCP_CONFIG", raising=False)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/java" if name == "java" else None)
     return fake
 
@@ -74,9 +73,8 @@ def inputs(tmp_path):
 
 
 def test_missing_jar_is_missing_tool(tmp_path, monkeypatch, inputs):
-    import android_re_mcp.handlers.apkeditor as mod
-
-    monkeypatch.setattr(mod, "tools_dir", lambda: tmp_path)
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(tmp_path))
+    monkeypatch.delenv("ANDROID_RE_MCP_CONFIG", raising=False)
     monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/java" if name == "java" else None)
     out = ApkEditorHandler().apk_merge_splits(
         {"input_path": str(inputs["bundle"]), "output_apk": str(inputs["tmp"] / "m.apk")})
@@ -146,6 +144,68 @@ def test_expected_sha256_mismatch_is_refused(jar, inputs):
          "expected_sha256": "0" * 64})
     assert out["status"] == "error"
     assert "expected_sha256 mismatch" in out["error"]
+
+
+def test_expected_sha256_on_a_directory_is_refused_not_ignored(jar, tmp_path):
+    modules = tmp_path / "modules"
+    modules.mkdir()
+    _write_bundle(modules / "base.apks")
+    out = ApkEditorHandler().apk_merge_splits(
+        {"input_path": str(modules), "output_apk": str(tmp_path / "m.apk"),
+         "expected_sha256": "0" * 64})
+    assert out["status"] == "error"
+    assert "applies to a bundle file" in out["error"]
+
+
+def test_nonzero_jar_exit_is_an_error_even_when_an_output_exists(jar, inputs, monkeypatch):
+    def fake_run(self, java, jar_path, argv, timeout):
+        output = Path(argv[argv.index("-o") + 1])
+        with zipfile.ZipFile(output, "w") as z:
+            z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + b"\0" * 8)
+        return type("P", (), {"returncode": 1, "stdout": "", "stderr": "ERROR: merge failed"})
+
+    monkeypatch.setattr(ApkEditorHandler, "_run", fake_run)
+    out_path = inputs["tmp"] / "merged.apk"
+    out = ApkEditorHandler().apk_merge_splits(
+        {"input_path": str(inputs["bundle"]), "output_apk": str(out_path)})
+    assert out["status"] == "error", out
+    assert out["output"]["exit_code"] == 1
+    assert not out_path.exists(), "a failed merge must not leave a partial output"
+
+
+def test_unreadable_output_is_an_error_and_removed(jar, inputs, monkeypatch):
+    def fake_run(self, java, jar_path, argv, timeout):
+        Path(argv[argv.index("-o") + 1]).write_bytes(b"not a zip")
+        return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})
+
+    monkeypatch.setattr(ApkEditorHandler, "_run", fake_run)
+    out_path = inputs["tmp"] / "merged.apk"
+    out = ApkEditorHandler().apk_merge_splits(
+        {"input_path": str(inputs["bundle"]), "output_apk": str(out_path)})
+    assert out["status"] == "error", out
+    assert "not a readable zip" in out["error"]
+    assert not out_path.exists()
+
+
+def test_a_member_larger_than_the_old_64_mib_cap_preflights(jar, tmp_path, monkeypatch):
+    """The old read(64 MiB) truncated larger members and blamed the bundle."""
+    bundle = tmp_path / "big.apks"
+    with zipfile.ZipFile(bundle, "w", zipfile.ZIP_DEFLATED) as outer:
+        base = tmp_path / "big-base.apk"
+        with zipfile.ZipFile(base, "w", zipfile.ZIP_DEFLATED) as b:
+            b.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00" + b"\0" * 8)
+            b.writestr("classes.dex", b"dex\n035\0" + b"\0" * (65 * 1024 * 1024))
+        outer.write(base, "base.apk")
+        base.unlink()
+    monkeypatch.setattr(ApkEditorHandler, "_run",
+                        lambda self, java, jar_path, argv, timeout: _run_writes_output(
+                            self, java, jar_path, argv, timeout))
+    import android_re_mcp.handlers.apkops as apkops_mod
+    monkeypatch.setattr(apkops_mod.ApkOpsHandler, "_find_aapt2", staticmethod(lambda: None))
+    out = ApkEditorHandler().apk_merge_splits(
+        {"input_path": str(bundle), "output_apk": str(tmp_path / "merged.apk")})
+    assert out["status"] == "ok", out
+    assert out["output"]["splits"][0]["dex_count"] == 1
 
 
 # ── argv contract + happy path with a faked _run ──────────────────────────

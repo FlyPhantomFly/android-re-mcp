@@ -1,0 +1,121 @@
+# android-re-mcp — agent operating brief
+
+Read this before changing the repo. It covers the layout, the one supported
+test environment, the skill locations, and the rules that keep the tool
+catalog and the shipped artifacts consistent. The global
+`~/.config/opencode/AGENTS.md` still applies; where the two differ, this file
+wins for work inside this repository.
+
+## What this repo is
+
+An MCP server (PyPI package `android-re-mcp`, source under `python/src/android_re_mcp/`)
+that drives a real Android device through adb, Frida, mitmproxy, apktool, jadx,
+dexfile-cli and friends. One package, one tool catalog, one guard.
+
+- `python/src/android_re_mcp/server.py` — `TOOL_SCHEMAS`, `_dispatch`,
+  resources and prompts. Every tool appears in both the schema list and the
+  dispatch table.
+- `python/src/android_re_mcp/handlers/` — the work, one module per family.
+- `python/src/android_re_mcp/guard.py` — argument checks that run before every
+  handler (paths, class names, devices, package names).
+- `python/src/android_re_mcp/setup/` — `check_tools.py` (inventory) and
+  `install_tool.py` (SHA-pinned downloads; the pins live in `_PINNED` and the
+  `_*_VERSION` constants).
+- `python/tests/` — hermetic fixtures plus jar/device-gated tests.
+- `README.md` is the public contract (tool table, counts, install claims);
+  `CHANGELOG.md` is the release history. Keep both true.
+
+## Environment
+
+Use the project virtualenv; do not rely on the system interpreter.
+
+```bash
+source ~/.venvs/android-re-mcp/bin/activate
+cd python && PYTHONPATH=src python -m pytest tests -q
+```
+
+Other standing checks (run from the repo root with that interpreter):
+
+```bash
+python scripts/check_docs_sync.py --repo .
+python scripts/check_schema_structure.py --repo .
+python .opencode/skills/android-re-mcp-audit/scripts/check_tool_registry.py --repo .
+python .opencode/skills/android-re-mcp-audit/scripts/check_test_hygiene.py --repo .
+python .opencode/skills/android-re-mcp-release-check/scripts/release_check.py --repo .
+```
+
+`pytest` from `python/` needs `PYTHONPATH=src`; the skill helpers set it for
+you. A bare `python` without the extras turns a healthy tree into skips.
+
+## Device work
+
+- adb serial `f982678d` (Android 16, API 36, arm64-v8a, KernelSU root,
+  SELinux Enforcing). Always pass `-s f982678d` or the tool's `serial`.
+- Frida: one server, the stealth `msgsvc` started by `~/tools/setup_device.sh`
+  on port 31337 (root, `adb forward tcp:31337 tcp:31337`). The MCP tools are
+  stealth-first — they probe `127.0.0.1:31337` and only fall back to USB/27042
+  when it is not answering. Do not run a second stock server. Pushing a server
+  does not start it; keep the returned root start command alive.
+  `frida_status` is the cheap liveness probe.
+- Read-only first: `adb_devices`, `check_tools`, `frida_status`. Tools that
+  install, push, patch, reboot or stage a CA change the device — say what you
+  are about to do and verify the effect afterward.
+- Record device state with every dynamic capture: root, SELinux, Frida
+  version, spawn vs attach, app build.
+- The system-CA module is `/data/adb/modules/mitm-ca-system`; staging is
+  additive. `reboot: true` only when the user asked for it.
+
+## Skills and their homes
+
+- `.opencode/skills/` — the repo-local OpenCode skills (audit, code review,
+  catalog edit, claim verification, docs sync, jar-gated tests, passthrough
+  tests, release check, schema check, live verify). Load one when the task
+  matches; do not duplicate its logic inline.
+- `.agents/skills/android-re-mcp/` — the portable routing skill that ships to
+  other agents. It is user-facing documentation: keep its claims aligned with
+  the current server, but do not move it into `.opencode/skills/`.
+- `reports/` and `plans/` are ignored and local-only. Dated review/audit output
+  goes in `reports/`, never in the tracked tree. Logs go under `logs/`
+  (ignored), never at the repo root.
+
+## Changing the tool catalog
+
+For any new or changed tool:
+
+1. `TOOL_SCHEMAS` entry and `_dispatch` target (same name).
+2. A real handler method; required schema keys must match what the handler reads.
+3. Guard coverage for new path/output arguments (`PATH_KEYS`, `WRITE_KEYS`,
+   `OUTPUT_SUFFIXES`) and any new identifier shape.
+4. `check_tools` `used_by` lists for every binary/jar/python dependency.
+5. A jar-free passthrough test for each new argument, and a behavior test
+   (jar/device-gated when it needs the real tool).
+6. README tool row, CHANGELOG entry, and the `.agents` routing skill if the
+   user-facing workflow changed.
+7. Re-run the schema, registry and docs-sync checks above.
+
+The `android-re-mcp-catalog-edit` skill carries the detailed procedure.
+
+## Pins and releases
+
+- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.3.0, APKEditor 1.4.9,
+  uber-apk-signer 1.3.0, jadx 1.5.6, Il2CppDumper 6.7.46. Version constants
+  and SHA-256s live in `setup/install_tool.py`; the installer message, README
+  and CHANGELOG must name the same version.
+- Handlers run the pinned apktool jar with `java -jar`; a system `apktool` on
+  PATH does not change what runs. `[apktool] jar_path` in the user config is
+  the only override.
+- Release checklist: bump `python/pyproject.toml` and the CHANGELOG top entry,
+  update the suite count from a real run, run the release-check skill, then
+  tag. Do not push, tag or publish unless the user explicitly asks.
+
+## Review and honesty rules
+
+- Reviews and audits are read-only unless the user asks for fixes. A finding
+  needs `file:line`, evidence (command or quoted code), impact, severity and
+  confidence.
+- "Skipped" is not "passed"; report skips and their cause separately.
+- Live claims need a live run. Static reading can establish intent, not
+  runtime behavior. When the environment cannot exercise a path, write that
+  in limitations instead of implying coverage.
+- Keep generated junk out of the tree: no log files, no caches, no build
+  output, no APKs beyond the committed fixtures.

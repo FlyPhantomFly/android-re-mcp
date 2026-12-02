@@ -13,6 +13,8 @@ import logging
 import re
 import shutil
 import subprocess
+import sys
+import time
 import zipfile
 from pathlib import Path
 from typing import Optional
@@ -297,38 +299,81 @@ class FlutterHandler:
                 ),
             }
 
-        # Prepare libapp.so
+        # Prepare Blutter's input. Blutter accepts an .apk (it extracts the
+        # arm64 libs itself) or a DIRECTORY holding libapp.so AND
+        # libflutter.so — a bare libapp.so path is only valid together with
+        # --dart-version. Passing the .so file without that flag made every
+        # normal call die with "Cannot find libapp file".
         libapp_path: Optional[Path] = None
-        if so_path and Path(so_path).exists():
-            libapp_path = Path(so_path)
-        elif apk_path and Path(apk_path).exists():
-            tmp_so = scratch_dir("flutter") / "libapp.so"
+        prepared_dir = scratch_dir("flutter", f"input-{time.time_ns()}")
+        prepared_dir.mkdir(parents=True, exist_ok=True)
+
+        if apk_path and Path(apk_path).exists():
             try:
                 with zipfile.ZipFile(apk_path) as zf:
-                    target = f"lib/{abi}/libapp.so"
-                    if target in zf.namelist():
-                        data = _read_entry(zf, zf.getinfo(target), entry_cap_mb())
-                        if data is not None:
-                            tmp_so.write_bytes(data)
-                            libapp_path = tmp_so
+                    app_entry = f"lib/{abi}/libapp.so"
+                    flutter_entry = f"lib/{abi}/libflutter.so"
+                    if app_entry not in zf.namelist():
+                        return {"status": "error", "tool": "blutter",
+                                "error": f"APK has no {app_entry} for abi={abi}"}
+                    app = _read_entry(zf, zf.getinfo(app_entry), entry_cap_mb())
+                    if app is None:
+                        return {"status": "error", "tool": "blutter",
+                                "error": f"{app_entry} exceeds ANDROID_RE_MCP_MAX_ENTRY_MB"}
+                    flutter = None
+                    if flutter_entry in zf.namelist():
+                        flutter = _read_entry(zf, zf.getinfo(flutter_entry), entry_cap_mb())
+                    if flutter is None and not dart_version:
+                        return {
+                            "status": "error", "tool": "blutter",
+                            "error": (f"APK has no {flutter_entry} for abi={abi}; pass "
+                                      "dart_version to run Blutter without libflutter.so"),
+                        }
             except Exception as exc:  # noqa: BLE001
                 return {"status": "error", "tool": "blutter", "error": str(exc)}
-
-        if libapp_path is None:
+            libapp_path = prepared_dir / "libapp.so"
+            libapp_path.write_bytes(app)
+            if flutter is not None:
+                (prepared_dir / "libflutter.so").write_bytes(flutter)
+        elif so_path and Path(so_path).exists():
+            libapp_path = Path(so_path)
+            if not dart_version:
+                sibling = libapp_path.parent / "libflutter.so"
+                if not sibling.exists():
+                    return {
+                        "status": "error",
+                        "tool": "blutter",
+                        "error": (
+                            f"Blutter needs libflutter.so next to {libapp_path.name}; "
+                            "pass apk_path (both libs are in the APK) or pass "
+                            "dart_version to run without libflutter"
+                        ),
+                    }
+                (prepared_dir / "libapp.so").write_bytes(libapp_path.read_bytes())
+                (prepared_dir / "libflutter.so").write_bytes(sibling.read_bytes())
+        else:
             return {"status": "error", "tool": "blutter",
                     "error": "libapp.so not found — provide so_path or apk_path"}
 
-        out_dir = Path(output_dir) if output_dir else libapp_path.parent / "blutter_out"
+        # --dart-version switches Blutter to its no-libflutter path, where the
+        # positional input must be the libapp.so FILE. Otherwise it needs the
+        # directory holding both libraries.
+        blutter_input = libapp_path if dart_version else prepared_dir
+
+        # Keep Blutter's output out of its input directory (the old default
+        # put `blutter_out` inside the staged libapp/libflutter pair).
+        out_dir = (Path(output_dir) if output_dir else
+                   scratch_dir("blutter", f"out-{time.time_ns()}"))
         out_dir.mkdir(parents=True, exist_ok=True)
 
         # Build blutter command
-        cmd = ["python3", str(blutter_script), str(libapp_path), str(out_dir)]
+        cmd = [sys.executable, str(blutter_script), str(blutter_input), str(out_dir)]
         if dart_version:
             cmd += ["--dart-version", dart_version]
 
         try:
             proc = subprocess.run(
-                cmd, capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
 

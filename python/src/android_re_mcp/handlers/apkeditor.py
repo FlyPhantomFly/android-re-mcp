@@ -29,7 +29,6 @@ Contract (verified against the released 1.4.9 jar, 2026-12-01):
 from __future__ import annotations
 
 import hashlib
-import io
 import shutil
 import subprocess
 import tempfile
@@ -39,11 +38,19 @@ from typing import Any, Optional
 
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.handlers.zipstruct import apkeditor_markers
-from android_re_mcp.paths import scratch_dir, tools_dir
+from android_re_mcp.paths import scratch_dir
 
 _TIMEOUT_MERGE = 900
-_MODULE_READ_CAP = 64 * 1024 * 1024
 _LOG_TAIL_SHOWN = 40
+
+
+def _sha256_file(path: Path) -> str:
+    """Streaming SHA-256; never loads a multi-GB bundle into memory."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def _missing() -> dict:
@@ -59,10 +66,9 @@ class ApkEditorHandler:
     """Stateless wrapper; every call works in its own scratch directory."""
 
     def _require(self) -> tuple[Path, str] | dict:
-        from android_re_mcp.config import load_config
+        from android_re_mcp.config import apkeditor_jar
 
-        configured = str(load_config().get("apkeditor", {}).get("jar_path", "") or "")
-        jar = Path(configured) if configured else tools_dir() / "apkeditor.jar"
+        jar = apkeditor_jar()
         java = shutil.which("java")
         if not jar.is_file() or not java:
             return _missing()
@@ -72,7 +78,7 @@ class ApkEditorHandler:
              timeout: int) -> subprocess.CompletedProcess:
         return subprocess.run(
             [java, "-jar", str(jar), *args],
-            capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
         )
 
     # ── apk_merge_splits ───────────────────────────────────────────────────
@@ -86,11 +92,10 @@ class ApkEditorHandler:
                     "error": f"input_path '{input_arg}' does not exist"}
 
         expected = args.get("expected_sha256")
-        if expected and source.is_file():
-            actual = hashlib.sha256(source.read_bytes()).hexdigest()
-            if actual != expected.lower():
-                return {"status": "error", "tool": "apk_merge_splits",
-                        "error": f"expected_sha256 mismatch: input is {actual}"}
+        if expected and not source.is_file():
+            return {"status": "error", "tool": "apk_merge_splits",
+                    "error": "expected_sha256 applies to a bundle file; a directory "
+                             "input has no single digest — hash the bundle or drop the check"}
 
         # pre-flight, no jar involved: collect every module's entry names and
         # refuse marker-protected bundles here — APKEditor's own protected
@@ -134,12 +139,25 @@ class ApkEditorHandler:
 
         work = Path(tempfile.mkdtemp(dir=scratch_dir("apkeditor")))
         try:
+            # Copy first, verify the COPY, then merge the copy. A hash taken
+            # before the copy proves nothing about the bytes the jar reads
+            # (TOCTOU), and the jar writes tmp_* next to its input — a
+            # directory input must not make the caller's folder that place.
             if source.is_file():
                 staged = work / f"bundle{source.suffix or '.apks'}"
                 shutil.copy2(source, staged)
                 input_path = str(staged)
+                if expected:
+                    actual = _sha256_file(staged)
+                    if actual != expected.lower():
+                        return {"status": "error", "tool": "apk_merge_splits",
+                                "error": f"expected_sha256 mismatch: input is {actual}"}
             else:
-                input_path = str(source)
+                staged_dir = work / "input"
+                staged_dir.mkdir()
+                for module in sorted(source.glob("*.apk")):
+                    shutil.copy2(module, staged_dir / module.name)
+                input_path = str(staged_dir)
 
             argv = ["m", "-i", input_path, "-o", str(output), "-clean-meta"]
             if extract_native_libs != "none":
@@ -152,12 +170,27 @@ class ApkEditorHandler:
             try:
                 proc = self._run(java, jar, argv, _TIMEOUT_MERGE)
             except subprocess.TimeoutExpired:
+                output.unlink(missing_ok=True)
                 return {"status": "error", "tool": "apk_merge_splits",
                         "error": f"merge exceeded the {_TIMEOUT_MERGE}s timeout",
                         "output": {"timeout": True}}
 
+            # A non-zero exit is a failure even when a partial file exists:
+            # reporting ok here made callers sign/analyze a corrupt APK and
+            # left the leftover output blocking the retry.
+            if proc.returncode != 0:
+                output.unlink(missing_ok=True)
+                return self._failure(proc, output)
             if not output.is_file():
                 return self._failure(proc, output)
+            if self._inventory_output(output).get("error"):
+                output.unlink(missing_ok=True)
+                return {"status": "error", "tool": "apk_merge_splits",
+                        "error": "the merge output is not a readable zip; removed it",
+                        "output": {"exit_code": proc.returncode,
+                                   "log_tail": [line for line in
+                                                ((proc.stdout or "") + (proc.stderr or "")).splitlines()
+                                                if line.strip()][-_LOG_TAIL_SHOWN:]}}
 
             merged = self._inventory_output(output)
             manifest, verification, warnings = self._verify_output(output)
@@ -200,9 +233,10 @@ class ApkEditorHandler:
                     members = [i for i in z.infolist()
                                if i.filename.lower().endswith(".apk")]
                     for info in members:
-                        with z.open(info) as fh:
-                            data = fh.read(_MODULE_READ_CAP)
-                        with zipfile.ZipFile(io.BytesIO(data)) as module:
+                        # Stream the member; a 64 MiB read cap truncated the
+                        # EOCD and mislabelled ordinary modern base APKs as
+                        # "not a readable zip".
+                        with z.open(info) as fh, zipfile.ZipFile(fh) as module:
                             names.extend(module.namelist())
             else:
                 for path in sorted(source.glob("*.apk")):
@@ -238,10 +272,8 @@ class ApkEditorHandler:
         return {"splits": splits, "count": len(splits)}
 
     def _module_stats(self, z: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict:
-        with z.open(info) as fh:
-            data = fh.read(_MODULE_READ_CAP)  # splits are small; cap anyway
         try:
-            with zipfile.ZipFile(io.BytesIO(data)) as module:
+            with z.open(info) as fh, zipfile.ZipFile(fh) as module:
                 return self._module_stats_from_names(module.namelist())
         except zipfile.BadZipFile:
             return {}
@@ -285,7 +317,7 @@ class ApkEditorHandler:
         try:
             proc = subprocess.run(
                 [aapt2, "dump", "badging", str(output)],
-                capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, errors="replace", timeout=120, stdin=subprocess.DEVNULL,
             )
         except (OSError, subprocess.TimeoutExpired):
             return None, {"aapt2": "failed"}, ["aapt2 could not run on the merged output"]

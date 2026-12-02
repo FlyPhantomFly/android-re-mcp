@@ -398,7 +398,7 @@ class NativeHandler:
             try:
                 proc = subprocess.run(
                     ["strings", f"-n{min_len}", str(so_path)],
-                    capture_output=True, text=True, timeout=_TIMEOUT,
+                    capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                            stdin=subprocess.DEVNULL,
                 )
                 return [s.strip() for s in proc.stdout.splitlines() if s.strip()]
@@ -468,7 +468,7 @@ class NativeHandler:
             try:
                 proc = subprocess.run(
                     ["readelf", "--dyn-syms", "--wide", str(so_path)],
-                    capture_output=True, text=True, timeout=_TIMEOUT,
+                    capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                     stdin=subprocess.DEVNULL,
                 )
                 exports = self._parse_readelf(proc.stdout)
@@ -482,7 +482,7 @@ class NativeHandler:
             try:
                 proc = subprocess.run(
                     ["nm", "--dynamic", "--defined-only", str(so_path)],
-                    capture_output=True, text=True, timeout=_TIMEOUT,
+                    capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                     stdin=subprocess.DEVNULL,
                 )
                 exports = self._parse_nm(proc.stdout)
@@ -646,7 +646,7 @@ class NativeHandler:
         try:
             proc = subprocess.run(
                 ["r2", "-q", "-N", "-c", r2_cmds, str(so_path)],  # -N: no user rc files
-                capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0 and not proc.stdout:
@@ -776,7 +776,7 @@ class NativeHandler:
 
             proc = subprocess.run(
                 cmd,
-                capture_output=True, text=True,
+                capture_output=True, text=True, errors="replace",
                 cwd=str(out_dir),
                 timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,

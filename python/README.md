@@ -8,7 +8,7 @@ pip install "android-re-mcp[all]"
 android-re-mcp --setup
 ```
 It needs Python 3.11 or newer. The base install is just the MCP server. The `[all]` extra adds Frida, androguard, apkid, apkleaks, mitmproxy and quark-engine, and you can pick parts instead: `frida`, `static`, `network`, `analysis`. If Frida is already pinned in your environment, install without extras and the server will not touch it.
-`--setup` downloads pinned, checksum-verified copies of apktool, jadx, uber-apk-signer, Il2CppDumper and dexfile-cli 0.3.0 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too.
+`--setup` downloads pinned, checksum-verified copies of apktool, jadx, uber-apk-signer, Il2CppDumper, dexfile-cli 0.3.0 and APKEditor 1.4.9 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too.
 
 ## Connect it
 Claude Code:
@@ -42,7 +42,7 @@ The server also carries short playbooks as MCP prompts, and it keeps per-app not
 HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the [repository README](https://github.com/FlyPhantomFly/android-re-mcp#https-interception-needs-the-mitmproxy-ca-on-the-device).
 
 ## What is in it
-The server exposes **89 tools** (88 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The full table with every name is in the
+The server exposes **97 tools** (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The full table with every name is in the
 [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 The main groups:
 
@@ -59,7 +59,7 @@ The main groups:
 | Native and cross-platform | `native_strings`, `native_exports`, `native_disasm`, `so_xrefs`, `native_patch_string`, `il2cpp_dump`, `blutter_extract` | radare2, capstone, Il2CppDumper, Blutter |
 | Protections and workflow | `rasp_identify`, `rasp_bypass`, `memory_read`, `memory_write`, `check_tools` | none |
 
-Eight hook scripts ship with the package (SSL pinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner and a method tracer); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.
+Eleven hook scripts ship with the package (SSL pinning, multi-method unpinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner, a method tracer, a class tracer and a dex dumper); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.
 
 ## Staying safe
 This server can run commands on your phone and your computer, so treat its tools with care.

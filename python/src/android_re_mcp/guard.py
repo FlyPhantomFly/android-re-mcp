@@ -165,8 +165,10 @@ def check_path(value: Any, key: str, tool: str) -> None:
         encoded = os.fsencode(value)
     except UnicodeEncodeError as exc:
         raise GuardError(f"'{key}' is not a valid path: {exc}") from exc
-    if len(encoded) > 4096 or any(len(part) > 255 for part in encoded.split(b"/")):
-        raise GuardError(f"'{key}' is too long to be a path (limit: 4096 bytes, 255 per component)")
+    if len(encoded) >= 4096 or any(len(part) > 255 for part in encoded.split(b"/")):
+        # PATH_MAX (4096) includes the terminating NUL, so a 4096-byte path
+        # is already ENAMETOOLONG.
+        raise GuardError(f"'{key}' is too long to be a path (limit: 4095 bytes, 255 per component)")
     try:
         resolved = Path(value).expanduser().resolve()
     except (OSError, RuntimeError) as exc:
@@ -177,9 +179,9 @@ def check_path(value: Any, key: str, tool: str) -> None:
         # Fail closed: without a resolvable HOME the protected-home list
         # cannot be checked, so the path argument is refused outright.
         raise GuardError(f"'{key}' cannot resolve HOME: {exc}") from exc
-    for rel in _SENSITIVE_HOME:
-        if _inside(resolved, home / rel):
-            raise GuardError(f"'{key}' points into a protected location ({rel})")
+    label = _inside_protected(resolved, home)
+    if label is not None:
+        raise GuardError(f"'{key}' points into a protected location ({label})")
     if _inside(resolved, _resolve_etc()) and key in WRITE_KEYS:
         raise GuardError(f"'{key}' may not write into /etc")
     dirs = allowed_dirs()
@@ -188,6 +190,31 @@ def check_path(value: Any, key: str, tool: str) -> None:
     suffixes = OUTPUT_SUFFIXES.get(tool, {}).get(key)
     if suffixes and resolved.suffix.lower() not in suffixes:
         raise GuardError(f"'{key}' must end with one of: {', '.join(sorted(suffixes))}")
+
+
+def _protected_entries(home: Path) -> list[tuple[str, Path]]:
+    """Protected files/dirs with display labels. The config path is the one
+    the server actually reads (XDG/ANDROID_RE_MCP_CONFIG can relocate it)."""
+    entries = [(rel, home / rel) for rel in _SENSITIVE_HOME]
+    try:
+        from android_re_mcp.paths import user_config_path
+
+        entries.append(("the user config file", user_config_path()))
+    except Exception:  # noqa: BLE001 — protection must not break every path
+        pass
+    return entries
+
+
+def _inside_protected(resolved: Path, home: Path) -> "str | None":
+    """The label of the protected entry *resolved* is inside, if any."""
+    for label, entry in _protected_entries(home):
+        try:
+            target = entry.resolve()
+        except (OSError, RuntimeError):
+            target = entry  # non-existent or broken link: compare literally
+        if _inside(resolved, target):
+            return label
+    return None
 
 
 def check_pem_path(value: Any, key: str, tool: str) -> None:
@@ -199,6 +226,14 @@ def check_pem_path(value: Any, key: str, tool: str) -> None:
         raise GuardError(f"'{key}' must be a non-empty string")
     if "\x00" in value:
         raise GuardError(f"'{key}' contains a NUL byte")
+    if value.startswith("-"):
+        raise GuardError(f"'{key}' must not start with '-'")
+    try:
+        encoded = os.fsencode(value)
+    except UnicodeEncodeError as exc:
+        raise GuardError(f"'{key}' is not a valid path: {exc}") from exc
+    if len(encoded) >= 4096 or any(len(part) > 255 for part in encoded.split(b"/")):
+        raise GuardError(f"'{key}' is too long to be a path (limit: 4095 bytes, 255 per component)")
     try:
         resolved = Path(value).expanduser().resolve()
     except (OSError, RuntimeError) as exc:
@@ -209,9 +244,9 @@ def check_pem_path(value: Any, key: str, tool: str) -> None:
         # Fail closed: without a resolvable HOME the protected-home list
         # cannot be checked, so the path argument is refused outright.
         raise GuardError(f"'{key}' cannot resolve HOME: {exc}") from exc
-    for rel in _SENSITIVE_HOME:
-        if _inside(resolved, home / rel):
-            raise GuardError(f"'{key}' points into a protected location ({rel})")
+    label = _inside_protected(resolved, home)
+    if label is not None:
+        raise GuardError(f"'{key}' points into a protected location ({label})")
 
 
 def validate(tool: str, args: Any) -> dict:
@@ -254,6 +289,8 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
     if tool == "mitm_install_ca":
         _match(args, "module_dir", _REMOTE_PATH, "an absolute device path")
+        if ".." in str(args.get("module_dir") or "").split("/"):
+            raise GuardError("'module_dir' must not contain '..' segments")
         if "pem_path" in args:
             check_pem_path(args["pem_path"], "pem_path", tool)
     # every 'abi' argument is one of the six spellings, whatever the tool
@@ -261,6 +298,15 @@ def validate(tool: str, args: Any) -> dict:
     # be frida_server_push-only)
     if "abi" in args and args["abi"] not in _ABIS:
         raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
+    if tool == "jni_bindings":
+        for key in ("abis", "method_names", "descriptors", "library_paths"):
+            value = args.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, list) or not all(isinstance(x, str) and x for x in value):
+                raise GuardError(f"'{key}' must be an array of non-empty strings")
+            if key == "abis" and any(x not in _ABIS for x in value):
+                raise GuardError("'abis' elements must be one of " + ", ".join(sorted(_ABIS)))
     for key in ("port",):
         if key in args:
             try:

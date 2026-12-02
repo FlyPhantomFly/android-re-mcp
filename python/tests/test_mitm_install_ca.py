@@ -23,7 +23,7 @@ CERT_SHA = hashlib.sha256(CERT_PEM).hexdigest()
 CERT_HASH = "c8750f0d"
 CERT_FILE = f"{CERT_HASH}.0"
 MODULE = "/data/adb/modules/mitm-ca-system"
-SCRATCH = "/data/local/tmp/mitm_install_ca.pem"
+SCRATCH_PREFIX = "/data/local/tmp/mitm_install_ca."
 
 
 class FakeDevice:
@@ -35,20 +35,26 @@ class FakeDevice:
         self.activated = activated
         self.module_present = module_present
         self.reboot_polls = 0
+        self.scratch = None
+        self.boot_id = "boot-1"
 
     def __call__(self, *args, serial=None, timeout=None):
         self.calls.append(list(args))
         head = args[0] if args else ""
         joined = " ".join(args)
         if head == "push":
+            self.scratch = args[2]
             return SimpleNamespace(returncode=0, stdout="pushed", stderr="")
         if head == "reboot":
             # the module merges the store at boot — the cert becomes live
             self.activated = True
+            self.boot_id = "boot-2"
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         if head == "wait-for-device":
             return SimpleNamespace(returncode=0, stdout="", stderr="")
         if head == "shell":
+            if "cat /proc/sys/kernel/random/boot_id" in joined:
+                return SimpleNamespace(returncode=0, stdout=self.boot_id + "\n", stderr="")
             if "module.prop" in joined:
                 if self.module_present:
                     return SimpleNamespace(returncode=0, stdout="module.prop\n", stderr="")
@@ -65,8 +71,13 @@ class FakeDevice:
             if "getprop sys.boot_completed" in joined:
                 self.reboot_polls += 1
                 return SimpleNamespace(returncode=0, stdout="1\n", stderr="")
-            if f"cp {SCRATCH}" in joined:
+            if "cp " in joined and SCRATCH_PREFIX in joined:
                 self.staged = True
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if "rm -f " in joined and SCRATCH_PREFIX in joined:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            if "rm -f " in joined and f"{MODULE}/certs/" in joined:
+                self.staged = False
                 return SimpleNamespace(returncode=0, stdout="", stderr="")
         raise AssertionError(f"unexpected adb call: {joined}")
 
@@ -113,7 +124,7 @@ def fake_openssl(monkeypatch):
 
 def test_stages_the_cert_and_verifies_the_copy(env, fake_device, fake_openssl):
     dev = fake_device()
-    out = NetworkHandler().mitm_install_ca({"pem_path": str(env), "serial": "f982678d"})
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(env), "serial": "emulator-5554"})
     assert out["status"] == "ok"
     o = out["output"]
     assert o["staged"] == f"{MODULE}/certs/{CERT_FILE}"
@@ -124,11 +135,14 @@ def test_stages_the_cert_and_verifies_the_copy(env, fake_device, fake_openssl):
     assert o["reboot_required"] is True
 
     joined = [" ".join(c) for c in dev.calls]
-    assert any(c.startswith(f"push {env}") and SCRATCH in c for c in joined), "the PEM source reaches adb push"
-    stage = [c for c in joined if f"cp {SCRATCH}" in c]
+    assert any(c.startswith(f"push {env}") and SCRATCH_PREFIX in c for c in joined), \
+        "the PEM source reaches adb push"
+    stage = [c for c in joined if "cp " in c and SCRATCH_PREFIX in c]
     assert stage, "the su staging command must run"
-    for fragment in ("chown root:root", "chmod 644", "rm -f", f"{MODULE}/certs/{CERT_FILE}"):
+    for fragment in ("chown root:root", "chmod 644", f"{MODULE}/certs/{CERT_FILE}"):
         assert fragment in stage[0]
+    assert any("rm -f " in c and SCRATCH_PREFIX in c for c in joined), \
+        "scratch cleanup is a separate command, run even on failure"
     assert any("sha256sum" in c for c in joined), "the device copy must be sha256-verified"
     assert not any(c[0] == "reboot" for c in dev.calls), "no reboot without the argument"
 
@@ -228,6 +242,68 @@ def test_reboot_waits_for_boot_and_verifies(env, fake_device, fake_openssl):
     assert dev.reboot_polls >= 1
 
 
+def test_combined_certificate_and_private_key_is_refused(env, fake_device, fake_openssl):
+    combined = env.with_name("combined.pem")
+    combined.write_bytes(CERT_PEM + b"-----BEGIN PRIVATE KEY-----\nsecret\n"
+                                      b"-----END PRIVATE KEY-----\n")
+    dev = fake_device()
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(combined)})
+    assert out["status"] == "error"
+    assert "PRIVATE KEY" in out["error"]
+    assert not any(c[0] == "push" for c in dev.calls), "no key material may be pushed"
+
+
+def test_direct_call_repeats_the_module_dir_shape_rule(env, fake_device, fake_openssl):
+    """The handler must be safe when called outside guard.validate."""
+    out = NetworkHandler().mitm_install_ca(
+        {"pem_path": str(env), "module_dir": "/x'; id; '"})
+    assert out["status"] == "error"
+    assert "module_dir must be an absolute device path" in out["error"]
+
+
+def test_module_dir_dotdot_is_refused(env, fake_device, fake_openssl):
+    out = NetworkHandler().mitm_install_ca(
+        {"pem_path": str(env), "module_dir": "/data/adb/modules/../evil"})
+    assert out["status"] == "error"
+    assert "no .. segments" in out["error"]
+
+
+def test_empty_sha256sum_output_is_a_mismatch_not_an_indexerror(env, fake_device,
+                                                                 fake_openssl, monkeypatch):
+    dev = fake_device()
+
+    def empty_verify(*args, serial=None, timeout=None):  # noqa: ANN001
+        joined = " ".join(args)
+        if "sha256sum" in joined:
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        return dev(*args, serial=serial, timeout=timeout)
+
+    monkeypatch.setattr(device_mod, "_adb", empty_verify)
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(env)})
+    assert out["status"] == "error"
+    assert "does not match" in out["error"]
+
+
+def test_non_regular_pem_is_refused(env, fake_device, fake_openssl):
+    import os
+
+    fifo = env.with_name("fifo.pem")
+    os.mkfifo(fifo)
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(fifo)})
+    assert out["status"] == "error"
+    assert "not a regular file" in out["error"]
+
+
+def test_scratch_pem_is_unique_and_removed(env, fake_device, fake_openssl):
+    dev = fake_device()
+    NetworkHandler().mitm_install_ca({"pem_path": str(env)})
+    pushes = [c for c in dev.calls if c[0] == "push"]
+    assert pushes and pushes[0][2].startswith(SCRATCH_PREFIX)
+    joined = [" ".join(c) for c in dev.calls]
+    assert any("rm -f " in c and pushes[0][2] in c for c in joined), \
+        "the unique scratch PEM is removed"
+
+
 # ── guard wiring for the new arguments ────────────────────────────────────
 
 
@@ -242,6 +318,8 @@ def test_guard_refuses_private_key_pem_path(isolated_env):
 def test_guard_refuses_a_relative_module_dir():
     with pytest.raises(GuardError):
         validate("mitm_install_ca", {"module_dir": "modules/mitm-ca-system relative"})
+    with pytest.raises(GuardError, match=r"\.\."):
+        validate("mitm_install_ca", {"module_dir": "/data/adb/modules/../x"})
 
 
 def test_guard_passes_a_normal_call(tmp_path):
@@ -250,7 +328,7 @@ def test_guard_passes_a_normal_call(tmp_path):
     args = validate("mitm_install_ca", {
         "pem_path": str(pem),
         "module_dir": MODULE,
-        "serial": "f982678d",
+        "serial": "emulator-5554",
         "reboot": False,
     })
-    assert args["serial"] == "f982678d" and args["reboot"] is False
+    assert args["serial"] == "emulator-5554" and args["reboot"] is False

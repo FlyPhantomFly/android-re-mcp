@@ -21,7 +21,12 @@ def fake_tools(tmp_path, monkeypatch):
     jar = tmp_path / "tools" / "apktool.jar"
     jar.parent.mkdir(parents=True, exist_ok=True)
     jar.write_bytes(b"PK fake jar")
-    monkeypatch.setattr(apktoolbin, "tools_dir", lambda: tmp_path / "tools")
+    # paths.tools_dir() (which config.apktool_jar() uses) reads this env; the
+    # older module-level monkeypatch alone no longer controls resolution
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(tmp_path / "tools"))
+    # the fake bytes are deliberately not the pinned artifact; the dedicated
+    # stale-jar test opts back into the hash check
+    monkeypatch.setattr(apktoolbin, "_pinned_apktool_sha", lambda: None)
     return jar
 
 
@@ -51,6 +56,32 @@ def test_version_probe_failure_is_tolerated(fake_tools, fake_java, monkeypatch):
     prefix, version = apktoolbin.resolve_apktool()
     assert prefix == ["/usr/bin/java", "-jar", str(fake_tools)]
     assert version == ""
+
+
+def test_default_path_must_match_the_pinned_bytes(fake_tools, fake_java, monkeypatch):
+    import hashlib
+
+    other = hashlib.sha256(b"the real pinned jar").hexdigest()
+    monkeypatch.setattr(apktoolbin, "_pinned_apktool_sha", lambda: other)
+    result = apktoolbin.resolve_apktool("apk_decompile")
+    assert result["status"] == "missing_tool"
+    assert "not the pinned build" in result["error"]
+    assert "--setup" in result["hint"]
+
+
+def test_config_override_is_operator_supplied_and_not_hashed(tmp_path, fake_tools,
+                                                              fake_java, monkeypatch):
+    other = tmp_path / "custom" / "my-apktool.jar"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(b"custom, not the pin")
+    config = tmp_path / "config.toml"
+    config.write_text(f'[apktool]\njar_path = "{other}"\n')
+    monkeypatch.setenv("ANDROID_RE_MCP_CONFIG", str(config))
+    monkeypatch.setattr(apktoolbin, "_pinned_apktool_sha",
+                        lambda: "0" * 64)  # would fail if the override were hashed
+    monkeypatch.setattr(apktoolbin, "_jar_version", lambda *a: "custom")
+    prefix, _version = apktoolbin.resolve_apktool()
+    assert prefix == ["/usr/bin/java", "-jar", str(other)]
 
 
 def test_missing_jar_is_a_missing_tool_with_the_remedy(tmp_path, monkeypatch):

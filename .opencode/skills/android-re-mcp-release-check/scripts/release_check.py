@@ -109,7 +109,7 @@ def _dexfile_entry(tree: ast.AST) -> tuple[ast.AST, ast.AST] | None:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Dict):
             continue
-        for key, value in zip(node.keys, node.values):
+        for key, value in zip(node.keys, node.values, strict=False):
             if (isinstance(key, ast.Constant) and key.value == "dexfile-cli.jar"
                     and isinstance(value, ast.Tuple) and len(value.elts) >= 2):
                 return value.elts[0], value.elts[1]
