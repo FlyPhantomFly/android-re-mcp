@@ -85,13 +85,17 @@ class SigningHandler:
 
     def apk_rebuild_sign(self, args: dict) -> dict:
         smali_dir = args.get("smali_dir", "")
-        if not _check_tool("apktool"):
-            return {"status": "missing_tool", "tool": "apktool", "error": "apktool not found on PATH."}
+        from android_re_mcp.handlers.apktoolbin import resolve_apktool
+
+        resolved = resolve_apktool("apk_rebuild_sign")
+        if isinstance(resolved, dict):
+            return resolved
+        prefix, _version = resolved
 
         rebuilt_apk = smali_dir.rstrip("/\\") + "_rebuilt.apk"
         try:
             proc = subprocess.run(
-                ["apktool", "b", smali_dir, "-o", rebuilt_apk, "-f"],
+                [*prefix, "b", smali_dir, "-o", rebuilt_apk, "-f"],
                 capture_output=True, text=True, timeout=_TIMEOUT,
                        stdin=subprocess.DEVNULL,
             )

@@ -202,10 +202,13 @@ def test_missing_smali_dir_is_an_error(tmp_path):
 def test_missing_apktool_reports_missing_tool(tmp_path, monkeypatch):
     from android_re_mcp.handlers import apiextractor as mod
 
-    def boom(*_a, **_k):
-        raise FileNotFoundError("apktool")
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
 
-    monkeypatch.setattr(mod.subprocess, "run", boom)
+    monkeypatch.setattr(
+        apktoolbin, "resolve_apktool",
+        lambda *a, **k: {"status": "missing_tool", "tool": "android_api_extractor",
+                         "error": "apktool.jar not found at /fake/tools/apktool.jar",
+                         "hint": "Run android-re-mcp --setup"})
     result = mod.ApiExtractorHandler().android_api_extractor({"apk_path": str(tmp_path / "x.apk")})
     assert result["status"] == "missing_tool"
-    assert "apktool not found" in result["error"]
+    assert "apktool.jar not found" in result["error"]

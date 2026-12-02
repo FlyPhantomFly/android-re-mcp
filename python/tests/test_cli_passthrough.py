@@ -280,7 +280,11 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
         monkeypatch.setattr(device_mod, "_adb", fake_install_adb)
         monkeypatch.setattr(network_mod.subprocess, "run", fake_install_openssl)
     elif tool == "apk_decompile":
-        monkeypatch.setattr(static_mod, "_check_tool", lambda name: True)
+        import android_re_mcp.handlers.apktoolbin as apktoolbin
+
+        monkeypatch.setattr(
+            apktoolbin, "resolve_apktool",
+            lambda *a, **k: (["java", "-jar", "/fake/apktool.jar"], "2.12.1"))
 
         def fake_apktool(cmd, **kwargs):
             calls["argv"] = cmd
