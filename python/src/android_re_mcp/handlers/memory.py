@@ -46,7 +46,9 @@ class MemoryHandler:
     """Session notes read/write handler."""
 
     def _memory_path(self, package: str) -> Path:
-        if not isinstance(package, str) or not _NAME.fullmatch(package):
+        # past ~255 bytes a package name cannot become a folder name; refuse
+        # with the package error instead of a raw OSError from mkdir
+        if not isinstance(package, str) or len(package) > 200 or not _NAME.fullmatch(package):
             raise ValueError("package must be an Android package name such as com.example.app")
         base = (data_dir() / "targets").resolve()
         path = (base / package.replace(":", "_") / "memory.md").resolve()
@@ -81,5 +83,6 @@ class MemoryHandler:
         return {
             "status": "ok",
             "tool": "memory",
-            "output": {"package": package, "path": str(path), "bytes_written": len(content)},
+            "output": {"package": package, "path": str(path),
+                       "bytes_written": len(content.encode("utf-8"))},
         }

@@ -157,6 +157,16 @@ def check_path(value: Any, key: str, tool: str) -> None:
         raise GuardError(f"'{key}' contains a NUL byte")
     if value.startswith("-"):
         raise GuardError(f"'{key}' must not start with '-'")
+    # Past these limits every stat() fails with ENAMETOOLONG; refuse here so
+    # each tool gets one clear message instead of a raw OSError from its
+    # first exists() (strict realpath ignores the failure and passes the
+    # path through, so resolve() below does not catch it).
+    try:
+        encoded = os.fsencode(value)
+    except UnicodeEncodeError as exc:
+        raise GuardError(f"'{key}' is not a valid path: {exc}") from exc
+    if len(encoded) > 4096 or any(len(part) > 255 for part in encoded.split(b"/")):
+        raise GuardError(f"'{key}' is too long to be a path (limit: 4096 bytes, 255 per component)")
     try:
         resolved = Path(value).expanduser().resolve()
     except (OSError, RuntimeError) as exc:
