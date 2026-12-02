@@ -19,3 +19,9 @@ token = ""
 # Empty resolves to <tools>/apkeditor.jar (install with install_tool apkeditor).
 [apkeditor]
 jar_path = ""
+
+# apktool jar override. Empty resolves to <tools>/apktool.jar (what --setup
+# installs, sha-pinned 2.12.1). Handlers invoke this jar directly — a system
+# `apktool` on PATH does not change what runs.
+[apktool]
+jar_path = ""

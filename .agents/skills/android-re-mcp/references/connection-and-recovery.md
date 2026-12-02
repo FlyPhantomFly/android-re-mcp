@@ -21,7 +21,8 @@ Raise the client's per-call timeout instead of re-issuing long work.
   `android-re-mcp --setup` for the core set (preview with `--setup --plan` — it renders
   every action read-only and installs nothing). A jar pinned by SHA that exists
   but hashes differently is reported stale — replace it with the same install
-  command; do not edit around the pin.
+  command; do not edit around the pin (apktool included: the handlers run the pinned
+  jar directly, so a system apktool on PATH changes nothing).
 - **A guard refusal (`GuardError`)** — a path outside
   `ANDROID_RE_MCP_ALLOWED_DIRS`, a protected home location, a bad symbol or
   package shape: correct the request. The guard is a server-side rule; working
