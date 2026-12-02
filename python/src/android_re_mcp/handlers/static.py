@@ -58,14 +58,18 @@ class StaticHandler:
 
     def apk_decompile(self, args: dict) -> dict:
         """[TOOL] apktool decompile."""
-        if not _check_tool("apktool"):
-            return _missing("apktool")
+        from android_re_mcp.handlers.apktoolbin import resolve_apktool
+
+        resolved = resolve_apktool()
+        if isinstance(resolved, dict):
+            return resolved
+        prefix, _version = resolved
 
         apk_path = args.get("apk_path", "")
         mode = args.get("mode", "full")
         out_dir = str(Path(apk_path).with_suffix("")) + "_apktool"
 
-        cmd = ["apktool", "d", apk_path, "-o", out_dir, "-f"]
+        cmd = [*prefix, "d", apk_path, "-o", out_dir, "-f"]
         if mode == "resources_only":
             cmd += ["--no-src"]
         elif mode == "smali_only":
@@ -137,11 +141,15 @@ class StaticHandler:
                 return {"status": "error", "tool": "jadx", "error": str(exc)}
 
         # jadx unavailable — degrade to apktool instead of failing the call
-        if not _check_tool("apktool"):
+        from android_re_mcp.handlers.apktoolbin import resolve_apktool
+
+        resolved = resolve_apktool("jadx")  # names the calling tool in the error
+        if isinstance(resolved, dict):
             return {
                 "status": "missing_tool",
                 "tool": "jadx",
-                "error": "neither jadx nor apktool is available on PATH.",
+                "error": "neither jadx nor apktool is available "
+                         f"({resolved['error']}).",
                 "hint": "Run android-re-mcp --setup to install both (jadx 1.5.6, apktool 2.12.1).",
             }
         result = self.apk_decompile({"apk_path": apk_path})

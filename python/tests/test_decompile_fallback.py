@@ -47,6 +47,11 @@ def test_jadx_missing_falls_back_to_apktool(monkeypatch):
         seen["cmd"] = cmd
         return _Proc(0, stdout="apktool ok")
 
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
+
+    monkeypatch.setattr(
+        apktoolbin, "resolve_apktool",
+        lambda *a, **k: (["java", "-jar", "/fake/apktool.jar"], "2.12.1"))
     monkeypatch.setattr(static_mod, "_check_tool", _check(None, jadx=False, apktool=True))
     monkeypatch.setattr(static_mod.subprocess, "run", fake_run)
     result = StaticHandler().apk_decompile_java({"apk_path": "/x/notes.apk"})
@@ -57,7 +62,7 @@ def test_jadx_missing_falls_back_to_apktool(monkeypatch):
     assert "smali" in result["output"]["note"]
     assert "--setup" in result["output"]["note"]
     assert result["output"]["out_dir"] == "/x/notes_apktool"
-    assert seen["cmd"][0] == "apktool"  # mode defaults to full (smali + resources)
+    assert seen["cmd"][0] == "java" and seen["cmd"][2] == "/fake/apktool.jar"  # pinned jar, not PATH
 
 
 def test_both_missing_is_missing_tool(monkeypatch):
@@ -69,6 +74,11 @@ def test_both_missing_is_missing_tool(monkeypatch):
 
 
 def test_apktool_failure_passes_through(monkeypatch):
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
+
+    monkeypatch.setattr(
+        apktoolbin, "resolve_apktool",
+        lambda *a, **k: (["java", "-jar", "/fake/apktool.jar"], "2.12.1"))
     monkeypatch.setattr(static_mod, "_check_tool", _check(None, jadx=False, apktool=True))
     monkeypatch.setattr(static_mod.subprocess, "run", lambda *a, **k: _Proc(1, stderr="apktool boom"))
     result = StaticHandler().apk_decompile_java({"apk_path": "/x/notes.apk"})

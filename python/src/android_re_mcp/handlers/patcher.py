@@ -262,8 +262,12 @@ class PatcherHandler:
             gadget_config:  frida-gadget config JSON (optional — defaults to listen mode)
             output_apk:     output APK path (optional)
         """
-        if not _check("apktool"):
-            return _missing("apktool", "sudo apt install apktool  OR  choco install apktool")
+        from android_re_mcp.handlers.apktoolbin import resolve_apktool
+
+        resolved = resolve_apktool("inject_gadget")
+        if isinstance(resolved, dict):
+            return resolved
+        prefix, _version = resolved
 
         apk_path = Path(args.get("apk_path", ""))
         abi = args.get("abi", "arm64-v8a")
@@ -292,7 +296,7 @@ class PatcherHandler:
         work_dir = apk_path.parent / (apk_path.stem + "_gadget_work")
         try:
             proc = subprocess.run(
-                ["apktool", "d", str(apk_path), "-o", str(work_dir), "-f"],
+                [*prefix, "d", str(apk_path), "-o", str(work_dir), "-f"],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
@@ -332,7 +336,7 @@ class PatcherHandler:
         out_apk_unsigned = apk_path.parent / (apk_path.stem + "_gadget_unsigned.apk")
         try:
             proc = subprocess.run(
-                ["apktool", "b", str(work_dir), "-o", str(out_apk_unsigned)],
+                [*prefix, "b", str(work_dir), "-o", str(out_apk_unsigned)],
                 capture_output=True, text=True, timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )

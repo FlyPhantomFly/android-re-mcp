@@ -181,6 +181,15 @@ def _apkeditor_pin_sha() -> Optional[str]:
         return None
 
 
+def _apktool_pin_sha() -> Optional[str]:
+    """The pinned apktool jar's sha256, or None when the pin cannot be read."""
+    try:
+        from android_re_mcp.setup.install_tool import _PINNED
+        return _PINNED["apktool.jar"][1]
+    except Exception:  # noqa: BLE001 — a missing pin must not break the check
+        return None
+
+
 def _check_java_jar(
     display_name: str,
     jar_path_str: str,
@@ -366,9 +375,21 @@ def check_all_tools() -> dict:
 
     checks: list[ToolStatus] = [
         # ── Core static analysis ───────────────────────────────────────────
-        _check_binary("apktool", hint="Run android-re-mcp --setup, or install apktool yourself",
-                      used_by=["apk_decompile", "android_api_extractor", "inject_gadget",
-                               "apk_rebuild_sign"]),
+        _check_java_jar(
+            "apktool",
+            str(tools_dir / "apktool.jar"),
+            pin_sha=_apktool_pin_sha(),
+            min_java=(8, 0),
+            used_by=["apk_decompile", "android_api_extractor", "inject_gadget",
+                     "apk_rebuild_sign"],
+            hint=(
+                "Run android-re-mcp --setup, or install_tool apktool; handlers invoke "
+                "this jar directly (java -jar), so a system apktool on PATH does not "
+                "change what runs. To use a different jar set [apktool] jar_path in "
+                "the user config.toml"
+            ),
+            java_hint="Install JDK 8+ (apktool targets Java 8) and ensure java is on PATH",
+        ),
         _check_binary("jadx", "--version", hint="Run android-re-mcp --setup, or install jadx yourself",
                       used_by=["apk_decompile_java"]),
         _check_binary("apkid", "--version", kind="python", hint="Run android-re-mcp --setup, or install apkid yourself",

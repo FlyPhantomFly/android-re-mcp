@@ -36,25 +36,21 @@ def gadget_env(tmp_path, monkeypatch):
     a minimal APK and a fake gadget .so."""
     argv_log = tmp_path / "argv.log"
 
-    apktool = tmp_path / "apktool"
-    apktool.write_text(f"""#!/bin/sh
-for a in "$@"; do printf '%s\\n' "$a" >> {argv_log}; done
-if [ "$1" = "d" ]; then
-  mkdir -p "$4"
-  printf '<?xml version="1.0" encoding="utf-8"?>\\n<manifest package="com.example.app"\\n    xmlns:android="http://schemas.android.com/apk/res/android">\\n  <application android:name=".MyApp"/>\\n</manifest>\\n' > "$4/AndroidManifest.xml"
-  mkdir -p "$4/smali/com/example/app"
-  printf '.class public Lcom/example/app/MyApp;\\n.super Landroid/app/Application;\\n' > "$4/smali/com/example/app/MyApp.smali"
-fi
-if [ "$1" = "b" ]; then mkdir -p "$(dirname "$4")"; touch "$4"; fi
-exit 0
-""")
-    apktool.chmod(stat.S_IRWXU)
-
     apk = tmp_path / "app.apk"
     with zipfile.ZipFile(apk, "w") as z:
         z.writestr("AndroidManifest.xml", "<manifest/>")
     gadget = tmp_path / "gadget.so"
     gadget.write_bytes(b"\x7fELF-gadget")
+
+    # the pinned-apktool resolver fake: the handlers run `java -jar
+    # <tools>/apktool.jar`, and the fake java above emulates that jar
+    apktool_jar = tmp_path / "apktool.jar"
+    apktool_jar.write_bytes(b"PK fake apktool jar")
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
+
+    monkeypatch.setattr(
+        apktoolbin, "resolve_apktool",
+        lambda *a, _jar=str(apktool_jar), **k: (["java", "-jar", _jar], "2.12.1"))
 
     keystore = tmp_path / "ks.jks"
     keystore.write_bytes(b"FAKE-KEYSTORE")
@@ -73,54 +69,57 @@ exit 0
     return {"tmp": tmp_path, "argv_log": argv_log, "apk": apk, "gadget": gadget}
 
 
+_APKTOOL_EMULATION = """\
+jar=""; stage=0; verb=""; out=""; prev=""
+for a in "$@"; do
+  if [ "$stage" = "0" ] && [ "$prev" = "-jar" ]; then jar="$a"; stage=1; prev="$a"; continue; fi
+  if [ "$stage" = "1" ] && [ -z "$verb" ]; then verb="$a"; prev="$a"; continue; fi
+  if [ "$stage" = "1" ] && [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+done
+case "$jar" in
+  *apktool.jar)
+    if [ "$verb" = "d" ]; then
+      mkdir -p "$out"
+      printf '<?xml version="1.0" encoding="utf-8"?>\\n<manifest package="com.example.app"\\n    xmlns:android="http://schemas.android.com/apk/res/android">\\n  <application android:name=".MyApp"/>\\n</manifest>\\n' > "$out/AndroidManifest.xml"
+      mkdir -p "$out/smali/com/example/app"
+      printf '.class public Lcom/example/app/MyApp;\\n.super Landroid/app/Application;\\n' > "$out/smali/com/example/app/MyApp.smali"
+    fi
+    if [ "$verb" = "b" ]; then mkdir -p "$(dirname "$out")"; touch "$out"; fi
+    ;;
+esac
+"""
+
+
 def _fake_java(tmp_path, behavior):
-    """behavior: 'ok' creates the -aligned-debugSigned.apk; others are canned.
-    Every variant logs its argv first (the keystore assertion reads it)."""
+    """Fake `java` on PATH: logs every argv, emulates the pinned apktool jar
+    (decode/build — the resolver's invocation shape is java -jar apktool.jar)
+    and the uber-apk-signer jar per *behavior* (ok / ok-idsig / silent / two
+    / fail). Every variant logs first (the keystore assertion reads it)."""
     java = tmp_path / "java"
     log = tmp_path / "argv.log"
-    if behavior == "ok":
-        java.write_text(f"""#!/bin/sh
+    java.write_text(f"""#!/bin/sh
 for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
+{_APKTOOL_EMULATION}
 prev=""
 for a in "$@"; do
-  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; printf 'freshly-signed-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; fi
+  if [ "$prev" = "--apks" ]; then
+    stem="$(basename "$a" .apk)"
+    case "{behavior}" in
+      ok) printf 'freshly-signed-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk" ;;
+      ok-idsig)
+        printf 'freshly-signed-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"
+        printf 'fresh-idsig-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk.idsig" ;;
+      two)
+        touch "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk" "$(dirname "$a")/${{stem}}-aligned-debugSigned2.apk" ;;
+      silent) : ;;
+      fail) echo 'signer failure text' >&2; exit 1 ;;
+    esac
+  fi
   prev="$a"
 done
 exit 0
 """)
-    elif behavior == "ok-idsig":
-        java.write_text(f"""#!/bin/sh
-for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; printf 'freshly-signed-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; printf 'fresh-idsig-bytes' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk.idsig"; fi
-  prev="$a"
-done
-exit 0
-""")
-    elif behavior == "silent":  # exits 0 creating nothing
-        java.write_text(f"""#!/bin/sh
-for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
-exit 0
-""")
-    elif behavior == "two":
-        java.write_text(f"""#!/bin/sh
-for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
-prev=""
-for a in "$@"; do
-  if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; touch "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk" "$(dirname "$a")/${{stem}}-aligned-debugSigned2.apk"; fi
-  prev="$a"
-done
-exit 0
-""")
-    elif behavior == "fail":
-        java.write_text(f"""#!/bin/sh
-for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
-echo 'signer failure text' >&2
-exit 1
-""")
-    else:
-        raise ValueError(behavior)
     java.chmod(stat.S_IRWXU)
 
 
@@ -277,19 +276,34 @@ def test_no_resolvable_target_is_an_error_not_ok(tmp_path):
 
 
 def test_inject_gadget_full_flow_errors_when_no_target(tmp_path, monkeypatch):
-    """The fake apktool decodes a manifest with NO target class: the tool
+    """The emulated decode produces a manifest with NO target class: the tool
     must return status error — never ok with a bogus patched_class."""
-    apktool = tmp_path / "apktool"
-    apktool.write_text("""#!/bin/sh
-if [ "$1" = "d" ]; then
-  mkdir -p "$4"
-  printf '<?xml version="1.0"?>\\n<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>\\n' > "$4/AndroidManifest.xml"
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
+
+    jar = tmp_path / "apktool.jar"
+    jar.write_bytes(b"PK fake apktool jar")
+    monkeypatch.setattr(
+        apktoolbin, "resolve_apktool",
+        lambda *a, _jar=str(jar), **k: (["java", "-jar", _jar], "2.12.1"))
+    _fake_java(tmp_path, "ok")
+    java = tmp_path / "java"
+    # overwrite the decode half with a manifest that has no application class
+    java.write_text("""#!/bin/sh
+jar=""; stage=0; verb=""; out=""; prev=""
+for a in "$@"; do
+  if [ "$stage" = "0" ] && [ "$prev" = "-jar" ]; then jar="$a"; stage=1; prev="$a"; continue; fi
+  if [ "$stage" = "1" ] && [ -z "$verb" ]; then verb="$a"; prev="$a"; continue; fi
+  if [ "$stage" = "1" ] && [ "$prev" = "-o" ]; then out="$a"; fi
+  prev="$a"
+done
+if [ "$verb" = "d" ]; then
+  mkdir -p "$out"
+  printf '<?xml version="1.0"?>\\n<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>\\n' > "$out/AndroidManifest.xml"
 fi
-if [ "$1" = "b" ]; then touch "$4"; fi
+if [ "$verb" = "b" ]; then mkdir -p "$(dirname "$out")"; touch "$out"; fi
 exit 0
 """)
-    apktool.chmod(stat.S_IRWXU)
-    _fake_java(tmp_path, "ok")
+    java.chmod(stat.S_IRWXU)
     apk = tmp_path / "app.apk"
     with zipfile.ZipFile(apk, "w") as z:
         z.writestr("AndroidManifest.xml", "<manifest/>")
@@ -367,6 +381,7 @@ def test_signer_idsig_sidecar_does_not_count(gadget_env):
     log = env["tmp"] / "argv.log"
     java.write_text(f"""#!/bin/sh
 for a in "$@"; do printf '%s\\n' "$a" >> {log}; done
+{_APKTOOL_EMULATION}
 prev=""
 for a in "$@"; do
   if [ "$prev" = "--apks" ]; then stem="$(basename "$a" .apk)"; printf 'signed' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk"; printf 'idsig' > "$(dirname "$a")/${{stem}}-aligned-debugSigned.apk.idsig"; fi
@@ -416,9 +431,15 @@ def test_sign_error_strips_the_jvm_tool_options_banner(gadget_env):
     java = env["tmp"] / "java"
     java.write_text(
         "#!/bin/sh\n"
-        'echo "Picked up JAVA_TOOL_OPTIONS: -XX:+IgnoreUnrecognizedVMOptions" >&2\n'
-        'echo "could not verify x.apk: Unable to determine APK signature scheme" >&2\n'
-        "exit 1\n")
+        + _APKTOOL_EMULATION
+        + 'case "$jar" in\n'
+        "  *uber-apk-signer.jar)\n"
+        '    echo "Picked up JAVA_TOOL_OPTIONS: -XX:+IgnoreUnrecognizedVMOptions" >&2\n'
+        '    echo "could not verify x.apk: Unable to determine APK signature scheme" >&2\n'
+        "    exit 1\n"
+        "    ;;\n"
+        "esac\n"
+        "exit 0\n")
     java.chmod(stat.S_IRWXU)
     out = _run(env)
     assert out["status"] == "ok"

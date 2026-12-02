@@ -96,10 +96,16 @@ class ApiExtractorHandler:
 
         tmpdir: str | None = None
         if not smali_dir:
+            from android_re_mcp.handlers.apktoolbin import resolve_apktool
+
+            resolved = resolve_apktool("android_api_extractor")
+            if isinstance(resolved, dict):
+                return resolved
+            prefix, _version = resolved
             tmpdir = tempfile.mkdtemp(prefix="apktool-")
             try:
                 proc = subprocess.run(
-                    ["apktool", "d", apk_path, "-o", tmpdir, "-f"],
+                    [*prefix, "d", apk_path, "-o", tmpdir, "-f"],
                     capture_output=True,
                     text=True,
                     timeout=_TIMEOUT_LONG,
