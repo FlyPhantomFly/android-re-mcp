@@ -20,6 +20,13 @@ from pathlib import Path
 
 from android_re_mcp.paths import tools_dir
 
+# apktool 2.12.1 is pinned deliberately: 3.0.3 was evaluated on 2026-12-01 and
+# its BUILD path aborts on valid inputs — it passes `--rename-resources-package ""`
+# (an empty value) to aapt2's link step, and aapt2 aborts with
+# `CHECK failed: !package->name.empty()` (exit 134) with its bundled aapt2 as
+# well as external aapt2 34.0.0 and 37.0.0. The decode surface is compatible
+# (identical smali/res trees; the pinned dexfile-cli assembles 3.0.3's smali
+# fine), so a future upgrade only needs the build path fixed upstream.
 _APKTOOL = "2.12.1"
 
 # One shared pin constant for dexfile-cli: the release URL and the installer
