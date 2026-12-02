@@ -1,0 +1,75 @@
+# Android application artifacts
+
+Use the connected android-re-mcp server's advertised tools. A skill installation
+alone cannot add tools to an older server. Repository main and the current PyPI
+release ship this family; the schemas are the contract, and the server refuses
+what they do not allow.
+
+## Start from the package
+
+Start with `apk_identify` on the caller's APK path for packer, protector, and
+compiler fingerprints, then `apk_build_check` (manifest, resources, pending
+edits) and `manifest_parse` for manifest declarations, `apk_read_signature` for
+signing-block facts, and `zip_test` for archive integrity plus structure
+hostility (fake zip encryption, APKEditor marker paths, path aliases — these
+explain why naive parsers refuse a file). `android_api_extractor` lists API
+surfaces; `apk_diff` compares two builds.
+
+A split delivery (.apks/.xapk/.apkm or a directory of module APKs) must merge
+before code analysis: `apk_merge_splits` produces one standalone unsigned APK
+(always signature-stripped; `output_apk` must not exist), then sign with
+`apk_sign` if installation is the goal, or analyze directly. It refuses
+marker-protected bundles before running the jar and reports the split
+inventory, merged stats, and package/version verified through aapt2 badging
+when aapt2 is available.
+
+## Code, classes, methods, references
+
+`apk_decompile` produces the apktool (resources + smali) and jadx (Java) trees
+the other tools consume. `dex_read_class_outline` reads one class's member
+outline straight from DEX (smali-level, no decompiler) and is the ground truth
+when decompilers disagree; `dex_read_pseudocode` returns one class's Java via an
+incremental jadx cache (same-SimpleName hits in a large decompile are ambiguous —
+the tool says so instead of guessing). Text search runs through
+`search_strings` and `apk_scan_secrets`; cross-references through `analyze_code`
+(androguard method-call xrefs), `resource_xref` (resource ids across smali and
+res xml), and `so_xrefs` (native). There is no single incoming-reference
+oracle: say which tool produced a call graph, and treat grep results as
+unverified call sites.
+
+`dex_patch`, `dex_assemble`, `dex_swap`, `dex_extract`, `dex_merge`,
+`dex_split`, `dex_convert`, `dex_validate` and `smali_patch` form the DEX
+surgery family against the pinned dexfile-cli jar; `inject_gadget` embeds a
+Frida gadget. Every writer is output-only and the guard requires absolute
+paths inside the allowed directories.
+
+## Device, runtime, traffic
+
+Device work: `adb_devices`, then `adb_shell`, `adb_install`, `adb_pull`/
+`adb_push`, `adb_logcat_start/read/stop`, `adb_ui_dump`,
+`scrcpy_start`/`scrcpy_screenshot`. Frida: `frida_server_push` installs the
+stealth server; `frida_spawn`/`frida_attach`/`frida_inject` drive hooks;
+`frida_spawn_hluda` for targets that detect the stock server;
+`frida_memdump`/`frida_find_bytes` for memory; `rasp_identify` before any
+attach on protected targets, and `rasp_bypass` plus the knowledge-pack
+playbooks when the target wins the first round.
+
+Traffic: `mitm_start` (loopback-only mitmdump, `adb reverse` + device proxy on
+you), `mitm_read_flows`, `mitm_export_har`, `mitm_stop`. HTTPS interception
+needs the mitmproxy CA in the device's system store — `mitm_install_ca` stages
+it into the KernelSU system-CA module (`reboot: true` reboots and verifies).
+The on-device ProxyPin bridge (`proxypin_connect`, `proxypin_status`,
+`proxypin_tools`, `proxypin_call`) drives ProxyPin's own MCP server over adb
+forward: body search, breakpoints, rewrite rules, replay — without the laptop
+in the traffic path. Certificate-pinned apps still need `ssl_kill_switch`.
+
+## Static facts are not runtime facts
+
+Manifest entries and decompiled text are static observations, not execution or
+policy enforcement. A JNI export that matches a native-method name is observed
+candidate presence; runtime registration through `RegisterNatives`, reflection,
+and dynamically loaded code remain unknown until a device capture shows them.
+Incoming references are recovered static relationships; unresolved calls stay
+unknown. Preserve artifact digests, paths, diagnostics, and incomplete
+coverage in anything you report, and record device state (root grants,
+SELinux mode, Frida availability) with every dynamic capture.
