@@ -43,6 +43,21 @@ def test_endpoint_becomes_network_flags(monkeypatch):
     assert "--gadget" not in cmd
 
 
+def test_jailed_objection_failure_names_the_remedy(monkeypatch):
+    class P:
+        returncode = 1
+        stdout = ""
+        stderr = "frida.NotSupportedError: need Gadget to attach on jailed Android"
+
+    monkeypatch.setattr(dynamic.subprocess, "run", lambda cmd, **kwargs: P())
+    monkeypatch.setattr(dynamic, "_check_tool", lambda name: True)
+    result = dynamic.DynamicHandler().objection_run(
+        {"package": "com.example.notes", "command": "env"}
+    )
+    assert result["status"] == "error"
+    assert "ANDROID_RE_MCP_FRIDA_ENDPOINT" in (result.get("hint") or "")
+
+
 def test_no_endpoint_keeps_the_usb_target(monkeypatch):
     captured: dict = {}
     monkeypatch.delenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", raising=False)

@@ -154,7 +154,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `frida_read_output` | drain what the hooking session printed (capped per call; the rest stays buffered) | active session |
 | `frida_detach` | detach cleanly | active session |
 | `frida_status` | frida version, devices, server responsiveness, current session state — the "am I attached?" no-op read | frida |
-| `objection_run` | run any objection command against a package | objection |
+| `objection_run` | run any objection command against a package; on a stealth-only device set `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337`, otherwise objection's USB discovery fails and the result names that remedy | objection |
 
 **Frida script library (3)**
 

@@ -78,7 +78,9 @@ Choose the first tool from what the user supplied:
 - **A connected device**: `adb_devices` first; state-changing tools
   (`frida_spawn`, `adb_install`, `mitm_*`, signing) deserve client approval.
   RASP-protected targets: `rasp_identify` before attaching anything —
-  `frida_spawn_hluda` and the knowledge-pack bypass playbooks exist for them.
+  `frida_spawn_hluda` exists for them, but StrongR-Frida has no published 17.x
+  server binaries; use the stealth server unless you have a locally built
+  hluda server.
 - **Traffic**: `mitm_start`/`mitm_read_flows`/`mitm_stop` (laptop-side, needs
   `adb reverse` + device proxy; HTTPS needs the mitmproxy CA staged with
   `mitm_install_ca`), or the on-device ProxyPin bridge
