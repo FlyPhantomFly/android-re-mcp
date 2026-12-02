@@ -107,7 +107,7 @@ class ApiExtractorHandler:
                 proc = subprocess.run(
                     [*prefix, "d", apk_path, "-o", tmpdir, "-f"],
                     capture_output=True,
-                    text=True,
+                    text=True, errors="replace",
                     timeout=_TIMEOUT_LONG,
                            stdin=subprocess.DEVNULL,
                 )

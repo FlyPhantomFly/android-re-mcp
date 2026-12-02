@@ -225,6 +225,7 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
         frame_match = re.match(r"^(?:\d+:\d+:)+(?!$)", member_line)
         if frame_match and "(" in member_line:
             frames = frame_match.group(0)
+            parsed.frame_count += 1  # an R8 inline-frame prefix on a member line
             member_line_stripped = member_line[len(frames):]
         else:
             member_line_stripped = member_line
@@ -253,10 +254,15 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
 
 
 def _member_result(records: list[Any], obfuscated: str, want_descriptor: Optional[str],
-                   kind: str) -> dict:
+                   kind: str, max_candidates: int = _MAX_CANDIDATES) -> dict:
     """Shared member resolution: name match, then descriptor/type verification.
-    A name match whose descriptor does not verify is never `mapped`."""
-    candidates = [r.as_dict() for r in records[:_MAX_CANDIDATES]]
+    A name match whose descriptor does not verify is never `mapped`; no
+    record at all is ``unmapped`` (a fact about the file), not ambiguous."""
+    limit = max(1, min(max_candidates, _MAX_CANDIDATES))
+    if not records:
+        return {"status": "unmapped", "candidate_count": 0,
+                "note": f"no {kind} record for '{obfuscated}' in this mapping file"}
+    candidates = [r.as_dict() for r in records[:limit]]
     if want_descriptor is not None:
         verified = [r for r in records if r.descriptor == want_descriptor]
         if len(verified) == 1:
@@ -291,7 +297,8 @@ def mapping_block(parsed: ParsedMapping, path: str, raw_class: str,
         block["mapping_line"] = record.line_no  # type: ignore[union-attr]
         if method_name and record is not None:
             hits = [m for m in record.methods if m.obfuscated == method_name]
-            block["method"] = _member_result(hits, method_name, descriptor, "method")
+            block["method"] = _member_result(hits, method_name, descriptor, "method",
+                                             max_candidates)
     elif status == "ambiguous":
         shown = candidates[:max(1, min(max_candidates, _MAX_CANDIDATES))]
         block["reason"] = "multiple-records"
@@ -373,10 +380,12 @@ def mapping_lookup(args: dict) -> dict:
             }
         elif method_name:
             hits = [m for m in record.methods if m.obfuscated == method_name]
-            output["member"] = _member_result(hits, method_name, descriptor, "method")
+            output["member"] = _member_result(hits, method_name, descriptor, "method",
+                                              max_candidates)
         else:
             hits = [f for f in record.fields if f.obfuscated == field_name]
-            output["member"] = _member_result(hits, field_name, field_type, "field")
+            output["member"] = _member_result(hits, field_name, field_type, "field",
+                                              max_candidates)
 
     statuses = [class_result["status"]] + ([output["member"]["status"]]
                                            if "member" in output else [])

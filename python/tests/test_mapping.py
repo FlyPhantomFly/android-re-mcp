@@ -189,16 +189,20 @@ def test_no_class_records_is_an_honest_error(tmp_path):
     assert "no class records" in out["error"]
 
 
-def test_missing_and_oversized_mapping_are_actionable(tmp_path):
+def test_missing_and_oversized_mapping_are_actionable(tmp_path, monkeypatch):
+    import android_re_mcp.handlers.mapping as mapping_mod
+
     handler = MappingHandler()
     out = handler.mapping_lookup({"mapping_path": str(tmp_path / "nope.txt")})
     assert out["status"] == "error"
     assert "does not exist" in out["error"]
     assert "pg-map-output" in out["hint"]
 
+    # The cap is a stat() check; a tiny file with a lowered cap proves it
+    # without writing 2 GiB to /tmp.
+    monkeypatch.setattr(mapping_mod, "_MAX_MAPPING_BYTES", 8)
     big = tmp_path / "big.txt"
-    with big.open("wb") as fh:
-        fh.write(b"# compiler: R8\n" + b"a -> b:\n" * (1 << 28))
+    big.write_text("# compiler: R8\n")
     out = handler.mapping_lookup({"mapping_path": str(big)})
     assert out["status"] == "error"
     assert "cap" in out["error"]
@@ -245,3 +249,76 @@ com.example.notes.Calculator -> a:
     summary = out["output"]["mapping"]
     assert summary["fields"] == 1  # only `int state -> a`
     assert summary["methods"] == 3
+    assert summary["inline_frames"] == 3, "R8 prefix frames count as inline frames"
+
+
+def test_missing_member_is_unmapped_not_ambiguous(mapping_file):
+    handler = MappingHandler()
+    for query in (
+        {"class_name": "com.example.notes.Notes", "method_name": "doesNotExist"},
+        {"class_name": "com.example.notes.Notes", "method_name": "doesNotExist",
+         "descriptor": "(I)V"},
+        {"class_name": "com.example.notes.Notes", "field_name": "doesNotExist"},
+    ):
+        out = handler.mapping_lookup({"mapping_path": str(mapping_file), **query})
+        member = out["output"]["member"]
+        assert member["status"] == "unmapped", (query, member)
+        assert member["candidate_count"] == 0
+
+
+def test_max_candidates_is_honored_for_members(tmp_path):
+    text = """# compiler: R8
+com.example.Foo -> a:
+    void run() -> a
+    void run(int) -> a
+    void run(java.lang.String) -> a
+"""
+    p = tmp_path / "m.txt"
+    p.write_text(text)
+    out = MappingHandler().mapping_lookup(
+        {"mapping_path": str(p), "class_name": "a", "method_name": "a",
+         "max_candidates": 1})
+    member = out["output"]["member"]
+    assert member["status"] == "ambiguous"
+    assert member["candidate_count"] == 3
+    assert len(member["candidates"]) == 1, "max_candidates must bound the returned candidates"
+
+
+def test_outline_handler_attaches_the_mapping_block(tmp_path, mapping_file, monkeypatch):
+    from android_re_mcp.handlers.dex import DexHandler
+
+    dex = tmp_path / "classes.dex"
+    dex.write_bytes(b"dex\n035\0")
+    handler = DexHandler()
+    monkeypatch.setattr(handler, "_require", lambda tool: ("/fake/dexfile-cli.jar", "/fake/java"))
+    monkeypatch.setattr(handler, "_run", lambda tool, argv: {
+        "status": "ok", "tool": tool,
+        "output": {"class_name": "com.example.notes.Notes", "members": []}})
+    out = handler.dex_read_class_outline({
+        "dex_path": str(dex), "class_name": "com.example.notes.Notes",
+        "mapping_path": str(mapping_file)})
+    assert out["status"] == "ok"
+    assert out["mapping"]["resolution"]["status"] == "mapped"
+    assert out["mapping"]["resolution"]["original_class"] == "com.example.notes.Notes"
+
+    bad = handler.dex_read_class_outline({
+        "dex_path": str(dex), "class_name": "com.example.notes.Notes",
+        "mapping_path": str(tmp_path / "missing.txt")})
+    assert bad["status"] == "ok"
+    assert bad["mapping_error"]["status"] == "error"
+
+
+def test_annotate_result_is_marked_and_keeps_raw_text(mapping_file):
+    from android_re_mcp.handlers.mapping import annotate_result
+
+    result = {"status": "ok", "output": {"class_name": "com.example.notes.Notes",
+                                         "code": "class a { }"}}
+    annotated = annotate_result(result, str(mapping_file), "com.example.notes.Notes",
+                                method_name="a", descriptor="()V")
+    assert annotated["mapping"]["resolution"]["status"] == "mapped"
+    assert "code text keeps" in annotated["mapping"]["resolution"]["note"]
+    assert annotated["output"]["code"] == "class a { }"
+
+    bad = annotate_result({"status": "ok"}, str(mapping_file.with_name("nope.txt")),
+                          "x")
+    assert bad["status"] == "error" and "does not exist" in bad["error"]

@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -34,6 +35,7 @@ class ToolStatus:
     error: Optional[str] = None
     install_hint: str = ""
     used_by: Optional[list[str]] = None   # MCP tool names that invoke this entry
+    java_version: Optional[str] = None    # JVM running a java_jar entry
 
     def to_dict(self) -> dict:
         return {
@@ -45,6 +47,7 @@ class ToolStatus:
             "error": self.error,
             "install_hint": self.install_hint,
             "used_by": self.used_by or [],
+            "java_version": self.java_version,
         }
 
 
@@ -67,6 +70,11 @@ _DEXFILE_CLI_TOOLS = [
 # Individual checkers
 # ---------------------------------------------------------------------------
 
+# False during --setup --plan: resolve files but never execute a tool or
+# import a module. A ContextVar keeps concurrent MCP check_tools calls
+# independent (the CLI plan run is the only writer).
+_PROBE: ContextVar[bool] = ContextVar("check_tools_probe", default=True)
+
 
 def _check_binary(
     name: str,
@@ -74,26 +82,36 @@ def _check_binary(
     hint: str = "",
     kind: str = "binary",
     used_by: Optional[list[str]] = None,
+    probe: Optional[bool] = None,
+    binary_name: Optional[str] = None,
 ) -> ToolStatus:
     """Check a CLI by running it with a version flag.
 
     Resolution goes through android_re_mcp.clitools.find_cli — the exact
     lookup the handlers use — so a console script living next to the
-    interpreter counts just as much as one on PATH.
+    interpreter counts just as much as one on PATH. ``probe=False`` is the
+    side-effect-free mode used by ``--setup --plan``: it resolves the binary
+    but never executes it (some ``--version`` flags write caches or make
+    network calls).
     """
     from android_re_mcp.clitools import find_cli
 
     used_by = used_by or []
-    path = find_cli(name)
+    executable = binary_name or name
+    path = find_cli(executable)
     if path is None:
         return ToolStatus(
             name=name, kind=kind, available=False, used_by=used_by,
-            error=f"'{name}' not found on PATH (or next to the interpreter)",
+            error=f"'{executable}' not found on PATH (or next to the interpreter)",
             install_hint=hint,
         )
+    probe = _PROBE.get() if probe is None else probe
+    if not probe:
+        return ToolStatus(name=name, kind=kind, available=True, version=None,
+                          path=path, used_by=used_by)
     try:
         result = subprocess.run(
-            [path, version_flag], capture_output=True, text=True, timeout=10,
+            [path, version_flag], capture_output=True, text=True, errors="replace", timeout=10,
                      stdin=subprocess.DEVNULL,
         )
         lines = (result.stdout or result.stderr).strip().splitlines()
@@ -110,22 +128,36 @@ def _check_python_module(
     import_name: Optional[str] = None,
     hint: str = "",
     used_by: Optional[list[str]] = None,
+    probe: Optional[bool] = None,
 ) -> ToolStatus:
-    """Check a Python importable module."""
+    """Check a Python importable module.
+
+    ``probe=False`` uses ``find_spec`` (no module execution), so a plan run
+    cannot trigger import-time file or network side effects.
+    """
     used_by = used_by or []
     mod_name = import_name or name.replace("-", "_")
+    probe = _PROBE.get() if probe is None else probe
     try:
+        if not probe:
+            from importlib import util as importlib_util
+
+            found = importlib_util.find_spec(mod_name) is not None
+            if not found:
+                raise ImportError(f"No module named '{mod_name}'")
+            return ToolStatus(name=name, kind="python", available=True,
+                              version=None, used_by=used_by)
         mod = importlib.import_module(mod_name)
         version = getattr(mod, "__version__", None) or getattr(mod, "VERSION", "installed")
         return ToolStatus(name=name, kind="python", available=True, version=str(version), used_by=used_by)
-    except ImportError as exc:
+    except (ImportError, ValueError) as exc:
         return ToolStatus(
             name=name, kind="python", available=False, used_by=used_by,
             error=str(exc), install_hint=hint or f"pip install {name}",
         )
 
 
-def _check_medusa(used_by: Optional[list[str]] = None) -> ToolStatus:
+def _check_medusa(used_by: Optional[list[str]] = None, probe: bool = True) -> ToolStatus:
     """Check for the Medusa RE framework, refusing the SSH-cracker namesake.
 
     Two unrelated tools are called 'medusa': the well-known SSH login
@@ -144,9 +176,14 @@ def _check_medusa(used_by: Optional[list[str]] = None) -> ToolStatus:
             install_hint="RE framework: pip install 'git+https://github.com/Ch0pin/medusa' "
             "(do NOT install the SSH cracker of the same name)",
         )
+    probe = _PROBE.get() if probe is None else probe
+    if not probe:
+        return ToolStatus(name="medusa", kind="binary", available=True,
+                          path=cli, used_by=used_by)
     try:
-        probe = subprocess.run([cli, "--version"], capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
-        banner = (probe.stdout or probe.stderr).strip().lower()
+        proc = subprocess.run([cli, "--version"], capture_output=True, text=True, errors="replace",
+                              timeout=10, stdin=subprocess.DEVNULL)
+        banner = (proc.stdout or proc.stderr).strip().lower()
     except Exception:  # noqa: BLE001
         banner = ""
     if "foofus" in banner:
@@ -190,6 +227,24 @@ def _apktool_pin_sha() -> Optional[str]:
         return None
 
 
+def _signer_pin_sha() -> Optional[str]:
+    """The pinned uber-apk-signer sha256, or None when the pin cannot be read."""
+    try:
+        from android_re_mcp.setup.install_tool import _PINNED
+        return _PINNED["uber-apk-signer.jar"][1]
+    except Exception:  # noqa: BLE001 — a missing pin must not break the check
+        return None
+
+
+def _pinned_version(constant: str) -> Optional[str]:
+    """A version constant from install_tool, or None when it cannot be read."""
+    try:
+        from android_re_mcp.setup import install_tool
+        return str(getattr(install_tool, constant))
+    except Exception:  # noqa: BLE001 — metadata must not break the check
+        return None
+
+
 def _check_java_jar(
     display_name: str,
     jar_path_str: str,
@@ -198,6 +253,8 @@ def _check_java_jar(
     java_hint: str = "",
     min_java: Optional[tuple[int, int]] = None,
     pin_sha: Optional[str] = None,
+    tool_version: Optional[str] = None,
+    probe: Optional[bool] = None,
 ) -> ToolStatus:
     """Check a Java JAR is present and java is available.
 
@@ -222,8 +279,9 @@ def _check_java_jar(
             error="java not found on PATH — required to run the jar",
             install_hint=java_hint or "Install JDK 11+ and ensure java is on PATH",
         )
+    probe = _PROBE.get() if probe is None else probe
     version_note = ""
-    if min_java is not None:
+    if min_java is not None and probe:
         parsed = _probe_java_version(java_path)
         if parsed is not None and parsed < min_java:
             found = f"{parsed[0]}.{parsed[1]}"
@@ -255,8 +313,12 @@ def _check_java_jar(
                         "Run android-re-mcp --setup or install_tool dexfile-cli to "
                         "replace the stale jar"),
                 )
+        # `version` is the artifact's own release (the pinned release, when the
+        # caller knows it); the JVM is reported separately so an apktool row
+        # cannot say "21.0" as if that were the apktool version.
         return ToolStatus(name=display_name, kind="java_jar", available=True,
-                          version=version_note or None, path=str(jar_path), used_by=used_by)
+                          version=tool_version or None, java_version=version_note or None,
+                          path=str(jar_path), used_by=used_by)
     return ToolStatus(
         name=display_name, kind="java_jar", available=False, used_by=used_by,
         error=f"JAR not found at '{jar_path_str}'",
@@ -283,7 +345,7 @@ def _probe_java_version(java_path: str) -> Optional[tuple[int, int]]:
     """
     try:
         proc = subprocess.run(
-            [java_path, "-version"], capture_output=True, text=True,
+            [java_path, "-version"], capture_output=True, text=True, errors="replace",
             timeout=30, stdin=subprocess.DEVNULL,
         )
     except Exception:  # noqa: BLE001 — probe failure is not an availability verdict
@@ -342,9 +404,13 @@ def _get_config_signing() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def check_all_tools() -> dict:
+def check_all_tools(read_only: bool = False) -> dict:
     """
     Check all required / optional tools.
+
+    ``read_only=True`` resolves binaries/files and verifies jar hashes but
+    never executes a tool or imports a module — the mode behind
+    ``--setup --plan``, whose contract is no side effects.
 
     Return shape:
     {
@@ -353,19 +419,26 @@ def check_all_tools() -> dict:
         "tools": { "<name>": { ToolStatus dict } }
     }
     """
+    _PROBE.set(not read_only)
     cfg = _get_config_signing()
     jar_path = cfg.get("jar_path", "uber-apk-signer.jar")
 
+    from android_re_mcp.config import apkeditor_jar, apktool_jar
     from android_re_mcp.paths import tools_dir as _tools_dir
 
     tools_dir = _tools_dir()
+    apktool_path = apktool_jar()
+    apkeditor_path = apkeditor_jar()
+    default_apktool = tools_dir / "apktool.jar"
+    default_apkeditor = tools_dir / "apkeditor.jar"
+    default_signer = tools_dir / "signing" / "uber-apk-signer.jar"
 
     # Frida version for device binary paths
     frida_version: str | None = None
     _frida_cli = find_cli("frida")
-    if _frida_cli:
+    if _frida_cli and not read_only:
         try:
-            r = subprocess.run([_frida_cli, "--version"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL)
+            r = subprocess.run([_frida_cli, "--version"], capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
             frida_version = r.stdout.strip()
         except Exception:  # noqa: BLE001
             pass
@@ -377,8 +450,10 @@ def check_all_tools() -> dict:
         # ── Core static analysis ───────────────────────────────────────────
         _check_java_jar(
             "apktool",
-            str(tools_dir / "apktool.jar"),
-            pin_sha=_apktool_pin_sha(),
+            str(apktool_path),
+            pin_sha=_apktool_pin_sha() if apktool_path == default_apktool else None,
+            tool_version=(_pinned_version("_APKTOOL")
+                          if apktool_path == default_apktool else None),
             min_java=(8, 0),
             used_by=["apk_decompile", "android_api_extractor", "inject_gadget",
                      "apk_rebuild_sign"],
@@ -398,7 +473,7 @@ def check_all_tools() -> dict:
                       used_by=["apk_scan_secrets", "apk_analyze_full"]),
         _check_python_module("androguard", hint="Run android-re-mcp --setup, or install androguard yourself",
                              used_by=["manifest_parse", "analyze_code", "find_crypto_usage",
-                                      "find_urls", "apk_analyze_full"]),
+                                      "find_urls", "apk_analyze_full", "jni_bindings"]),
         _check_python_module("quark-engine", "quark", hint="Run android-re-mcp --setup, or install quark-engine yourself",
                              used_by=["quark_scan", "apk_analyze_full"]),
         _check_binary("rg", "--version", hint="Manual install required (ripgrep)",
@@ -407,11 +482,13 @@ def check_all_tools() -> dict:
                              used_by=["so_xrefs", "rop_gadgets"]),
 
         # ── Dynamic instrumentation ────────────────────────────────────────
-        _check_python_module("frida", hint="Run android-re-mcp --setup, or install frida yourself",
+        _check_python_module("frida (python module)", import_name="frida",
+                             hint="Run android-re-mcp --setup, or install frida yourself",
                              used_by=["frida_spawn", "frida_attach", "frida_inject", "frida_detach",
                                       "frida_status", "frida_memdump", "frida_find_bytes",
                                       "ssl_kill_switch"]),
-        _check_binary("frida", "--version", hint="Run android-re-mcp --setup, or install frida-tools yourself",
+        _check_binary("frida (CLI)", "--version", binary_name="frida",
+                      hint="Run android-re-mcp --setup, or install frida-tools yourself",
                       used_by=["frida_server_push", "frida_spawn_hluda"]),
         _check_binary("objection", "--version", hint="Run android-re-mcp --setup, or install objection yourself",
                       used_by=["objection_run"]),
@@ -439,6 +516,8 @@ def check_all_tools() -> dict:
                                "adb_logcat_start", "adb_logcat_read", "adb_logcat_stop",
                                "adb_ui_dump", "scrcpy_screenshot", "frida_server_push",
                                "frida_spawn_hluda"]),
+        _check_binary("scrcpy", "--version", hint="Install scrcpy from your package manager",
+                      used_by=["scrcpy_start"]),
 
         # ── Network ────────────────────────────────────────────────────────
         _check_binary("mitmdump", "--version", hint="Run android-re-mcp --setup, or install mitmproxy yourself",
@@ -449,12 +528,25 @@ def check_all_tools() -> dict:
                       used_by=["native_disasm"]),
 
         # ── Signing & JAR tools ────────────────────────────────────────────
-        _check_java_jar("uber-apk-signer", jar_path, used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget"]),
+        _check_java_jar(
+            "uber-apk-signer",
+            jar_path,
+            hint="Run android-re-mcp --setup, or install_tool uber-apk-signer",
+            # a configured [signing].jar_path may be any build; only the
+            # default location is the artifact the pin describes
+            pin_sha=_signer_pin_sha() if Path(jar_path) == default_signer else None,
+            tool_version=(
+                _pinned_version("_UBER_APK_SIGNER_VERSION")
+                if Path(jar_path) == default_signer else None
+            ),
+            used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget"],
+        ),
         _check_java_jar(
             "dexfile-cli",
             str(tools_dir / "dexfile-cli.jar"),
             min_java=(17, 0),  # the jar's classes are major 61 (Java 17)
             pin_sha=_dexfile_pin_sha(),
+            tool_version=_pinned_version("_DEXFILE_CLI_VERSION"),
             used_by=_DEXFILE_CLI_TOOLS,
             hint=(
                 "Run android-re-mcp --setup, or install_tool dexfile-cli "
@@ -464,8 +556,11 @@ def check_all_tools() -> dict:
         ),
         _check_java_jar(
             "apkeditor",
-            str(tools_dir / "apkeditor.jar"),
-            pin_sha=_apkeditor_pin_sha(),
+            str(apkeditor_path),
+            pin_sha=_apkeditor_pin_sha() if apkeditor_path == default_apkeditor else None,
+            tool_version=(_pinned_version("_APKEDITOR_VERSION")
+                          if apkeditor_path == default_apkeditor else None),
+            min_java=(8, 0),
             used_by=["apk_merge_splits"],
             hint=(
                 "Run install_tool apkeditor "
@@ -513,6 +608,7 @@ def check_all_tools() -> dict:
     available = sum(1 for s in checks if s.available)
     missing = len(checks) - available
     overall = "ok" if missing == 0 else ("degraded" if available > 0 else "error")
+    _PROBE.set(True)  # a later direct checker call must probe again
 
     return {
         "status": overall,

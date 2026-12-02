@@ -297,7 +297,7 @@ class RaspHandler:
                 proc = subprocess.run(
                     ["apkid", apk_path],
                     capture_output=True,
-                    text=True,
+                    text=True, errors="replace",
                     timeout=120,
                            stdin=subprocess.DEVNULL,
                 )

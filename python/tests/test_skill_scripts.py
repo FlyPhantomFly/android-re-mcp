@@ -69,6 +69,30 @@ def test_scripts_refuse_a_non_repo_with_the_documented_error(tmp_path):
         assert str(non_repo) in proc.stderr, name
 
 
+def test_audit_preflight_reads_the_current_pin_layout():
+    """The preflight pin parser must see through the shared-constant f-string.
+
+    It used to regex for a literal ``"dexfile-cli.jar": ("<url>", "<sha>")``
+    tuple and reported found=false (and a false sha mismatch) after the pin
+    moved to ``_DEXFILE_CLI_VERSION``.
+    """
+    import importlib.util
+
+    from android_re_mcp.setup.install_tool import _DEXFILE_CLI_VERSION, _PINNED
+
+    path = SKILL_SCRIPTS / "android-re-mcp-audit" / "scripts" / "preflight.py"
+    spec = importlib.util.spec_from_file_location("audit_preflight", path)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+
+    pin = module.expected_pin(REPO_ROOT)
+    assert pin["found"] is True, pin
+    assert pin["sha256"] == _PINNED["dexfile-cli.jar"][1]
+    assert pin["version"] == _DEXFILE_CLI_VERSION
+    assert pin["install_message_version"] == _DEXFILE_CLI_VERSION
+
+
 def test_scripts_still_work_from_the_repository_root(tmp_path):
     """Positive controls: --repo <this repo> runs cleanly (exit 0)."""
     proc = subprocess.run(

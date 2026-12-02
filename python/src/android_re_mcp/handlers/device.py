@@ -47,7 +47,8 @@ def _adb(*args: str, serial: Optional[str] = None, timeout: int = _TIMEOUT) -> s
     if serial:
         cmd += ["-s", serial]
     cmd += list(args)
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    return subprocess.run(cmd, capture_output=True, text=True, errors="replace",
+                          timeout=timeout, stdin=subprocess.DEVNULL)
 
 
 class DeviceHandler:
@@ -206,6 +207,7 @@ class DeviceHandler:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
+                errors="replace",  # one invalid UTF-8 byte must not kill the reader
                 stdin=subprocess.DEVNULL,
             )
             time.sleep(0.5)  # a bad serial or no device makes adb exit at once
@@ -223,16 +225,19 @@ class DeviceHandler:
             self._logcat_queue = queue.Queue(maxsize=50_000)
 
             def _reader():
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    if self._logcat_proc is not proc:
-                        return  # stopped, or replaced by a newer capture
-                    if not self._logcat_queue.full():
-                        self._logcat_queue.put(line.rstrip("\n"))
-                # EOF: adb went away (device unplugged, adb server killed). Clear the
-                # flag so the next adb_logcat_start starts a capture instead of
-                # answering "already running" for a dead process.
-                if self._logcat_proc is proc:
-                    self._logcat_running = False
+                try:
+                    for line in proc.stdout:  # type: ignore[union-attr]
+                        if self._logcat_proc is not proc:
+                            return  # stopped, or replaced by a newer capture
+                        if not self._logcat_queue.full():
+                            self._logcat_queue.put(line.rstrip("\n"))
+                except Exception:  # noqa: BLE001 — a decode/pipe failure ends this capture
+                    pass
+                finally:
+                    # EOF (adb went away) OR a reader failure: clear the flag so
+                    # the next start does not answer "already running" forever.
+                    if self._logcat_proc is proc:
+                        self._logcat_running = False
 
             self._logcat_thread = threading.Thread(target=_reader, daemon=True)
             self._logcat_thread.start()
@@ -378,7 +383,7 @@ class DeviceHandler:
             try:
                 proc = subprocess.run(
                     ["hermes-dec", str(bundle_file), "-o", str(out_js)],
-                    capture_output=True, text=True, timeout=120,
+                    capture_output=True, text=True, errors="replace", timeout=120,
                            stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0 and out_js.exists():
@@ -397,7 +402,7 @@ class DeviceHandler:
             try:
                 proc = subprocess.run(
                     ["hbctool", "disasm", str(bundle_file), str(out_dir / "hbc_disasm")],
-                    capture_output=True, text=True, timeout=120,
+                    capture_output=True, text=True, errors="replace", timeout=120,
                            stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0:
@@ -538,7 +543,7 @@ class DeviceHandler:
                     "bitrate_mbps": bitrate,
                     "max_fps": max_fps,
                     "record_file": record_file or None,
-                    "note": "scrcpy is running in the background. Kill with scrcpy_stop() or terminate the PID.",
+                    "note": "scrcpy is running in the background; terminate the returned PID when done.",
                 },
             }
         except Exception as exc:  # noqa: BLE001

@@ -110,7 +110,7 @@ class DexHandler:
     def _detect_utf8_locale(self) -> str | None:
         """First UTF-8 locale from `locale -a`, or None. Mockable in tests."""
         try:
-            proc = subprocess.run(["locale", "-a"], capture_output=True, text=True,
+            proc = subprocess.run(["locale", "-a"], capture_output=True, text=True, errors="replace",
                                   timeout=5, stdin=subprocess.DEVNULL)
         except Exception:  # noqa: BLE001 — no locale binary, odd OSError
             return None
@@ -265,6 +265,25 @@ class DexHandler:
     def dex_extract(self, args: dict) -> dict:
         """[TOOL] Pull every classes*.dex out of an APK (041 containers split)."""
         input_path = args.get("apk_path") or args.get("dex_path") or ""
+        # A hostile APK can carry two entries with the same name; the CLI
+        # extracts by name, so the second silently overwrites the first.
+        # Refuse rather than lose evidence.
+        try:
+            with zipfile.ZipFile(input_path) as zf:
+                counts: dict[str, int] = {}
+                for name in zf.namelist():
+                    if name.lower().endswith(".dex"):
+                        counts[name] = counts.get(name, 0) + 1
+                duplicates = {name: count for name, count in counts.items() if count > 1}
+        except (zipfile.BadZipFile, OSError):
+            duplicates = {}
+        if duplicates:
+            return {
+                "status": "error", "tool": "dex_extract", "kind": "duplicate_entries",
+                "error": ("duplicate dex entry names: "
+                          + ", ".join(f"{name} ({count})" for name, count in duplicates.items())
+                          + " — extract-by-name would overwrite one; inspect the archive manually"),
+            }
         out_dir = args.get("output_dir") or self._default_dir(input_path, "_extract")
         cli_args = ["extract", input_path, "--out", out_dir]
         if args.get("api"):
@@ -372,8 +391,17 @@ class DexHandler:
             if ops_file is not None:
                 ops_file.unlink(missing_ok=True)
         if result.get("status") == "ok":
-            result["result"] = {**result.get("result", {}),
-                                "next_step": "zip the patched dex back into an APK copy, then apk_sign"}
+            payload = {**result.get("result", {})}
+            ops = payload.get("ops")
+            if (isinstance(ops, list) and ops
+                    and all(isinstance(op, dict) and (op.get("matched") or 0) > 0
+                            for op in ops)):
+                # the CLI's note explains matched=0; do not present it as if
+                # something failed when every op matched
+                payload["note"] = "all requested operations matched"
+            payload["next_step"] = ("zip the patched dex back into an APK copy, "
+                                    "then apk_sign")
+            result["result"] = payload
         return result
 
     @staticmethod
@@ -546,14 +574,6 @@ class DexHandler:
                         result = annotated
                 return result
             last = result
-        if last is not None and last.get("status") == "ok":
-            mapping_path = args.get("mapping_path")
-            if mapping_path:
-                annotated = mapping_mod.annotate_result(last, mapping_path, class_name)
-                if annotated.get("status") == "error":
-                    last["mapping_error"] = annotated
-                else:
-                    last = annotated
         return last or {"status": "error", "tool": "dex_read_class_outline",
                         "error": "no dex targets to search"}
 
@@ -599,7 +619,7 @@ class DexHandler:
                     [jadx, "--single-class", class_name, "--no-res",
                      "-d", str(cache_dir), apk_path],
                            stdin=subprocess.DEVNULL,
-                    capture_output=True, text=True, timeout=600)
+                    capture_output=True, text=True, errors="replace", timeout=600)
             except subprocess.TimeoutExpired:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": "jadx --single-class timed out after 600s"}

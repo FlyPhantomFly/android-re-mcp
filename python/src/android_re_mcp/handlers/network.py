@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import shlex
+import stat
 import subprocess
 import sys
 import time
@@ -26,7 +29,7 @@ logger = logging.getLogger(__name__)
 # is copied into place by su, then sha256-verified.
 _MITM_CA_DEFAULT = "~/.mitmproxy/mitmproxy-ca-cert.pem"
 _MITM_MODULE_DEFAULT = "/data/adb/modules/mitm-ca-system"
-_MITM_SCRATCH_PEM = "/data/local/tmp/mitm_install_ca.pem"
+_PEM_MAX_BYTES = 1 * 1024 * 1024
 _BOOT_POLL_SECONDS = 3
 _BOOT_POLL_MAX = 50  # ~150 s, then the honest failure
 
@@ -161,7 +164,9 @@ class NetworkHandler:
 
         port = int(args.get("port", 8080))
         capture_dir = captures_dir()
-        capture_path = str(capture_dir / f"capture_{int(time.time())}.mitm")
+        # ns: stop+start in the same second would otherwise truncate the
+        # previous capture file
+        capture_path = str(capture_dir / f"capture_{time.time_ns()}.mitm")
         self._mitm_capture_path = capture_path
 
         try:
@@ -245,6 +250,16 @@ class NetworkHandler:
         serial = args.get("serial") or None
         module_dir = args.get("module_dir") or _MITM_MODULE_DEFAULT
         pem_path = args.get("pem_path") or _MITM_CA_DEFAULT
+        # Direct calls (tests/plugins) do not pass through guard.validate;
+        # repeat the device-path shape rule before it becomes shell text.
+        if (not re.fullmatch(r"/[A-Za-z0-9._/\-]{1,200}", str(module_dir))
+                or ".." in str(module_dir).split("/")):
+            return {"status": "error", "tool": "mitm_install_ca",
+                    "error": "module_dir must be an absolute device path "
+                             "(letters, digits, . _ / -; no .. segments; max 200 chars)"}
+
+        def _su(command: str):
+            return _adb("shell", f"su -c {shlex.quote(command)}", serial=serial)
 
         try:
             check_pem_path(str(pem_path), "pem_path", "mitm_install_ca")
@@ -252,7 +267,7 @@ class NetworkHandler:
             return {"status": "error", "tool": "mitm_install_ca", "error": str(exc)}
         pem = Path(str(pem_path)).expanduser()
         try:
-            data = pem.read_bytes()
+            info = pem.stat()
         except OSError as exc:
             return {
                 "status": "error",
@@ -260,12 +275,40 @@ class NetworkHandler:
                 "error": f"cannot read CA PEM at {pem}: {exc}. "
                          f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).",
             }
+        if not stat.S_ISREG(info.st_mode):
+            return {"status": "error", "tool": "mitm_install_ca",
+                    "error": f"pem_path '{pem}' is not a regular file (FIFO/device paths "
+                             "can block or exhaust memory)"}
+        if info.st_size > _PEM_MAX_BYTES:
+            return {"status": "error", "tool": "mitm_install_ca",
+                    "error": f"pem_path '{pem}' is {info.st_size} bytes; a CA PEM must be "
+                             f"under {_PEM_MAX_BYTES} bytes"}
+        try:
+            with pem.open("rb") as fh:
+                data = fh.read(_PEM_MAX_BYTES + 1)
+        except OSError as exc:
+            return {
+                "status": "error",
+                "tool": "mitm_install_ca",
+                "error": f"cannot read CA PEM at {pem}: {exc}. "
+                         f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).",
+            }
+        if len(data) > _PEM_MAX_BYTES:
+            return {"status": "error", "tool": "mitm_install_ca",
+                    "error": f"pem_path '{pem}' grew past {_PEM_MAX_BYTES} bytes while reading"}
+        if b"PRIVATE KEY" in data:
+            return {"status": "error", "tool": "mitm_install_ca",
+                    "error": "pem_path contains a PRIVATE KEY block; pass the certificate "
+                             "only (mitmproxy-ca-cert.pem), never the combined CA PEM"}
+        if b"BEGIN CERTIFICATE" not in data:
+            return {"status": "error", "tool": "mitm_install_ca",
+                    "error": "pem_path contains no CERTIFICATE block"}
 
         if not _check_tool("openssl"):
             return _missing("openssl")
         subject = subprocess.run(
             ["openssl", "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject"],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=30, stdin=subprocess.DEVNULL,
         )
         if subject.returncode != 0:
             return {
@@ -276,7 +319,7 @@ class NetworkHandler:
             }
         hashed = subprocess.run(
             ["openssl", "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject_hash_old"],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, errors="replace", timeout=30, stdin=subprocess.DEVNULL,
         )
         cert_hash = (hashed.stdout or "").strip()
         if hashed.returncode != 0 or not re.fullmatch(r"[0-9a-f]{8}", cert_hash):
@@ -288,7 +331,7 @@ class NetworkHandler:
         cert_file = f"{cert_hash}.0"
         sha = hashlib.sha256(data).hexdigest()
 
-        probe = _adb("shell", f"su -c 'ls {module_dir}/module.prop'", serial=serial)
+        probe = _su(f"ls {shlex.quote(module_dir + '/module.prop')}")
         if probe.returncode != 0:
             detail = (probe.stderr or probe.stdout or "").strip()[:160]
             return {
@@ -298,50 +341,80 @@ class NetworkHandler:
                          "Install bapirex/mitm-ca-system first (README: HTTPS interception setup).",
             }
 
-        already = _adb("shell", f"su -c 'sha256sum {module_dir}/certs/{cert_file}'", serial=serial)
+        already = _su(f"sha256sum {shlex.quote(module_dir + '/certs/' + cert_file)}")
         staged_now = not (already.returncode == 0 and sha in (already.stdout or ""))
-        live = _adb("shell", f"su -c 'ls /apex/com.android.conscrypt/cacerts/{cert_file}'", serial=serial)
+        live = _su(f"ls {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
         activated = live.returncode == 0
 
         if staged_now:
-            push = _adb("push", str(pem), _MITM_SCRATCH_PEM, serial=serial, timeout=60)
-            if push.returncode != 0:
-                detail = (push.stderr or push.stdout or "").strip()[:160]
-                return {"status": "error", "tool": "mitm_install_ca", "error": f"adb push failed: {detail}"}
-            stage_cmd = (
-                f"cp {_MITM_SCRATCH_PEM} {module_dir}/certs/{cert_file} && "
-                f"chown root:root {module_dir}/certs/{cert_file} && "
-                f"chmod 644 {module_dir}/certs/{cert_file} && "
-                f"rm -f {_MITM_SCRATCH_PEM}"
-            )
-            stage = _adb("shell", f"su -c '{stage_cmd}'", serial=serial)
-            if stage.returncode != 0:
-                detail = (stage.stderr or stage.stdout or "").strip()[:160]
-                return {"status": "error", "tool": "mitm_install_ca", "error": f"su staging failed: {detail}"}
+            scratch = (f"/data/local/tmp/mitm_install_ca.{os.getpid()}."
+                       f"{time.time_ns()}.pem")
+            try:
+                push = _adb("push", str(pem), scratch, serial=serial, timeout=60)
+                if push.returncode != 0:
+                    detail = (push.stderr or push.stdout or "").strip()[:160]
+                    return {"status": "error", "tool": "mitm_install_ca",
+                            "error": f"adb push failed: {detail}"}
+                stage_cmd = (
+                    f"cp {shlex.quote(scratch)} "
+                    f"{shlex.quote(module_dir + '/certs/' + cert_file)} && "
+                    f"chown root:root {shlex.quote(module_dir + '/certs/' + cert_file)} && "
+                    f"chmod 644 {shlex.quote(module_dir + '/certs/' + cert_file)}"
+                )
+                stage = _su(stage_cmd)
+                if stage.returncode != 0:
+                    detail = (stage.stderr or stage.stdout or "").strip()[:160]
+                    return {"status": "error", "tool": "mitm_install_ca",
+                            "error": f"su staging failed: {detail}"}
+            finally:
+                # A fixed scratch name is shared across server processes; a
+                # unique one plus unconditional cleanup leaves no cert behind.
+                _su(f"rm -f {shlex.quote(scratch)}")
 
-        verify = _adb("shell", f"su -c 'sha256sum {module_dir}/certs/{cert_file}'", serial=serial)
-        device_sha = (verify.stdout or "").split()[0] if verify.returncode == 0 else ""
+        verify = _su(f"sha256sum {shlex.quote(module_dir + '/certs/' + cert_file)}")
+        verify_parts = (verify.stdout or "").split()
+        device_sha = verify_parts[0] if verify.returncode == 0 and verify_parts else ""
         if device_sha != sha:
+            _su(f"rm -f {shlex.quote(module_dir + '/certs/' + cert_file)}")
             return {
                 "status": "error",
                 "tool": "mitm_install_ca",
                 "error": f"staged copy does not match the host PEM "
-                         f"(device sha256 {device_sha or 'unavailable'}, host {sha})",
+                         f"(device sha256 {device_sha or 'unavailable'}, host {sha}); "
+                         "the mismatched target was removed",
             }
 
         rebooted = False
         if args.get("reboot"):
+            boot_before = (_adb("shell", "cat /proc/sys/kernel/random/boot_id",
+                                serial=serial, timeout=30).stdout or "").strip()
             rb = _adb("reboot", serial=serial, timeout=30)
             if rb.returncode != 0:
                 detail = (rb.stderr or rb.stdout or "").strip()[:160]
-                return {"status": "error", "tool": "mitm_install_ca", "error": f"adb reboot failed: {detail}"}
+                return {"status": "error", "tool": "mitm_install_ca",
+                        "error": f"adb reboot failed: {detail}"}
             rebooted = True
-            _adb("wait-for-device", serial=serial, timeout=120)
+            try:
+                _adb("wait-for-device", serial=serial, timeout=120)
+            except subprocess.TimeoutExpired:
+                return {
+                    "status": "error", "tool": "mitm_install_ca",
+                    "error": "reboot issued, but the device did not come back within 120 s; "
+                             "the cert is staged — verify once it boots",
+                    "output": {"staged": f"{module_dir}/certs/{cert_file}",
+                               "sha256": sha, "rebooted": True,
+                               "reboot_required": True},
+                }
             boot_completed = False
             for _ in range(_BOOT_POLL_MAX):
                 time.sleep(_BOOT_POLL_SECONDS)
                 boot = _adb("shell", "getprop sys.boot_completed", serial=serial, timeout=30)
-                if (boot.stdout or "").strip() == "1":
+                boot_after = (_adb("shell", "cat /proc/sys/kernel/random/boot_id",
+                                   serial=serial, timeout=30).stdout or "").strip()
+                # adb reboot returns before the old system goes down; a boot_id
+                # change is the proof this is the new boot, not stale state.
+                if ((boot.stdout or "").strip() == "1"
+                        and (not boot_before or boot_after != boot_before)):
                     boot_completed = True
                     break
             if not boot_completed:
@@ -350,8 +423,11 @@ class NetworkHandler:
                     "tool": "mitm_install_ca",
                     "error": "device did not finish booting within 150 s; the cert is staged, "
                              "check the module log once it does",
+                    "output": {"staged": f"{module_dir}/certs/{cert_file}",
+                               "sha256": sha, "rebooted": True,
+                               "reboot_required": True},
                 }
-            live = _adb("shell", f"su -c 'ls /apex/com.android.conscrypt/cacerts/{cert_file}'", serial=serial)
+            live = _su(f"ls {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
             activated = live.returncode == 0
 
         return {
@@ -429,6 +505,7 @@ class NetworkHandler:
             # [SSL-KS] console lines are in `messages` (R8-U3)
             time.sleep(1.5)
 
+            native_only = any("only native-layer pinning is bypassed" in m for m in messages)
             return {
                 "status": "ok",
                 "tool": "ssl_kill_switch",
@@ -436,7 +513,12 @@ class NetworkHandler:
                     "package": package,
                     "injected": True,
                     "messages": messages,
-                    "note": "SSL pinning bypass active for this session.",
+                    "note": (
+                        "Native-layer SSL pinning bypass active; the Java bridge is "
+                        "absent in this runtime, so Java-layer pinning is unchanged."
+                        if native_only else
+                        "SSL pinning bypass active for this session."
+                    ),
                 },
             }
         except Exception as exc:  # noqa: BLE001
@@ -504,7 +586,7 @@ class NetworkHandler:
         try:
             proc = subprocess.run(
                 [sys.executable, "-c", read_script, capture_path, filter_url, filter_method],
-                capture_output=True, text=True, timeout=30,
+                capture_output=True, text=True, errors="replace", timeout=30,
                 stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
@@ -599,7 +681,7 @@ class NetworkHandler:
         try:
             proc2 = subprocess.run(
                 [sys.executable, "-c", har_script, capture_path, output_path],
-                capture_output=True, text=True, timeout=60,
+                capture_output=True, text=True, errors="replace", timeout=60,
                         stdin=subprocess.DEVNULL,
             )
             if proc2.returncode != 0:

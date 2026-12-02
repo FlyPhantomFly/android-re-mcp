@@ -72,6 +72,21 @@ def test_logcat_start_merges_stderr_into_the_captured_stream(monkeypatch):
     DeviceHandler().adb_logcat_start({})
     # an unread stderr pipe could fill up and stall adb
     assert seen["stderr"] == device_mod.subprocess.STDOUT
+    assert seen["errors"] == "replace", "one invalid UTF-8 byte must not kill the reader"
+
+
+def test_logcat_reader_failure_clears_the_running_flag(monkeypatch):
+    class BadStream:
+        def __iter__(self):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+
+    proc = _logcat_proc("")
+    proc.stdout = BadStream()
+    _patch_adb(monkeypatch, [proc])
+    h = DeviceHandler()
+    assert h.adb_logcat_start({})["status"] == "ok"
+    h._logcat_thread.join(timeout=5)
+    assert h._logcat_running is False, "a dead reader must not block the next start"
 
 
 def test_logcat_reader_clears_the_running_flag_when_adb_exits(monkeypatch):

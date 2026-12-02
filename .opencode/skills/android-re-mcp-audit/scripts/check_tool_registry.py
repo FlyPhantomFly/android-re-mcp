@@ -59,7 +59,7 @@ def schema_names(server_tree: ast.AST) -> list[str]:
     for item in value.elts:
         if not isinstance(item, ast.Dict):
             continue
-        for key, val in zip(item.keys, item.values):
+        for key, val in zip(item.keys, item.values, strict=False):
             if const_str(key) == "name":
                 name = const_str(val)
                 if name:
@@ -73,7 +73,7 @@ def dispatch_entries(server_tree: ast.AST) -> dict[str, str]:
     entries: dict[str, str] = {}
     if not isinstance(value, ast.Dict):
         return entries
-    for key, val in zip(value.keys, value.values):
+    for key, val in zip(value.keys, value.values, strict=False):
         name = const_str(key)
         if not name:
             continue

@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -64,8 +65,35 @@ def sha256_file(path: Path) -> str | None:
         return None
 
 
+def _const_str(node: ast.AST | None, consts: dict[str, str]) -> str | None:
+    """Evaluate a str constant or an f-string built from constants + known names."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts: list[str] = []
+        for value in node.values:
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                parts.append(value.value)
+            elif isinstance(value, ast.FormattedValue):
+                name = getattr(value.value, "id", None)
+                if name is None or name not in consts:
+                    return None
+                parts.append(consts[name])
+            else:
+                return None
+        return "".join(parts)
+    return None
+
+
 def expected_pin(repo: Path) -> dict:
-    """Parse the dexfile-cli pin out of setup/install_tool.py without importing it."""
+    """Parse the dexfile-cli pin out of setup/install_tool.py without importing it.
+
+    Supports both layouts: the shared-constant f-string pin
+    (``_DEXFILE_CLI_VERSION`` used by the URL and the installer message) and
+    the older literal tuple. A regex over the source cannot see through an
+    f-string, which made this report ``found: false`` after the pin moved to
+    the shared-constant layout.
+    """
     path = repo / "python" / "src" / "android_re_mcp" / "setup" / "install_tool.py"
     result: dict = {"path": str(path), "found": False}
     try:
@@ -73,20 +101,57 @@ def expected_pin(repo: Path) -> dict:
     except OSError as exc:
         result["error"] = str(exc)
         return result
-    block = re.search(
-        r'"dexfile-cli\.jar"\s*:\s*\(\s*"(?P<url>[^"]+)"\s*,\s*"(?P<sha>[0-9a-fA-F]{64})"',
-        text,
-    )
-    if not block:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        result["error"] = f"cannot parse install_tool.py: {exc}"
         return result
-    message = re.search(r'"dexfile-cli ([\d.]+) installed', text)
+
+    consts: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Name) and isinstance(node.value, ast.Constant):
+                    if isinstance(node.value.value, str):
+                        consts[target.id] = node.value.value
+
+    url = sha = None
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        for key, value in zip(node.keys, node.values, strict=False):
+            if (isinstance(key, ast.Constant) and key.value == "dexfile-cli.jar"
+                    and isinstance(value, ast.Tuple) and len(value.elts) >= 2):
+                url = _const_str(value.elts[0], consts)
+                sha_node = value.elts[1]
+                sha = sha_node.value.lower() if isinstance(sha_node, ast.Constant) else None
+                break
+        if sha:
+            break
+    if not sha:
+        return result
+
+    message_version = None
+    for node in ast.walk(tree):
+        if isinstance(node, ast.JoinedStr):
+            rendered = _const_str(node, consts)
+            if rendered:
+                match = re.search(r'"dexfile-cli ([\d.]+) installed', '"' + rendered)
+                if match:
+                    message_version = match.group(1)
+                    break
+    if message_version is None:
+        match = re.search(r'"dexfile-cli ([\d.]+) installed', text)
+        message_version = match.group(1) if match else None
+
     result.update(
         {
             "found": True,
-            "url": block.group("url"),
-            "sha256": block.group("sha").lower(),
-            "version": (re.search(r"/v([^/]+)/", block.group("url")) or [None, None])[1],
-            "install_message_version": message.group(1) if message else None,
+            "url": url,
+            "sha256": sha,
+            "version": (re.search(r"/v([^/]+)/", url) or [None, None])[1] if url else None,
+            "install_message_version": message_version,
         }
     )
     return result
@@ -167,9 +232,12 @@ def main() -> int:
             "jar_sha256": actual_sha,
             "expected_pin": pin,
             "sha_matches": bool(actual_sha and pin.get("sha256") == actual_sha),
-            "install_message_matches_pin": pin.get("install_message_version") == pin.get("version"),
+            "install_message_matches_pin": bool(pin.get("found"))
+            and pin.get("install_message_version") == pin.get("version"),
             "hints": {
-                "generic_jar_hint_says_jdk11": "JDK 11+" in ct_text,
+                # the dexfile-cli row must name 17+, not the generic 8/11+
+                # fallback used by the other jars
+                "dexfile_cli_hint_requires_java17": "JDK 17+" in ct_text,
                 "dex_handler_says_java17": "java 17+" in dex_text.lower(),
             },
             "java_on_path": shutil.which("java"),

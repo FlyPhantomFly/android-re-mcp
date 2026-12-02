@@ -51,6 +51,16 @@ def test_no_pin_keeps_the_existence_check(tmp_path, fake_java):
     assert status.available is True
 
 
+def test_the_signer_pin_is_readable_and_applied(tmp_path, fake_java):
+    sha = ct._signer_pin_sha()
+    assert isinstance(sha, str) and len(sha) == 64
+    jar, _ = _jar(tmp_path, b"not the pinned signer")
+    status = ct._check_java_jar("uber-apk-signer", str(jar), pin_sha=sha,
+                                hint="install_tool uber-apk-signer")
+    assert status.available is False and "stale" in (status.error or "")
+    assert "dexfile-cli" not in (status.install_hint or "")
+
+
 def test_the_real_pin_is_readable_and_applied(fake_java, tmp_path):
     """The dexfile-cli entry passes the actual pin sha (not None)."""
     sha = ct._dexfile_pin_sha()

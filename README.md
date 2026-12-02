@@ -53,7 +53,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46 and dexfile-cli 0.3.0 into `~/tools`.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.3.0 and APKEditor 1.4.9 into `~/tools`.
 Handlers invoke the pinned apktool jar directly (`java -jar ~/tools/apktool.jar`), so the
 2.12.1 pin governs what actually runs — a system `apktool` on PATH does not. To use a
 different jar set `[apktool] jar_path` in the user config.toml.
@@ -160,24 +160,24 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_list_scripts` | list available hook scripts by category (ssl_pinning, root_detection, crypto, memory, hooks, storage, network), including your own | nothing |
+| `frida_list_scripts` | list available hook scripts by category (ssl_pinning, root_detection, frida_detection, crypto, memory, hooks, storage, network, dump), including your own | nothing |
 | `frida_get_script` | read the JS source of a named script (`name`; 8 ship with the package; yours override) | nothing |
 | `frida_run_script` | spawn + inject a named built-in `script_name` for `package`, with `config` sent as `{'type':'config', …}` after load | frida |
 
-The 7 Java-hooking scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. For a stealth frida-server (renamed binary on a non-default port), set `ANDROID_RE_MCP_FRIDA_ENDPOINT` (below).
+The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the setup script's stealth endpoint (`127.0.0.1:31337`) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
 
 **Anti-detection (2)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (`arm64-v8a`/`armeabi-v7a` accepted) matching your frida-tools version to the device, targeted with `serial`; a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
-| `frida_spawn_hluda` | spawn `package` through the renamed hluda server so Frida port/name scans come up empty; `config` is posted to the script as a config message after load | hluda server running on the device |
+| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (`arm64-v8a`/`armeabi-v7a` accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command uses port 31337 (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
+| `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 when one is running; if it is not, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
 
 **Process memory (2)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap to keep the session alive; reports `timed_out` when the 120 s wait expires and caps the `ranges` list | active session |
+| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write failed) and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
 **Device control (12)**
@@ -257,7 +257,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `dex_info` | version, target API, class/method/string counts, class list; magic-scans flat dex, 041 containers, wrapped cdex/dex (vdex parts incl. modern-era vdex, packer blobs, dey odex wrappers); optional `scan` walks instruction bodies (odex/era-ambiguity counts); optional `api`/`era` pin the read interpretation | dexfile-cli.jar, java 17+ |
-| `dex_extract` | pull every `classes*.dex` out of an APK (041 containers split per part); optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
+| `dex_extract` | pull every `.dex` entry out of an APK (041 containers split per part); duplicate entry names are refused because extract-by-name would overwrite one; optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
 | `dex_convert` | read any version → write the target (vdex/cdex → 037 by default — dex037 was introduced in API 24 and covers the cdex era; flat dex → 035 for jadx; 035 → 041 container); odex instructions written verbatim **except era-ambiguous ones** (refused with kind `ambiguous_odex` when the write api/era differs from the read; optional `api`/`era` pin the interpretation on read and write, `allow_ambiguous` proceeds with a warning); cdex001 write requires `allow_unloadable=true` (standalone/analysis artifact) | dexfile-cli.jar |
 | `dex_patch` | surgical dex-model edits: `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, `replace-method-body` (smali text); `.bak` on first in-place modify; per-op matched counts; optional `api`/`era`/`allow_ambiguous` pin or override the interpretation. | dexfile-cli.jar |
 | `dex_assemble` | one smali class → dex (`SmaliIO`; the text must carry `.locals` and `.end method`); optional `api`/`era` for era-pinned instructions. | dexfile-cli.jar |
@@ -266,7 +266,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `dex_read_class_outline` | per-class dex outline (`class_name`) without decompiling: super, interfaces, access flags, fields (name/type/flags), methods (name/descriptor/flags/registers); optional `api`/`era` pin the read; archive entries with `..`/absolute names are skipped (never written outside the scratch dir); optional `mapping_path` attaches the clearly-marked `mapping` block (deobfuscated class identity) | dexfile-cli.jar |
 | `dex_read_pseudocode` | targeted Java pseudocode for `class_name` via jadx `--single-class` (fast incremental cache); line paging, `method` gives a brace-matched slice; optional `mapping_path` (+ `descriptor` for the method slice) attaches the clearly-marked `mapping` block | jadx |
 | `mapping_lookup` | resolve observed (obfuscated) R8/ProGuard symbols against `mapping_path` (absolute mapping.txt): `class_name` (the raw DEX name), `method_name` + `descriptor` (DEX prototype — required to disambiguate overloads; a name match whose descriptor does not verify is never `mapped`), `field_name` + `field_type`, `max_candidates`; statuses are facts (mapped / ambiguous with candidates + reason / unmapped), the mapping identity (sha256, header facts incl. `pg_map_id`) and a bounded malformed-line sample always come back; files without class records are refused. `dex_read_class_outline` and `dex_read_pseudocode` accept `mapping_path` (pseudocode also `descriptor`) to attach the clearly-marked `mapping` block — the code text keeps the raw names | nothing |
-| `jni_bindings` | link `apk_path`'s ACC_NATIVE declarations (root classes*.dex, with dex indices) to JNI candidates in the bundled ELF libraries: exports matching the JNI derivation rules (short form; `__`-suffixed long form with `Ljava_lang_String_2`/`_3B`-style escapes for overloads) plus static JNINativeMethod-shaped pointer rows from the libraries' data sections. `abis`/`library_paths` scope the scan, `class_name`/`method_names`/`descriptors` filter rows (class filters never narrow table attribution). matched = candidate presence observed, never uniqueness/registration/invocation; partial scans turn absence into `unknown`; table rows attribute uniquely only for a (name, descriptor) pair unique in the complete inventory — ambiguous across classes, unknown pointers stay unknown | nothing (pyelftools) |
+| `jni_bindings` | link `apk_path`'s ACC_NATIVE declarations (root classes*.dex, with dex indices) to JNI candidates in the bundled ELF libraries: exports matching the JNI derivation rules (short form; `__`-suffixed long form with `Ljava_lang_String_2`/`_3B`-style escapes for overloads) plus static JNINativeMethod-shaped pointer rows from the libraries' data sections. `abis`/`library_paths` scope the scan, `class_name`/`method_names`/`descriptors` filter rows (class filters never narrow table attribution). matched = candidate presence observed, never uniqueness/registration/invocation; partial scans turn absence into `unknown`; table rows attribute uniquely only for a (name, descriptor) pair unique in the complete inventory — ambiguous across classes, unknown pointers stay unknown | androguard, pyelftools |
 | `dex_validate` | dex-level diagnostics — the analog of smali_diagnostics, from DexFile's ClassPath/analysis package: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures; references whose hierarchy leaves the dex are counted `references_unknown`, never flagged; `issues_total`/`truncated` keep caps honest; optional `api`/`era` pin the read ladder. | dexfile-cli.jar |
 | `dex_merge` | merge multiple dex files into one (reverse of `dex_split`): class-collision detection, era-consistent target, `allow_cdex` opt-in for standalone cdex output; 64K failures name the section and suggest sharding the inputs; optional `api`/`era`/`allow_ambiguous`. | dexfile-cli.jar |
 
@@ -276,7 +276,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | --- | --- | --- |
 | `apk_read_signature` | signing metadata: scheme matrix (v1–v4, sourceStamp via apksigner), signer digests, cert subject/issuer/serial/validity/keys via openssl on the META-INF certs; unsigned → ok/verifies:false; `verifies` is apksigner's exit status — a signer crash or failure never reads as verified (the error text comes back as `verify_error`) | apksigner (optional), openssl (optional) |
 | `zip_test` | full integrity audit: CRC every entry, duplicate names, method histogram, encrypted entries, bad entries, trailing bytes, STORE-only dex smell; plus stdlib structure hostility — fake zip encryption (bit 0 set, data plain), APKEditor marker paths, path aliases, local/central header mismatches (`archive_anomalies`, `structural_ok`, `fake_encryption`) | nothing |
-| `zip_extract` | named entries → files: explicit entry→dest, zip-slip refused, byte-faithful, per-entry results; `overwrite` controls existing files; entries over the entry cap are refused before any read (streamed otherwise, so nothing lands in memory) | nothing |
+| `zip_extract` | named entries → files: explicit entry→dest, zip-slip refused, byte-faithful, per-entry results; directory entries become directories, one bad entry never hides prior writes; `overwrite` controls existing files; entries over the entry cap are refused before any read (streamed otherwise, so nothing lands in memory) | nothing |
 | `zip_update` | generalized APK-entry surgery: `add`/`replace`/`patch` (expected_hex guard)/`rename`/`delete`; untouched entries stream byte-identical (a large APK stays editable); `replace`/`patch` on an entry over the entry cap are refused into `errors` (raise `ANDROID_RE_MCP_MAX_ENTRY_MB` or set it to `0`); `expected_sha256` concurrency guard; `.bak` first | nothing |
 | `apk_build_check` | pre-build linting before `apk_rebuild_sign`: manifest, aapt2 resource-compile check, dex sanity (dexfile-cli), duplicate/pending-edit detection (`.bak` scan); blockers carry codes + fix hints | nothing (aapt2/dexfile-cli when present) |
 | `resource_table_list` | structured resources.arsc view via `aapt2 dump resources`: `package` and `type_name` filter the types/entries (id + name) | aapt2 (build-tools) |
@@ -297,14 +297,14 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | --- | --- | --- |
 | `flutter_version` | engine commit hash + SDK/Dart version fingerprints from libflutter.so for `abi` | nothing |
 | `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
-| `blutter_extract` | Blutter run on libapp.so for `dart_version`/`abi`: class/method symbols, asm, pseudo-code for IDA/Ghidra | blutter clone |
+| `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols, asm, pseudo-code for IDA/Ghidra | blutter clone |
 
 **RASP assessment (2)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `rasp_identify` | vendor fingerprinting (Guardsquare, Arxan, Promon, Zimperium, custom) from APK entry names and apkid, plus a full native-library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime identification, stripped/packed section-table signals | optional apkid |
-| `rasp_bypass` | returns a ready Frida script for vendor/protection selected by `rasp_type` (root, SSL, Frida detection, integrity, emulator) | nothing |
+| `rasp_bypass` | returns a ready Frida script for a vendor (`rasp_type`: guardsquare/arxan/promon/zimperium/custom) and a protection (`protection`: root_detection, ssl_pinning, frida_detection, integrity, emulator) | nothing |
 
 **Per-target notes (2)**
 
@@ -316,14 +316,14 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `check_tools` | full inventory of your toolchain with versions, paths, install hints and the MCP tools that use each entry (`used_by`); pip CLIs are probed as executables, and the `medusa` entry refuses the SSH-cracker namesake | nothing |
+| `check_tools` | full inventory of your toolchain with versions, paths, install hints and the MCP tools that use each entry (`used_by`); JVM-backed jars report their artifact version plus the separate `java_version`, configured `[apktool]`/`[apkeditor]` jar overrides are honored, pip CLIs are probed as executables, and the `medusa` entry refuses the SSH-cracker namesake | nothing |
 | `install_tool` | install a missing `tool_name` from a pinned SHA-256-checked download, pip or npm; `medusa`/`fridump` deliberately have no auto-recipe (name-collision / unused) | off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1` |
 
 ### Knowledge packs and prompts
 
 Five MCP **resources**: `knowledge://detection-patterns` (root/Frida/emulator/integrity checks and their counters), `knowledge://bypass-playbooks` (escalation ladders), `knowledge://framework-fingerprints` (React Native, Flutter, Unity, Xamarin from artefacts), `knowledge://crypto-patterns` (hardcoded keys, weak IVs, insecure ciphers) and `knowledge://common-mistakes`. Seven MCP **prompts** wrap the same packs: `master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`. Your client's prompt picker lists them; they cost nothing to call.
 
-Eight bypass/monitor scripts ship with the package (`ssl_pinning_universal`, `root_detection_bypass`, `frida_detection_bypass`, `crypto_monitor`, `memory_scan`, `method_tracer`, `storage_monitor`, `network_monitor`) — every one accepts live config: post or send `{type:'config', ...}` (UPPER-case keys as shown by `frida_list_scripts` usage strings; lowercase accepted too). Drop your own script into `~/.local/share/android-re-mcp/frida_scripts` using the same catalogue filename and yours is used instead of the shipped one.
+Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unpinning`, `root_detection_bypass`, `frida_detection_bypass`, `crypto_monitor`, `memory_scan`, `method_tracer`, `trace_class`, `storage_monitor`, `network_monitor`, `dex_dump`) — every one accepts live config: post or send `{type:'config', ...}` (UPPER-case keys as shown by `frida_list_scripts` usage strings; lowercase accepted too; the older multi-unpin/dex-dump scripts accept a no-op config). Drop your own script into `~/.local/share/android-re-mcp/frida_scripts` using the same catalogue filename and yours is used instead of the shipped one.
 
 ### Files and settings
 
@@ -337,7 +337,7 @@ Eight bypass/monitor scripts ship with the package (`ssl_pinning_universal`, `ro
 - `ANDROID_RE_MCP_MAX_FILE_MB` — refuse to open an APK heavier than this many megabytes (default 2048; `0` disables the cap) — used by the zip/apk-diff/scan tools
 - `ANDROID_RE_MCP_MAX_ENTRY_MB` — refuse to read a single zip entry heavier than this many megabytes (default 256; `0` disables the cap) — used by every tool that reads archive entries; entries above it are refused, never loaded
 - `ANDROID_RE_MCP_ALLOW_INSTALL=1` — the only way `install_tool` becomes callable over MCP (`--setup` always works)
-- `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` — connect every `frida_*` tool to a remote frida-server instead of USB discovery. For a stealth setup (renamed server binary on a non-default port, reached via `adb forward tcp:31337 tcp:31337`) USB discovery finds nothing — this is the switch that makes the dynamic tools work against it.
+- `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` — force every `frida_*` tool to a remote frida-server and skip USB discovery. Without it the tools are stealth-first: they probe `127.0.0.1:31337` (the `~/tools/setup_device.sh` stealth server) and fall back to normal USB/27042 only when it is not answering. Use `[frida] endpoint` in the user config for a persistent override.
 
 ### Staying safe
 
@@ -346,7 +346,7 @@ This server runs commands on your phone and your computer, so treat its tools wi
 - Every call passes the guard first: file arguments reject a leading `-`, NUL bytes, and protected locations (`~/.ssh`, `~/.config/gh`, shell rc files, keyrings, …); `package`, `serial`, `port` and similar arguments are pattern-checked; writes into `/etc` are refused.
 - The stateful tools (`frida_spawn`, `adb_shell`, `adb_install`, `mitm_*`, signing) change a real device — set them to ask first in your client, and keep `ANDROID_RE_MCP_DISABLE_TOOLS` around anything you do not want reachable.
 - mitmproxy listens on 127.0.0.1. Run `adb reverse tcp:8080 tcp:8080` and point the phone's proxy at 127.0.0.1:8080.
-- SSE transport is loopback-only unless you set `ANDROID_RE_MCP_TOKEN`; on a loopback or specific-address bind foreign Host headers are rejected (DNS-rebinding protection), while a wildcard bind (`0.0.0.0`, `::` or any other spelling that binds every interface) accepts any Host header — the bearer token is the protection there. A non-ASCII token works; malformed `Authorization` headers answer 401.
+- SSE transport is loopback-only unless you set `ANDROID_RE_MCP_TOKEN`; on a loopback or specific-address bind foreign Host headers are rejected (DNS-rebinding protection), while a wildcard bind (`0.0.0.0`, `::` or any other spelling that binds every interface) accepts any Host header — the bearer token is the protection there. A non-ASCII token works; malformed `Authorization` headers answer 401. Loopback without a token is allowed for convenience, but it logs a warning: any local user can connect to a server that can run adb and Frida commands, so set a token on shared hosts.
 - Downloads are pinned to a release and SHA-256-verified. Scratch files live in a private `0700` folder, never `/tmp`.
 - A sample you analyze can try to steer the assistant through its own strings and symbol names. Use a VM for hostile samples, and do not auto-approve tools that touch the device.
 

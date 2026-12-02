@@ -26,11 +26,9 @@ trap 'rm -rf "$TMP"' EXIT
 
 # ── dex with native declarations ──────────────────────────────────────────
 mkdir -p "$TMP/classes"
-if ! javac --version >/dev/null 2>&1; then
-    javac -source 8 -target 8 -d "$TMP/classes" "$HERE"/jni-src/*.java
-else
-    javac --release 8 -d "$TMP/classes" "$HERE"/jni-src/*.java
-fi
+# -source/-target works on JDK 8 and on modern JDKs; --release is rejected by
+# JDK 8 itself (the condition used to pick it whenever javac --version ran).
+javac -source 8 -target 8 -d "$TMP/classes" "$HERE"/jni-src/*.java
 (cd "$TMP/classes" && "$D8" --release --min-api 21 --output "$HERE" \
     com/example/notes/JniBridge.class com/example/notes/Other.class)
 mv "$HERE/classes.dex" "$HERE/jni_fixture.dex"

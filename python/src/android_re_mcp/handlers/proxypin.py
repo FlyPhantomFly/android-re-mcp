@@ -21,7 +21,6 @@ file chmod 600) → read from the device with root (ui_config.json mcpToken).
 from __future__ import annotations
 
 import json
-import logging
 import re
 import time
 import urllib.error
@@ -30,8 +29,6 @@ from importlib import metadata
 from typing import Any, Optional
 
 from android_re_mcp.handlers.caps import cap_items
-
-logger = logging.getLogger(__name__)
 
 _PROXY_PACKAGE = "com.network.proxy"
 _PROXY_MCP_PATH = "/mcp"
@@ -63,11 +60,24 @@ _TYPE_CHECKS = {
 }
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Do not follow a redirect with the bearer token attached."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        return None
+
+
+# A private opener: ProxyHandler({}) ignores http_proxy/https_proxy, and the
+# no-redirect handler prevents the bearer token from being replayed to a
+# redirect target. urllib's module-level urlopen honors both ambient settings.
+_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
 def _request(port: int, token: str, payload: dict, timeout: float = 10.0,
              session_id: Optional[str] = None) -> tuple[int, str, Optional[str], bytes]:
     """One MCP streamable-HTTP POST. Returns (status, content_type,
     mcp-session-id, body). HTTP errors come back as data, never raised:
-    the callers turn 401/403/5xx into honest tool results."""
+    the callers turn 401/403/3xx/5xx into honest tool results."""
     url = f"http://127.0.0.1:{port}{_PROXY_MCP_PATH}"
     headers = {
         "Content-Type": "application/json",
@@ -79,7 +89,7 @@ def _request(port: int, token: str, payload: dict, timeout: float = 10.0,
         headers["mcp-session-id"] = session_id
     req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _opener.open(req, timeout=timeout) as resp:
             return (resp.status, resp.headers.get_content_type(),
                     resp.headers.get("mcp-session-id"), resp.read())
     except urllib.error.HTTPError as exc:
@@ -115,8 +125,10 @@ def _config() -> dict:
 class ProxyPinHandler:
     """Stateful ProxyPin MCP bridge.
 
-    _conn caches the resolved (port, token, session, tools) per server
-    process; a 401 mid-flight re-resolves the token once.
+    Each public call re-connects (forward, token, initialize, tools/list) and
+    stores the last connection on ``_conn``; a 401 during initialize
+    re-resolves the token once from the device. A 401 on a later tools/call
+    is reported, not retried mid-flight.
     """
 
     _SERIALIZE = True
@@ -135,6 +147,45 @@ class ProxyPinHandler:
         proc = self._adb("shell", f"pidof {_PROXY_PACKAGE}", serial=serial)
         return bool((proc.stdout or "").strip())
 
+    def _app_uid(self, serial: Optional[str]) -> Optional[int]:
+        proc = self._adb("shell", f"dumpsys package {_PROXY_PACKAGE}", serial=serial, timeout=60)
+        match = re.search(r"\buserId=(\d+)", proc.stdout or "")
+        return int(match.group(1)) if match else None
+
+    def _listener_uid(self, port: int, serial: Optional[str]) -> Optional[int]:
+        """UID owning the device-local listener on *port* (None when unknown).
+
+        The bearer token must not go to whichever app bound the port first.
+        /proc/net/tcp is root-readable; a non-root or restricted device
+        returns None and the caller proceeds (same trust as before).
+        """
+        proc = self._adb("shell", "su -c 'cat /proc/net/tcp /proc/net/tcp6'",
+                         serial=serial, timeout=20)
+        if proc.returncode != 0:
+            return None
+        want = f"{port:04X}"
+        for line in (proc.stdout or "").splitlines():
+            parts = line.split()
+            if len(parts) >= 8 and parts[1].upper().endswith(":" + want):
+                try:
+                    return int(parts[7])
+                except ValueError:
+                    continue
+        return None
+
+    def _apk_sha256(self, serial: Optional[str]) -> Optional[str]:
+        """The installed base APK's SHA-256, read on the device (best effort)."""
+        path_proc = self._adb("shell", f"pm path {_PROXY_PACKAGE}", serial=serial)
+        path = next((line.split(":", 1)[1].strip() for line in
+                     (path_proc.stdout or "").splitlines()
+                     if line.startswith("package:") and line.split(":", 1)[1].strip().endswith(".apk")),
+                    None)
+        if not path:
+            return None
+        digest = self._adb("shell", f"sha256sum {path}", serial=serial, timeout=60)
+        match = re.search(r"\b([0-9a-fA-F]{64})\b", digest.stdout or "")
+        return match.group(1).lower() if match else None
+
     def _app_pin_info(self, serial: Optional[str]) -> dict:
         proc = self._adb("shell", f"dumpsys package {_PROXY_PACKAGE}", serial=serial, timeout=60)
         text = proc.stdout or ""
@@ -142,11 +193,17 @@ class ProxyPinHandler:
         code = re.search(r"versionCode=(\d+)", text)
         version = version.group(1) if version else None
         version_code = int(code.group(1)) if code else None
+        apk_sha = self._apk_sha256(serial)
+        apk_match = (apk_sha == _PINNED_APK_SHA256) if apk_sha else None
+        version_match = version == _PINNED_VERSION and version_code == _PINNED_VERSION_CODE
         return {
             "version": version,
             "version_code": version_code,
             "pinned_version": _PINNED_VERSION,
-            "pin_match": version == _PINNED_VERSION and version_code == _PINNED_VERSION_CODE,
+            "apk_sha256": apk_sha,
+            "pinned_apk_sha256": _PINNED_APK_SHA256,
+            "apk_sha_match": apk_match,
+            "pin_match": version_match and apk_match is not False,
         }
 
     def _token_from_device(self, serial: Optional[str]) -> Optional[str]:
@@ -244,6 +301,16 @@ class ProxyPinHandler:
         if forward_error:
             return None, forward_error
 
+        # A bearer token is about to be sent to whatever owns device-local
+        # port 9127. Confirm that listener belongs to ProxyPin before
+        # authenticating (the installed package's version proves nothing
+        # about which app actually bound the port).
+        app_uid = self._app_uid(serial)
+        listener_uid = self._listener_uid(port, serial)
+        if app_uid is not None and listener_uid is not None and app_uid != listener_uid:
+            return None, (f"port {port} on the device is owned by uid {listener_uid}, "
+                          f"not ProxyPin (uid {app_uid}); refusing to send the bearer token")
+
         token, token_source = self._resolve_token(serial)
         session_id, _info, error = self._initialize(port, token or "")
         re_resolved = False
@@ -276,6 +343,8 @@ class ProxyPinHandler:
             "session_id": session_id,
             "tools": tools,
             "server_info": _info,
+            "listener_uid": listener_uid,
+            "app_uid": app_uid,
             "app": self._app_pin_info(serial),
         }
         self._conn = conn
@@ -311,6 +380,7 @@ class ProxyPinHandler:
                 "tool_count": len(conn["tools"]),
                 "port": conn["port"],
                 "token_source": conn["token_source"],
+                "token_re_resolved": conn["token_re_resolved"],
                 "app": conn["app"],
                 "pin_note": ("app build matches the pin"
                              if conn["app"]["pin_match"]
@@ -339,7 +409,10 @@ class ProxyPinHandler:
             base["reason"] = rpc_error
             return {"status": "ok", "tool": "proxypin_status", "output": base}
         base["mcp_up"] = True
-        base["proxy"] = result.get("content", [{}])[0].get("text", "")[:500] if result else ""
+        content = result.get("content") if isinstance(result, dict) else None
+        first = content[0] if isinstance(content, list) and content else None
+        base["proxy"] = (str(first.get("text", "") if isinstance(first, dict) else first)[:500]
+                         if first is not None else "")
         return {"status": "ok", "tool": "proxypin_status", "output": base}
 
     def _adb_ok(self) -> bool:
@@ -410,10 +483,15 @@ class ProxyPinHandler:
         if result is None:
             return {"status": "error", "tool": "proxypin_call", "error": "empty tools/call result"}
 
-        content = result.get("content") or []
+        content = result.get("content") if isinstance(result, dict) else None
+        content = content if isinstance(content, list) else []
         blocks = []
         for block in content:
-            text = block.get("text", "")
+            if not isinstance(block, dict):
+                text = str(block)
+                blocks.append({"type": "text", "truncated": False, "text": text, "data": None})
+                continue
+            text = str(block.get("text", ""))
             truncated = False
             if len(text) > max_chars:
                 text = text[:max_chars]
@@ -427,7 +505,8 @@ class ProxyPinHandler:
         return {
             "status": "ok",
             "tool": "proxypin_call",
-            "output": {"called": tool_name, "is_error": bool(result.get("isError")),
+            "output": {"called": tool_name,
+                       "is_error": bool(result.get("isError")) if isinstance(result, dict) else False,
                        "content": blocks},
         }
 

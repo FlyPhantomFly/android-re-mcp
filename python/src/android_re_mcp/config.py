@@ -30,12 +30,30 @@ def load_config() -> dict[str, dict[str, Any]]:
     return merged
 
 
+def _configured_jar(section: str, key: str, default: Path) -> Path:
+    """An absolute config override, else the default. A relative override is
+    ignored: resolving it against the process CWD would make invocation depend
+    on where the server was started."""
+    configured = str(load_config().get(section, {}).get(key, "") or "")
+    if configured:
+        candidate = Path(configured).expanduser()
+        if candidate.is_absolute():
+            return candidate
+    return default
+
+
 def signer_jar() -> Path:
     """Absolute path to uber-apk-signer. Never resolved against the working directory."""
-    configured = str(load_config().get("signing", {}).get("jar_path", "") or "")
-    if configured and Path(configured).is_absolute():
-        return Path(configured)
-    return tools_dir() / "signing" / "uber-apk-signer.jar"
+    return _configured_jar("signing", "jar_path",
+                           tools_dir() / "signing" / "uber-apk-signer.jar")
+
+
+def apktool_jar() -> Path:
+    return _configured_jar("apktool", "jar_path", tools_dir() / "apktool.jar")
+
+
+def apkeditor_jar() -> Path:
+    return _configured_jar("apkeditor", "jar_path", tools_dir() / "apkeditor.jar")
 
 
 _SIGNING_PASSWORD_KEYS = ("keystore_password", "key_password")

@@ -11,6 +11,12 @@ key_password = ""
 # ProxyPin on-device capture bridge (proxypin_* tools). The token must match
 # the ProxyPin app's MCP setting; empty falls back to reading it from the
 # device with root. Keep the user config.toml chmod 600.
+[frida]
+# Optional explicit frida endpoint. Empty = auto: try the stealth endpoint
+# (127.0.0.1:31337, created by ~/tools/setup_device.sh) then normal USB 27042.
+# Set this to e.g. "127.0.0.1:31337" to forbid the USB fallback.
+endpoint = ""
+
 [proxypin]
 port = 9127
 token = ""

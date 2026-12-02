@@ -38,15 +38,6 @@ def _check(name: str) -> bool:
     return shutil.which(name) is not None
 
 
-def _missing(tool: str, hint: str = "") -> dict:
-    return {
-        "status": "missing_tool",
-        "tool": tool,
-        "error": f"'{tool}' not found",
-        "hint": hint,
-    }
-
-
 def _get_signing_config() -> dict:
     """Signing settings from the packaged defaults plus the user's config file."""
     cfg = dict(load_config().get("signing", {}))
@@ -188,7 +179,7 @@ class PatcherHandler:
         try:
             proc = sp.run(
                 [sys.executable, "-c", worker, json.dumps(search), json.dumps(replace)],
-                input=text, capture_output=True, text=True,
+                input=text, capture_output=True, text=True, errors="replace",
                 timeout=self._REGEX_TIMEOUT_S,
             )
         except sp.TimeoutExpired as exc:
@@ -213,7 +204,7 @@ class PatcherHandler:
         try:
             proc = sp.run(
                 [sys.executable, "-c", worker, json.dumps(pattern)],
-                input=text, capture_output=True, text=True,
+                input=text, capture_output=True, text=True, errors="replace",
                 timeout=self._REGEX_TIMEOUT_S,
             )
         except sp.TimeoutExpired as exc:
@@ -297,7 +288,7 @@ class PatcherHandler:
         try:
             proc = subprocess.run(
                 [*prefix, "d", str(apk_path), "-o", str(work_dir), "-f"],
-                capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
@@ -337,7 +328,7 @@ class PatcherHandler:
         try:
             proc = subprocess.run(
                 [*prefix, "b", str(work_dir), "-o", str(out_apk_unsigned)],
-                capture_output=True, text=True, timeout=_TIMEOUT_LONG,
+                capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
@@ -363,7 +354,7 @@ class PatcherHandler:
             before = {c.name: (c.stat().st_mtime_ns, c.stat().st_size)
                       for c in apk_path.parent.iterdir() if c.is_file()}
             try:
-                sp = subprocess.run(sign_cmd, capture_output=True, text=True, timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
+                sp = subprocess.run(sign_cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
                 if sp.returncode == 0:
                     # uber-apk-signer names the output
                     # '<unsigned-stem>-aligned-debugSigned.apk' — capital S,

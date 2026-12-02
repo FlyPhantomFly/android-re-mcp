@@ -55,11 +55,17 @@ class FakeSession:
 
 
 class FakeDevice:
-    def __init__(self, label, fail_attach=False):
+    def __init__(self, label, fail_attach=False, probe_fails=False):
         self.label = label
         self.fail_attach = fail_attach
+        self.probe_fails = probe_fails
         self.spawned = []
         self.resumed = []
+
+    def enumerate_processes(self):
+        if self.probe_fails:
+            raise RuntimeError("endpoint unreachable")
+        return []
 
     def spawn(self, pkgs):  # noqa: ANN001
         pid = 4000 + len(self.spawned)
@@ -81,10 +87,12 @@ class _FakeApp:
         self.pid = pid
 
 
-def install_fake_frida(monkeypatch, *, remote_ok=True, usb_fail=False):
+def install_fake_frida(monkeypatch, *, remote_ok=True, remote_probe_fails=False,
+                       usb_fail=False):
     """A fake frida module: remote endpoint + one USB device."""
     usb = FakeDevice("usb")
-    remote = FakeDevice("remote") if remote_ok else None
+    remote = (FakeDevice("remote", probe_fails=remote_probe_fails)
+              if remote_ok else None)
 
     class FakeDM:
         def add_remote_device(self, endpoint, **kw):  # noqa: ANN001 — the real call passes kwargs
@@ -112,7 +120,7 @@ def test_spawn_hluda_reports_which_server_and_omits_note_on_fallback(monkeypatch
     out = h.frida_spawn_hluda({"package": "com.example.app", "script": ""})
     assert out["status"] == "ok"
     output = out["output"]
-    assert output.get("server") == "stock-usb-fallback", output
+    assert output.get("server") == "default-device-fallback", output
     assert "Using hluda" not in output.get("note", ""), (
         "the bypass claim must be omitted when the hluda endpoint was dead")
     assert "NOT bypassed" in output.get("note", ""), (
@@ -127,7 +135,20 @@ def test_spawn_hluda_reports_hluda_when_endpoint_works(monkeypatch):
     assert out["status"] == "ok"
     output = out["output"]
     assert output.get("server") == "hluda-endpoint"
-    assert "bypassed" in output.get("note", "")
+    assert output.get("server_build_verified") is False, (
+        "the Frida API cannot prove the server build; do not claim it did")
+    assert "expected, not verified" in output.get("note", "")
+
+
+def test_spawn_hluda_falls_back_when_the_lazy_endpoint_is_dead(monkeypatch):
+    """add_remote_device succeeds without connecting; the probe must catch it."""
+    install_fake_frida(monkeypatch, remote_ok=True, remote_probe_fails=True)
+    h = DynamicHandler()
+    out = h.frida_spawn_hluda({"package": "com.example.app", "script": ""})
+    assert out["status"] == "ok", out
+    output = out["output"]
+    assert output.get("server") == "default-device-fallback", output
+    assert "NOT bypassed" in output.get("note", "")
 
 
 def test_spawn_hluda_resumes_the_pid_when_load_fails(monkeypatch):
@@ -245,6 +266,48 @@ def test_ssl_kill_switch_console_lines_land_in_messages(monkeypatch):
     assert out["status"] == "ok"
     assert any("[SSL-KS] TrustManager replaced" in m for m in out["output"]["messages"]), (
         "the script's console.log did not reach messages")
+
+
+def test_ssl_kill_switch_note_is_native_only_when_java_bridge_is_absent(monkeypatch):
+    install_fake_frida(monkeypatch, remote_ok=True)
+    monkeypatch.delenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", raising=False)
+
+    class ConsoleScript:
+        def __init__(self, src):  # noqa: ANN001
+            self.handler = None
+
+        def set_log_handler(self, handler):  # noqa: ANN001
+            self.handler = handler
+
+        def on(self, kind, fn):  # noqa: ANN001
+            pass
+
+        def load(self):
+            self.handler(
+                "info",
+                "[SSL-KS] no Java bridge in this runtime (frida 17 removed the "
+                "bundled bridges): only native-layer pinning is bypassed; Java-layer "
+                "pinning needs a script bundled with frida-java-bridge",
+            )
+
+        def post(self, msg):  # noqa: ANN001
+            pass
+
+    session = types.SimpleNamespace(
+        create_script=lambda src: ConsoleScript(src), detach=lambda: None)
+    device = types.SimpleNamespace(attach=lambda pkg: session)
+
+    import android_re_mcp.handlers.dynamic as dyn
+
+    monkeypatch.setattr(dyn, "_get_frida_device", lambda timeout=10: device)
+    monkeypatch.setattr(dyn, "attach_with_pid_fallback", lambda dev, pkg: session)
+
+    class Rec:
+        pass
+
+    out = NetworkHandler.ssl_kill_switch(Rec(), {"package": "com.example.app"})
+    assert "Native-layer" in out["output"]["note"], out
+    assert "Java-layer pinning is unchanged" in out["output"]["note"]
 
 
 # ── R8-U3: the script survives frida 17 (native first, Java guarded) ────

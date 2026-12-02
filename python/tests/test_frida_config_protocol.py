@@ -232,6 +232,46 @@ def test_memdump_caps_range_size_and_reports_skips(handler, monkeypatch):
         assert clamped["output"]["max_range_mb"] == expected, value
 
 
+def test_memdump_reports_write_failures_and_sanitizes_names(handler, monkeypatch, tmp_path):
+    import builtins
+
+    session = handler._frida_session
+    real_open = builtins.open
+
+    def create(src):
+        script = _FakeScript(src)
+
+        def load_with_range():
+            script.loaded = True
+            for event, cb in script.handlers:
+                if event == "message":
+                    cb({"type": "send", "payload": {
+                        "type": "range", "base": "0x1000", "size": 4,
+                        "module": "x" * 300 + "/../evil",
+                    }}, b"data")
+                    cb({"type": "send", "payload": {
+                        "type": "done", "total_ranges": 1, "skipped_large": 0,
+                        "skipped_cap": 0,
+                    }}, None)
+
+        script.load = load_with_range  # type: ignore[method-assign]
+        session.created.append(script)
+        return script
+
+    def bad_open(path, *args, **kwargs):
+        if str(path).endswith(".bin"):
+            raise OSError("disk full")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(session, "create_script", create)
+    monkeypatch.setattr(builtins, "open", bad_open)
+    out = handler.frida_memdump({"output_dir": str(tmp_path / "dumps")})
+    assert out["status"] == "error", out
+    assert len(out["output"]["write_errors"]) == 1
+    assert "disk full" in out["output"]["write_errors"][0]["error"]
+    assert "var MAX_TOTAL" in session.created[0].src
+
+
 def test_memdump_requires_session():
     h = dynamic_mod.DynamicHandler()
     result = h.frida_memdump({})
@@ -301,6 +341,9 @@ def test_spawn_hluda_forwards_config(monkeypatch, handler):
 
         def resume(self, pid):
             resumed.append(pid)
+
+        def enumerate_processes(self):
+            return []
 
     class _DeviceManager:
         def add_remote_device(self, *args, **kwargs):
@@ -419,20 +462,49 @@ def test_frida_endpoint_env(monkeypatch):
     assert dynamic_mod.frida_endpoint() is None
 
 
-def test_get_frida_device_uses_endpoint_when_set(monkeypatch):
-    """Stealth setup: ANDROID_RE_MCP_FRIDA_ENDPOINT wins over USB discovery."""
+def test_get_frida_device_is_stealth_first_with_usb_fallback(monkeypatch):
+    """Explicit endpoint wins; without one, probe 31337 before USB."""
     monkeypatch.setenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", "127.0.0.1:31337")
+
+    class Remote:
+        def __init__(self, endpoint):
+            self.endpoint = endpoint
+            self.fail = False
+
+        def enumerate_processes(self):
+            if self.fail:
+                raise RuntimeError("nothing listening")
+            return []
+
     fake = types.ModuleType("frida")
-    manager = types.SimpleNamespace(
-        add_remote_device=lambda endpoint: f"remote:{endpoint}"
-    )
+    remotes: list[Remote] = []
+
+    def add_remote(endpoint):
+        remote = Remote(endpoint)
+        remotes.append(remote)
+        return remote
+
+    manager = types.SimpleNamespace(add_remote_device=add_remote)
+    manager.fail = False
+
+    def add_remote2(endpoint):
+        remote = add_remote(endpoint)
+        remote.fail = manager.fail
+        return remote
+
+    manager.add_remote_device = add_remote2
     fake.get_device_manager = lambda: manager
     calls = []
     fake.get_usb_device = lambda timeout=10: calls.append(timeout) or "usb"
     monkeypatch.setitem(sys.modules, "frida", fake)
 
-    assert dynamic_mod._get_frida_device() == "remote:127.0.0.1:31337"
+    assert dynamic_mod._get_frida_device().endpoint == "127.0.0.1:31337"
     assert calls == [], "must not probe USB when an endpoint is configured"
 
     monkeypatch.delenv("ANDROID_RE_MCP_FRIDA_ENDPOINT")
+    assert dynamic_mod._get_frida_device().endpoint == "127.0.0.1:31337"
+    assert calls == [], "the stealth endpoint answers, so USB is not used"
+
+    manager.fail = True  # stealth endpoint down
     assert dynamic_mod._get_frida_device() == "usb"
+    assert calls, "USB fallback must run when the stealth endpoint is down"

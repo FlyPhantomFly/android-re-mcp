@@ -71,6 +71,40 @@ def test_dex_extract_surfaces_the_cli_skipped_array(fake_cli):
     assert result["result"]["dex_count"] == 1
 
 
+def test_dex_extract_refuses_duplicate_dex_entry_names(fake_cli, tmp_path, monkeypatch):
+    import zipfile
+
+    apk = tmp_path / "dup.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("classes.dex", b"dex\n035\0first")
+        z.writestr("classes.dex", b"dex\n035\0second")
+
+    def no_run(*args, **kwargs):  # noqa: ANN001
+        raise AssertionError("the CLI must not run on a duplicate-entry archive")
+
+    monkeypatch.setattr(DexHandler, "_run", no_run)
+    out = DexHandler().dex_extract({"apk_path": str(apk), "output_dir": str(tmp_path / "o")})
+    assert out["status"] == "error"
+    assert out["kind"] == "duplicate_entries"
+    assert "classes.dex (2)" in out["error"]
+
+
+def test_dex_patch_replaces_the_matched_zero_note_when_all_ops_match(fake_cli, tmp_path):
+    fake_cli({
+        "in": str(tmp_path / "a.dex"), "out": str(tmp_path / "b.dex"),
+        "version_from": "DEX035", "version_to": "DEX035",
+        "ops": [{"op": "rename", "matched": 1}],
+        "note": "matched=0 means the op found nothing — check class/method names",
+    }, 0)
+    out = DexHandler().dex_patch({
+        "dex_path": str(tmp_path / "a.dex"),
+        "ops": [{"op": "rename", "target": "class", "class": "a.B", "new_name": "a.C"}],
+        "output_path": str(tmp_path / "b.dex"),
+    })
+    assert out["status"] == "ok", out
+    assert out["result"]["note"] == "all requested operations matched"
+
+
 def test_cli_usage_error_reaches_the_caller(fake_cli):
     fake_cli({"error": "--out expects a value", "kind": "usage"}, 2)
     result = DexHandler().dex_info({"dex_path": "/x/a.dex"})

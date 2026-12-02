@@ -140,6 +140,12 @@ def test_bracketed_ipv6_is_classified_specific():
     assert "[::]:*" in settings.allowed_hosts
 
 
+def test_specific_ipv6_bind_uses_brackets_in_the_host_pattern():
+    settings = _sse_transport_settings("2001:db8::1", loopback=False)
+    assert "[2001:db8::1]:*" in settings.allowed_hosts
+    assert "2001:db8::1:*" not in settings.allowed_hosts
+
+
 @pytest.mark.parametrize("host", ["example.com", "192.168.1.5", "10.0.0.7"])
 def test_hostname_and_lan_addresses_keep_the_exact_host_list(host):
     settings = _sse_transport_settings(host, loopback=False)

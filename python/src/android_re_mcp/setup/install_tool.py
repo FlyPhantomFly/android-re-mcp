@@ -1,8 +1,11 @@
 """
 setup/install_tool.py — Downloads helper tools into ~/tools (or $ANDROID_RE_MCP_TOOLS_DIR).
 
-Every download is pinned to a release and checked against a SHA-256 before it is used.
-The install_tool MCP tool is off unless ANDROID_RE_MCP_ALLOW_INSTALL=1; `android-re-mcp --setup` always works.
+Every downloaded release artifact is pinned to a URL and checked against a
+SHA-256 before it is used. pip/npm installs are not hash-pinned (Frida is held
+to the installed versions with a constraints file); the tool prints what pip
+resolved. The install_tool MCP tool is off unless
+ANDROID_RE_MCP_ALLOW_INSTALL=1; `android-re-mcp --setup` always works.
 """
 
 from __future__ import annotations
@@ -33,6 +36,11 @@ _APKTOOL = "2.12.1"
 # message must agree, so bump both together.
 _DEXFILE_CLI_VERSION = "0.3.0"
 
+# Release versions for the other pinned tools, shared by the pin URLs and the
+# check_tools rows so a bump cannot leave a stale version in one place.
+_UBER_APK_SIGNER_VERSION = "1.3.0"
+_APKEDITOR_VERSION = "1.4.9"
+
 # name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.3.0 hash on 2026-11-30, the rest on 2026-11-02).
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
@@ -52,7 +60,8 @@ _PINNED: dict[str, tuple[str, str]] = {
         "545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974",
     ),
     "uber-apk-signer.jar": (
-        "https://github.com/patrickfav/uber-apk-signer/releases/download/v1.3.0/uber-apk-signer-1.3.0.jar",
+        f"https://github.com/patrickfav/uber-apk-signer/releases/download/"
+        f"v{_UBER_APK_SIGNER_VERSION}/uber-apk-signer-{_UBER_APK_SIGNER_VERSION}.jar",
         "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835",
     ),
     "il2cppdumper.zip": (
@@ -73,7 +82,8 @@ _PINNED: dict[str, tuple[str, str]] = {
     # release artifact, hash-verified, and the ARSCLib split is documented in
     # the handler. Used only by apk_merge_splits.
     "apkeditor.jar": (
-        "https://github.com/REAndroid/APKEditor/releases/download/V1.4.9/APKEditor-1.4.9.jar",
+        f"https://github.com/REAndroid/APKEditor/releases/download/"
+        f"V{_APKEDITOR_VERSION}/APKEditor-{_APKEDITOR_VERSION}.jar",
         "a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67",
     ),
 }
@@ -127,6 +137,10 @@ def _download(key: str, dest: Path) -> None:
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as out, _fetch(url) as resp:
+            final_url = resp.geturl()
+            if not final_url.startswith("https://"):
+                raise DownloadError(
+                    f"HTTPS download redirected to a non-HTTPS URL: {final_url}")
             for chunk in iter(lambda: resp.read(1 << 20), b""):
                 digest.update(chunk)
                 out.write(chunk)
@@ -151,13 +165,26 @@ def _extract_zip(zip_path: Path, dest_dir: Path) -> None:
 
 
 def _download_zip(key: str, dest_dir: Path) -> None:
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    zip_path = dest_dir / ".archive.zip"
+    """Download + extract into a staging dir, then swap it in.
+
+    Extracting straight into dest_dir left a partial tool tree after an
+    interrupted run; the next --setup then re-downloaded into a mixed tree.
+    """
+    dest_dir.parent.mkdir(parents=True, exist_ok=True)
+    staging = dest_dir.with_name(dest_dir.name + ".staging")
+    zip_path = dest_dir.parent / f".{dest_dir.name}.archive.zip"
     try:
+        if staging.exists():
+            shutil.rmtree(staging)
         _download(key, zip_path)
-        _extract_zip(zip_path, dest_dir)
+        _extract_zip(zip_path, staging)
+        if dest_dir.exists():
+            shutil.rmtree(dest_dir)
+        staging.rename(dest_dir)
     finally:
         zip_path.unlink(missing_ok=True)
+        if staging.exists():
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def _make_executable(path: Path) -> None:
@@ -212,7 +239,8 @@ def _install_jadx() -> dict:
 def _install_uber_apk_signer() -> dict:
     def run() -> dict:
         _download("uber-apk-signer.jar", tools_dir() / "signing" / "uber-apk-signer.jar")
-        return {"status": "ok", "message": "uber-apk-signer 1.3.0 installed and verified"}
+        return {"status": "ok",
+                "message": f"uber-apk-signer {_UBER_APK_SIGNER_VERSION} installed and verified"}
 
     return _result(run)
 
@@ -220,7 +248,8 @@ def _install_uber_apk_signer() -> dict:
 def _install_apkeditor() -> dict:
     def run() -> dict:
         _download("apkeditor.jar", tools_dir() / "apkeditor.jar")
-        return {"status": "ok", "message": "APKEditor 1.4.9 installed and verified "
+        return {"status": "ok",
+                "message": f"APKEditor {_APKEDITOR_VERSION} installed and verified "
                 "(java 8+ on PATH; bundles ARSCLib 1.3.9; used by apk_merge_splits; "
                 "see https://github.com/REAndroid/APKEditor)"}
 
@@ -284,7 +313,7 @@ def _pip_install(display_name: str, package: str) -> dict:
     if constraints:
         cmd[4:4] = ["-c", constraints]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             return {"status": "ok", "message": f"Installed {package} into {sys.prefix}"}
         return {"status": "error", "error": (proc.stderr or proc.stdout)[-2000:]}
@@ -297,7 +326,7 @@ def _pip_install(display_name: str, package: str) -> dict:
 
 def _npm_install(display_name: str, package: str) -> dict:
     try:
-        proc = subprocess.run(["npm", "install", "-g", package], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        proc = subprocess.run(["npm", "install", "-g", package], capture_output=True, text=True, errors="replace", timeout=300, stdin=subprocess.DEVNULL)
         if proc.returncode == 0:
             return {"status": "ok", "message": f"npm installed {package}"}
         return {"status": "error", "error": (proc.stderr or proc.stdout)[-2000:]}
@@ -369,8 +398,8 @@ def install_all_missing_tools() -> None:
     One code path for --setup and --setup --plan: build the plan, render it,
     then apply it (--plan stops after the render). The plan's steps drive the
     apply loop, so the printed summary and the actions stay in lockstep."""
-    plan = build_setup_plan()
-    print(render_setup_plan(plan))
+    plan = build_setup_plan(read_only=_PLAN_ONLY)
+    print(render_setup_plan(plan, read_only=_PLAN_ONLY))
     if _PLAN_ONLY:
         print("[*] Plan only: nothing was installed, downloaded or changed.")
         return
@@ -396,13 +425,37 @@ _PLAN_ONLY = False
 
 
 def core_setup_tools() -> list[str]:
-    """The tools --setup ensures, in setup order."""
+    """The tools --setup ensures, in setup order.
+
+    These are install_tool names, not check_tools display names; the two
+    differ for a few entries (see _SETUP_CHECK_KEYS).
+    """
     return [
-        "apktool", "jadx", "uber-apk-signer", "dexfile-cli", "il2cppdumper",
-        "adb", "scrcpy",
+        "apktool", "jadx", "uber-apk-signer", "dexfile-cli", "apkeditor",
+        "il2cppdumper", "adb", "scrcpy",
         "frida", "frida-tools", "objection",
         "androguard", "apkid", "apkleaks", "quark-engine", "mitmproxy",
     ]
+
+
+# install_tool name -> check_all_tools display name. Without this the apply
+# loop looked up "il2cppdumper"/"mitmproxy"/"frida-tools", found nothing, and
+# re-installed an already-present tool on every --setup.
+_SETUP_CHECK_KEYS = {
+    "il2cppdumper": "Il2CppDumper",
+    "mitmproxy": "mitmdump",
+    "frida": "frida (python module)",
+    "frida-tools": "frida (CLI)",
+}
+
+
+def _manual_recipe(tool: str) -> "str | None":
+    """A platform-aware manual step that install_tool will not download."""
+    if tool == "adb":
+        return _install_adb().get("instructions") or _install_adb().get("message")
+    if tool == "scrcpy" and os.name != "nt":
+        return _install_scrcpy().get("instructions") or _install_scrcpy().get("message")
+    return _MANUAL_TOOLS.get(tool)
 
 
 def _plan_step(tool: str, status: dict) -> dict:
@@ -411,20 +464,22 @@ def _plan_step(tool: str, status: dict) -> dict:
     if status.get("available", False):
         return {"tool": tool, "action": "none",
                 "detail": f"already available ({status.get('version') or 'detected'})"}
+    manual = _manual_recipe(tool)
+    if manual:
+        return {"tool": tool, "action": "manual", "detail": manual}
     if tool in _BINARY_INSTALLERS:
         pin = _PINNED.get(_PLAN_PIN_KEYS.get(tool, tool))
-        if pin:
-            detail = f"download {pin[0]} (sha256 {pin[1][:16]}…)"
-        else:
-            detail = "pinned installer"
-        return {"tool": tool, "action": "install", "detail": detail,
+        step = {"tool": tool, "action": "install",
                 "target": str(tools_dir() / _PLAN_TARGETS.get(tool, tool))}
+        if pin:
+            step["detail"] = f"download {pin[0]}"
+            step["pin_sha256"] = pin[1]
+        else:
+            step["detail"] = "pinned installer"
+        return step
     if tool in _PIP_TOOLS:
         return {"tool": tool, "action": "pip install",
                 "detail": f"pip install {_PIP_TOOLS[tool]}"}
-    manual = _MANUAL_TOOLS.get(tool)
-    if manual:
-        return {"tool": tool, "action": "manual", "detail": manual}
     return {"tool": tool, "action": "unknown",
             "detail": "no automated recipe; install_tool will report manual steps"}
 
@@ -436,28 +491,33 @@ _PLAN_PIN_KEYS = {
     "jadx": "jadx.zip",
     "uber-apk-signer": "uber-apk-signer.jar",
     "dexfile-cli": "dexfile-cli.jar",
+    "apkeditor": "apkeditor.jar",
     "il2cppdumper": "il2cppdumper.zip",
+    "scrcpy": "scrcpy-win.zip",
 }
 _PLAN_TARGETS = {
     "apktool": "apktool.jar",
     "jadx": "jadx/",
     "uber-apk-signer": "signing/uber-apk-signer.jar",
     "dexfile-cli": "dexfile-cli.jar",
+    "apkeditor": "apkeditor.jar",
     "il2cppdumper": "il2cppdumper/",
+    "scrcpy": "scrcpy/",
 }
 
 
-def build_setup_plan() -> dict:
-    """Read-only plan of what --setup would do right now.
+def build_setup_plan(read_only: bool = False) -> dict:
+    """Plan of what --setup would do right now.
 
-    Performs no download, install, pip or config write; the only execution is
-    check_all_tools' own read-only version probes. Planning errors (a tool
-    check crashing) are surfaced, not swallowed: the caller decides the exit
-    code."""
+    ``read_only=True`` (--setup --plan) resolves binaries and jar hashes but
+    performs no download, install, pip/config write, tool execution or
+    module import. Planning errors (a tool check crashing) are surfaced, not
+    swallowed: the caller decides the exit code."""
     from android_re_mcp.setup.check_tools import check_all_tools
 
-    tools = check_all_tools().get("tools", {})
-    steps = [_plan_step(t, tools.get(t, {})) for t in core_setup_tools()]
+    tools = check_all_tools(read_only=read_only).get("tools", {})
+    steps = [_plan_step(t, tools.get(_SETUP_CHECK_KEYS.get(t, t), {}))
+             for t in core_setup_tools()]
     return {
         "mode": "android-re-mcp-setup-plan",
         "tools_dir": str(tools_dir()),
@@ -469,13 +529,19 @@ def build_setup_plan() -> dict:
     }
 
 
-def render_setup_plan(plan: dict) -> str:
+def render_setup_plan(plan: dict, read_only: bool = True) -> str:
     """Human-readable plan; --setup prints the same summary before applying."""
-    lines = ["[*] Setup plan (read-only): what --setup would do right now"]
+    title = ("[*] Setup plan (read-only): what --setup would do right now"
+             if read_only else "[*] Setup plan: what this run will do")
+    lines = [title]
     lines.append(f"    tools directory: {plan['tools_dir']}")
     for step in plan["steps"]:
         marker = "=" if step["action"] == "none" else "-"
         lines.append(f"  [{marker}] {step['tool']}: {step['action']} — {step['detail']}")
+        if step.get("target"):
+            lines.append(f"        target: {step['target']}")
+        if step.get("pin_sha256"):
+            lines.append(f"        sha256: {step['pin_sha256']}")
     if plan["would_install"]:
         lines.append(f"    would install: {', '.join(plan['would_install'])}")
     if plan["already_ready"]:

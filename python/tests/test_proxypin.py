@@ -88,9 +88,28 @@ def env(monkeypatch, tmp_path, isolated_env):
         if "pidof" in joined:
             out = "16483\n" if app["running"] else ""
             return type("P", (), {"returncode": 0 if app["running"] else 1, "stdout": out, "stderr": ""})()
+        if "pm path" in joined:
+            return type("P", (), {
+                "returncode": 0,
+                "stdout": "package:/data/app/com.network.proxy/base.apk\n",
+                "stderr": ""})()
+        if "sha256sum" in joined:
+            return type("P", (), {
+                "returncode": 0,
+                "stdout": f"{proxypin_mod._PINNED_APK_SHA256}  /data/app/com.network.proxy/base.apk\n",
+                "stderr": ""})()
+        if "cat /proc/net/tcp" in joined:
+            return type("P", (), {
+                "returncode": 0,
+                "stdout": ("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when "
+                           "retrnsmt   uid  timeout inode\n"
+                           "   0: 0100007F:23A7 00000000:0000 0A 00000000:00000000 "
+                           "00:00000000 00000000 10123 0 12345 1\n"),
+                "stderr": ""})()
         if "dumpsys" in joined:
             return type("P", (), {"returncode": 0, "stdout":
-                                  "  versionCode=42 minSdk=24 targetSdk=36\n  versionName=1.4.1\n",
+                                  "  userId=10123\n  versionCode=42 minSdk=24 targetSdk=36\n"
+                                  "  versionName=1.4.1\n",
                                   "stderr": ""})()
         if "monkey" in joined:
             app["running"] = True
@@ -121,6 +140,60 @@ def test_connect_reports_server_tools_and_pin(env, monkeypatch):
     assert o["app"]["pin_match"] is True
     assert o["pin_note"] == "app build matches the pin"
     assert (9127, GOOD_TOKEN, "initialize") in [(p, t, m) for p, t, m in server.calls]
+
+
+def test_request_opener_disables_ambient_proxies_and_redirects():
+    """The bearer token must not travel through http_proxy or a redirect."""
+    import urllib.request
+
+    op = proxypin_mod._opener
+    # An empty ProxyHandler is filtered out of the opener (it adds no
+    # http_open method), so no handler can read http_proxy/https_proxy.
+    proxies = [h for h in op.handlers if isinstance(h, urllib.request.ProxyHandler)]
+    assert not proxies, "the private opener must not carry a proxy handler"
+    assert any(isinstance(h, proxypin_mod._NoRedirect) for h in op.handlers)
+
+
+def test_rebuilt_same_version_apk_is_a_pin_mismatch(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    monkeypatch.setattr(ProxyPinHandler, "_apk_sha256", lambda self, serial: "0" * 64)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    app = out["output"]["app"]
+    assert app["version"] == "1.4.1" and app["version_code"] == 42
+    assert app["apk_sha_match"] is False
+    assert app["pin_match"] is False
+    assert "PIN MISMATCH" in out["output"]["pin_note"]
+
+
+def test_token_is_not_sent_when_another_uid_owns_the_port(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    monkeypatch.setattr(ProxyPinHandler, "_listener_uid", lambda self, port, serial: 77777)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "error"
+    assert "refusing to send the bearer token" in out["error"]
+    assert not any(method == "initialize" for _p, _t, method in server.calls), \
+        "no request may carry the token to the wrong listener"
+
+
+def test_status_tolerates_empty_content(env, monkeypatch):
+    def server(port, token, payload, timeout=10.0, session_id=None):
+        method = payload.get("method", "")
+        if method == "initialize":
+            return 200, "application/json", "sess-1", json.dumps(
+                _rpc({"serverInfo": SERVER_INFO})).encode()
+        if method == "tools/list":
+            return 200, "application/json", None, json.dumps(_rpc({"tools": TOOLS})).encode()
+        if method == "tools/call":
+            return 200, "application/json", None, json.dumps(_rpc({"content": []})).encode()
+        return 202, "text/plain", None, b""
+
+    _mount(monkeypatch, server)
+    out = ProxyPinHandler().proxypin_status({})
+    assert out["status"] == "ok", out
+    assert out["output"]["proxy"] == ""
 
 
 def test_connect_starts_the_app_when_down(env, monkeypatch):
@@ -244,6 +317,14 @@ def test_pin_mismatch_is_a_warning_not_a_refusal(env, monkeypatch):
             return type("P", (), {"returncode": 0, "stdout": "", "stderr": ""})()
         if "pidof" in joined:
             return type("P", (), {"returncode": 0, "stdout": "1\n", "stderr": ""})()
+        if "pm path" in joined:
+            return type("P", (), {"returncode": 0,
+                                  "stdout": "package:/data/app/com.network.proxy/base.apk\n",
+                                  "stderr": ""})()
+        if "sha256sum" in joined:
+            return type("P", (), {"returncode": 0,
+                                  "stdout": f"{proxypin_mod._PINNED_APK_SHA256}  /base.apk\n",
+                                  "stderr": ""})()
         if "dumpsys" in joined:
             return type("P", (), {"returncode": 0, "stdout":
                                   "  versionCode=43\n  versionName=1.5.0\n", "stderr": ""})()

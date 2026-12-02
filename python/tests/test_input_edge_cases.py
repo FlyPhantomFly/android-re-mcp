@@ -38,6 +38,44 @@ def test_validate_turns_an_oversized_path_into_a_refusal_not_an_exception():
         guard.validate("manifest_parse", {"apk_path": "x" * 3000})
 
 
+def test_path_length_boundary_is_4095_not_4096():
+    """PATH_MAX includes the NUL: a 4096-byte path is already too long."""
+    parts = ["a" * 255] * 15 + ["a" * 254]
+    path_4095 = "/" + "/".join(parts)
+    assert len(path_4095) == 4095
+    guard.check_path(path_4095, "apk_path", "apk_analyze_full")
+    with pytest.raises(guard.GuardError, match="too long"):
+        guard.check_path(path_4095 + "a", "apk_path", "apk_analyze_full")
+
+
+def test_protected_home_is_matched_through_a_symlink(isolated_env, tmp_path):
+    real = tmp_path / "real-ssh"
+    real.mkdir()
+    (real / "id_ed25519").write_text("key")
+    (isolated_env / ".ssh").symlink_to(real, target_is_directory=True)
+    with pytest.raises(guard.GuardError, match="protected location"):
+        guard.check_path(str(isolated_env / ".ssh" / "id_ed25519"),
+                         "local", "adb_push")
+
+
+def test_relocated_user_config_is_protected(isolated_env, tmp_path, monkeypatch):
+    """XDG/ANDROID_RE_MCP_CONFIG moves signing passwords and the ProxyPin
+    token; the guard must protect the file the server actually reads."""
+    config = tmp_path / "xdg" / "android-re-mcp" / "config.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text('[signing]\nkeystore_password = "secret"\n')
+    monkeypatch.setenv("ANDROID_RE_MCP_CONFIG", str(config))
+    with pytest.raises(guard.GuardError, match="user config"):
+        guard.check_path(str(config), "local", "adb_push")
+
+
+def test_pem_path_refuses_a_leading_dash_and_oversized_value(tmp_path):
+    with pytest.raises(guard.GuardError, match="must not start"):
+        guard.validate("mitm_install_ca", {"pem_path": "-noverify"})
+    with pytest.raises(guard.GuardError, match="too long"):
+        guard.validate("mitm_install_ca", {"pem_path": "/" + "a" * 4100})
+
+
 # ── apk_build_check: backup detection must treat the file name literally ──
 
 

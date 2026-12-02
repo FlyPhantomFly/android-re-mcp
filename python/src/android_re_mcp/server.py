@@ -430,7 +430,9 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "frida_server_push",
         "description": (
             "Find a local frida-server binary matching the installed frida-tools version\n"
-            "and push it to the device via adb. Supports hluda variant."
+            "and push it to the device via adb. Defaults to the stealth name/port\n"
+            "(`msgsvc` on 31337, matching ~/tools/setup_device.sh); pass remote_path\n"
+            "for a stock install. Supports the hluda variant."
         ),
         "inputSchema": {
             "type": "object",
@@ -447,7 +449,8 @@ TOOL_SCHEMAS: list[dict] = [
                 },
                 "remote_path": {
                     "type": "string",
-                    "default": "/data/local/tmp/frida-server",
+                    "description": "Device path (default: /data/local/tmp/msgsvc, or "
+                                   "/data/local/tmp/hluda-server with hluda=true)",
                 },
                 "serial": {
                     "type": "string",
@@ -1024,8 +1027,12 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "zip_test",
         "description": (
             "Full zip/APK integrity audit: CRC every entry, duplicate names, "
-            "method histogram, encrypted entries, bad entries, trailing "
-            "bytes after EOCD; APK extras (STORE-only dex alignment smell)."
+            "method histogram, encrypted entries, bad entries, trailing bytes "
+            "after EOCD; APK extras (STORE-only dex alignment smell). New "
+            "structure pass: archive_anomalies (APKEditor marker paths, "
+            "backslashes, .. components, separator collisions), fake_encryption "
+            "(bit 0 set but the data proves plain), local/central header "
+            "mismatches, and structural_ok (strict; ok keeps its old meaning)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1092,8 +1099,9 @@ TOOL_SCHEMAS: list[dict] = [
             "Pre-build linting before apk_rebuild_sign: manifest presence/"
             "parse, resource-compile check (aapt2 when found on PATH or in "
             "the SDK), dex sanity via dexfile-cli, duplicate/pending-edit "
-            "detection (.bak scan), signing note. blockers carry codes + "
-            "fix hints."
+            "detection (.bak scan), signing note. Also reports the zip "
+            "structure warnings (FAKE_ZIP_ENCRYPTION, PATH_* anomalies) as "
+            "warning codes. Blockers carry codes + fix hints."
         ),
         "inputSchema": {
             "type": "object",
@@ -1329,8 +1337,13 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
                 "output_dir": {"type": "string"},
-                "dart_version": {"type": "string",
-                                  "description": "e.g. '3.1.0' — bypass Blutter auto-detect"},
+                "dart_version": {
+                    "type": "string",
+                    "description": (
+                        "Blutter's dartvm tag, e.g. '3.4.2_android_arm64' (not a bare "
+                        "SDK version) — runs Blutter without libflutter.so"
+                    ),
+                },
             },
         },
     },
@@ -2039,7 +2052,9 @@ def _sse_transport_settings(host: str, loopback: bool):
 
     hosts = ["127.0.0.1:*", "localhost:*", "[::1]:*"]
     if not loopback:
-        hosts.append(f"{host}:*")
+        # an IPv6 literal appears bracketed in the Host header
+        pattern = f"[{host}]:*" if ":" in host and not host.startswith("[") else f"{host}:*"
+        hosts.append(pattern)
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
@@ -2355,14 +2370,19 @@ def create_server() -> Server:
                 f"Refusing to listen on {host} without ANDROID_RE_MCP_TOKEN. "
                 "This server can run adb and Frida commands."
             )
-
-        try:
-            sse = SseServerTransport(
-                "/messages/",
-                security_settings=_sse_transport_settings(host, loopback),
+        if loopback and not token:
+            logger.warning(
+                "SSE on %s has no ANDROID_RE_MCP_TOKEN: any local user can "
+                "connect and run adb/Frida commands. Set a token on shared hosts.", host
             )
-        except ImportError:
-            sse = SseServerTransport("/messages/")
+
+        # Fail closed: the declared mcp floor has transport_security. A
+        # fallback without security_settings would silently drop the Host
+        # allow-list (dead code under mcp>=1.30, but it failed open).
+        sse = SseServerTransport(
+            "/messages/",
+            security_settings=_sse_transport_settings(host, loopback),
+        )
 
         async def handle_sse(request):  # noqa: ANN001
             async with sse.connect_sse(

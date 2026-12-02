@@ -79,7 +79,7 @@ class StaticHandler:
             proc = subprocess.run(
                 cmd,
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
@@ -119,7 +119,7 @@ class StaticHandler:
                 proc = subprocess.run(
                     ["jadx", "-d", out_dir, apk_path],
                     capture_output=True,
-                    text=True,
+                    text=True, errors="replace",
                     timeout=_TIMEOUT_LONG,
                            stdin=subprocess.DEVNULL,
                 )
@@ -183,7 +183,7 @@ class StaticHandler:
             proc = subprocess.run(
                 [apkid_cli, "--json", apk_path],
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=_TIMEOUT_DEFAULT,
                        stdin=subprocess.DEVNULL,
             )
@@ -218,7 +218,7 @@ class StaticHandler:
             proc = subprocess.run(
                 [apkleaks_cli, "-f", apk_path, "-o", out_json, "--json"],
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
@@ -450,7 +450,7 @@ class StaticHandler:
             proc = subprocess.run(
                 ["rg", "--json", "-e", pattern, "--", path],
                 capture_output=True,
-                text=True,
+                text=True, errors="replace",
                 timeout=_TIMEOUT_DEFAULT,
                        stdin=subprocess.DEVNULL,
             )

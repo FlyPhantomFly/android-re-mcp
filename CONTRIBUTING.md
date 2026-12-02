@@ -16,7 +16,7 @@ The Python server needs Python 3.11 or newer. `ruff format python` is the format
 
 ## Adding a tool
 1. Create or extend a handler module and add a method that takes `args: dict` and returns `{"status": ..., "tool": ..., "output": ...}` (`ok` / `error` / `missing_tool`).
-2. Register the method in `server.py`: the `TOOLS` schema list and the dispatch mapping.
+2. Register the method in `server.py`: the `TOOL_SCHEMAS` list and the `_dispatch` mapping (same tool name).
 3. Add a row to the tools table in `README.md` and a line to `CHANGELOG.md`.
 
 Return structured JSON, degrade honestly (a missing section reports the real reason), and never raise past the handler. If the tool wraps an external program, check it with `shutil.which` and return `missing_tool` with a hint pointing at `android-re-mcp --setup`; build argument arrays, never shell strings; validate every path with the guard (absolute, exists, inside an allowed dir).
