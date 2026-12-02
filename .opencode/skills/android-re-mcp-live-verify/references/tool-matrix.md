@@ -34,7 +34,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `check_tools` | `{}` | inventory; `degraded` only for optional/absent entries |
 | `install_tool` | `{"tool_name":"smali"}` | refused by default (off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1`) |
 | `memory_write` / `memory_read` | a package name + text | `ok`; bytes_written is UTF-8 |
-| `objection_run` | `{"package":"<pkg>","command":"android root"}` | `ok` with a running app; honors `ANDROID_RE_MCP_FRIDA_ENDPOINT` |
+| `objection_run` | `{"package":"<pkg>","command":"env"}` with `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` on a stealth-only device | `ok` when the endpoint is reachable; a jailed-device failure carries the endpoint remedy |
 
 ## Static APK, resources and archive
 
@@ -123,9 +123,9 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `frida_run_script` | `{"package":...,"script_name":"ssl_pinning_universal"}` | `ok`; spawn path |
 | `frida_memdump` | `{"package":...,"max_range_mb":1,"output_dir":...}` | `ok`; 562 ranges on a real app |
 | `frida_find_bytes` | `{"search_string":"something"}` | `ok`; empty matches are valid |
-| `frida_spawn_hluda` | `{"package":...}` | `ok` on port 27043; the note says the server build is expected, not verified |
+| `frida_spawn_hluda` | `{"package":...}` | `ok` only when a locally built hluda server answers on 27043; StrongR-Frida has no published 17.x binaries, so the result says the hluda-level bypass is NOT active and falls back to the stealth default |
 | `ssl_kill_switch` | `{"package":...}` | `ok`; note is native-only when frida 17 has no Java bridge |
-| `objection_run` | `{"package":...,"command":"android root"}` | `ok`; honors the configured endpoint |
+| `objection_run` | `{"package":...,"command":"env"}` with the stealth endpoint set | `ok`; a jailed-device failure carries the endpoint remedy |
 
 ## Network
 

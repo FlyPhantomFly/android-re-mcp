@@ -428,6 +428,17 @@ class DynamicHandler:
                 capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                        stdin=subprocess.DEVNULL,
             )
+            text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+            if proc.returncode != 0 and "need Gadget to attach on jailed Android" in text:
+                return {
+                    "status": "error",
+                    "tool": "objection",
+                    "error": "objection could not reach a root frida-server (jailed device)",
+                    "hint": ("Set ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337 for the stealth "
+                             "server, or run a stock server on 27042; then retry objection_run."),
+                    "output": {"stdout": proc.stdout, "stderr": proc.stderr},
+                    "raw": proc.stdout,
+                }
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
                 "tool": "objection",

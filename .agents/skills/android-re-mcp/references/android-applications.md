@@ -112,7 +112,9 @@ Device work: `adb_devices`, then `adb_shell`, `adb_install`, `adb_pull`/
 `adb_push`, `adb_logcat_start/read/stop`, `adb_ui_dump`,
 `scrcpy_start`/`scrcpy_screenshot`. Frida: `frida_server_push` installs the
 stealth server; `frida_spawn`/`frida_attach`/`frida_inject` drive hooks;
-`frida_spawn_hluda` for targets that detect the stock server;
+`frida_spawn_hluda` for targets that detect the stock server (StrongR-Frida
+has no published 17.x binaries; use the stealth server unless you have a
+locally built hluda server);
 `frida_memdump`/`frida_find_bytes` for memory; `rasp_identify` before any
 attach on protected targets, and `rasp_bypass` plus the knowledge-pack
 playbooks when the target wins the first round.
