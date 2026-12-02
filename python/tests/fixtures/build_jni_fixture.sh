@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Build the jni_bindings fixtures:
+#
+#   python/tests/fixtures/jni_fixture.dex  — classes.dex whose JniBridge/Other
+#       classes carry ACC_NATIVE declarations (javac + d8)
+#   python/tests/fixtures/libjni_fixture.so — an arm64 shared library with
+#       JNI-shaped exports and a static JNINativeMethod table in
+#       .data.rel.ro (NDK aarch64 clang)
+#
+# Both artifacts are committed so the tests run hermetically in CI (no SDK,
+# no NDK). They are our own fixtures — hence the explicit .gitignore
+# exceptions next to the notesdemo.apk one. Rebuild after editing the
+# sources and re-commit both together:
+#
+#     bash tests/fixtures/build_jni_fixture.sh
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+D8="${D8:-$SDK/build-tools/34.0.0/d8}"
+NDK_HOST="${NDK_HOST:-$SDK/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin}"
+CC="${CC:-$NDK_HOST/aarch64-linux-android21-clang}"
+
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+
+# ── dex with native declarations ──────────────────────────────────────────
+mkdir -p "$TMP/classes"
+if ! javac --version >/dev/null 2>&1; then
+    javac -source 8 -target 8 -d "$TMP/classes" "$HERE"/jni-src/*.java
+else
+    javac --release 8 -d "$TMP/classes" "$HERE"/jni-src/*.java
+fi
+(cd "$TMP/classes" && "$D8" --release --min-api 21 --output "$HERE" \
+    com/example/notes/JniBridge.class com/example/notes/Other.class)
+mv "$HERE/classes.dex" "$HERE/jni_fixture.dex"
+
+# ── arm64 JNI library ─────────────────────────────────────────────────────
+"$CC" -shared -O2 -o "$HERE/libjni_fixture.so" "$HERE/jni-src/jni_lib.c"
+
+echo "built $(ls -l "$HERE/jni_fixture.dex" | awk '{print $5}') bytes dex, " \
+     "$(ls -l "$HERE/libjni_fixture.so" | awk '{print $5}') bytes .so"
