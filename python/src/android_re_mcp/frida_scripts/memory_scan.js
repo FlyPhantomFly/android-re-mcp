@@ -42,7 +42,7 @@ function _normaliseHex(h) {
 
 function _preview(addr) {
     try {
-        var bytes = Memory.readByteArray(addr, 64);
+        var bytes = addr.readByteArray(64);
         var u8 = new Uint8Array(bytes);
         var hex = [];
         var ascii = "";

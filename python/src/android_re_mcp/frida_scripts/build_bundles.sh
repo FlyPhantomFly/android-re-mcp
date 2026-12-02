@@ -48,9 +48,10 @@ for f in "$HERE"/src/*.js; do
 done
 
 echo "[*] Verifying config-protocol and bridge markers..."
-for out in "$HERE"/*.js; do
-    name="$(basename "$out" .js)"
+for src in "$HERE"/src/*.js; do
+    name="$(basename "$src" .js)"
     [ "$name" = "memory_scan" ] && continue
+    out="$HERE/$name.js"
     n_recv=$(grep -c 'recv("config"' "$out" || true)
     n_bridge=$(grep -c "frida-java-bridge" "$out" || true)
     if [ "$n_recv" -lt 2 ] || [ "$n_bridge" -lt 1 ]; then

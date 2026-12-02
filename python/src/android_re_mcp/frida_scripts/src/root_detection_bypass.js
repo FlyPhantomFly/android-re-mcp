@@ -110,11 +110,11 @@ Java.perform(function () {
     // 7. Native libc access() on su paths
     ["access", "fopen", "open", "stat"].forEach(function (fn) {
         try {
-            var addr = Module.findExportByName("libc.so", fn);
+            var addr = Process.getModuleByName("libc.so").getExportByName(fn);
             if (!addr) return;
             Interceptor.attach(addr, {
                 onEnter: function (args) {
-                    var value = Memory.readCString(args[0]) || "";
+                    var value = args[0].readCString() || "";
                     var lowered = value.toLowerCase();
                     if (lowered.indexOf("su") === (lowered.length - 2) || lowered.indexOf("magisk") >= 0) {
                         this._blocked = true;
