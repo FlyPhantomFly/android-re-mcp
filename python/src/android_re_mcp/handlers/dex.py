@@ -537,6 +537,13 @@ class DexHandler:
                 cli_args += ["--era", str(args["era"])]
             result = self._run("dex_read_class_outline", cli_args)
             if result.get("status") == "ok":
+                mapping_path = args.get("mapping_path")
+                if mapping_path:
+                    annotated = mapping_mod.annotate_result(result, mapping_path, class_name)
+                    if annotated.get("status") == "error":
+                        result["mapping_error"] = annotated
+                    else:
+                        result = annotated
                 return result
             last = result
         if last is not None and last.get("status") == "ok":

@@ -327,7 +327,9 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                 return [], [f"machine {machine} is not supported for table attribution"]
             relative = {v for k, v in reloc_enum.items() if k.endswith("_RELATIVE")}
             absolute = {v for k, v in reloc_enum.items()
-                        if k.endswith("_ABS64") or k.endswith("_ABS32") or k.endswith("_ABS")}
+                        if k.endswith("_ABS64") or k.endswith("_ABS32")
+                        or k.endswith("_ABS") or k in ("R_X86_64_64", "R_X86_64_32",
+                                                       "R_X86_64_32S")}
 
             def read_at(vaddr: int, size: int) -> Optional[bytes]:
                 for seg in elf.iter_segments():
@@ -347,6 +349,7 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
 
             # relocation map: vaddr -> (resolved value | None, kind, note)
             relocs: dict[int, tuple[Optional[int], str]] = {}
+            unsupported_relocs: dict[int, int] = {}
             data_sections = [s for s in elf.iter_sections()
                              if s.name in (".data.rel.ro", ".data") and s["sh_size"]]
             scanned_ranges = [(s["sh_addr"], s["sh_addr"] + s["sh_size"]) for s in data_sections]
@@ -371,9 +374,10 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                             value = sym["st_value"] or None
                         relocs[offset] = (value, "symbol")
                     elif any(lo <= offset < hi for lo, hi in scanned_ranges):
-                        unknowns.append(f"relocation type {rtype} at {offset:#x} inside a scanned "
-                                        "data section is not a supported relative/absolute form — "
-                                        "that pointer is unknown")
+                        unsupported_relocs[rtype] = unsupported_relocs.get(rtype, 0) + 1
+            for rtype, count in unsupported_relocs.items():
+                unknowns.append(f"{count} relocation(s) of unsupported type {rtype} inside the "
+                                "scanned data sections — the pointers they write are unknown")
 
             rows: list[dict[str, Any]] = []
             for section in data_sections:
@@ -623,8 +627,11 @@ class JniHandler:
                                   "unexamined": libraries["unexamined"],
                                   "requested": libraries["requested"]},
                     "complete": scope_complete,
-                    "note": "matched means candidate presence was observed; it is never "
-                            "uniqueness, registration or invocation",
+                    "note": ("matched means candidate presence was observed; it is never "
+                             "uniqueness, registration or invocation. unmatched means no static "
+                             "candidate exists in the examined scope — runtime registration "
+                             "(e.g. RegisterNatives from code paths this scan does not read) "
+                             "can still bind such declarations"),
                 },
                 "declarations": decl_rows, **decl_info,
                 "libraries": [{

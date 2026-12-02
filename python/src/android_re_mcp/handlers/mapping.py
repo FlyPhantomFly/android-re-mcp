@@ -217,7 +217,18 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
             parsed.by_obfuscated.setdefault(current.obfuscated, []).append(current)
             continue
         member_line = line.strip()
-        method_match = _METHOD_LINE.match(member_line)
+        # R8 prefixes member lines with inline-frame ranges: "1:6:int
+        # add(int):6:6 -> a". Strip the range chain, remember it was there,
+        # and match the signature on the remainder (falling back to the
+        # original text for fields).
+        frames = ""
+        frame_match = re.match(r"^(?:\d+:\d+:)+(?!$)", member_line)
+        if frame_match and "(" in member_line:
+            frames = frame_match.group(0)
+            member_line_stripped = member_line[len(frames):]
+        else:
+            member_line_stripped = member_line
+        method_match = _METHOD_LINE.match(member_line_stripped)
         if method_match and current is not None:
             record = MethodRecord(method_match.group(1), method_match.group(2),
                                   method_match.group(3), method_match.group(4),
