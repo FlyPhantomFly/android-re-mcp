@@ -42,6 +42,7 @@ Thumbs.db
 
 # Logs
 reports/
+docs/review/
 *.log
 audit-Nov.18.log
 npm-debug.log*
