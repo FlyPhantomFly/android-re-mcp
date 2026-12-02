@@ -43,6 +43,31 @@ surgery family against the pinned dexfile-cli jar; `inject_gadget` embeds a
 Frida gadget. Every writer is output-only and the guard requires absolute
 paths inside the allowed directories.
 
+## Obfuscated release builds: mapping.txt is the remedy
+
+A release build shrunk by R8 or ProGuard renames classes and members. Without
+the build's `mapping.txt`, pseudocode from such a build is a dead end: every
+class is `a.b.c`, every member `a`. The mapping file ships next to the release
+APK (R8 emits it with `--pg-map-output`; it is the app's own artifact, not
+something to synthesize).
+
+`mapping_lookup` resolves observed (obfuscated) symbols against it: pass the
+raw DEX class name, then a method name with its DEX prototype
+(`descriptor`, e.g. `(Ljava/lang/String;)V`) — two overloads may share an
+obfuscated name, and only the descriptor may pick; a name match whose
+descriptor does not verify is never reported as mapped. Statuses are facts:
+`mapped`, `ambiguous` (with candidates and a reason — never a winner),
+`unmapped` (a fact about the mapping file, not a failure). The response
+always carries the mapping's identity (sha256, header facts including
+`pg_map_id`) and a bounded sample of malformed lines.
+
+For reading code, pass `mapping_path` to `dex_read_pseudocode` (plus
+`descriptor` when you asked for a `method` slice) or `dex_read_class_outline`:
+the result carries a clearly-marked `mapping` block with the deobfuscated
+identity, while the code text keeps the raw names — a reader can always tell
+the two apart. If the mapping cannot be read, the block reports why and the
+pseudocode stays unchanged.
+
 ## Device, runtime, traffic
 
 Device work: `adb_devices`, then `adb_shell`, `adb_install`, `adb_pull`/

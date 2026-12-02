@@ -46,6 +46,7 @@ from android_re_mcp.handlers.network import NetworkHandler
 from android_re_mcp.handlers.proxypin import ProxyPinHandler
 from android_re_mcp.handlers.patcher import PatcherHandler
 from android_re_mcp.handlers.apkeditor import ApkEditorHandler
+from android_re_mcp.handlers.mapping import MappingHandler
 from android_re_mcp.handlers.rasp import RaspHandler
 from android_re_mcp.handlers.signing import SigningHandler
 from android_re_mcp.handlers.apkdiff import ApkDiffHandler
@@ -911,6 +912,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "class_name": {"type": "string", "description": "Dotted name, e.g. com.example.Foo"},
                 "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
+                "mapping_path": {"type": "string",
+                                 "description": "Optional mapping.txt (R8/ProGuard): attaches the "
+                                                "clearly-marked `mapping` block with the deobfuscated "
+                                                "class identity (outline members keep raw names)"},
             },
             "required": ["class_name"],
         },
@@ -933,6 +938,14 @@ TOOL_SCHEMAS: list[dict] = [
                 "cache_dir": {"type": "string", "description": "Default: data dir /jadx-cache/<apk-stem>"},
                 "offset_lines": {"type": "integer", "default": 0},
                 "max_lines": {"type": "integer", "default": 400},
+                "mapping_path": {"type": "string",
+                                 "description": "Optional mapping.txt (R8/ProGuard): attaches the "
+                                                "clearly-marked `mapping` block with the "
+                                                "deobfuscated class/method identity — the code text "
+                                                "keeps the raw names"},
+                "descriptor": {"type": "string",
+                               "description": "DEX prototype of `method` (e.g. (Ljava/lang/String;)V) — "
+                                              "verifies the mapping match instead of trusting the name"},
             },
             "required": ["apk_path", "class_name"],
         },
@@ -1183,6 +1196,49 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["input_path", "output_apk"],
+        },
+    },
+    # ── R8/ProGuard mapping application ───────────────────────────────────
+    {
+        "name": "mapping_lookup",
+        "description": (
+            "Resolve observed (obfuscated) R8/ProGuard symbols against a build's "
+            "mapping.txt. A class needs one record for its raw name; a method "
+            "must also match its DEX prototype (descriptor) and a field its DEX "
+            "type — a name match whose descriptor does not verify is never "
+            "reported as mapped. Statuses are facts: mapped, ambiguous "
+            "(multiple-records / descriptor-mismatch / type-mismatch, with "
+            "candidates, never a winner), unmapped. The mapping identity "
+            "(sha256, header facts incl. pg_map_id) and a bounded malformed-line "
+            "sample are always returned. Also attaches to "
+            "dex_read_pseudocode / dex_read_class_outline via their "
+            "mapping_path argument."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "mapping_path": {"type": "string",
+                                 "description": "Absolute path to mapping.txt (R8: "
+                                                "--pg-map-output; ships next to the release APK)"},
+                "class_name": {"type": "string",
+                               "description": "The obfuscated class name as seen in the DEX "
+                                              "(e.g. a.b.c); omit for a parse summary only"},
+                "method_name": {"type": "string",
+                                "description": "Obfuscated method name within that class"},
+                "descriptor": {"type": "string",
+                               "description": "DEX prototype (e.g. (Ljava/lang/String;)V) — "
+                                              "required to disambiguate overloads; a name-only "
+                                              "match across overloads is ambiguous"},
+                "field_name": {"type": "string",
+                               "description": "Obfuscated field name within that class"},
+                "field_type": {"type": "string",
+                               "description": "DEX field type (e.g. Ljava/lang/String;) to "
+                                              "verify a field match"},
+                "max_candidates": {"type": "integer", "default": 8,
+                                   "description": "Candidates shown for ambiguous results, "
+                                                  "hard cap 32"},
+            },
+            "required": ["mapping_path"],
         },
     },
     # ── Flutter / Dart — Gap #2 ────────────────────────────────────────────
@@ -2015,6 +2071,7 @@ def create_server() -> Server:
     dex = DexHandler()
     apkops = ApkOpsHandler()
     apkeditor = ApkEditorHandler()
+    mapping = MappingHandler()
     patcher = PatcherHandler()
 
     # Dispatch table: tool_name → callable(args) → dict
@@ -2108,6 +2165,7 @@ def create_server() -> Server:
         "dex_split": dex.dex_split,
         "dex_swap": dex.dex_swap,
         "dex_read_class_outline": dex.dex_read_class_outline,
+        "mapping_lookup": mapping.mapping_lookup,
         "dex_read_pseudocode": dex.dex_read_pseudocode,
         "dex_validate": dex.dex_validate,
         "dex_merge": dex.dex_merge,

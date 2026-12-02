@@ -28,6 +28,8 @@ import shutil
 import subprocess
 import tempfile
 import time
+
+from android_re_mcp.handlers import mapping as mapping_mod
 import zipfile
 from pathlib import Path
 
@@ -537,6 +539,14 @@ class DexHandler:
             if result.get("status") == "ok":
                 return result
             last = result
+        if last is not None and last.get("status") == "ok":
+            mapping_path = args.get("mapping_path")
+            if mapping_path:
+                annotated = mapping_mod.annotate_result(last, mapping_path, class_name)
+                if annotated.get("status") == "error":
+                    last["mapping_error"] = annotated
+                else:
+                    last = annotated
         return last or {"status": "error", "tool": "dex_read_class_outline",
                         "error": "no dex targets to search"}
 
@@ -629,6 +639,18 @@ class DexHandler:
         if offset + len(window) < total:
             out["truncated"] = True
             out["hint"] = f"offset_lines={offset + len(window)} for the next page"
+        # mapping_path: attach the clearly-marked deobfuscation block (the
+        # code text keeps jadx's raw names; the block carries the originals)
+        mapping_path = args.get("mapping_path")
+        if mapping_path:
+            annotated = mapping_mod.annotate_result(out, mapping_path, class_name,
+                                                    method, args.get("descriptor"))
+            if annotated.get("status") == "error":
+                annotated["tool"] = "dex_read_pseudocode"
+                annotated["note"] = "the pseudocode above is unchanged; the mapping could not be applied"
+                return {"status": "ok", "tool": "dex_read_pseudocode",
+                        "output": out, "mapping_error": annotated}
+            out = annotated
         return {"status": "ok", "tool": "dex_read_pseudocode", "output": out}
 
     @staticmethod
