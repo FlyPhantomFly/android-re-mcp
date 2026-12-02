@@ -21,7 +21,7 @@ One package, on PyPI as `android-re-mcp`.
 
 `pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **95 tools over one Android target at a time** (94 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
 
-An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md) — adapted from the REA project's skill design, rebranded for this server's tool set.
+An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs all of those in one call and scores the protection tier.
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
