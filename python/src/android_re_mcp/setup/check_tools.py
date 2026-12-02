@@ -367,7 +367,8 @@ def check_all_tools() -> dict:
     checks: list[ToolStatus] = [
         # ── Core static analysis ───────────────────────────────────────────
         _check_binary("apktool", hint="Run android-re-mcp --setup, or install apktool yourself",
-                      used_by=["apk_decompile", "inject_gadget", "apk_rebuild_sign"]),
+                      used_by=["apk_decompile", "android_api_extractor", "inject_gadget",
+                               "apk_rebuild_sign"]),
         _check_binary("jadx", "--version", hint="Run android-re-mcp --setup, or install jadx yourself",
                       used_by=["apk_decompile_java"]),
         _check_binary("apkid", "--version", kind="python", hint="Run android-re-mcp --setup, or install apkid yourself",
@@ -452,16 +453,15 @@ def check_all_tools() -> dict:
             ),
             java_hint="Install JDK 8+ (APKEditor targets Java 8) and ensure java is on PATH",
         ),
-        _check_file(
-            "smali.jar", [str(tools_dir / "smali.jar")],
-            hint="apktool bundles smali; standalone jars are on Maven Central (com.android.tools.smali)",
-            used_by=[],
-        ),
-        _check_file(
-            "baksmali.jar", [str(tools_dir / "baksmali.jar")],
-            hint="apktool bundles baksmali; standalone jars are on Maven Central (com.android.tools.smali)",
-            used_by=[],
-        ),
+        # smali/baksmali are deliberately absent: no tool invokes standalone
+        # jars. apktool bundles both internally (apk_decompile's smali tree,
+        # apk_rebuild_sign's rebuild), the pinned dexfile-cli covers smali-level
+        # dex surgery (dex_assemble, dex_read_class_outline, dex_patch), and
+        # smali_patch is a pure-Python worker. An operator who wants the
+        # standalone jars for their own use gets the pointer from
+        # install_tool("smali") / ("baksmali") — Maven Central, or the apktool
+        # bundle — and that is guidance, not a check row that would always
+        # report missing.
         _check_binary("Il2CppDumper", hint="Run android-re-mcp --setup, or install il2cppdumper yourself",
                       used_by=["il2cpp_dump"]),
 
