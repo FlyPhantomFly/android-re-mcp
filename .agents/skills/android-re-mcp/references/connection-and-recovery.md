@@ -18,7 +18,8 @@ Raise the client's per-call timeout instead of re-issuing long work.
 
 - **`missing_tool`** with a hint naming one tool: run `check_tools` once to see
   the whole inventory, then `install_tool <name>` for the pinned download, or
-  `android-re-mcp --setup` for the core set. A jar pinned by SHA that exists
+  `android-re-mcp --setup` for the core set (preview with `--setup --plan` — it renders
+  every action read-only and installs nothing). A jar pinned by SHA that exists
   but hashes differently is reported stale — replace it with the same install
   command; do not edit around the pin.
 - **A guard refusal (`GuardError`)** — a path outside

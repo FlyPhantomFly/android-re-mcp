@@ -357,21 +357,20 @@ def install_tool(tool_name: str) -> dict:
 
 
 def install_all_missing_tools() -> None:
-    """Check all tools and install the missing ones."""
-    from android_re_mcp.setup.check_tools import check_all_tools
+    """Check all tools and install the missing ones.
 
-    print("[*] Analyzing current environment...")
-    tools = check_all_tools().get("tools", {})
+    One code path for --setup and --setup --plan: build the plan, render it,
+    then apply it (--plan stops after the render). The plan's steps drive the
+    apply loop, so the printed summary and the actions stay in lockstep."""
+    plan = build_setup_plan()
+    print(render_setup_plan(plan))
+    if _PLAN_ONLY:
+        print("[*] Plan only: nothing was installed, downloaded or changed.")
+        return
 
-    core_tools = [
-        "apktool", "jadx", "uber-apk-signer", "dexfile-cli", "il2cppdumper",
-        "adb", "scrcpy",
-        "frida", "frida-tools", "objection",
-        "androguard", "apkid", "apkleaks", "quark-engine", "mitmproxy",
-    ]
-
-    for t in core_tools:
-        if tools.get(t, {}).get("available", False):
+    for step in plan["steps"]:
+        t = step["tool"]
+        if step["action"] == "none":
             print(f"[+] Found: {t} (ready)")
             continue
         print(f"[-] Missing: {t}, installing...")
@@ -383,3 +382,95 @@ def install_all_missing_tools() -> None:
             print(f"  [!] {t}: {err}")
             if res.get("instructions"):
                 print(f"      {res['instructions']}")
+
+
+# Set by --setup --plan (android_re_mcp.__main__): render the plan and stop.
+_PLAN_ONLY = False
+
+
+def core_setup_tools() -> list[str]:
+    """The tools --setup ensures, in setup order."""
+    return [
+        "apktool", "jadx", "uber-apk-signer", "dexfile-cli", "il2cppdumper",
+        "adb", "scrcpy",
+        "frida", "frida-tools", "objection",
+        "androguard", "apkid", "apkleaks", "quark-engine", "mitmproxy",
+    ]
+
+
+def _plan_step(tool: str, status: dict) -> dict:
+    """What applying --setup would do for one tool, as data. Purely
+    descriptive: the real installer owns the exact bytes and commands."""
+    if status.get("available", False):
+        return {"tool": tool, "action": "none",
+                "detail": f"already available ({status.get('version') or 'detected'})"}
+    if tool in _BINARY_INSTALLERS:
+        pin = _PINNED.get(_PLAN_PIN_KEYS.get(tool, tool))
+        if pin:
+            detail = f"download {pin[0]} (sha256 {pin[1][:16]}…)"
+        else:
+            detail = "pinned installer"
+        return {"tool": tool, "action": "install", "detail": detail,
+                "target": str(tools_dir() / _PLAN_TARGETS.get(tool, tool))}
+    if tool in _PIP_TOOLS:
+        return {"tool": tool, "action": "pip install",
+                "detail": f"pip install {_PIP_TOOLS[tool]}"}
+    manual = _MANUAL_TOOLS.get(tool)
+    if manual:
+        return {"tool": tool, "action": "manual", "detail": manual}
+    return {"tool": tool, "action": "unknown",
+            "detail": "no automated recipe; install_tool will report manual steps"}
+
+
+# Which pinned file key each binary-installer tool's plan row shows, and where
+# it lands. Kept in lockstep with _BINARY_INSTALLERS by test_setup_plan.
+_PLAN_PIN_KEYS = {
+    "apktool": "apktool.jar",
+    "jadx": "jadx.zip",
+    "uber-apk-signer": "uber-apk-signer.jar",
+    "dexfile-cli": "dexfile-cli.jar",
+    "il2cppdumper": "il2cppdumper.zip",
+}
+_PLAN_TARGETS = {
+    "apktool": "apktool.jar",
+    "jadx": "jadx/",
+    "uber-apk-signer": "signing/uber-apk-signer.jar",
+    "dexfile-cli": "dexfile-cli.jar",
+    "il2cppdumper": "il2cppdumper/",
+}
+
+
+def build_setup_plan() -> dict:
+    """Read-only plan of what --setup would do right now.
+
+    Performs no download, install, pip or config write; the only execution is
+    check_all_tools' own read-only version probes. Planning errors (a tool
+    check crashing) are surfaced, not swallowed: the caller decides the exit
+    code."""
+    from android_re_mcp.setup.check_tools import check_all_tools
+
+    tools = check_all_tools().get("tools", {})
+    steps = [_plan_step(t, tools.get(t, {})) for t in core_setup_tools()]
+    return {
+        "mode": "android-re-mcp-setup-plan",
+        "tools_dir": str(tools_dir()),
+        "steps": steps,
+        # everything the apply loop would send to install_tool (binary
+        # downloads, pip installs, manual-reported tools)
+        "would_install": [s["tool"] for s in steps if s["action"] != "none"],
+        "already_ready": [s["tool"] for s in steps if s["action"] == "none"],
+    }
+
+
+def render_setup_plan(plan: dict) -> str:
+    """Human-readable plan; --setup prints the same summary before applying."""
+    lines = ["[*] Setup plan (read-only): what --setup would do right now"]
+    lines.append(f"    tools directory: {plan['tools_dir']}")
+    for step in plan["steps"]:
+        marker = "=" if step["action"] == "none" else "-"
+        lines.append(f"  [{marker}] {step['tool']}: {step['action']} — {step['detail']}")
+    if plan["would_install"]:
+        lines.append(f"    would install: {', '.join(plan['would_install'])}")
+    if plan["already_ready"]:
+        lines.append(f"    already ready: {', '.join(plan['already_ready'])}")
+    return "\n".join(lines)

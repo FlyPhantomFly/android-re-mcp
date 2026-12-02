@@ -34,7 +34,10 @@ without a result, do not repeat the unchanged call and do not assume the server
 stopped; the deadline distinction in the recovery reference explains which side
 timed out.
 
-`android-re-mcp --setup` installs the pinned tool set into the operator's tools
+`android-re-mcp --setup --plan` previews the whole setup — pinned downloads with their
+hashes, target paths, pip installs — without touching anything; run it before a real
+`--setup` on a machine you do not manage. The real `--setup` installs the pinned tool set
+into the operator's tools
 directory (never into a project); `check_tools` reports every tool with its
 `used_by` list and an install hint per missing entry; `install_tool` installs
 one tool from a pinned, SHA-verified download. Setup never installs Node, Java,

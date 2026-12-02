@@ -48,6 +48,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Automatically download and install all missing RE tools into ~/tools",
     )
+    p.add_argument(
+        "--plan",
+        action="store_true",
+        help="With --setup: print the read-only setup plan (downloads, targets, versions) "
+             "and exit without installing anything. Also accepted alone.",
+    )
     return p
 
 
@@ -61,6 +67,21 @@ def main() -> None:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         stream=sys.stderr,
     )
+
+    if args.plan:
+        # --setup --plan (and bare --plan) render the plan and exit: no
+        # download, no install, no config write. Documented as the plan-only
+        # behavior; a real --setup never stops here.
+        from android_re_mcp.setup import install_tool as installer
+
+        installer._PLAN_ONLY = True
+        try:
+            installer.build_setup_plan()
+            installer.install_all_missing_tools()
+        except Exception as exc:  # noqa: BLE001 — planning errors are the CLI's to report
+            print(f"[*] Setup plan failed: {exc}", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(0)
 
     if args.setup:
         print("[*] Starting zero-touch automated setup...")
