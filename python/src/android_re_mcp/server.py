@@ -47,6 +47,7 @@ from android_re_mcp.handlers.proxypin import ProxyPinHandler
 from android_re_mcp.handlers.patcher import PatcherHandler
 from android_re_mcp.handlers.apkeditor import ApkEditorHandler
 from android_re_mcp.handlers.mapping import MappingHandler
+from android_re_mcp.handlers.jni import JniHandler
 from android_re_mcp.handlers.rasp import RaspHandler
 from android_re_mcp.handlers.signing import SigningHandler
 from android_re_mcp.handlers.apkdiff import ApkDiffHandler
@@ -1241,6 +1242,48 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["mapping_path"],
         },
     },
+    # ── JNI binding discovery (static, native) ────────────────────────────
+    {
+        "name": "jni_bindings",
+        "description": (
+            "Link ACC_NATIVE declarations from the APK's root classes*.dex to "
+            "JNI candidates in the bundled ELF libraries: exported symbols "
+            "whose names follow the JNI derivation rules (short form, and the "
+            "__-suffixed long form for overloads) plus static "
+            "JNINativeMethod-shaped pointer rows in the libraries' data "
+            "sections. Pure static byte reading — the APK is never loaded "
+            "into a decompiler and nothing is executed. matched means "
+            "candidate presence was observed; it is never uniqueness, "
+            "registration or invocation. A partial scan (an unexamined ABI, a "
+            "library that failed to parse, a dex above the entry cap) turns "
+            "absence into unknown, never unmatched, and the scan scope is "
+            "part of every result. Table rows carry no class name: a unique "
+            "(name, descriptor) pair in the complete inventory attributes the "
+            "row, several classes stay ambiguous, unresolved pointers stay "
+            "unknown."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "apk_path": {"type": "string",
+                             "description": "Absolute path to the APK"},
+                "abis": {"type": "array", "items": {"type": "string"},
+                         "description": "ABIs to examine (e.g. [\"arm64-v8a\"]); omitted = all "
+                                        "bundled libraries"},
+                "library_paths": {"type": "array", "items": {"type": "string"},
+                                  "description": "Exact logical APK paths (lib/<abi>/<name>.so) "
+                                                 "to examine; omitted = all"},
+                "class_name": {"type": "string",
+                               "description": "Exact raw class name filter (dotted); never "
+                                              "narrows the inventory used for table attribution"},
+                "method_names": {"type": "array", "items": {"type": "string"},
+                                 "description": "Raw method-name filters"},
+                "descriptors": {"type": "array", "items": {"type": "string"},
+                                "description": "Raw DEX prototype filters"},
+            },
+            "required": ["apk_path"],
+        },
+    },
     # ── Flutter / Dart — Gap #2 ────────────────────────────────────────────
     {
         "name": "flutter_version",
@@ -2072,6 +2115,7 @@ def create_server() -> Server:
     apkops = ApkOpsHandler()
     apkeditor = ApkEditorHandler()
     mapping = MappingHandler()
+    jni = JniHandler()
     patcher = PatcherHandler()
 
     # Dispatch table: tool_name → callable(args) → dict
@@ -2166,6 +2210,7 @@ def create_server() -> Server:
         "dex_swap": dex.dex_swap,
         "dex_read_class_outline": dex.dex_read_class_outline,
         "mapping_lookup": mapping.mapping_lookup,
+        "jni_bindings": jni.jni_bindings,
         "dex_read_pseudocode": dex.dex_read_pseudocode,
         "dex_validate": dex.dex_validate,
         "dex_merge": dex.dex_merge,
