@@ -15,6 +15,7 @@ Conventions carried over from that plan:
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import logging
@@ -673,7 +674,7 @@ class ApkOpsHandler:
         base = Path(smali_dir) if smali_dir else Path(apk_path)
         # 1. pending-edit detection: .bak files left by dex_patch/dex_swap/smali_patch
         pending = sorted(str(p) for p in base.rglob("*.bak")) if base.is_dir() else \
-            sorted(str(p) for p in base.parent.glob(base.name + "*.bak"))
+            sorted(str(p) for p in base.parent.glob(glob.escape(base.name) + "*.bak"))
         stats["pending_edits"] = pending[:10]
         if pending:
             warnings.append({"code": "PENDING_EDITS",
