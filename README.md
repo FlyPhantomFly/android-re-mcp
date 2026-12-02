@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?* 
 
-The assistant picks from 96 tools (95 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 97 tools (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -19,7 +19,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **96 tools over one Android target at a time** (95 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **97 tools over one Android target at a time** (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
 
 An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
 
@@ -262,6 +262,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `dex_read_class_outline` | per-class dex outline (`class_name`) without decompiling: super, interfaces, access flags, fields (name/type/flags), methods (name/descriptor/flags/registers); optional `api`/`era` pin the read; archive entries with `..`/absolute names are skipped (never written outside the scratch dir); optional `mapping_path` attaches the clearly-marked `mapping` block (deobfuscated class identity) | dexfile-cli.jar |
 | `dex_read_pseudocode` | targeted Java pseudocode for `class_name` via jadx `--single-class` (fast incremental cache); line paging, `method` gives a brace-matched slice; optional `mapping_path` (+ `descriptor` for the method slice) attaches the clearly-marked `mapping` block | jadx |
 | `mapping_lookup` | resolve observed (obfuscated) R8/ProGuard symbols against `mapping_path` (absolute mapping.txt): `class_name` (the raw DEX name), `method_name` + `descriptor` (DEX prototype — required to disambiguate overloads; a name match whose descriptor does not verify is never `mapped`), `field_name` + `field_type`, `max_candidates`; statuses are facts (mapped / ambiguous with candidates + reason / unmapped), the mapping identity (sha256, header facts incl. `pg_map_id`) and a bounded malformed-line sample always come back; files without class records are refused. `dex_read_class_outline` and `dex_read_pseudocode` accept `mapping_path` (pseudocode also `descriptor`) to attach the clearly-marked `mapping` block — the code text keeps the raw names | nothing |
+| `jni_bindings` | link `apk_path`'s ACC_NATIVE declarations (root classes*.dex, with dex indices) to JNI candidates in the bundled ELF libraries: exports matching the JNI derivation rules (short form; `__`-suffixed long form with `Ljava_lang_String_2`/`_3B`-style escapes for overloads) plus static JNINativeMethod-shaped pointer rows from the libraries' data sections. `abis`/`library_paths` scope the scan, `class_name`/`method_names`/`descriptors` filter rows (class filters never narrow table attribution). matched = candidate presence observed, never uniqueness/registration/invocation; partial scans turn absence into `unknown`; table rows attribute uniquely only for a (name, descriptor) pair unique in the complete inventory — ambiguous across classes, unknown pointers stay unknown | nothing (pyelftools) |
 | `dex_validate` | dex-level diagnostics — the analog of smali_diagnostics, from DexFile's ClassPath/analysis package: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures; references whose hierarchy leaves the dex are counted `references_unknown`, never flagged; `issues_total`/`truncated` keep caps honest; optional `api`/`era` pin the read ladder. | dexfile-cli.jar |
 | `dex_merge` | merge multiple dex files into one (reverse of `dex_split`): class-collision detection, era-consistent target, `allow_cdex` opt-in for standalone cdex output; 64K failures name the section and suggest sharding the inputs; optional `api`/`era`/`allow_ambiguous`. | dexfile-cli.jar |
 

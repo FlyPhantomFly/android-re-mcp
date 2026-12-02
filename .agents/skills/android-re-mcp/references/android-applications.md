@@ -68,6 +68,42 @@ identity, while the code text keeps the raw names — a reader can always tell
 the two apart. If the mapping cannot be read, the block reports why and the
 pseudocode stays unchanged.
 
+## JNI linking: native declarations and their candidates
+
+`jni_bindings` reads an APK's root `classes*.dex` statically (androguard) and
+lists every `ACC_NATIVE` method with its DEX indices, then links each
+declaration to two kinds of candidates in the bundled ELF libraries:
+
+- exported symbols whose names follow the JNI derivation rules — the short
+  form (`Java_com_example_Foo_readTag`, with `_1`/`_2`/`_3`/`_0xxxx` escaping
+  of the fully-qualified name) and the long form for overloads
+  (`..._writeTag__Ljava_lang_String_2_3B`), and
+- static `JNINativeMethod`-shaped pointer rows (`{name*, sig*, fn*}`) found in
+  the libraries' data sections, resolved through their relocations.
+
+Read the statuses as facts, not conclusions:
+
+- `matched` means candidate presence was observed. It is never uniqueness,
+  never proof that `RegisterNatives` ran, never proof of invocation.
+- `ambiguous` means several candidates or several classes remain — including
+  the common case where a library exports both the short and the long form of
+  one method, and the table-row case where the `(name, descriptor)` pair is
+  declared in more than one class (a table row carries no class name).
+- `unmatched` (no candidate anywhere) is only claimed when the scan scope is
+  complete; a partial scan — an unexamined ABI, a library that failed to
+  parse, a dex above the entry cap — turns the same absence into `unknown`,
+  and the scan scope (`scan_scope.complete` plus the per-side counts and
+  unknowns) is part of every result.
+- A unique `(name, descriptor)` pair in the complete inventory is what lets a
+  table row be attributed to one class — and even then the output says
+  "candidate presence, not proof of registration". A class filter on the
+  binding rows never narrows the inventory table attribution consults.
+
+Use it to plan the hook: a `matched` row gives you the export name to hook and
+the library to spawn against; an `unknown` row tells you a device-side trace
+(`frida_spawn` + module enumeration) is the next step. The APK is never
+executed by this tool.
+
 ## Device, runtime, traffic
 
 Device work: `adb_devices`, then `adb_shell`, `adb_install`, `adb_pull`/
