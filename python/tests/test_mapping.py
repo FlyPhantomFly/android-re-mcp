@@ -218,3 +218,30 @@ def test_parse_summary_counts(mapping_file):
     parsed = parse_mapping(mapping_file)
     assert parsed.summary(str(mapping_file))["methods"] == 5
     assert parsed.summary(str(mapping_file))["fields"] == 3
+
+
+def test_r8_inline_frame_prefixes_are_member_lines(tmp_path):
+    """Real R8 mappings prefix member lines with inline-frame ranges:
+    `1:6:int add(int):6:6 -> a` must resolve as the method, not a field."""
+    text = """# compiler: R8
+# pg_map_id: 477f
+com.example.notes.Calculator -> a:
+    int state -> a
+    1:6:void <init>(int):5:5 -> <init>
+    1:6:int add(int):6:6 -> a
+    1:1:java.lang.String describe():7:7 -> b
+"""
+    p = tmp_path / "r8.txt"
+    p.write_text(text)
+    handler = MappingHandler()
+    out = handler.mapping_lookup({"mapping_path": str(p), "class_name": "a",
+                                  "method_name": "a", "descriptor": "(I)I"})
+    member = out["output"]["member"]
+    assert member["status"] == "mapped"
+    assert member["original"]["name"] == "add"
+    assert member["original"]["descriptor"] == "(I)I"
+    assert member["original"]["source_line"] == 6
+    # the frame-prefixed <init> line must not become a field
+    summary = out["output"]["mapping"]
+    assert summary["fields"] == 1  # only `int state -> a`
+    assert summary["methods"] == 3
