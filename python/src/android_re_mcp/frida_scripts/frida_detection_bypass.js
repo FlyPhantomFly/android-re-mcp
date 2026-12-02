@@ -13833,18 +13833,18 @@ std_string_c_str (StdString * self)
       });
       ["ptrace", "strstr", "strncmp", "readlink"].forEach(function(fn) {
         try {
-          var addr = Module.findExportByName(null, fn);
+          var addr = Module.getGlobalExportByName(fn);
           if (!addr) return;
           Interceptor.attach(addr, {
             onEnter: function(args) {
               this._scrub = false;
               if (fn === "strstr" || fn === "strncmp") {
-                var needle = Memory.readCString(args[1]) || "";
+                var needle = args[1].readCString() || "";
                 if (needle.toLowerCase().indexOf("frida") >= 0 || needle === "27042") {
                   this._scrub = true;
                 }
               } else if (fn === "readlink") {
-                var link = Memory.readCString(args[0]) || "";
+                var link = args[0].readCString() || "";
                 this._scrub = link.indexOf("/maps") === link.length - 5;
               } else {
                 this._scrub = true;

@@ -96,6 +96,30 @@ SCRIPT_CATALOGUE: list[dict] = [
         "tags": ["network", "http", "okhttp", "webview", "dns", "request"],
         "usage": "frida -U -f <package> -l network_monitor.js --no-pause; config: {type:'config', CAPTURE_BODY:'true'}",
     },
+    {
+        "name": "ssl_multiple_unpinning",
+        "file": "ssl_multiple_unpinning.js",
+        "category": "ssl_pinning",
+        "description": "Maurizio Siddu multi-method SSL unpinning — TrustManager, OkHttp3, TrustKit, Conscrypt, WebView",
+        "tags": ["ssl", "pinning", "trustmanager", "okhttp", "trustkit", "conscrypt"],
+        "usage": "frida -U -f <package> -l ssl_multiple_unpinning.js --no-pause; no config options",
+    },
+    {
+        "name": "trace_class",
+        "file": "trace_class.js",
+        "category": "hooks",
+        "description": "Trace every declared method of a Java class (default java.net.Socket) with args and return values",
+        "tags": ["trace", "hook", "java", "class", "socket", "backtrace"],
+        "usage": "inject then post {type:'config', CLASS_NAME:'com.example.Foo'} to trace a class",
+    },
+    {
+        "name": "dex_dump",
+        "file": "dex_dump.js",
+        "category": "dump",
+        "description": "Dump dex files loaded through ART DexFileLoader OpenCommon (Android 5–16; writes under the app data dir)",
+        "tags": ["dex", "dump", "unpack", "art", "dexfileloader"],
+        "usage": "inject early via frida_spawn; no config options; check logcat/output for dumped .dex paths",
+    },
 ]
 
 _CATALOGUE_BY_NAME: dict[str, dict] = {s["name"]: s for s in SCRIPT_CATALOGUE}

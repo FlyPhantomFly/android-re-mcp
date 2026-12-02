@@ -82,6 +82,9 @@ class _Resp(io.BytesIO):
     def __exit__(self, *a):
         return False
 
+    def geturl(self):
+        return "https://example.invalid/t.jar"
+
 
 def test_download_requires_matching_sha256(tmp_path, monkeypatch):
     import hashlib
@@ -124,13 +127,13 @@ def test_every_pin_has_a_real_sha256():
 
 
 def test_frida_script_library_ships_every_catalogue_script(isolated_env):
-    """F-PY-3: the package ships its 8 scripts — the library must not be empty."""
+    """F-PY-3: the package ships its 11 scripts — the library must not be empty."""
     from android_re_mcp.frida_scripts import index
 
     expected = {
         "ssl_pinning_universal", "root_detection_bypass", "frida_detection_bypass",
         "crypto_monitor", "memory_scan", "method_tracer", "storage_monitor",
-        "network_monitor",
+        "network_monitor", "ssl_multiple_unpinning", "trace_class", "dex_dump",
     }
     assert {s["name"] for s in index.SCRIPT_CATALOGUE} == expected
     on_disk = {m["name"] for m in index.list_scripts()}
@@ -190,7 +193,7 @@ def test_shipped_scripts_use_only_frida_17_globals():
 def test_java_scripts_are_bundled_with_the_java_bridge():
     """D-9: frida 17 removed the `Java` global from script runtimes.
 
-    The seven Java-hooking scripts therefore ship as frida-compile
+    The ten Java-bridge scripts therefore ship as frida-compile
     bundles with frida-java-bridge compiled in (see build_bundles.sh);
     a raw source using the classic `Java.perform` global would die with
     `ReferenceError: 'Java' is not defined` on every modern client.
