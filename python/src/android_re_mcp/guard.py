@@ -16,7 +16,8 @@ from typing import Any
 # Host-side file arguments, by tool argument name.
 PATH_KEYS = {
     "apk_path", "bundle_path", "cache_dir", "capture_path", "dex_path", "from_file", "gadget_path",
-    "in_path", "input_path", "local", "new_path", "old_path", "output_apk", "output_dir", "output_path", "path",
+    "in_path", "input_path", "local", "mapping_path", "new_path", "old_path", "output_apk",
+    "output_dir", "output_path", "path",
     "record_file", "rules_dir", "smali_dir", "so_path", "zip_path",
 }
 # Array-valued path arguments: every element is a host path (dex_merge's
