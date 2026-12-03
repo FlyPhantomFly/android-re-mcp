@@ -275,7 +275,9 @@ class DexHandler:
                     if name.lower().endswith(".dex"):
                         counts[name] = counts.get(name, 0) + 1
                 duplicates = {name: count for name, count in counts.items() if count > 1}
-        except (zipfile.BadZipFile, OSError):
+        except (zipfile.BadZipFile, NotImplementedError, OSError):
+            # the CLI (like Android) ignores the extract-version field, so an
+            # APK CPython refuses can still extract — only the pre-flight skips
             duplicates = {}
         if duplicates:
             return {

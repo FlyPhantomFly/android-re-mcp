@@ -679,6 +679,12 @@ class JniHandler:
         try:
             with zipfile.ZipFile(apk_path) as z:
                 z.namelist()
+        except NotImplementedError as exc:
+            # CPython refuses a tampered "version needed to extract"; Android
+            # ignores the field. Answer honestly instead of crashing.
+            return {"status": "error", "tool": "jni_bindings",
+                    "error": f"unsupported zip: {exc} (Android ignores the field — "
+                             "treat the archive as untrusted)"}
         except zipfile.BadZipFile:
             return {"status": "error", "tool": "jni_bindings",
                     "error": f"apk_path '{apk_path}' is not a readable zip archive"}

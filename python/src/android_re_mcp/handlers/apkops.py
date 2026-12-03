@@ -59,6 +59,18 @@ class ApkOpsHandler:
                     "error": f"apk_path '{apk_path}' not found"}
 
         out: dict = {"apk": apk_path, "ok": True}
+        # Android ignores the "version needed to extract" field, so apksigner
+        # below may still verify the archive even when CPython's zipfile
+        # refuses to open it. Note the tamper honestly instead of crashing.
+        try:
+            with zipfile.ZipFile(apk_path) as z:
+                z.namelist()
+        except NotImplementedError as exc:
+            out.setdefault("warnings", []).append(
+                f"stdlib zipfile cannot read this archive: {exc} (Android ignores "
+                "the field; apksigner may still verify it)")
+        except zipfile.BadZipFile:
+            pass
         apksigner = shutil.which("apksigner")
         if apksigner:
             try:
@@ -110,7 +122,7 @@ class ApkOpsHandler:
                     for detail in details:
                         if detail not in out["signers"]:
                             out["signers"].append(detail)
-            except (OSError, zipfile.BadZipFile, KeyError) as exc:
+            except (OSError, NotImplementedError, zipfile.BadZipFile, KeyError) as exc:
                 out.setdefault("warnings", []).append(f"openssl cert read failed: {exc}")
         elif not meta_signers and not apksigner:
             out["verifies"] = False
@@ -157,7 +169,7 @@ class ApkOpsHandler:
                 return sorted(n for n in z.namelist()
                               if n.upper().startswith("META-INF/")
                               and (n.upper().endswith((".RSA", ".DSA", ".EC"))))
-        except (OSError, zipfile.BadZipFile):
+        except (OSError, NotImplementedError, zipfile.BadZipFile):
             return []
 
     @staticmethod
@@ -313,6 +325,12 @@ class ApkOpsHandler:
                     if apk_warnings:
                         out["apk_notes"] = apk_warnings
                 return {"status": "ok", "tool": "zip_test", "output": out}
+        except NotImplementedError as exc:
+            # CPython refuses a tampered "version needed to extract"; Android ignores
+            # the field. Answer honestly instead of crashing on the stdlib error.
+            return {"status": "error", "tool": "zip_test",
+                    "error": f"unsupported zip: {exc} (Android ignores the field — "
+                            "treat the archive as untrusted)"}
         except zipfile.BadZipFile as exc:
             return {"status": "error", "tool": "zip_test", "error": f"bad zip: {exc}"}
         except OSError as exc:
@@ -728,6 +746,9 @@ class ApkOpsHandler:
                                 "fix_hint": "raise ANDROID_RE_MCP_MAX_ENTRY_MB to check it"})
                         else:
                             manifest_bytes = data
+            except NotImplementedError as exc:
+                blockers.append({"code": "APK_NOT_A_ZIP",
+                                 "message": f"unsupported zip: {exc} (Android ignores the field)"})
             except zipfile.BadZipFile as exc:
                 blockers.append({"code": "APK_NOT_A_ZIP", "message": f"bad zip: {exc}"})
         if manifest_bytes is not None:
@@ -800,6 +821,12 @@ class ApkOpsHandler:
                                 p = scratch / Path(name).name
                                 p.write_bytes(data)
                                 dex_files.append(p)
+                except NotImplementedError as exc:
+                    # CPython refuses a tampered "version needed to extract";
+                    # Android ignores the field. Surface it, don't crash.
+                    blockers.append({"code": "APK_NOT_A_ZIP",
+                                     "message": f"unsupported zip: {exc} (Android "
+                                                "ignores the field)"})
                 except zipfile.BadZipFile:
                     pass
             failures = []

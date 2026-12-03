@@ -60,6 +60,16 @@ def _open_zip(path: str) -> zipfile.ZipFile:
             )
     try:
         return zipfile.ZipFile(path)
+    except NotImplementedError as exc:
+        # CPython refuses a "version needed to extract" above 6.3 while
+        # reading the central directory; Android ignores that field and
+        # hostile APKs set it on purpose. Translate so handlers answer
+        # instead of crashing on a raw stdlib exception.
+        raise zipfile.BadZipFile(
+            f"cannot open {path} as a zip archive: {exc} "
+            "(Python's zipfile refuses that 'version needed to extract'; "
+            "Android ignores the field — treat the archive as untrusted)"
+        ) from exc
     except zipfile.BadZipFile as exc:
         raise zipfile.BadZipFile(f"cannot open {path} as a zip archive: {exc}") from exc
 
