@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.12.0] - 2026-12-02
 
 ### Added
 - `jni_bindings` links ACC_NATIVE declarations from an APK's root classes*.dex (androguard; carrying dex entry/class/method indices) to JNI candidates in the bundled ELF libraries (`apk_path`, `abis`, `library_paths`, `class_name`, `method_names`, `descriptors`). Exports match the JNI name-derivation rules (short form; long `__`-suffixed form with `_1`/`_2`/`_3`/`_0xxxx` escaping); static JNINativeMethod-shaped pointer triples are resolved through their relocations (pyelftools, declared dependency) and attribute uniquely only when the (name, descriptor) pair is unique in the complete inventory. matched means candidate presence was observed — never uniqueness, registration or invocation; a partial scan (unexamined ABI, unparsed library, dex above the entry cap) turns absence into `unknown` and the scan scope is part of every result; unresolved pointers degrade to honest unknowns. Never executes code.
