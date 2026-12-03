@@ -395,3 +395,23 @@ def test_live_merge_of_the_committed_bundle(tmp_path, real_tools):
     if o["verification"]["aapt2"] == "ok":
         assert o["manifest"]["package"] == "com.example.notes"
         assert o["manifest"]["version_code"] == "23"
+
+
+def test_module_stats_ignores_directory_entries(tmp_path):
+    """A `lib/` directory entry produced a phantom '' ABI in the inventory
+    (abis: ['', 'arm64-v8a'])."""
+    from android_re_mcp.handlers.apkeditor import ApkEditorHandler
+
+    h = ApkEditorHandler()
+    stats = h._module_stats_from_names(
+        ["lib/", "lib/arm64-v8a/libx.so", "AndroidManifest.xml"])
+    assert stats["abis"] == ["arm64-v8a"], stats
+
+    # the merged-output inventory has the same shape
+    out = tmp_path / "merged.apk"
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("lib/", b"")
+        z.writestr("lib/arm64-v8a/libx.so", b"\x7fELF")
+        z.writestr("classes.dex", b"dex")
+    inv = h._inventory_output(out)
+    assert inv["native_lib_abis"] == ["arm64-v8a"], inv

@@ -280,8 +280,10 @@ class ApkEditorHandler:
 
     def _module_stats_from_names(self, names: list[str]) -> dict:
         dex = [n for n in names if n.startswith("classes") and n.endswith(".dex")]
+        # `lib/` directory entries made n.split("/")[1] an empty string —
+        # a phantom ABI in every inventory
         abis = sorted({n.split("/")[1] for n in names
-                       if n.startswith("lib/") and "/" in n})
+                       if n.startswith("lib/") and "/" in n and n.split("/")[1]})
         return {"dex_count": len(dex), "abis": abis}
 
     def _inventory_output(self, output: Path) -> dict:
@@ -292,7 +294,7 @@ class ApkEditorHandler:
                 dex = [(n, z.getinfo(n).file_size) for n in names
                        if n.startswith("classes") and n.endswith(".dex")]
                 libs = sorted({n.split("/")[1] for n in names
-                               if n.startswith("lib/") and "/" in n})
+                               if n.startswith("lib/") and "/" in n and n.split("/")[1]})
                 stats = {
                     "entries": len(names),
                     "dex": [n for n, _s in dex],
