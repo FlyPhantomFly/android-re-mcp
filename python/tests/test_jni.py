@@ -109,6 +109,35 @@ def test_descriptor_regex_accepts_array_signatures():
         assert not _re.match(_DESCRIPTOR, bad), f"implausible string accepted: {bad}"
 
 
+def test_table_attribution_does_not_cross_libraries():
+    """link() upgrades an unmatched row only from the SAME library's table
+    attribution: libB's RegisterNatives table is not evidence about libA."""
+    from android_re_mcp.handlers.jni import link
+
+    decl = {
+        "source_index": 0, "class_name": "com.example.Foo", "method_name": "bar",
+        "descriptor": "(I)V", "dex_entry": "classes.dex",
+        "short_jni_name": jni_mangled_short("com.example.Foo", "bar"),
+    }
+    lib_row = {
+        "library_section": ".data", "name": "bar", "descriptor": "(I)V",
+        "fn_address": 0x1000, "fn_executable": True, "status": "candidate",
+        "unknown_reason": None, "pointers": [],
+    }
+    lib_a = {"abi": "arm64-v8a", "path": "/x/libA.so", "_jni_exports": [],
+             "table_rows": [], "table_unknowns": []}
+    lib_b = {"abi": "arm64-v8a", "path": "/x/libB.so", "_jni_exports": [],
+             "table_rows": [lib_row], "table_unknowns": []}
+    libraries = {"examined": [lib_a, lib_b], "unexamined": []}
+
+    rows, attributions, counts = link([decl], [decl], libraries, True)
+    row_a = next(r for r in rows if r["library"] == "/x/libA.so")
+    row_b = next(r for r in rows if r["library"] == "/x/libB.so")
+    assert row_b["status"] == "matched", row_b  # libB's own table attributes it
+    assert row_a["status"] == "unmatched", row_a  # libA has no evidence
+    assert "table_attributions" not in row_a
+
+
 def test_descriptor_args_malformed_raises_valueerror():
     """A malformed descriptor must raise the documented ValueError, not a
     bare IndexError."""

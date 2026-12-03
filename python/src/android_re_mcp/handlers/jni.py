@@ -643,7 +643,9 @@ def link(rows_source: list[dict[str, Any]], full_declarations: list[dict[str, An
         # Same library only: libB's RegisterNatives table is not evidence
         # about libA, whose exports were the ones this row searched.
         class_hits = [h for h in hits
-                      if h["attribution"].get("class_name") == row["class_name"]]
+                      if h["attribution"].get("class_name") == row["class_name"]
+                      and h["library"] == row["library"]
+                      and h["abi"] == row["abi"]]
         if not class_hits:
             continue
         row["status"] = "matched"
