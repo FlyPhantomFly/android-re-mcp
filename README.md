@@ -171,7 +171,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (`arm64-v8a`/`armeabi-v7a` accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command uses port 31337 (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
-| `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 when one is running; if it is not, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
+| `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 (`port`) when one is running, optionally loading a `script` (with `config` posted to it); if the server is not running, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
 
 **Process memory (2)**
 
@@ -297,7 +297,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | --- | --- | --- |
 | `flutter_version` | engine commit hash + SDK/Dart version fingerprints from libflutter.so for `abi` | nothing |
 | `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
-| `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols, asm, pseudo-code for IDA/Ghidra | blutter clone |
+| `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols, asm, pseudo-code for IDA/Ghidra; `output_dir` selects the target | blutter clone |
 
 **RASP assessment (2)**
 

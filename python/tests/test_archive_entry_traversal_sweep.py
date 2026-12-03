@@ -70,8 +70,22 @@ def test_native_lib_extraction_lands_inside_scratch(tmp_path):
         "lib/arm64-v8a/../../evil-native.so": b"\x7fELF",
     })
     files = _extract_native_libs(str(apk), "arm64-v8a")
-    assert files, "the hostile entry still matches lib/<abi>/*.so by its raw name"
-    for p in files:
-        assert data_dir() in p.parents, f"{p} is outside the scratch dir"
-        assert p.name == "evil-native.so", "the write must use the basename"
-    _assert_contained("evil-native.so", tmp_path)
+    assert not files, "hostile traversal entries must not be extracted"
+    assert _assert_contained("evil-native.so", tmp_path) == []
+
+
+def test_native_lib_extraction_rejects_decoy_paths_and_name_collisions(tmp_path):
+    """`assets/lib/<abi>/x.so` and a duplicate basename must not replace the
+    real `lib/<abi>` payload."""
+    real = b"\x7fELF-real"
+    decoy = b"\x7fELF-decoy"
+    apk = _zip_with(tmp_path / "decoy.apk", {
+        "lib/arm64-v8a/libcore.so": real,
+        "assets/lib/arm64-v8a/libcore.so": decoy,
+        "lib/arm64-v8a/sub/libcore.so": decoy,
+        "lib/arm64-v8a/../../evil.so": decoy,
+    })
+    files = _extract_native_libs(str(apk), "arm64-v8a")
+    assert len(files) == 1, [p.name for p in files]
+    assert files[0].read_bytes() == real
+    assert all(data_dir() in p.parents for p in files)

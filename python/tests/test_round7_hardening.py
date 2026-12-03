@@ -113,9 +113,11 @@ def test_catastrophic_regex_is_bounded(tmp_path):
     holding the GIL and would hang a normal interpreter shutdown."""
     smali = tmp_path / "smali" / "com" / "example"
     smali.mkdir(parents=True)
+    # A statement after the a-run keeps `$` from matching at the run's end,
+    # which is what makes `(a+)+$` catastrophic — within a method body too.
     (smali / "Foo.smali").write_text(
         ".class public Lcom/example/Foo;\n.method public run()V\n    "
-        + "a" * 60 + "\n.end method\n")
+        + "a" * 60 + "\n    const/4 v0, 0x0\n.end method\n")
     child = (
         "import json, os, sys, time\n"
         "sys.path.insert(0, sys.argv[1])\n"

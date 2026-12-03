@@ -112,9 +112,10 @@ def expected_pin(repo: Path) -> dict:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for target in targets:
-                if isinstance(target, ast.Name) and isinstance(node.value, ast.Constant):
-                    if isinstance(node.value.value, str):
-                        consts[target.id] = node.value.value
+                if (isinstance(target, ast.Name)
+                        and isinstance(node.value, ast.Constant)
+                        and isinstance(node.value.value, str)):
+                    consts[target.id] = node.value.value
 
     url = sha = None
     for node in ast.walk(tree):
