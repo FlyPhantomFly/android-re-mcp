@@ -352,7 +352,12 @@ class PatcherHandler:
             )
 
         # 4. Inject System.loadLibrary("gadget") into the manifest's class
-        patched_class = self._inject_loadlibrary(work_dir)
+        try:
+            patched_class = self._inject_loadlibrary(work_dir)
+        except UnicodeDecodeError as exc:
+            return {"status": "error", "tool": "inject_gadget",
+                    "error": (f"gadget target smali is not valid UTF-8 ({exc}) — "
+                              "refusing to patch it with dropped bytes")}
         if patched_class is None:
             return {"status": "error", "tool": "inject_gadget",
                     "error": ("no gadget target could be resolved from AndroidManifest.xml "
@@ -411,10 +416,12 @@ class PatcherHandler:
                         # '<signed>.apk.idsig'; capture it before the rename so
                         # it can follow the APK (incremental installs need it).
                         sidecar = matches[0].with_name(matches[0].name + ".idsig")
-                        matches[0].rename(final_apk)
+                        # shutil.move survives a signer output that lands on
+                        # another filesystem (Path.rename raises EXDEV there)
+                        shutil.move(str(matches[0]), str(final_apk))
                         if sidecar.is_file():
                             idsig_path = Path(str(final_apk) + ".idsig")
-                            sidecar.rename(idsig_path)
+                            shutil.move(str(sidecar), str(idsig_path))
                             idsig = str(idsig_path)
                         signed_ok = True
                     else:
@@ -505,18 +512,7 @@ class PatcherHandler:
         app_name = root.find("application").get(f"{android}name") \
             if root.find("application") is not None else None
         if not app_name:
-            for activity in root.iter("activity"):
-                for filt in activity.iter("intent-filter"):
-                    actions = {a.get(f"{android}name") for a in filt.findall("action")}
-                    categories = {c.get(f"{android}name") for c in filt.findall("category")}
-                    if "android.intent.action.MAIN" in actions and \
-                            "android.intent.category.LAUNCHER" in categories:
-                        app_name = activity.get(f"{android}name")
-                        break
-                if app_name:
-                    break
-        if not app_name:
-            return None
+            return self._launcher_target(work_dir, root, pkg)
 
         # '.MyApp' is relative to the package; 'MyApp' too; otherwise absolute
         if app_name.startswith("."):
@@ -525,7 +521,36 @@ class PatcherHandler:
             class_name = app_name
         else:
             class_name = f"{pkg}.{app_name}"
-        return self._find_smali(work_dir, class_name)
+        found = self._find_smali(work_dir, class_name)
+        if found is not None:
+            return found
+        # the declared application class was not decompiled into smali
+        # (multidex gaps, R8 stripping) — the launcher activity is still a
+        # valid injection target
+        return self._launcher_target(work_dir, root, pkg)
+
+    def _launcher_target(self, work_dir: Path, root, pkg: str) -> Optional[Path]:
+        """The launcher activity's smali, via the MAIN/LAUNCHER intent filter."""
+        android = "{http://schemas.android.com/apk/res/android}"
+        for activity in root.iter("activity"):
+            for filt in activity.iter("intent-filter"):
+                actions = {a.get(f"{android}name") for a in filt.findall("action")}
+                categories = {c.get(f"{android}name") for c in filt.findall("category")}
+                if "android.intent.action.MAIN" in actions and \
+                        "android.intent.category.LAUNCHER" in categories:
+                    app_name = activity.get(f"{android}name")
+                    if not app_name:
+                        continue
+                    if app_name.startswith("."):
+                        class_name = pkg + app_name
+                    elif "." in app_name:
+                        class_name = app_name
+                    else:
+                        class_name = f"{pkg}.{app_name}"
+                    found = self._find_smali(work_dir, class_name)
+                    if found is not None:
+                        return found
+        return None
 
     @staticmethod
     def _inject_into_clinit(content: str) -> str:
@@ -579,7 +604,8 @@ class PatcherHandler:
         if target_file is None:
             return None
 
-        content = target_file.read_text(encoding="utf-8", errors="ignore")
+        content = target_file.read_text(encoding="utf-8")  # strict: dropped
+        # bytes here corrupt the smali silently and still build
         new_content = self._inject_into_clinit(content)
         if new_content == content:
             return None
