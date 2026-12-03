@@ -7,6 +7,8 @@ Tools: rasp_identify, rasp_bypass
 from __future__ import annotations
 
 import logging
+import re
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -17,31 +19,47 @@ logger = logging.getLogger(__name__)
 
 # Maps RASP vendor → known package/class/library fingerprints
 _RASP_SIGNATURES: dict[str, list[str]] = {
+    # Library-basename patterns only. The former package-name patterns
+    # (com.guardsquare, no.promon, com.zimperium, ...) could never match a
+    # slash-separated zip entry name — they were dead weight that invited
+    # substring false positives.
     "guardsquare": [
-        "com.guardsquare",
-        "com.saikoa.dexguard",
-        "com.arxan",          # DexGuard also ships Arxan bundles sometimes
         "libdexguard",
         "libsgmain",          # Guardsquare SGX
     ],
     "arxan": [
-        "com.arxan",
         "libarxan",
         "libguard",
     ],
     "promon": [
-        "com.promon",
-        "no.promon",
         "libshieldit",
     ],
     "zimperium": [
-        "com.zimperium",
-        "com.zdefend",
         "libzimperium",
         "libdisciplinesticky",  # zShield renamed lib
         "zshield",
     ],
 }
+
+# Vendor keys whose signatures are RASP products (not packers); drives the
+# protection tier.
+_RASP_VENDOR_KEYS = frozenset(_RASP_SIGNATURES)
+
+
+def _normalized_stem(entry_name: str) -> str:
+    """lib/arm64-v8a/libguardian_sdk.so → 'guardian_sdk' (lib- stripped)."""
+    stem = entry_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].lower()
+    return stem[3:] if stem.startswith("lib") else stem
+
+
+def _signature_matches(entry_name: str, pattern: str) -> bool:
+    """Whole-token basename match, not a substring: 'libguard' must match
+    libguard.so but not libguardian_sdk.so."""
+    stem = _normalized_stem(entry_name)
+    want = pattern.lower()
+    want = want[3:] if want.startswith("lib") else want
+    tokens = set(re.split(r"[._\-]+", stem)) - {""}
+    return want == stem or want in tokens
 
 # Maps RASP vendor + protection → Frida bypass script
 _GS_ROOT = """\
@@ -270,24 +288,34 @@ class RaspHandler:
     def rasp_identify(self, args: dict) -> dict:
         """Identify RASP SDK from APK artefacts using apkid + string grep."""
         apk_path = args.get("apk_path", "")
+        if not apk_path or not Path(apk_path).is_file():
+            return {"status": "error", "tool": "rasp_identify",
+                    "error": f"apk_path '{apk_path}' not found"}
         detected: list[dict] = []
 
-        # Strategy 1: string-scan the APK zip entries
+        # Strategy 1: library-basename scan over the APK zip entries
+        import zipfile
+
         try:
-            import zipfile
-
             with zipfile.ZipFile(apk_path) as zf:
-                names_blob = " ".join(zf.namelist()).lower()
-                for vendor, patterns in _RASP_SIGNATURES.items():
-                    hits = [p for p in patterns if p.lower() in names_blob]
-                    if hits:
-                        detected.append(
-                            {"vendor": vendor, "confidence": "high", "signals": hits}
-                        )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("ZIP scan failed: %s", exc)
+                for name in zf.namelist():
+                    for vendor, patterns in _RASP_SIGNATURES.items():
+                        if any(_signature_matches(name, p) for p in patterns):
+                            existing = next((d for d in detected if d["vendor"] == vendor), None)
+                            signal = name.rsplit("/", 1)[-1]
+                            if existing:
+                                if signal not in existing["signals"]:
+                                    existing["signals"].append(signal)
+                            else:
+                                detected.append({"vendor": vendor, "kind": "rasp",
+                                                 "confidence": "high", "signals": [signal]})
+        except (zipfile.BadZipFile, NotImplementedError, OSError) as exc:
+            return {"status": "error", "tool": "rasp_identify",
+                    "error": f"apk_path '{apk_path}' is not readable as a zip: {exc}"}
 
-        # Strategy 2: apkid output (if available)
+        # Strategy 2: apkid output (if available) — finding lines only; the
+        # header echoes the input path, and a path carrying a vendor word
+        # must not become a detection.
         import shutil
 
         if shutil.which("apkid"):
@@ -301,12 +329,14 @@ class RaspHandler:
                     timeout=120,
                            stdin=subprocess.DEVNULL,
                 )
-                output_lower = proc.stdout.lower()
+                finding_lines = [line.lower() for line in (proc.stdout or "").splitlines()
+                                 if "|" in line]
                 for vendor in _RASP_SIGNATURES:
-                    if vendor in output_lower and not any(d["vendor"] == vendor for d in detected):
-                        detected.append(
-                            {"vendor": vendor, "confidence": "medium", "signals": ["apkid"]}
-                        )
+                    if (any(re.search(rf"\b{re.escape(vendor)}\b", line)
+                            for line in finding_lines)
+                            and not any(d["vendor"] == vendor for d in detected)):
+                        detected.append({"vendor": vendor, "kind": "rasp",
+                                         "confidence": "medium", "signals": ["apkid"]})
             except Exception as exc:  # noqa: BLE001
                 logger.warning("apkid scan failed: %s", exc)
 
@@ -333,19 +363,36 @@ class RaspHandler:
                             else:
                                 detected.append({
                                     "vendor": known["label"],
+                                    "kind": known["kind"],
                                     "confidence": "high",
                                     "signals": [lib["basename"]],
                                 })
         except Exception as exc:  # noqa: BLE001
             native = {"error": str(exc)}
 
-        protection_tier = "enterprise" if detected else "none"
+        # The tier is a function of what was detected, not a flat claim:
+        # a real RASP product or several layers is enterprise; one
+        # high-confidence signal (typically a packer) is protected; only
+        # medium apkid echoes are merely detected.
+        if not detected:
+            protection_tier = "none"
+        else:
+            kinds = {d["kind"] for d in detected}
+            if len(detected) >= 2 or "rasp" in kinds:
+                protection_tier = "enterprise"
+            elif any(d["confidence"] == "high" for d in detected):
+                protection_tier = "protected"
+            else:
+                protection_tier = "detected"
+        tier_detail = (f"{len(detected)} detection(s), kinds={sorted({d['kind'] for d in detected})}"
+                       if detected else None)
         return {
             "status": "ok",
             "tool": "rasp_identify",
             "output": {
                 "detected": detected,
                 "protection_tier": protection_tier,
+                "protection_tier_detail": tier_detail,
                 "primary_rasp": detected[0]["vendor"] if detected else None,
                 "native_libraries": native,
             },
@@ -358,12 +405,19 @@ class RaspHandler:
         rasp_type = args.get("rasp_type", "custom").lower()
         protection = args.get("protection", "root_detection").lower()
 
-        vendor_scripts = _BYPASS_SCRIPTS.get(rasp_type, _BYPASS_SCRIPTS["custom"])
+        vendor_scripts = _BYPASS_SCRIPTS.get(rasp_type)
+        fallback = False
+        if vendor_scripts is None:
+            # No vendor-specific scripts: the generic script is labelled as
+            # what it is instead of wearing the requested vendor's name.
+            vendor_scripts = _BYPASS_SCRIPTS["custom"]
+            fallback = True
         script = vendor_scripts.get(protection)
 
         if script is None:
             # Fall back to generic custom bypass for this protection type
             script = _BYPASS_SCRIPTS["custom"].get(protection)
+            fallback = True
 
         if script is None:
             return {
@@ -376,12 +430,17 @@ class RaspHandler:
                 "available_protections": list(vendor_scripts.keys()),
             }
 
+        note = ("no vendor-specific script exists — this is the generic fallback, "
+                "a starting point to adapt, not a verified bypass for this vendor"
+                if fallback else None)
         return {
             "status": "ok",
             "tool": "rasp_bypass",
             "output": {
                 "rasp_type": rasp_type,
                 "protection": protection,
+                "fallback": fallback,
+                **({"note": note} if note else {}),
                 "script": script,
                 "usage": (
                     "Save to bypass.js then: frida -U -f <package> -l bypass.js --no-pause"
