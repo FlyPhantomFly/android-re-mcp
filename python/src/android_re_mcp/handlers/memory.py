@@ -58,7 +58,10 @@ class MemoryHandler:
 
     def memory_read(self, args: dict) -> dict:
         package = args.get("package", "")
-        path = self._memory_path(package)
+        try:
+            path = self._memory_path(package)
+        except ValueError as exc:
+            return {"status": "error", "tool": "memory", "error": str(exc)}
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             content = _MEMORY_TEMPLATE.format(package=package)
@@ -77,7 +80,10 @@ class MemoryHandler:
         content = args.get("content", "")
         if not isinstance(content, str) or len(content.encode("utf-8")) > _MAX_BYTES:
             return {"status": "error", "tool": "memory", "error": f"content must be text under {_MAX_BYTES} bytes"}
-        path = self._memory_path(package)
+        try:
+            path = self._memory_path(package)
+        except ValueError as exc:
+            return {"status": "error", "tool": "memory", "error": str(exc)}
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
         return {

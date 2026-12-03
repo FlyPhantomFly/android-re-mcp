@@ -59,6 +59,41 @@ def test_logcat_start_can_be_retried_after_a_failed_start(monkeypatch):
     assert again["output"].get("logcat_started") is True
 
 
+def test_logcat_filter_becomes_multiple_argv_elements(monkeypatch):
+    """A multi-spec filter inside ONE argv element silently matched nothing
+    (verified live on the device); adb needs each spec as its own element."""
+    seen = {}
+
+    def popen(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return _logcat_proc("")
+
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(device_mod.subprocess, "Popen", popen)
+    h = DeviceHandler()
+    out = h.adb_logcat_start({"filter": "ActivityManager:I MyApp:D *:S"})
+    assert out["status"] == "ok"
+    tail = seen["cmd"][seen["cmd"].index("logcat") + 1:]
+    assert tail == ["ActivityManager:I", "MyApp:D", "*:S"], tail
+
+
+def test_logcat_single_spec_stays_one_element(monkeypatch):
+    seen = {}
+
+    def popen(cmd, **kwargs):
+        seen["cmd"] = cmd
+        return _logcat_proc("")
+
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(device_mod.subprocess, "Popen", popen)
+    h = DeviceHandler()
+    assert h.adb_logcat_start({"filter": "*:V"})["status"] == "ok"
+    tail = seen["cmd"][seen["cmd"].index("logcat") + 1:]
+    assert tail == ["*:V"], tail
+
+
 def test_logcat_start_merges_stderr_into_the_captured_stream(monkeypatch):
     seen = {}
 

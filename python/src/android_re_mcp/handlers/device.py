@@ -150,6 +150,10 @@ class DeviceHandler:
         remote = args.get("remote", "")
         local = args.get("local", "")
         serial = args.get("serial")
+        if remote.startswith("-") and len(remote) > 1:
+            return {"status": "error", "tool": "adb",
+                    "error": f"remote '{remote}' starts with '-' — adb would parse it as "
+                             "its own flag; use a device path"}
         try:
             proc = _adb("pull", remote, local, serial=serial)
             return {
@@ -170,6 +174,10 @@ class DeviceHandler:
         local = args.get("local", "")
         remote = args.get("remote", "")
         serial = args.get("serial")
+        if remote.startswith("-") and len(remote) > 1:
+            return {"status": "error", "tool": "adb",
+                    "error": f"remote '{remote}' starts with '-' — adb would parse it as "
+                             "its own flag; use a device path"}
         try:
             proc = _adb("push", local, remote, serial=serial)
             return {
@@ -196,7 +204,7 @@ class DeviceHandler:
         cmd = ["adb"]
         if serial:
             cmd += ["-s", serial]
-        cmd += ["logcat", filter_str]
+        cmd += ["logcat", *filter_str.split()]
 
         try:
             # stderr rides the same pipe as stdout: adb's own diagnostics ("device
