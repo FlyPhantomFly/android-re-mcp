@@ -41,6 +41,7 @@ Thumbs.db
 *.swo
 
 # Logs
+audit-Dec.2.log
 reports/
 docs/review/
 *.log
