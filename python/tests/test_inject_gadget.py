@@ -351,10 +351,6 @@ def test_gadget_target_refuses_non_utf8_smali_instead_of_dropping_bytes(tmp_path
     """errors='ignore' then write-back silently dropped undecodable bytes —
     a corrupted smali built fine and produced a broken APK. The target is
     read strictly and the handler answers with an error."""
-    manifest = """<?xml version="1.0"?>
-<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android">
-  <application android:name=".MyApp"/>
-</manifest>"""
     bad_smali = tmp_path / "bad" / "com" / "example" / "app" / "MyApp.smali"
     bad_smali.parent.mkdir(parents=True)
     bad_smali.write_bytes(
