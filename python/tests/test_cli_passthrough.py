@@ -38,7 +38,7 @@ CASES = [
     ("adb_push", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("adb_ui_dump", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("adb_logcat_start", "serial", "emulator-5", ["-s", "emulator-5"]),
-    ("adb_logcat_start", "filter", "crash:E *:S", ["logcat", "crash:E *:S"]),
+    ("adb_logcat_start", "filter", "crash:E *:S", ["logcat", "crash:E", "*:S"]),
     ("scrcpy_start", "serial", "emulator-5", ["--serial", "emulator-5"]),
     ("scrcpy_start", "bitrate", 8, ["--video-bit-rate=8M"]),
     ("scrcpy_start", "max_fps", 60, ["--max-fps=60"]),
