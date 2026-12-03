@@ -358,3 +358,162 @@ def test_unsupported_machine_degrades_even_without_capstone(tmp_path, monkeypatc
     result = SoSecHandler().so_xrefs({"so_path": str(so), "address": "0x1000"})
     assert result["status"] == "error"
     assert "not supported" in result["error"]
+
+
+# ── native_patch_* write path ─────────────────────────────────────────────
+
+def _elf64_phdr_bss(entries, bss_pad: int, machine: int = 183) -> bytes:
+    """_elf64_phdr with the LAST segment's memsz extended past filesz (BSS)."""
+    import struct as _struct
+
+    blob = bytearray(_elf64_phdr(entries, machine=machine))
+    # the last phdr is at the end of the file: p_memsz is the 7th Q of 8 fields
+    phoff = _struct.unpack_from("<Q", blob, 0x20)[0]
+    phnum = _struct.unpack_from("<H", blob, 0x38)[0]
+    last = phoff + (phnum - 1) * 0x38
+    filesz, memsz = _struct.unpack_from("<QQ", blob, last + 0x20)
+    _struct.pack_into("<QQ", blob, last + 0x20, filesz, memsz + bss_pad)
+    return bytes(blob)
+
+
+def test_patch_string_in_place_writes_beside_the_source(tmp_path, monkeypatch):
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    so = src_dir / "libtarget.so"
+    so.write_bytes(_elf64_phdr([(1, 5, b"hello\n\x00")]))
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    decoy = cwd / "libtarget.so"
+    decoy.write_bytes(b"decoy")
+    monkeypatch.chdir(cwd)
+
+    out = SoSecHandler().native_patch_string({
+        "so_path": str(so), "expected_text": "hello", "replacement_text": "bye"})
+    assert out["status"] == "ok", out
+    assert out["output"]["out"] == str(so), "the write must land beside the source"
+    assert b"bye\x00\n" in so.read_bytes() or b"bye" in so.read_bytes()
+    assert (src_dir / "libtarget.so.bak").is_file(), ".bak beside the source"
+    assert decoy.read_bytes() == b"decoy", "a same-named CWD decoy was clobbered"
+
+
+def test_patch_string_from_an_apk_requires_output_path(tmp_path, monkeypatch):
+    import zipfile as _zf
+
+    apk = tmp_path / "x.apk"
+    with _zf.ZipFile(apk, "w") as z:
+        z.writestr("lib/arm64-v8a/libdecoy.so",
+                   _elf64_phdr([(1, 5, b"hello\n\x00")]))
+    monkeypatch.chdir(tmp_path)
+    out = SoSecHandler().native_patch_string({
+        "apk_path": str(apk), "expected_text": "hello", "replacement_text": "bye"})
+    assert out["status"] == "error", out
+    assert "output_path" in out["error"], out
+    # ...and the extracted scratch copy is what a provided output_path receives
+    out2 = SoSecHandler().native_patch_string({
+        "apk_path": str(apk), "expected_text": "hello", "replacement_text": "bye",
+        "output_path": str(tmp_path / "patched.so")})
+    assert out2["status"] == "ok", out2
+    assert b"bye" in (tmp_path / "patched.so").read_bytes()
+
+
+def test_patch_instructions_in_place_writes_beside_the_source(tmp_path, monkeypatch):
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    import keystone as ks
+    ks_ = ks.Ks(ks.KS_ARCH_ARM64, ks.KS_MODE_LITTLE_ENDIAN)
+    assembled, _ = ks_.asm("mov x0, x1")
+    expected = bytes(bytearray(assembled)) + NOP
+    so = src_dir / "libinsn.so"
+    so.write_bytes(_elf64_phdr([(1, 5, expected)]))
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    decoy = cwd / "libinsn.so"
+    decoy.write_bytes(b"decoy")
+    monkeypatch.chdir(cwd)
+
+    out = SoSecHandler().native_patch_instructions({
+        "so_path": str(so), "address": hex(0x100000 + 0x40),
+        "expected_hex": expected.hex(), "replacement_assembly": "mov x0, x2"})
+    assert out["status"] == "ok", out
+    assert out["output"]["out"] == str(so)
+    assert (src_dir / "libinsn.so.bak").is_file()
+    assert decoy.read_bytes() == b"decoy"
+
+
+def test_patch_instructions_rejects_the_zero_fill_region(tmp_path):
+    """An address inside memsz but beyond filesz is BSS — nothing file-backed
+    to patch there."""
+    so = tmp_path / "libbss.so"
+    so.write_bytes(_elf64_phdr_bss([(1, 5, RET + NOP)], bss_pad=0x100))
+    import keystone as ks
+    ks_ = ks.Ks(ks.KS_ARCH_ARM64, ks.KS_MODE_LITTLE_ENDIAN)
+    assembled, _ = ks_.asm("mov x0, x1")
+    expected = bytes(bytearray(assembled)) + NOP
+    # the segment body is [0x100040, 0x100048); the BSS pad follows
+    out = SoSecHandler().native_patch_instructions({
+        "so_path": str(so), "address": hex(0x100000 + 0x50),
+        "expected_hex": expected.hex(), "replacement_assembly": "mov x0, x2"})
+    assert out["status"] == "error", out
+    assert "zero-fill" in out["error"] or "BSS" in out["error"], out
+
+
+def test_arm_instructions_assemble_in_thumb_at_odd_addresses(tmp_path):
+    """ARM (machine 40) was always assembled in ARM mode with 4-byte NOPs;
+    Thumb code needs KS_MODE_THUMB and 2-byte NOPs (an odd address is the
+    standard interworking marker)."""
+    so = tmp_path / "libthumb.so"
+    thumb_nop = b"\x00\xbf"  # Thumb NOP
+    thumb_mov = b"\x08\x46"  # Thumb: mov r0, r1
+    so.write_bytes(_elf64_phdr([(1, 5, thumb_mov + thumb_nop)], machine=40))
+    out = SoSecHandler().native_patch_instructions({
+        "so_path": str(so),
+        "address": hex(0x100000 + 0x40 + 1),  # odd → Thumb
+        "expected_hex": (thumb_mov + thumb_nop).hex(),
+        "replacement_assembly": "mov r0, r2"})
+    assert out["status"] == "ok", out
+    assert out["output"]["assembled_bytes"] == 2, out
+    assert out["output"]["bytes_written"] == 4  # 2 assembled + one Thumb NOP
+    assert so.read_bytes()[0x40:0x42] == b"\x10\x46", so.read_bytes().hex()
+
+
+def test_map_address_reports_file_backed_not_mapped_in_exec(tmp_path):
+    so = tmp_path / "libmap.so"
+    so.write_bytes(_elf64_phdr([(1, 5, RET + NOP)]))
+    out = SoSecHandler().native_map_address({"so_path": str(so),
+                                             "address": hex(0x100000 + 0x40)})
+    assert out["status"] == "ok", out
+    assert "mapped_in_exec" not in out["output"]
+    assert "file_backed" in out["output"]
+
+
+# ── syscall table ─────────────────────────────────────────────────────────
+
+def test_arm64_syscall_table_covers_the_memory_range():
+    """asm-generic 224-239 (swapon … move_pages) were missing, so mprotect=226
+    and madvise=233 — two of the most-hooked syscalls — looked up as unknown."""
+    out = SoSecHandler().syscall_lookup({"arch": "arm64", "number": 226})["output"]
+    assert out["total"] == 1
+    assert out["matches"][0]["name"] == "mprotect"
+    out = SoSecHandler().syscall_lookup({"arch": "arm64", "number": 233})["output"]
+    assert out["matches"][0]["name"] == "madvise"
+    out = SoSecHandler().syscall_lookup({"arch": "arm64", "name": "swapon"})["output"]
+    assert {"number": 224, "name": "swapon"} in out["matches"]
+    out = SoSecHandler().syscall_lookup({"arch": "arm64", "name": "move_pages"})["output"]
+    assert {"number": 239, "name": "move_pages"} in out["matches"]
+
+
+def test_syscall_tables_stay_aligned():
+    from android_re_mcp.handlers.sosec import SoSecHandler as H
+    for arch in ("arm64", "x86_64"):
+        nums = (H._ARM64_SYSCALL_NUMS if arch == "arm64" else H._X86_64_SYSCALL_NUMS).split()
+        names = (H._ARM64_SYSCALL_NAMES if arch == "arm64" else H._X86_64_SYSCALL_NAMES).split()
+        assert len(nums) == len(names), arch
+        ints = [int(n) for n in nums]
+        assert ints == sorted(set(ints)), f"{arch}: nums not strictly increasing"
+        table = dict(zip(ints, names, strict=True))
+        if arch == "arm64":
+            assert table.get(57) == "close"
+            assert table.get(222) == "mmap"
+        else:
+            assert table.get(3) == "close"
+            assert table.get(59) == "execve"
