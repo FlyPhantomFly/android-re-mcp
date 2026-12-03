@@ -275,6 +275,39 @@ def test_no_resolvable_target_is_an_error_not_ok(tmp_path):
     assert PatcherHandler()._inject_loadlibrary(work_dir) is None
 
 
+def test_abi_alias_writes_the_real_directory(gadget_env):
+    """`arm64`/`arm` are accepted guard aliases, but the APK directory names
+    are only the four real Android ABIs — the alias must normalize before
+    the gadget lands in lib/<abi>/."""
+    env = gadget_env
+    _fake_java(env["tmp"], "ok")
+    out = _run(env, abi="arm64")
+    assert out["status"] == "ok", out
+    work_dir = env["apk"].parent / "app_gadget_work"
+    assert (work_dir / "lib" / "arm64-v8a" / "libgadget.so").is_file()
+    assert not (work_dir / "lib" / "arm64").exists(), "the alias leaked as a directory name"
+
+
+def test_abi_arm_alias_writes_armeabi_v7a(gadget_env):
+    env = gadget_env
+    _fake_java(env["tmp"], "ok")
+    out = _run(env, abi="arm")
+    assert out["status"] == "ok", out
+    work_dir = env["apk"].parent / "app_gadget_work"
+    assert (work_dir / "lib" / "armeabi-v7a" / "libgadget.so").is_file()
+    assert not (work_dir / "lib" / "arm").exists()
+
+
+@pytest.mark.parametrize("bad_abi", ["aarch64", "armeabi", "x64"])
+def test_unknown_abi_refused_before_anything_is_written(gadget_env, bad_abi):
+    env = gadget_env
+    _fake_java(env["tmp"], "ok")
+    out = _run(env, abi=bad_abi)
+    assert out["status"] == "error"
+    assert "abi must be one of" in out["error"]
+    assert not (env["apk"].parent / "app_gadget_work").exists()
+
+
 def test_inject_gadget_full_flow_errors_when_no_target(tmp_path, monkeypatch):
     """The emulated decode produces a manifest with NO target class: the tool
     must return status error — never ok with a bogus patched_class."""

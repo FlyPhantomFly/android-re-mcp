@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import json
 import logging
+import re as _re
 import subprocess
 from pathlib import Path
 
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
-from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.handlers.caps import output_cap
 
 from android_re_mcp.clitools import find_cli as _find_cli
 
@@ -25,6 +26,9 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT_DEFAULT = 120
 _TIMEOUT_LONG = 300
+# `--text` can surface a match inside a huge single-line binary blob;
+# clamp the per-match text we return (the honest total is unaffected).
+_MATCH_TEXT_MAX = 2000
 
 
 def _check_tool(name: str) -> bool:
@@ -446,48 +450,99 @@ class StaticHandler:
         path = args.get("path", "")
         pattern = args.get("pattern", "")
 
+        import base64
+        import tempfile
+        import threading
+
+        # Stream rg's JSON output instead of buffering it; keep only the
+        # capped match list while still counting every match for the honest
+        # total. `--text` keeps rg from skipping files it detects as binary
+        # (a directory walk silently dropped every file with a NUL byte —
+        # reproduced on a decompiled tree with a corrupt resource); odd
+        # bytes still arrive as base64 `lines.bytes` rather than raising
+        # KeyError. A reader thread keeps stdout drained while the main
+        # thread waits with a timeout.
+        cap = output_cap() or None  # 0 disables capping
+        matches: list[dict] = []
+        total = 0
+        stderr_tmp = tempfile.TemporaryFile()
+        proc = subprocess.Popen(
+            ["rg", "--json", "--text", "-e", pattern, "--", path],
+            stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
+            stderr=stderr_tmp,
+            text=True, errors="replace",
+        )
+        assert proc.stdout is not None
+
+        def _reader() -> None:
+            nonlocal total
+            try:
+                for line in proc.stdout:  # type: ignore[union-attr]
+                    try:
+                        obj = json.loads(line)
+                    except ValueError:
+                        continue
+                    if obj.get("type") != "match":
+                        continue
+                    data = obj.get("data") or {}
+                    lines = data.get("lines") or {}
+                    if "text" in lines:
+                        text = str(lines["text"]).rstrip("\n")
+                    elif "bytes" in lines:
+                        try:
+                            text = base64.b64decode(str(lines["bytes"])).decode(
+                                "utf-8", errors="replace").rstrip("\n")
+                        except (ValueError, TypeError):
+                            text = ""
+                    else:
+                        continue
+                    path_text = (data.get("path") or {}).get("text")
+                    if path_text is None:
+                        continue
+                    total += 1
+                    if len(matches) < cap:
+                        matches.append({
+                            "file": path_text,
+                            "line": data.get("line_number"),
+                            "text": text[:_MATCH_TEXT_MAX],
+                        })
+            finally:
+                if proc.stdout and not proc.stdout.closed:
+                    proc.stdout.close()
+
+        reader = threading.Thread(target=_reader, name="rg-json-reader", daemon=True)
+        reader.start()
         try:
-            proc = subprocess.run(
-                ["rg", "--json", "-e", pattern, "--", path],
-                capture_output=True,
-                text=True, errors="replace",
-                timeout=_TIMEOUT_DEFAULT,
-                       stdin=subprocess.DEVNULL,
-            )
-            matches = []
-            for line in proc.stdout.splitlines():
-                try:
-                    obj = json.loads(line)
-                    if obj.get("type") == "match":
-                        matches.append(
-                            {
-                                "file": obj["data"]["path"]["text"],
-                                "line": obj["data"]["line_number"],
-                                "text": obj["data"]["lines"]["text"].rstrip("\n"),
-                            }
-                        )
-                except (json.JSONDecodeError, KeyError):
-                    continue
-
-            # E-PY-15: cap the returned matches (ANDROID_RE_MCP_MAX_OUTPUT_LINES,
-            # default 200) while keeping the honest total — a broad pattern over
-            # a decompiled folder must not flood the model context.
-            shown, info = cap_items(matches, "narrow the pattern or path")
-            out: dict = {"matches": shown, "total": info["total"]}
-            if info["truncated"]:
-                out["shown"] = info["shown"]
-                out["truncated"] = True
-                out["hint"] = info["hint"]
-
-            return {
-                "status": "ok",
-                "tool": "ripgrep",
-                "output": out,
-            }
+            returncode = proc.wait(timeout=_TIMEOUT_DEFAULT)
         except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": "ripgrep", "error": "Timeout after 120s"}
-        except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": "ripgrep", "error": str(exc)}
+            proc.kill()
+            proc.wait()
+            return {"status": "error", "tool": "ripgrep",
+                    "error": f"Timeout after {_TIMEOUT_DEFAULT}s"}
+        reader.join(timeout=2)
+        stderr_tmp.seek(0)
+        stderr = stderr_tmp.read().decode("utf-8", errors="replace")
+        stderr_tmp.close()
+
+        # rg: 0 = matches, 1 = no matches, 2 = usage/regex/IO error.
+        if returncode not in (0, 1):
+            detail = (stderr or "unknown ripgrep error").strip().splitlines()
+            return {
+                "status": "error", "tool": "ripgrep",
+                "error": (f"rg failed (exit {returncode}): "
+                          f"{detail[0][:300] if detail else 'unknown'}"),
+            }
+
+        out: dict = {"matches": matches, "total": total}
+        if cap and total > cap:
+            out["shown"] = cap
+            out["truncated"] = True
+            out["hint"] = f"{total - cap} more matches omitted. narrow the pattern or path"
+        return {
+            "status": "ok",
+            "tool": "ripgrep",
+            "output": out,
+        }
 
     # ── analyze_code — cross-reference search over the call graph ─────────
 
@@ -653,7 +708,6 @@ class StaticHandler:
             apk_path:       path to APK
             include_assets: also scan APK assets for URLs (default true)
         """
-        import re as _re
         import zipfile as _zf
 
         apk_path = args.get("apk_path", "")
@@ -665,13 +719,6 @@ class StaticHandler:
         if _load_androguard() is None:
             return _missing("androguard")
 
-        _URL_RE = _re.compile(
-            r"https?://[^\s\"'<>)\]]+|"
-            r"wss?://[^\s\"'<>)\]]+|"
-            r"[\w\-]+\.(?:com|io|net|org|co|dev|app|api|cloud|online|info|biz)"
-            r"(?:/[^\s\"'<>)\]]*)?",
-            _re.IGNORECASE
-        )
 
         urls_from_code: set[str] = set()
         urls_from_assets: set[str] = set()
@@ -688,7 +735,7 @@ class StaticHandler:
                                 s = instruction.get_string()
                                 if s and ("http" in s or "://" in s or "." in s):
                                     for match in _URL_RE.findall(s):
-                                        if len(match) > 6:
+                                        if len(match) > 6 and _host_like(match):
                                             urls_from_code.add(match.rstrip(".,;"))
                     except Exception:  # noqa: BLE001
                         continue
@@ -697,7 +744,7 @@ class StaticHandler:
             for s, _ in dx.get_strings_analysis().items():
                 if s and ("http" in s or "://" in s):
                     for match in _URL_RE.findall(s):
-                        if len(match) > 6:
+                        if len(match) > 6 and _host_like(match):
                             urls_from_code.add(match.rstrip(".,;"))
 
         except Exception as exc:  # noqa: BLE001
@@ -715,7 +762,7 @@ class StaticHandler:
                                     continue
                                 text = data.decode("utf-8", errors="ignore")
                                 for match in _URL_RE.findall(text):
-                                    if len(match) > 6:
+                                    if len(match) > 6 and _host_like(match):
                                         urls_from_assets.add(match.rstrip(".,;"))
                             except Exception:  # noqa: BLE001
                                 continue
@@ -746,6 +793,49 @@ class StaticHandler:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+# Scheme URLs stay greedy; bare hosts require the full dotted domain (so
+# `tracker.example.io` is not truncated to `example.io`) and an identifier
+# boundary. Bare candidates are filtered by :func:`_host_like` below.
+_URL_RE = _re.compile(
+    r"https?://[^\s\"'<>)\]]+|"
+    r"wss?://[^\s\"'<>)\]]+|"
+    r"(?<![\w.$-])"
+    r"(?:[A-Za-z0-9](?:[\w-]*[A-Za-z0-9])?\.)+"
+    r"(?:com|io|net|org|co|dev|app|api|cloud|online|info|biz)"
+    r"(?=[/?#\s\"'<>)\],;:]|$)",
+    _re.IGNORECASE,
+)
+
+# Common Java/Android/SDK package roots that read as bare "domains" with a
+# TLD spelling (java.io, androidx.app, kotlin.co). Used only to filter
+# bare-host candidates in find_urls; scheme URLs are unaffected.
+_PACKAGE_HOST_ROOTS = frozenset({
+    "android", "androidx", "java", "javax", "kotlin", "kotlinx", "dalvik",
+    "libcore", "sun", "io", "co", "com", "org", "net", "app", "api", "cloud",
+    "dev", "info", "online", "biz", "compat", "core", "utils", "util",
+})
+
+
+def _host_like(match: str) -> bool:
+    """True when a bare-domain candidate looks like a hostname.
+
+    Java/Android package roots with a TLD spelling (`java.io`,
+    `androidx.app`, `kotlin.co`) are not hostnames. Bare candidates must be
+    lowercase (`Dispatchers.IO` is a class fragment), must not be a reversed
+    Java package root (`com.google.android...`), and must not be an obvious
+    SDK config label (`cache.info`, `debug.firebase.analytics.app`).
+    """
+    if match != match.lower():
+        return False
+    labels = match.split(".")
+    if len(labels) == 2 and labels[0] in _PACKAGE_HOST_ROOTS:
+        return False
+    if len(labels) > 2 and labels[0] in {"com", "org", "net", "io"}:
+        return False
+    if labels[0] in {"cache", "debug"}:
+        return False
+    return True
 
 _ANDROID_NS = "{http://schemas.android.com/apk/res/android}"
 

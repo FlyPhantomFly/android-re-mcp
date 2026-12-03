@@ -69,68 +69,70 @@ async def _run(repo: Path, serial: str | None, calls: list[tuple[str, dict]],
     }
     rc = 0
 
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            live = {t.name for t in (await session.list_tools()).tools}
-            summary["live_tools"] = len(live)
-            summary["missing_from_live"] = sorted(expected - live)
-            summary["extra_in_live"] = sorted(live - expected)
-            parity = live == expected
-            summary["inventory_parity"] = parity
-            print(f"inventory: {len(live)} live / {len(expected)} source "
-                  f"({'match' if parity else 'MISMATCH'})")
-            if not parity:
-                rc = 1
+    async with (
+        stdio_client(params) as (read, write),
+        ClientSession(read, write) as session,
+    ):
+        await session.initialize()
+        live = {t.name for t in (await session.list_tools()).tools}
+        summary["live_tools"] = len(live)
+        summary["missing_from_live"] = sorted(expected - live)
+        summary["extra_in_live"] = sorted(live - expected)
+        parity = live == expected
+        summary["inventory_parity"] = parity
+        print(f"inventory: {len(live)} live / {len(expected)} source "
+              f"({'match' if parity else 'MISMATCH'})")
+        if not parity:
+            rc = 1
 
-            async def call(name: str, args: dict, per_timeout: int = timeout) -> dict:
-                t0 = time.time()
+        async def call(name: str, args: dict, per_timeout: int = timeout) -> dict:
+            t0 = time.time()
+            try:
+                res = await session.call_tool(
+                    name, args, read_timeout_seconds=timedelta(seconds=per_timeout)
+                )
+                raw = "\n".join(getattr(c, "text", "") for c in (res.content or []))
                 try:
-                    res = await session.call_tool(
-                        name, args, read_timeout_seconds=timedelta(seconds=per_timeout)
-                    )
-                    raw = "\n".join(getattr(c, "text", "") for c in (res.content or []))
-                    try:
-                        data = json.loads(raw)
-                    except Exception:
-                        data = {"_raw": raw}
-                    rec = {
-                        "tool": name,
-                        "args": args,
-                        "isError": bool(res.isError),
-                        "status": data.get("status") if isinstance(data, dict) else None,
-                        "error": data.get("error") if isinstance(data, dict) else None,
-                        "elapsed": round(time.time() - t0, 2),
-                    }
-                    (out / f"{name}-{len(summary['checks'])}.json").write_text(raw, encoding="utf-8")
-                except Exception as exc:  # noqa: BLE001
-                    rec = {
-                        "tool": name,
-                        "args": args,
-                        "isError": True,
-                        "status": "EXCEPTION",
-                        "error": str(exc),
-                        "elapsed": round(time.time() - t0, 2),
-                    }
-                summary["checks"].append(rec)
-                print(f"  {name:28s} {rec['elapsed']:7.1f}s  "
-                      f"status={rec['status']!r} err={(rec['error'] or '')[:120]}")
-                return rec
+                    data = json.loads(raw)
+                except ValueError:
+                    data = {"_raw": raw}
+                rec = {
+                    "tool": name,
+                    "args": args,
+                    "isError": bool(res.isError),
+                    "status": data.get("status") if isinstance(data, dict) else None,
+                    "error": data.get("error") if isinstance(data, dict) else None,
+                    "elapsed": round(time.time() - t0, 2),
+                }
+                (out / f"{name}-{len(summary['checks'])}.json").write_text(raw, encoding="utf-8")
+            except Exception as exc:  # noqa: BLE001
+                rec = {
+                    "tool": name,
+                    "args": args,
+                    "isError": True,
+                    "status": "EXCEPTION",
+                    "error": str(exc),
+                    "elapsed": round(time.time() - t0, 2),
+                }
+            summary["checks"].append(rec)
+            print(f"  {name:28s} {rec['elapsed']:7.1f}s  "
+                  f"status={rec['status']!r} err={(rec['error'] or '')[:120]}")
+            return rec
 
-            if calls:
-                for name, payload in calls:
-                    rec = await call(name, payload)
-                    # A handler-level error may be an honest environment gap;
-                    # only a transport/protocol exception fails the smoke run.
-                    if rec["status"] == "EXCEPTION":
-                        rc = 1
-            else:
-                await call("check_tools", {})
-                await call("adb_devices", {})
-                if serial:
-                    await call("adb_shell", {"command": "getprop ro.product.model; getprop ro.build.version.sdk",
-                                             "serial": serial})
-                await call("frida_status", {})
+        if calls:
+            for name, payload in calls:
+                rec = await call(name, payload)
+                # A handler-level error may be an honest environment gap;
+                # only a transport/protocol exception fails the smoke run.
+                if rec["status"] == "EXCEPTION":
+                    rc = 1
+        else:
+            await call("check_tools", {})
+            await call("adb_devices", {})
+            if serial:
+                await call("adb_shell", {"command": "getprop ro.product.model; getprop ro.build.version.sdk",
+                                         "serial": serial})
+            await call("frida_status", {})
 
     write_json(out / "summary.json", summary)
     return rc

@@ -1,5 +1,4 @@
 import io
-import subprocess
 
 import pytest
 
@@ -29,12 +28,19 @@ def test_memory_size_limit():
 def test_search_strings_cannot_inject_rg_options(monkeypatch):
     seen = {}
 
-    def fake_run(cmd, **kw):
+    class FakeProc:
+        returncode = 0
+        stdout = io.StringIO("")
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_popen(cmd, **kw):
         seen["cmd"] = cmd
-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        return FakeProc()
 
     monkeypatch.setattr(static_mod, "_check_tool", lambda n: True)
-    monkeypatch.setattr(static_mod.subprocess, "run", fake_run)
+    monkeypatch.setattr(static_mod.subprocess, "Popen", fake_popen)
     static_mod.StaticHandler().search_strings({"pattern": "--pre=/tmp/evil.sh", "path": "/work"})
     cmd = seen["cmd"]
     assert cmd[:2] == ["rg", "--json"]

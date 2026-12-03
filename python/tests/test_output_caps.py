@@ -7,6 +7,7 @@ handlers/caps.py is exercised here with fake queues and fake subprocess
 output — no adb, no frida, no ripgrep.
 """
 
+import io
 import json
 
 import pytest
@@ -181,11 +182,16 @@ def test_search_strings_caps_matches_and_keeps_total(monkeypatch, default_cap):
 
     class FakeProc:
         returncode = 0
-        stdout = _rg_output(matches)
-        stderr = ""
+        stdout = io.StringIO(_rg_output(matches))
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            return None
 
     monkeypatch.setattr(static_mod, "_check_tool", lambda _name: True)
-    monkeypatch.setattr(static_mod.subprocess, "run", lambda *a, **k: FakeProc())
+    monkeypatch.setattr(static_mod.subprocess, "Popen", lambda *a, **k: FakeProc())
     out = StaticHandler().search_strings({"path": "/decomp", "pattern": "needle"})["output"]
     assert out["total"] == 230
     assert len(out["matches"]) == 200
@@ -199,11 +205,16 @@ def test_search_strings_under_cap_unchanged_shape(monkeypatch, default_cap):
 
     class FakeProc:
         returncode = 0
-        stdout = _rg_output(matches)
-        stderr = ""
+        stdout = io.StringIO(_rg_output(matches))
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            return None
 
     monkeypatch.setattr(static_mod, "_check_tool", lambda _name: True)
-    monkeypatch.setattr(static_mod.subprocess, "run", lambda *a, **k: FakeProc())
+    monkeypatch.setattr(static_mod.subprocess, "Popen", lambda *a, **k: FakeProc())
     out = StaticHandler().search_strings({"path": "/decomp", "pattern": "needle"})["output"]
     assert out == {"matches": matches, "total": 1}
 

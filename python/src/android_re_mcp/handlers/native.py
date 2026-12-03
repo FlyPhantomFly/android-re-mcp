@@ -52,23 +52,72 @@ def _missing(tool: str, hint: str = "") -> dict:
 
 
 def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
-    """Extract .so files for the requested ABI from an APK into a temp dir."""
+    """Extract .so files for the requested ABI from an APK into a per-call dir.
+
+    Only entries that really begin with ``lib/<abi>/`` are used; a substring
+    match once let ``assets/lib/<abi>/x.so`` overwrite the real payload with
+    a decoy. Paths are unique per entry so two files with the same basename
+    cannot clobber each other either. Hostile relative paths are skipped.
+    """
+    import tempfile
+
+    prefix = f"lib/{abi}/"
     extracted: list[Path] = []
     try:
+        _clean_stale_native_lib_dirs()
         with zipfile.ZipFile(apk_path) as zf:
             cap = entry_cap_mb()
-            for name in zf.namelist():
-                if f"lib/{abi}/" in name and name.endswith(".so"):
-                    data = _read_entry(zf, zf.getinfo(name), cap)
-                    if data is None:
-                        continue
-                    tmp = scratch_dir("native_libs") / Path(name).name
-                    tmp.parent.mkdir(parents=True, exist_ok=True)
-                    tmp.write_bytes(data)
-                    extracted.append(tmp)
+            work_dir = Path(tempfile.mkdtemp(
+                prefix=f"native-{Path(apk_path).stem or 'apk'}-",
+                dir=scratch_dir("native_libs")))
+            for index, name in enumerate(zf.namelist()):
+                if not name.startswith(prefix) or not name.endswith(".so"):
+                    continue
+                relative = name[len(prefix):]
+                parts = relative.split("/")
+                # Android libraries are direct children of lib/<abi>/; a
+                # deeper path is not a loadable ABI entry and can be a decoy.
+                if len(parts) != 1 or ".." in parts or not parts[0] \
+                        or relative.startswith("/"):
+                    continue
+                data = _read_entry(zf, zf.getinfo(name), cap)
+                if data is None:
+                    continue
+                # Keep the logical relative path in the filename, sanitized,
+                # with an index prefix so duplicates cannot collide.
+                safe = "__".join(part for part in parts if part)
+                tmp = work_dir / f"{index:03d}-{safe}"
+                tmp.write_bytes(data)
+                extracted.append(tmp)
     except Exception as exc:  # noqa: BLE001
         logger.warning("APK extraction failed: %s", exc)
     return extracted
+
+
+def _clean_stale_native_lib_dirs(max_age_s: int = 3600) -> int:
+    """Remove per-call native-lib scratch dirs older than *max_age_s*.
+
+    The scratch dir is not shared with the tool's other outputs; this keeps
+    repeated APK analyses from leaving an unbounded tree behind.
+    """
+    import time as _time
+
+    root = scratch_dir("native_libs")
+    now = _time.time()
+    removed = 0
+    try:
+        for child in root.iterdir():
+            if not child.is_dir():
+                continue
+            try:
+                if now - child.stat().st_mtime > max_age_s:
+                    shutil.rmtree(child, ignore_errors=True)
+                    removed += 1
+            except OSError:
+                continue
+    except OSError:
+        return removed
+    return removed
 
 
 def _filter_interesting_strings(strings: list[str]) -> list[str]:
@@ -351,9 +400,12 @@ class NativeHandler:
         min_len = int(args.get("min_len", 8))
         interesting_only = bool(args.get("interesting_only", True))
 
+        if so_path and not Path(so_path).exists():
+            return {"status": "error", "tool": "native_strings",
+                    "error": f"so_path '{so_path}' not found"}
         so_files: list[Path] = []
 
-        if so_path and Path(so_path).exists():
+        if so_path:
             so_files = [Path(so_path)]
         elif apk_path:
             so_files = _extract_native_libs(apk_path, abi)
@@ -434,8 +486,11 @@ class NativeHandler:
         apk_path = args.get("apk_path", "")
         abi = args.get("abi", "arm64-v8a")
 
+        if so_path and not Path(so_path).exists():
+            return {"status": "error", "tool": "native_exports",
+                    "error": f"so_path '{so_path}' not found"}
         so_files: list[Path] = []
-        if so_path and Path(so_path).exists():
+        if so_path:
             so_files = [Path(so_path)]
         elif apk_path:
             so_files = _extract_native_libs(apk_path, abi)
@@ -595,12 +650,27 @@ class NativeHandler:
                 count = ds_sz // sym_size
                 for i in range(count):
                     sym = struct.unpack_from(sym_fmt, data, ds_off + i * sym_size)
-                    name_off = sym[0]
+                    name_off, st_info, _st_other, st_shndx, st_value, st_size = sym
+                    # Match the readelf path: imports are not exports, and
+                    # only FUNC/OBJECT symbols are candidate exports.
+                    if st_shndx == 0:
+                        continue
+                    sym_type = st_info & 0xF
+                    if sym_type not in (1, 2):  # STT_OBJECT, STT_FUNC
+                        continue
+                    bind = st_info >> 4
                     if strtab_data and name_off < len(strtab_data):
                         end = strtab_data.index(b"\x00", name_off)
                         name = strtab_data[name_off:end].decode("utf-8", errors="ignore")
                         if name:
-                            exports.append({"name": name, "type": "ELF_SYM"})
+                            exports.append({
+                                "name": name,
+                                "type": "FUNC" if sym_type == 2 else "OBJECT",
+                                "size": str(st_size),
+                                "bind": {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}.get(
+                                    bind, f"bind_{bind}"),
+                                "address": st_value,
+                            })
         except Exception:  # noqa: BLE001
             pass
 

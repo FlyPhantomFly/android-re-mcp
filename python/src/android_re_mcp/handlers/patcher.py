@@ -105,16 +105,18 @@ class PatcherHandler:
 
         try:
             if method_name:
-                content = self._patch_in_method(original, method_name, search, replace, use_regex)
+                # Count within the method only: the method header can contain
+                # the same substring in flags/descriptors, and a whole-file
+                # count misreports what the patch actually touched.
+                content, matches = self._patch_in_method(
+                    original, method_name, search, replace, use_regex)
             else:
                 content = self._do_replace(original, search, replace, use_regex)
+                # R7-14.3: this ran the pattern unbounded — a bounded regex
+                # refused here must not hang on findall either.
+                matches = (self._bounded_count(search, original) if use_regex
+                           else original.count(search))
             changes = content != original
-            # Count replacements (R7-14.3: this ran the pattern unbounded —
-            # a bounded regex refused here must not hang on findall either)
-            if use_regex:
-                matches = self._bounded_count(search, original)
-            else:
-                matches = original.count(search)
         except ValueError as exc:
             return {"status": "error", "tool": "smali_patch", "error": str(exc)}
 
@@ -143,8 +145,20 @@ class PatcherHandler:
         """Locate a smali file by Java class name."""
         # Convert com.example.Foo → com/example/Foo.smali
         relative = class_name.replace(".", "/") + ".smali"
-        # May be in smali/, smali_classes2/, smali_classes3/
-        for subdir in smali_dir.iterdir():
+        # May be in smali/, smali_classes2/, smali_classes3/ — searched in
+        # runtime dex order, which is numeric: lexicographic sorting puts
+        # smali_classes10/ before smali_classes2/ and patched a class the
+        # loader would never resolve from that dex.
+        def dex_order(path: Path) -> tuple[int, int]:
+            name = path.name
+            if name == "smali":
+                return (0, 0)
+            m = re.fullmatch(r"smali_classes(\d+)", name)
+            if m:
+                return (1, int(m.group(1)))
+            return (2, 0)  # unknown subdirs last
+
+        for subdir in sorted(smali_dir.iterdir(), key=dex_order):
             if subdir.is_dir():
                 candidate = subdir / relative
                 if candidate.exists():
@@ -215,22 +229,32 @@ class PatcherHandler:
         return int(proc.stdout.strip() or 0)
 
     def _patch_in_method(self, text: str, method_name: str, search: str, replace: str,
-                         use_regex: bool) -> str:
-        """Apply replacement only within the named method block."""
-        # Smali method block pattern: .method ... method_name ... .end method
+                         use_regex: bool) -> tuple[str, int]:
+        """Apply replacement only within the named method block.
+
+        The method is matched on the smali header's exact ``name(`` site, not
+        on any substring: `.method public isRooted()Z` and
+        `.method public isRootedDevice(...)Z` are different methods, and a
+        descriptor may carry the search text elsewhere in the header.
+        Returns (patched_text, in-method occurrence count).
+        """
         method_re = re.compile(
-            r"(\.method[^\n]*" + re.escape(method_name) + r"[^\n]*\n)"
+            r"(\.method[^\n]*?\s" + re.escape(method_name) + r"\([^\n]*\n)"
             r"(.*?)"
             r"(\.end method)",
             re.DOTALL,
         )
+        count = 0
 
         def patch_body(m: re.Match) -> str:
+            nonlocal count
             header, body, footer = m.group(1), m.group(2), m.group(3)
+            count += (self._bounded_count(search, body) if use_regex
+                      else body.count(search))
             patched_body = self._do_replace(body, search, replace, use_regex)
             return header + patched_body + footer
 
-        return method_re.sub(patch_body, text)
+        return method_re.sub(patch_body, text), count
 
     # =========================================================================
     # Gap #6 — inject_gadget
@@ -261,7 +285,19 @@ class PatcherHandler:
         prefix, _version = resolved
 
         apk_path = Path(args.get("apk_path", ""))
-        abi = args.get("abi", "arm64-v8a")
+        # Guard aliases (arm64/arm) are accepted at the guard layer for the
+        # other ABI-taking tools; the APK directory names are only the four
+        # real Android ABIs. Normalize here and refuse unknown values instead
+        # of silently writing lib/arm64/ or lib/arm/.
+        abi_dirs = {
+            "arm64-v8a": "arm64-v8a", "arm64": "arm64-v8a",
+            "armeabi-v7a": "armeabi-v7a", "arm": "armeabi-v7a",
+            "x86_64": "x86_64", "x86": "x86",
+        }
+        abi = abi_dirs.get(str(args.get("abi", "arm64-v8a")))
+        if abi is None:
+            return {"status": "error", "tool": "inject_gadget",
+                    "error": ("abi must be one of " + ", ".join(sorted(abi_dirs)))}
         gadget_path_arg = args.get("gadget_path", "")
         gadget_config = args.get("gadget_config", "")
         output_apk = args.get("output_apk", "")
@@ -435,7 +471,8 @@ class PatcherHandler:
             "x86_64": "android-x86_64",
             "x86": "android-x86",
         }
-        arch = abi_map.get(abi, "android-arm64")
+        # inject_gadget normalizes/refuses abi before this point
+        arch = abi_map[abi]
 
         if _gadgets_dir().exists():
             for f in sorted(_gadgets_dir().glob(f"frida-gadget-*-{arch}*.so"), reverse=True):
