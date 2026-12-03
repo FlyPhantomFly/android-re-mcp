@@ -118,8 +118,8 @@ class ApiExtractorHandler:
                 return {
                     "status": "missing_tool",
                     "tool": "android_api_extractor",
-                    "error": "apktool not found on PATH.",
-                    "hint": "Run android-re-mcp --setup, or install apktool yourself.",
+                    "error": "java not found on PATH — the pinned apktool jar runs via `java -jar`.",
+                    "hint": "Run android-re-mcp --setup, or install a JDK yourself.",
                 }
             except subprocess.TimeoutExpired:
                 import shutil
