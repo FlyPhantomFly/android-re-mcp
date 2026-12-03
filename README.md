@@ -170,7 +170,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (`arm64-v8a`/`armeabi-v7a` accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command uses port 31337 (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
+| `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (all six guard spellings accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command uses port 31337 (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
 | `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 (`port`) when one is running, optionally loading a `script` (with `config` posted to it); if the server is not running, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
 
 **Process memory (2)**
@@ -258,7 +258,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `dex_info` | version, target API, class/method/string counts, class list; magic-scans flat dex, 041 containers, wrapped cdex/dex (vdex parts incl. modern-era vdex, packer blobs, dey odex wrappers); optional `scan` walks instruction bodies (odex/era-ambiguity counts); optional `api`/`era` pin the read interpretation | dexfile-cli.jar, java 17+ |
 | `dex_extract` | pull every `.dex` entry out of an APK (041 containers split per part); duplicate entry names are refused because extract-by-name would overwrite one; optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
 | `dex_convert` | read any version → write the target (vdex/cdex → 037 by default — dex037 was introduced in API 24 and covers the cdex era; flat dex → 035 for jadx; 035 → 041 container); odex instructions written verbatim **except era-ambiguous ones** (refused with kind `ambiguous_odex` when the write api/era differs from the read; optional `api`/`era` pin the interpretation on read and write, `allow_ambiguous` proceeds with a warning); cdex001 write requires `allow_unloadable=true` (standalone/analysis artifact) | dexfile-cli.jar |
-| `dex_patch` | surgical dex-model edits: `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, `replace-method-body` (smali text); `.bak` on first in-place modify; per-op matched counts; optional `api`/`era`/`allow_ambiguous` pin or override the interpretation. | dexfile-cli.jar |
+| `dex_patch` | surgical dex-model edits: `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, `replace-method-body` (smali text); `.bak` on first in-place modify; per-op matched counts with `unmatched_ops` listed (every op at 0 is a `warning` without next_step); optional `api`/`era`/`allow_ambiguous` pin or override the interpretation. | dexfile-cli.jar |
 | `dex_assemble` | one smali class → dex (`SmaliIO`; the text must carry `.locals` and `.end method`); optional `api`/`era` for era-pinned instructions. | dexfile-cli.jar |
 | `dex_split` | shard a class list across dex files under the 64K-reference limit (`DexIO.balanceAll`); optional `api`/`era`/`allow_ambiguous`. | dexfile-cli.jar |
 | `dex_swap` | swap a patched dex back into an APK copy, other entries byte-identical (pure Python, no jar); matches the entry by `entry_name`, the dex file's basename, identical bytes or size — a multi-dex APK with no match is refused with the entry list instead of guessing | nothing |
@@ -292,9 +292,9 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `native_map_address` | virtual address ↔ file offset via PT_LOAD segments (both directions), with the covering segment's type/flags and exec status; `abi` selects the APK entry and `address_kind` picks va/file_offset | nothing |
-| `native_patch_string` | patch a UTF-8 string inside a .so in place: zero-padded to the original length, `expected_text` guarded, `.bak` first; `abi` selects the APK entry and `padding_mode` controls padding | nothing |
-| `native_patch_instructions` | keystone-assembled replacement instructions at a virtual address: `expected_hex` guarded, arch-correct NOP padding, `.bak` first; `abi` selects the APK entry and `padding_mode` controls padding | keystone-engine (`[native]` extra) |
+| `native_map_address` | virtual address ↔ file offset via PT_LOAD segments (both directions), with the covering segment's type/flags, exec status and whether the byte is file-backed (`file_backed`) — a BSS/zero-fill address is not; `abi` selects the APK entry and `address_kind` picks va/file_offset | nothing |
+| `native_patch_string` | patch a UTF-8 string inside a .so: zero-padded to the original length, `expected_text` guarded; an `so_path` source patches in place (`.bak` first), an APK source refuses in-place and requires `output_path`; `abi` selects the APK entry and `padding_mode` controls padding | nothing |
+| `native_patch_instructions` | keystone-assembled replacement instructions at a virtual address: `expected_hex` guarded, arch-correct NOP padding (Thumb at odd ARM addresses), BSS/zero-fill addresses refused; an `so_path` source patches in place (`.bak` first), an APK source requires `output_path`; `abi` selects the APK entry and `padding_mode` controls padding | keystone-engine (`[native]` extra) |
 
 **Flutter / Dart (3)**
 
