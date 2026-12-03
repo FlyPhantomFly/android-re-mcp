@@ -30,6 +30,31 @@ from android_re_mcp.handlers.apkscan import (
 )
 from android_re_mcp.paths import scratch_dir, tools_dir
 
+
+def _sweep_stale_staged_inputs(max_age_s: int = 3600) -> int:
+    """Remove per-call blutter staging dirs older than *max_age_s*.
+
+    A crashed call used to leave its staged libapp/libflutter copies under
+    scratch/flutter forever; this bounds the tree."""
+    import time as _time
+
+    root = scratch_dir("flutter")
+    now = _time.time()
+    removed = 0
+    try:
+        for child in root.iterdir():
+            if not child.is_dir():
+                continue
+            try:
+                if now - child.stat().st_mtime > max_age_s:
+                    shutil.rmtree(child, ignore_errors=True)
+                    removed += 1
+            except OSError:
+                continue
+    except OSError:
+        return removed
+    return removed
+
 def _tools_dir() -> Path:
     """Late-bound tools dir (frozen at import time in 1.10.0)."""
     return tools_dir()
@@ -306,6 +331,7 @@ class FlutterHandler:
         # normal call die with "Cannot find libapp file".
         libapp_path: Optional[Path] = None
         prepared_dir = scratch_dir("flutter", f"input-{time.time_ns()}")
+        _sweep_stale_staged_inputs()
         prepared_dir.mkdir(parents=True, exist_ok=True)
 
         if apk_path and Path(apk_path).exists():
@@ -407,3 +433,7 @@ class FlutterHandler:
                     "error": "Blutter timed out after 600s (large app — try --dart-version to skip auto-detect)"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "blutter", "error": str(exc)}
+        finally:
+            # the staged libapp/libflutter copies are Blutter's input only;
+            # leaving them behind leaked 15-30 MB per call under scratch/
+            shutil.rmtree(prepared_dir, ignore_errors=True)
