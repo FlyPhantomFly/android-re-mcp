@@ -243,9 +243,10 @@ def collect_libraries(apk_path: str, abis: Optional[list[str]] = None,
     """Export candidates and static table rows from the bundled ELF libraries.
 
     ``abis`` selects whole ABIs (e.g. ["arm64-v8a"]); ``library_paths``
-    selects exact logical APK paths (``lib/arm64-v8a/libx.so``). Omitted
-    filters include everything; an empty list matches nothing — both are
-    honest, and the unexamined remainder is reported."""
+    selects exact logical APK paths (``lib/arm64-v8a/libx.so``). An omitted
+    filter includes everything; an EMPTY abis list is treated the same as
+    omitted by the handler (``abis or None``) — i.e. it also includes
+    everything. The unexamined remainder is always reported."""
     import hashlib  # noqa: PLC0415
 
     work = Path(scratch_dir("jni"))

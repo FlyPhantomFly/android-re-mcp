@@ -250,3 +250,27 @@ def test_signer_jar_is_never_relative(isolated_env):
 
     assert signer_jar().is_absolute()
     assert signer_jar().name == "uber-apk-signer.jar"
+
+
+def test_api_extractor_names_java_not_apktool_when_java_is_missing(tmp_path, monkeypatch):
+    """The pinned jar runs via `java -jar`; a FileNotFoundError from the
+    subprocess is a missing java, not a missing apktool on PATH."""
+    import subprocess
+
+    from android_re_mcp.handlers.apiextractor import ApiExtractorHandler
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
+
+    monkeypatch.setattr(apktoolbin, "resolve_apktool",
+                        lambda *a, **k: (["java", "-jar", "/fake/apktool.jar"], "2.12.1"))
+    real_run = subprocess.run
+
+    def raising_run(cmd, *a, **kw):
+        if cmd[:2] == ["java", "-jar"]:
+            raise FileNotFoundError(2, "No such file or directory", "java")
+        return real_run(cmd, *a, **kw)
+
+    monkeypatch.setattr("android_re_mcp.handlers.apiextractor.subprocess.run", raising_run)
+    out = ApiExtractorHandler().android_api_extractor({"apk_path": "/x/a.apk"})
+    assert out["status"] == "missing_tool", out
+    assert "java" in out["error"].lower(), out
+    assert "apktool not found on PATH" not in out["error"], out

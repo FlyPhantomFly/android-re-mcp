@@ -31,6 +31,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from typing import Optional
 
 from android_re_mcp.handlers.caps import cap_items
 
@@ -153,17 +154,16 @@ def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str
         return {"status": "error", "tool": tool, "error": str(exc)}
 
 
-def _write_patched(source: Path, patched: bytes, args: dict, tool: str,
+def _write_patched(source: Path, patched: bytes, out_path: Optional[str], tool: str,
                    from_apk: bool) -> dict:
     """Write a patched .so honestly.
 
-    In-place (no ``output_path``) is only allowed for a real ``so_path``
+    In-place (no *out_path*) is only allowed for a real ``so_path``
     source: the extracted-from-APK path is a scratch copy. The write goes
     through a temp file + ``os.replace`` so a failed write never leaves a
     half-patched file, and an in-place patch keeps its ``.bak`` beside the
     source.
     """
-    out_path = args.get("output_path")
     if out_path:
         target = Path(out_path)
     elif from_apk:
@@ -720,7 +720,8 @@ class SoSecHandler:
             sites.append({"file_offset": off, "address": f"0x{va:x}" if va else None,
                           "before_hex": before.hex(), "after_hex": padded.hex(),
                           "bytes_written": len(expected_bytes)})
-        written = _write_patched(source, bytes(patched), args, "native_patch_string", from_apk)
+        out_path = args.get("output_path")
+        written = _write_patched(source, bytes(patched), out_path, "native_patch_string", from_apk)
         if "ok" not in written:
             return written
         target = written["target"]
@@ -811,7 +812,8 @@ class SoSecHandler:
         patched = bytearray(data)
         patched[file_offset:file_offset + len(padded)] = padded
 
-        written = _write_patched(source, bytes(patched), args, "native_patch_instructions", from_apk)
+        out_path = args.get("output_path")
+        written = _write_patched(source, bytes(patched), out_path, "native_patch_instructions", from_apk)
         if "ok" not in written:
             return written
         target = written["target"]
