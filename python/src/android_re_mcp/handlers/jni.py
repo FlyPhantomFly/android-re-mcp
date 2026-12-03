@@ -41,9 +41,9 @@ from android_re_mcp.paths import scratch_dir
 _NATIVE_FLAG = 0x100
 _MAX_CANDIDATES = 16
 _ROWS_SHOWN = 64
-_DESCRIPTOR = re.compile(r"^\((?:[ZBCSIJFD]|\[?[L^][^;]*;?)*\)\S+$")
+_DESCRIPTOR = re.compile(r"^\((?:\[*[ZBCSIJFD]|\[*[L^][^;]*;?)*\)\S+$")
 
-_ESCAPES = {"_": "_1", ";": "_2", "[": "_3"}
+_ESCAPES = {"_": "_1", ";": "_2", "[": "_3", "$": "_00024"}
 
 
 def _escape(text: str) -> str:
@@ -67,8 +67,10 @@ def jni_mangled_short(class_dotted: str, method_name: str) -> str:
     """``Java_com_example_Foo_native_1name`` — the short JNI form.
 
     The JNI spec escapes the fully-qualified name first (``_``→``_1``,
-    ``;``→``_2``, ``[``→``_3``, other non-ASCII→``_0xxxx``) and then turns
-    package/class separators into ``_``."""
+    ``;``→``_2``, ``[``→``_3``, ``$``→``_00024`` — javac -h probed live —
+    other non-ASCII→``_0xxxx``) and then turns package/class separators
+    into ``_``. Without the ``$`` escape every native in a nested class
+    (and Kotlin's ``Companion``) could never match an export."""
     raw = f"{class_dotted}.{method_name}"
     return "Java_" + _escape(raw).replace(".", "_")
 
@@ -108,25 +110,36 @@ def jni_mangled_long(class_dotted: str, method_name: str,
 
 
 def _descriptor_args(descriptor: str) -> list[str]:
-    """`(Ljava/lang/String;I[B)Z` → ["Ljava/lang/String;", "I", "[B"]."""
+    """`(Ljava/lang/String;I[B)Z` → ["Ljava/lang/String;", "I", "[B"].
+
+    Raises ValueError on a descriptor this cannot parse; callers decide how
+    to report that (link() keeps the short-name comparison and drops the
+    long name instead of fabricating one)."""
     match = re.match(r"^\((.*)\)(.+)$", descriptor)
     if not match:
-        return []
+        raise ValueError(f"malformed method descriptor: {descriptor!r}")
     args, _ret = match.group(1), match.group(2)
     out: list[str] = []
     i = 0
-    while i < len(args):
-        dims = 0
-        while i < len(args) and args[i] == "[":
-            dims += 1
-            i += 1
-        if args[i] == "L":
-            end = args.index(";", i)
-            out.append("[" * dims + args[i:end + 1])
-            i = end + 1
-        else:
-            out.append("[" * dims + args[i])
-            i += 1
+    try:
+        while i < len(args):
+            dims = 0
+            while i < len(args) and args[i] == "[":
+                dims += 1
+                i += 1
+            if i >= len(args):
+                raise ValueError(f"malformed method descriptor: {descriptor!r}")
+            if args[i] == "L":
+                end = args.index(";", i)
+                out.append("[" * dims + args[i:end + 1])
+                i = end + 1
+            else:
+                out.append("[" * dims + args[i])
+                i += 1
+    except ValueError:
+        raise
+    except (IndexError, AttributeError) as exc:
+        raise ValueError(f"malformed method descriptor: {descriptor!r}") from exc
     return out
 
 
@@ -542,15 +555,21 @@ def link(rows_source: list[dict[str, Any]], full_declarations: list[dict[str, An
         return rows, [], {r["status"]: len(rows) for r in rows}
     for decl in rows_source:
         short = decl["short_jni_name"]
-        args = _descriptor_args(decl["descriptor"])
-        long_name = jni_mangled_long(decl["class_name"], decl["method_name"], args)
+        try:
+            args = _descriptor_args(decl["descriptor"])
+            long_name: Optional[str] = jni_mangled_long(
+                decl["class_name"], decl["method_name"], args)
+        except ValueError:
+            # an unparseable descriptor can't produce an honest long name;
+            # the short-name comparison below still applies
+            long_name = None
         for lib in libraries["examined"]:
             candidates = []
             for export in lib.get("_jni_exports", []):
                 name = export["name"]
                 if name == short:
                     candidates.append({"name": name, "kind": "short", "address": export["address"]})
-                elif name == long_name:
+                elif long_name is not None and name == long_name:
                     candidates.append({"name": name, "kind": "long", "address": export["address"]})
             status = ("matched" if len(candidates) == 1
                       else "ambiguous" if len(candidates) > 1
@@ -621,7 +640,10 @@ def link(rows_source: list[dict[str, Any]], full_declarations: list[dict[str, An
         hits = table_by_key.get((row["method_name"], row["descriptor"]))
         if not hits:
             continue
-        class_hits = [h for h in hits if h["attribution"].get("class_name") == row["class_name"]]
+        # Same library only: libB's RegisterNatives table is not evidence
+        # about libA, whose exports were the ones this row searched.
+        class_hits = [h for h in hits
+                      if h["attribution"].get("class_name") == row["class_name"]]
         if not class_hits:
             continue
         row["status"] = "matched"
