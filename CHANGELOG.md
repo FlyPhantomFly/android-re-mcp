@@ -48,6 +48,7 @@
 - The unused `paths.python_executable()` helper, and a few leftovers: an unused unpack in `dex_read_class_outline`, redundant ELF32/ELF64 conditionals in `native_exports`, a stray planning note in `install_tool.py`.
 
 ### Docs
+- README tool groups are honest again: `apk_merge_splits` moved from Network to APK/zip surgery (Network (6), APK/zip (9)), and `mapping_lookup`/`jni_bindings` moved from DEX surgery into their own Deobfuscation & JNI binding group — every group header count now matches the rows under it (the checker only verified mentions, not counts).
 - README tool rows name every schema argument the checker keys on: `frida_spawn_hluda`'s `port`/`script`/`config` and `blutter_extract`'s `abi` were missing (the CI ratchet docs-sync failed on them; pre-existing since the arguments were added).
 - `AGENTS.md` now carries the repo operating brief (venv, device, skill locations, catalog-change checklist, pins, release rules); `.opencode/skills/android-re-mcp-live-verify/` adds the repeatable live-surface workflow and `scripts/live_smoke.py`.
 - The audit skill's preflight parses the shared-constant dexfile-cli pin (it reported `found: false` after the pin moved to `_DEXFILE_CLI_VERSION`) and no longer hardcodes 1.8.0 tool counts, v0.2.2, or the obsolete generic-JDK-11 hint; `python/README.md` says 97/96 tools, and the README's `rasp_bypass` row names the real vendor × protection arguments and `jni_bindings` names androguard.
