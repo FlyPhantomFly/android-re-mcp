@@ -245,3 +245,55 @@ def test_native_strings_under_cap_unchanged_shape(tmp_path, monkeypatch, default
     monkeypatch.setattr(h, "_extract_strings", lambda _p, _n: ["short", "strings"])
     entry = h.native_strings({"so_path": str(so), "interesting_only": False})["output"]["results"]["libtest.so"]
     assert entry == {"total_strings": 2, "shown": 2, "strings": ["short", "strings"]}
+
+
+# ── mitm_export_har ───────────────────────────────────────────────────────
+
+def test_mitm_export_har_gates_on_mitmproxy_importability(tmp_path, monkeypatch):
+    """The tool runs `import mitmproxy` under the server's Python, but gated
+    on mitmdump being on PATH — a host with mitmdump elsewhere but no
+    mitmproxy in the server env crashed with ModuleNotFoundError."""
+    from android_re_mcp.handlers import network as network_mod
+    from android_re_mcp.handlers.network import NetworkHandler
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
+    cap = tmp_path / "cap.mitm"
+    cap.write_bytes(b"junk")
+
+    def fake_run(cmd, **kwargs):
+        assert cmd[1] == "-c" and "import mitmproxy" in cmd[2], cmd
+        return SimpleNamespace(returncode=1, stdout="",
+                               stderr="ModuleNotFoundError: No module named 'mitmproxy'")
+
+    monkeypatch.setattr(network_mod.subprocess, "run", fake_run)
+    out = NetworkHandler().mitm_export_har({"capture_path": str(cap)})
+    assert out["status"] == "missing_tool", out
+    assert "mitmproxy" in out["error"], out
+
+
+def test_mitm_export_har_reports_truncated_bodies_and_no_response(tmp_path, monkeypatch):
+    from android_re_mcp.handlers import network as network_mod
+    from android_re_mcp.handlers.network import NetworkHandler
+    from types import SimpleNamespace as NS
+
+    monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
+    cap = tmp_path / "cap.mitm"
+    cap.write_bytes(b"capture")
+    har = tmp_path / "cap.har"
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if "mio.FlowReader" not in cmd[2]:  # the importability probe
+            return NS(returncode=0, stdout="", stderr="")
+        return NS(returncode=0, stdout='{"flows": 5, "no_response": 2, "truncated_bodies": 1}\n',
+                  stderr="")
+
+    monkeypatch.setattr(network_mod.subprocess, "run", fake_run)
+    out = NetworkHandler().mitm_export_har({"capture_path": str(cap),
+                                            "output_path": str(har)})
+    assert out["status"] == "ok", out
+    assert out["output"]["no_response_flows"] == 2, out
+    assert out["output"]["truncated_bodies"] == 1, out

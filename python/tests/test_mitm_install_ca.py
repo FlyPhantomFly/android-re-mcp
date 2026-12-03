@@ -242,6 +242,25 @@ def test_reboot_waits_for_boot_and_verifies(env, fake_device, fake_openssl):
     assert dev.reboot_polls >= 1
 
 
+def test_reboot_boot_poll_survives_a_hung_adb_shell(env, fake_device, fake_openssl, monkeypatch):
+    """A hung `adb shell getprop` raises TimeoutExpired; the careful error
+    messages used to be escaped by the raw exception."""
+    import subprocess as _sp
+
+    dev = fake_device()
+
+    def adb(*args, serial=None, timeout=None):
+        if args and args[0] == "shell" and "getprop sys.boot_completed" in " ".join(args):
+            raise _sp.TimeoutExpired(cmd=["adb", "shell"], timeout=timeout or 30)
+        return dev(*args, serial=serial, timeout=timeout)
+
+    monkeypatch.setattr(device_mod, "_adb", adb)
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(env), "reboot": True})
+    assert out["status"] == "error", out
+    assert "did not finish booting" in out["error"], out
+    assert out["output"]["reboot_required"] is True
+
+
 def test_combined_certificate_and_private_key_is_refused(env, fake_device, fake_openssl):
     combined = env.with_name("combined.pem")
     combined.write_bytes(CERT_PEM + b"-----BEGIN PRIVATE KEY-----\nsecret\n"

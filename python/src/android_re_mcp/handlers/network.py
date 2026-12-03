@@ -7,6 +7,7 @@ Tools: mitm_start, mitm_stop, mitm_install_ca, ssl_kill_switch, mitm_read_flows,
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -408,7 +409,12 @@ class NetworkHandler:
             boot_completed = False
             for _ in range(_BOOT_POLL_MAX):
                 time.sleep(_BOOT_POLL_SECONDS)
-                boot = _adb("shell", "getprop sys.boot_completed", serial=serial, timeout=30)
+                try:
+                    boot = _adb("shell", "getprop sys.boot_completed", serial=serial, timeout=30)
+                except subprocess.TimeoutExpired:
+                    # a wedged device makes `adb shell` hang past its own
+                    # timeout; count the poll and keep the honest failure path
+                    continue
                 boot_after = (_adb("shell", "cat /proc/sys/kernel/random/boot_id",
                                    serial=serial, timeout=30).stdout or "").strip()
                 # adb reboot returns before the old system goes down; a boot_id
@@ -634,6 +640,26 @@ class NetworkHandler:
                 "error": "No capture file. Run mitm_start first or supply capture_path.",
             }
 
+        # The export runs `import mitmproxy` under the SERVER's Python — not
+        # the mitmdump binary the gate above checks. Probe importability and
+        # name the interpreter when it fails.
+        try:
+            probe = subprocess.run(
+                [sys.executable, "-c", "import mitmproxy"],
+                capture_output=True, text=True, errors="replace", timeout=30,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            probe = None
+        if probe is None or probe.returncode != 0:
+            detail = (probe.stderr or "").strip().splitlines()
+            return {
+                "status": "missing_tool", "tool": "mitm_export_har",
+                "error": (f"'mitmproxy' is not importable by the server's Python "
+                          f"({sys.executable}): {detail[-1][:200] if detail else 'import failed'}"),
+                "hint": "pip install mitmproxy into the interpreter running android-re-mcp",
+            }
+
         output_path = args.get("output_path",
                                str(Path(capture_path).with_suffix(".har")))
 
@@ -642,9 +668,20 @@ class NetworkHandler:
             "from mitmproxy import io as mio, http\n"
             "import sys, json, datetime\n"
             "entries = []\n"
+            "no_response = 0\n"
+            "truncated = 0\n"
             "with open(sys.argv[1], 'rb') as fh:\n"
             "    for f in mio.FlowReader(fh).stream():\n"
-            "        if not isinstance(f, http.HTTPFlow) or not f.response: continue\n"
+            "        if not isinstance(f, http.HTTPFlow): continue\n"
+            "        if not f.response:\n"
+            "            # a flow that never got a response (pin failures, resets)\n"
+            "            # is evidence, not garbage — count it, keep it out of HAR\n"
+            "            no_response += 1\n"
+            "            continue\n"
+            "        req_text = f.request.get_text(strict=False) or ''\n"
+            "        resp_text = f.response.get_text(strict=False) or ''\n"
+            "        if len(req_text) > 4000 or len(resp_text) > 4000:\n"
+            "            truncated += 1\n"
             "        entries.append({\n"
             "            'startedDateTime': datetime.datetime.fromtimestamp(f.request.timestamp_start, datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),\n"
             "            'request': {\n"
@@ -656,7 +693,7 @@ class NetworkHandler:
             "                'cookies': [],\n"
             "                'headersSize': -1,\n"
             "                'bodySize': len(f.request.content),\n"
-            "                'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': f.request.get_text(strict=False)[:4000]} if f.request.content else None,\n"
+            "                'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': req_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(req_text) > 4000 else ''} if f.request.content else None,\n"
             "            },\n"
             "            'response': {\n"
             "                'status': f.response.status_code,\n"
@@ -664,7 +701,7 @@ class NetworkHandler:
             "                'httpVersion': 'HTTP/1.1',\n"
             "                'headers': [{'name': k, 'value': v} for k, v in f.response.headers.items()],\n"
             "                'cookies': [],\n"
-            "                'content': {'size': len(f.response.content), 'mimeType': f.response.headers.get('content-type',''), 'text': f.response.get_text(strict=False)[:4000]},\n"
+            "                'content': {'size': len(f.response.content), 'mimeType': f.response.headers.get('content-type',''), 'text': resp_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(resp_text) > 4000 else ''},\n"
             "                'redirectURL': '',\n"
             "                'headersSize': -1,\n"
             "                'bodySize': len(f.response.content),\n"
@@ -675,7 +712,7 @@ class NetworkHandler:
             "        })\n"
             "har = {'log': {'version': '1.2', 'creator': {'name': 'android-re-mcp', 'version': '1'}, 'entries': entries}}\n"
             "with open(sys.argv[2], 'w') as out: json.dump(har, out, indent=2)\n"
-            "print(f'Exported {len(entries)} flows')\n"
+            "print(json.dumps({'flows': len(entries), 'no_response': no_response, 'truncated_bodies': truncated}))\n"
         )
 
         try:
@@ -688,12 +725,28 @@ class NetworkHandler:
                 return {"status": "error", "tool": "mitm_export_har",
                         "error": proc2.stderr[:1000]}
 
+            stats: dict = {}
+            for line in reversed((proc2.stdout or "").strip().splitlines()):
+                line = line.strip()
+                if line.startswith("{"):
+                    try:
+                        stats = json.loads(line)
+                    except ValueError:
+                        stats = {}
+                    break
             return {
                 "status": "ok",
                 "tool": "mitm_export_har",
                 "output": {
                     "har_path": output_path,
                     "exists": Path(output_path).exists(),
+                    "flows": stats.get("flows"),
+                    **({"no_response_flows": stats["no_response"]}
+                       if stats.get("no_response") else {}),
+                    **({"truncated_bodies": stats["truncated_bodies"],
+                        "note": "bodies longer than 4000 chars are truncated in the HAR text; "
+                                "content.size still reports the full length"}
+                       if stats.get("truncated_bodies") else {}),
                     "message": proc2.stdout.strip(),
                     "note": "Open in Chrome DevTools (Network → Import) or Burp Suite (Import HAR).",
                 },
