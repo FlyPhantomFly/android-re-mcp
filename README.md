@@ -53,7 +53,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.3.0 and APKEditor 1.4.9 into `~/tools`.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.4.0 and APKEditor 1.4.9 into `~/tools`.
 Handlers invoke the pinned apktool jar directly (`java -jar ~/tools/apktool.jar`), so the
 2.12.1 pin governs what actually runs — a system `apktool` on PATH does not. To use a
 different jar set `[apktool] jar_path` in the user config.toml.
@@ -251,7 +251,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_crypto_constants` | AES s-box, SHA-256/512 IVs, MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
 
-**DEX surgery (11)** — added in the DexFile integration review ([dexfile-cli 0.3.0](https://github.com/FlyPhantomFly/dexfile-cli))
+**DEX surgery (11)** — added in the DexFile integration review (the [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) repo; the pinned release has moved on since)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
