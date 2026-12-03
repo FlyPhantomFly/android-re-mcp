@@ -89,17 +89,20 @@ class ApkOpsHandler:
                 signers = self._parse_apksigner_certs(proc.stdout)
                 if signers:
                     out["signers"] = signers
-                warnings = [l.strip() for l in proc.stdout.splitlines()
-                            if l.strip().startswith("WARNING")]
-                if warnings:
-                    out["warnings"] = warnings[:10]
+                apksigner_warnings = [l.strip() for l in proc.stdout.splitlines()
+                                      if l.strip().startswith("WARNING")]
+                if apksigner_warnings:
+                    # extend, don't assign: an earlier warning (the tamper
+                    # probe) must survive the apksigner stage
+                    out.setdefault("warnings", []).extend(apksigner_warnings[:10])
             except subprocess.TimeoutExpired:
-                out["warnings"] = ["apksigner timed out after 120s"]
+                out.setdefault("warnings", []).append("apksigner timed out after 120s")
             except Exception as exc:  # noqa: BLE001
-                out["warnings"] = [f"apksigner failed: {exc}"]
+                out.setdefault("warnings", []).append(f"apksigner failed: {exc}")
         else:
-            out["warnings"] = ["apksigner not on PATH — scheme matrix unavailable "
-                               "(install Android build-tools for the full picture)"]
+            out.setdefault("warnings", []).append(
+                "apksigner not on PATH — scheme matrix unavailable "
+                "(install Android build-tools for the full picture)")
 
         # openssl path for subject/issuer/validity/key details from META-INF certs
         openssl = shutil.which("openssl")
