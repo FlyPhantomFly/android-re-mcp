@@ -97,7 +97,7 @@ The `android-re-mcp-catalog-edit` skill carries the detailed procedure.
 
 ## Pins and releases
 
-- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.3.0, APKEditor 1.4.9,
+- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.4.0, APKEditor 1.4.9,
   uber-apk-signer 1.3.0, jadx 1.5.6, Il2CppDumper 6.7.46. Version constants
   and SHA-256s live in `setup/install_tool.py`; the installer message, README
   and CHANGELOG must name the same version.
