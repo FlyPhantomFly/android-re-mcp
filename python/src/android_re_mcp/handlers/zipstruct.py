@@ -101,7 +101,7 @@ def fake_encryption(path: str | Path) -> dict[str, Any]:
                     proven.append({"name": info.filename, "method": "stored",
                                    "evidence": f"stored data starts with the {hit[0]} magic "
                                                "— no ZipCrypto header"})
-    except (zipfile.BadZipFile, OSError, ValueError):
+    except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError):
         return {"count": 0, "entries": [], "evidence": None}
     if not proven:
         return {"count": 0, "entries": [], "evidence": None}
@@ -208,7 +208,7 @@ def header_anomalies(path: str | Path) -> list[dict[str, Any]]:
                     "evidence": "central-directory offset does not point at a local header "
                                 "signature",
                 })
-    except (zipfile.BadZipFile, OSError, ValueError):
+    except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError):
         return []
     return anomalies
 
@@ -219,7 +219,7 @@ def inspect(path: str | Path) -> dict[str, Any]:
     try:
         with zipfile.ZipFile(path) as z:
             names = z.namelist()
-    except (zipfile.BadZipFile, OSError, ValueError) as exc:
+    except (zipfile.BadZipFile, NotImplementedError, OSError, ValueError) as exc:
         return {"anomalies": [], "fake_encryption": {"count": 0, "entries": [],
                                                      "evidence": None},
                 "errors": [f"not readable as a zip: {exc}"]}
