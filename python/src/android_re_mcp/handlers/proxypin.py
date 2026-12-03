@@ -125,16 +125,14 @@ def _config() -> dict:
 class ProxyPinHandler:
     """Stateful ProxyPin MCP bridge.
 
-    Each public call re-connects (forward, token, initialize, tools/list) and
-    stores the last connection on ``_conn``; a 401 during initialize
+    Each public call re-connects (forward, token, initialize, tools/list)
+    by design — app relaunches and port churn make a cached connection a
+    lie — so nothing is cached between calls. A 401 during initialize
     re-resolves the token once from the device. A 401 on a later tools/call
     is reported, not retried mid-flight.
     """
 
     _SERIALIZE = True
-
-    def __init__(self) -> None:
-        self._conn: Optional[dict] = None
 
     # ── device-side helpers (adb; call-time import keeps tests patchable) ──
 
@@ -335,6 +333,12 @@ class ProxyPinHandler:
         if tools is None:
             return None, tools_error or "tools/list returned nothing"
 
+        if listener_uid is None:
+            listener_check = ("not verified: the device-local port owner could not be read "
+                              "(root unavailable or restricted) — same trust as before the check existed")
+        else:
+            listener_check = (f"verified: uid {listener_uid} owns the port"
+                              + ("" if app_uid is None or app_uid == listener_uid else ""))
         conn = {
             "port": port,
             "token": token or "",
@@ -344,10 +348,10 @@ class ProxyPinHandler:
             "tools": tools,
             "server_info": _info,
             "listener_uid": listener_uid,
+            "listener_check": listener_check,
             "app_uid": app_uid,
             "app": self._app_pin_info(serial),
         }
-        self._conn = conn
         return conn, None
 
     def _rpc(self, conn: dict, method: str, params: dict, request_id: int) -> tuple[Optional[dict], Optional[str]]:
@@ -381,6 +385,8 @@ class ProxyPinHandler:
                 "port": conn["port"],
                 "token_source": conn["token_source"],
                 "token_re_resolved": conn["token_re_resolved"],
+                "listener_uid": conn["listener_uid"],
+                "listener_check": conn["listener_check"],
                 "app": conn["app"],
                 "pin_note": ("app build matches the pin"
                              if conn["app"]["pin_match"]
@@ -460,7 +466,6 @@ class ProxyPinHandler:
             refreshed, tools_error = self._tools_list(conn["port"], conn["token"], conn["session_id"])
             if refreshed is not None:
                 conn["tools"] = refreshed
-                self._conn = conn
                 schema = next((t.get("inputSchema") or {} for t in refreshed
                                if t.get("name") == tool_name), None)
             if schema is None:
