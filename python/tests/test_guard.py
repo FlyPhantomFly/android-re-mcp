@@ -53,6 +53,8 @@ def test_guard_symbol_rule_is_the_handler_rule():
 def test_path_must_not_start_with_dash():
     refused("apk_decompile", {"apk_path": "--help"})
     refused("search_strings", {"path": "-x", "pattern": "a"})
+    refused("adb_push", {"local": "/tmp/a.apk", "remote": "-sync"})
+    refused("adb_pull", {"remote": "-s-dev", "local": "/tmp/out"})
 
 
 def test_path_rejects_protected_locations(isolated_env):

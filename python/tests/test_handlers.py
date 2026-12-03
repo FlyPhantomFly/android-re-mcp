@@ -15,9 +15,20 @@ def test_memory_roundtrip_and_traversal(isolated_env):
     assert out["status"] == "ok"
     assert "/.local/share/android-re-mcp/targets/com.example.app/memory.md" in out["output"]["path"]
     assert m.memory_read({"package": "com.example.app"})["output"]["content"] == "hello"
-    for bad in ("../../x", "/etc", "a/b", ".hidden"):
-        with pytest.raises(ValueError):
-            m.memory_read({"package": bad})
+    for bad in ("../../x", "/etc", "a/b", ".hidden", "a" * 250):
+        out = m.memory_read({"package": bad})
+        assert out["status"] == "error", (bad, out)
+        assert "package" in out["error"]
+
+
+def test_memory_bad_package_is_an_error_dict_not_a_raise():
+    """The handler contract says no exception escapes a tool: a package the
+    guard passes but _memory_path refuses must be an error dict."""
+    for fn, args in (("read", {"package": "a" * 250}),
+                     ("write", {"package": "a" * 250, "content": "x"})):
+        out = getattr(memory_mod.MemoryHandler(), f"memory_{fn}")(args)
+        assert out["status"] == "error", (fn, out)
+        assert "package" in out["error"], (fn, out)
 
 
 def test_memory_size_limit():

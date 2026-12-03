@@ -50,6 +50,9 @@ _CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
 _SERIAL = re.compile(r"[A-Za-z0-9._:\-]{1,100}")
 _REMOTE_PATH = re.compile(r"/[A-Za-z0-9._/\-]{1,200}")
+# adb pull/push remote paths: relative or absolute, but never a leading dash
+# (adb would parse "-sync"/"-o" as its own flags)
+_DEVICE_PATH = re.compile(r"(?!-)[A-Za-z0-9._/\-]{1,200}")
 _ABIS = {"arm64", "arm", "x86_64", "x86", "arm64-v8a", "armeabi-v7a"}
 
 _SENSITIVE_HOME = (
@@ -287,6 +290,8 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "target", _SYMBOL, "a symbol name, an 0x offset, or a symbol with an @plt suffix", required=True)
     if tool == "frida_server_push":
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
+    if tool in ("adb_pull", "adb_push"):
+        _match(args, "remote", _DEVICE_PATH, "a device path (must not start with '-')")
     if tool == "mitm_install_ca":
         _match(args, "module_dir", _REMOTE_PATH, "an absolute device path")
         if ".." in str(args.get("module_dir") or "").split("/"):
