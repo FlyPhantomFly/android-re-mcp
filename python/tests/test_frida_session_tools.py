@@ -61,6 +61,7 @@ class FakeDevice:
         self.probe_fails = probe_fails
         self.spawned = []
         self.resumed = []
+        self.killed = []
 
     def enumerate_processes(self):
         if self.probe_fails:
@@ -71,6 +72,9 @@ class FakeDevice:
         pid = 4000 + len(self.spawned)
         self.spawned.extend(pkgs)
         return pid
+
+    def kill(self, pid):  # noqa: ANN001
+        self.killed.append(pid)
 
     def attach(self, pkg):  # noqa: ANN001
         if self.fail_attach:
@@ -175,6 +179,54 @@ def test_spawn_hluda_detaches_the_previous_session(monkeypatch):
     assert second["status"] == "ok"
     assert old_session.detached, "the previous session was replaced without detaching"
     assert h._frida_session is not old_session
+
+
+# ── frida_spawn / frida_attach: no frozen pids, no leaked sessions ──────
+
+def test_frida_spawn_kills_the_pid_when_the_script_fails(monkeypatch):
+    devices = install_fake_frida(monkeypatch, remote_ok=True)
+    remote = devices["remote"]
+    h = DynamicHandler()
+
+    def failing_load(src, config=None):  # noqa: ANN001
+        raise RuntimeError("script load failed")
+
+    h._load_script = failing_load
+    out = h.frida_spawn({"package": "com.example.app", "script": "console.log(1)"})
+    assert out["status"] == "error", out
+    assert out["output"]["pid"] == 4000 and out["output"]["killed"] is True, out
+    assert remote.killed == [4000], "the spawned process was left frozen"
+    assert h._frida_session is None, "handler state survived the failure"
+
+
+def test_frida_spawn_kills_the_pid_when_attach_fails(monkeypatch):
+    devices = install_fake_frida(monkeypatch, remote_ok=True)
+    remote = devices["remote"]
+    remote.fail_attach = True
+    h = DynamicHandler()
+    out = h.frida_spawn({"package": "com.example.app"})
+    assert out["status"] == "error", out
+    assert out["output"]["killed"] is True, out
+    assert remote.killed == [4000]
+
+
+def test_frida_spawn_detaches_the_previous_session(monkeypatch):
+    install_fake_frida(monkeypatch, remote_ok=True)
+    h = DynamicHandler()
+    assert h.frida_spawn({"package": "com.example.app"})["status"] == "ok"
+    old_session = h._frida_session
+    assert h.frida_spawn({"package": "com.example.app2"})["status"] == "ok"
+    assert old_session.detached, "the previous session was replaced without detaching"
+    assert h._frida_session is not old_session
+
+
+def test_frida_attach_detaches_the_previous_session(monkeypatch):
+    install_fake_frida(monkeypatch, remote_ok=True)
+    h = DynamicHandler()
+    assert h.frida_spawn({"package": "com.example.app"})["status"] == "ok"
+    old_session = h._frida_session
+    assert h.frida_attach({"package": "com.example.app2"})["status"] == "ok"
+    assert old_session.detached, "the previous session was replaced without detaching"
 
 
 # ── ssl_kill_switch: endpoint + id→pid fallback + session reference ──────

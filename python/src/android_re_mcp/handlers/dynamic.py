@@ -201,6 +201,21 @@ class DynamicHandler:
     # Original tools
     # =========================================================================
 
+    def _detach_existing(self) -> None:
+        """Best-effort detach of a previous session so its hooks don't leak.
+
+        frida_spawn/frida_attach replace ``_frida_session``; without this
+        the old session (and every script loaded through it) stayed alive
+        until the target process died."""
+        session = getattr(self, "_frida_session", None)
+        if session is None:
+            return
+        try:
+            session.detach()
+        except Exception:  # noqa: BLE001 — best effort; the session is going away
+            pass
+        self._frida_session = None
+
     def frida_spawn(self, args: dict) -> dict:
         """Spawn an app with Frida and optionally inject a script."""
         try:
@@ -215,6 +230,11 @@ class DynamicHandler:
         try:
             device = _get_frida_device()
             pid = device.spawn([package])
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "tool": "frida", "error": str(exc)}
+
+        self._detach_existing()
+        try:
             session = device.attach(pid)
             self._frida_device = device
             self._frida_session = session
@@ -235,7 +255,17 @@ class DynamicHandler:
                 "output": {"package": package, "pid": pid, **result},
             }
         except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": "frida", "error": str(exc)}
+            # We created this process; a frozen one (never resumed, hooks
+            # half-loaded) is worse than a dead one. Kill it and report.
+            try:
+                device.kill(pid)
+                killed = True
+            except Exception:  # noqa: BLE001 — best effort
+                killed = False
+            self._frida_session = None
+            self._frida_device = None
+            return {"status": "error", "tool": "frida", "error": str(exc),
+                    "output": {"package": package, "pid": pid, "killed": killed}}
 
     def frida_attach(self, args: dict) -> dict:
         """Attach to a running process."""
@@ -248,6 +278,7 @@ class DynamicHandler:
         script_src = args.get("script", "")
         script_config = args.get("config") or None
         try:
+            self._detach_existing()
             device = _get_frida_device()
             session = attach_with_pid_fallback(device, package)
             self._frida_device = device
