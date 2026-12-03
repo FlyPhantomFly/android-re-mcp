@@ -211,7 +211,7 @@ def test_rasp_identify_folds_in_native_inventory(tmp_path, monkeypatch):
     out = RaspHandler().rasp_identify({"apk_path": apk})["output"]
     hit = next(d for d in out["detected"] if d["vendor"] == "Qihoo 360 Jiagu (加固)")
     assert hit["confidence"] == "high" and hit["signals"] == ["libjiaguv3.so"]
-    assert out["protection_tier"] == "enterprise"
+    assert out["protection_tier"] == "protected"
     assert out["primary_rasp"] == "Qihoo 360 Jiagu (加固)"
 
     native = out["native_libraries"]
@@ -220,13 +220,118 @@ def test_rasp_identify_folds_in_native_inventory(tmp_path, monkeypatch):
     assert len(native["protection_signals"]) == 1
 
 
-def test_rasp_identify_tolerates_missing_apk(tmp_path, monkeypatch):
+def test_rasp_identify_missing_apk_is_an_error(tmp_path, monkeypatch):
+    """A missing or unreadable APK is an error, not a silent ok/tier:none."""
     from android_re_mcp.handlers.rasp import RaspHandler
 
     monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
-    out = RaspHandler().rasp_identify({"apk_path": str(tmp_path / "nope.apk")})["output"]
-    assert out["detected"] == [] and out["protection_tier"] == "none"
-    assert "error" in out["native_libraries"]
+    out = RaspHandler().rasp_identify({"apk_path": str(tmp_path / "nope.apk")})
+    assert out["status"] == "error", out
+    assert "not found" in out["error"]
+    out2 = RaspHandler().rasp_identify({"apk_path": ""})
+    assert out2["status"] == "error", out2
+
+
+def test_rasp_identify_matches_whole_basenames_not_substrings(tmp_path, monkeypatch):
+    from android_re_mcp.handlers.rasp import RaspHandler
+
+    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
+    # "libguard" (an Arxan pattern) must not match libguardian_sdk.so
+    apk = _write_apk(tmp_path, "guardian.apk", {
+        "AndroidManifest.xml": b"stub",
+        "lib/arm64-v8a/libguardian_sdk.so": _elf64([], stripped=True),
+    })
+    out = RaspHandler().rasp_identify({"apk_path": apk})["output"]
+    assert out["detected"] == [], out["detected"]
+
+    # ...but the real libguard.so still identifies Arxan
+    apk2 = _write_apk(tmp_path, "guard.apk", {
+        "AndroidManifest.xml": b"stub",
+        "lib/arm64-v8a/libguard.so": _elf64([], stripped=True),
+    })
+    out2 = RaspHandler().rasp_identify({"apk_path": apk2})["output"]
+    assert any(d["vendor"] == "arxan" for d in out2["detected"]), out2["detected"]
+
+
+def test_rasp_identify_package_name_patterns_cannot_match_zip_paths(tmp_path, monkeypatch):
+    """Package-name signatures (com.guardsquare, no.promon, ...) never appear
+    in slash-separated zip entry names; keeping them produced phantom hits
+    through dot-slash mixes and noise. They must not drive detections."""
+    from android_re_mcp.handlers.rasp import RaspHandler
+
+    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
+    apk = _write_apk(tmp_path, "pkgs.apk", {
+        "AndroidManifest.xml": b"stub",
+        "com/guardsquare/kit/assets.bin": b"marker",
+        "no/promon/shield.cfg": b"marker",
+        "lib/arm64-v8a/libzimperium.so": _elf64([], stripped=True),
+    })
+    out = RaspHandler().rasp_identify({"apk_path": apk})["output"]
+    vendors = {d["vendor"] for d in out["detected"]}
+    assert vendors == {"zimperium"}, vendors
+
+
+def test_rasp_identify_apkid_matches_only_finding_lines(tmp_path, monkeypatch):
+    """apkid echoes the input path in its output; a path carrying a vendor
+    word must not become a detection."""
+    import os as _os
+    from android_re_mcp.handlers.rasp import RaspHandler
+
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    script = fake / "apkid"
+    script.write_text(
+        "#!/bin/sh\n"
+        'echo "[+] $1"\n'
+        'echo " |- lib/arm64-v8a/libx.so | packer | SomeVendor"\n')
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(fake) + _os.pathsep + _os.environ["PATH"])
+
+    lab = tmp_path / "zimperium_lab"
+    lab.mkdir()
+    apk = lab / "app.apk"
+    apk.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+    out = RaspHandler().rasp_identify({"apk_path": str(apk)})["output"]
+    # the path is printed but contains no finding line vendor words
+    vendors = {d["vendor"] for d in out["detected"] if d["confidence"] == "medium"}
+    assert vendors == set(), vendors
+
+
+def test_protection_tier_depends_on_kind_and_confidence(tmp_path, monkeypatch):
+    from android_re_mcp.handlers.rasp import RaspHandler
+
+    monkeypatch.setattr("shutil.which", lambda *_a, **_k: None)
+    # one packer (high confidence, kind=packer) is not an "enterprise" tier
+    apk = _write_apk(tmp_path, "one.apk", {
+        "AndroidManifest.xml": b"stub",
+        "lib/arm64-v8a/libjiaguv3.so": _elf64([], stripped=True),
+    })
+    out = RaspHandler().rasp_identify({"apk_path": apk})["output"]
+    assert out["protection_tier"] == "protected", out["protection_tier"]
+    assert out["protection_tier_detail"], out
+
+    # two detections (RASP + packer) stay enterprise
+    apk2 = _write_apk(tmp_path, "two.apk", {
+        "AndroidManifest.xml": b"stub",
+        "lib/arm64-v8a/libjiaguv3.so": _elf64([], stripped=True),
+        "lib/arm64-v8a/libshieldit.so": _elf64([], stripped=True),
+    })
+    out2 = RaspHandler().rasp_identify({"apk_path": apk2})["output"]
+    assert out2["protection_tier"] == "enterprise", out2["protection_tier"]
+
+
+def test_rasp_bypass_labels_the_generic_fallback():
+    """promon has no integrity script; the generic fallback used to wear the
+    requested vendor's name with no indication it was generic."""
+    from android_re_mcp.handlers.rasp import RaspHandler
+
+    out = RaspHandler().rasp_bypass({"rasp_type": "promon", "protection": "frida_detection"})
+    assert out["status"] == "ok", out
+    assert out["output"].get("fallback") is True, out["output"]
+    assert "generic" in out["output"].get("note", "").lower(), out["output"]
+    # a vendor-specific hit is NOT a fallback
+    out2 = RaspHandler().rasp_bypass({"rasp_type": "promon", "protection": "root_detection"})
+    assert out2["output"].get("fallback") is False, out2["output"]
 
 
 # ── R4-7: native_disasm target keeps radare2 operators out ───────────────
