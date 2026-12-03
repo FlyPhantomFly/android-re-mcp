@@ -106,5 +106,6 @@ def test_memory_write_reports_bytes_not_characters():
 
 
 def test_memory_rejects_a_package_name_too_long_to_be_a_folder():
-    with pytest.raises(ValueError, match="package"):
-        MemoryHandler().memory_read({"package": "a" * 300})
+    out = MemoryHandler().memory_read({"package": "a" * 300})
+    assert out["status"] == "error", out
+    assert "package" in out["error"]
