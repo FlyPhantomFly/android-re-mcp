@@ -252,6 +252,60 @@ com.example.notes.Calculator -> a:
     assert summary["inline_frames"] == 3, "R8 prefix frames count as inline frames"
 
 
+R8_SPLIT = HEADER + """\
+com.example.notes.Foo -> a:
+    2:3:void doIt():2:3 -> b
+    5:7:void doIt():5:7 -> b
+    9:9:void doIt():9:9 -> b
+    4:4:void other(int):4:4 -> b
+    1:1:int helper(int):10:10 -> c
+"""
+
+
+def test_r8_line_range_records_of_one_method_are_mapped_not_ambiguous(tmp_path):
+    """R8 splits one original method across several line-range records with
+    the same signature; those are ONE original, not an ambiguity."""
+    p = tmp_path / "r8.txt"
+    p.write_text(R8_SPLIT)
+    handler = MappingHandler()
+    member = handler.mapping_lookup({"mapping_path": str(p), "class_name": "a",
+                                     "method_name": "b",
+                                     "descriptor": "()V"})["output"]["member"]
+    assert member["status"] == "mapped", member
+    assert member["original"]["name"] == "doIt"
+    assert [r["original_start_line"] for r in member["original"]["line_records"]] == [2, 5, 9]
+
+    # without a descriptor the three records still describe one original
+    bare = handler.mapping_lookup({"mapping_path": str(p), "class_name": "a",
+                                   "method_name": "b"})["output"]["member"]
+    assert bare["status"] == "ambiguous", bare  # other(int) shares the name
+
+    # a descriptor that verifies a DIFFERENT original stays a normal match
+    other = handler.mapping_lookup({"mapping_path": str(p), "class_name": "a",
+                                    "method_name": "b",
+                                    "descriptor": "(I)V"})["output"]["member"]
+    assert other["status"] == "mapped"
+    assert other["original"]["name"] == "other"
+
+
+def test_line_range_keys_are_named_for_what_they_mean(tmp_path):
+    """`target_line` was really the original END line and the obfuscated
+    range was discarded; both now have honest names, old keys kept."""
+    p = tmp_path / "r8.txt"
+    p.write_text(R8_SPLIT)
+    handler = MappingHandler()
+    member = handler.mapping_lookup({"mapping_path": str(p), "class_name": "a",
+                                     "method_name": "b",
+                                     "descriptor": "()V"})["output"]["member"]
+    original = member["original"]
+    assert original["obfuscated_range"] == "2:3"
+    assert original["original_start_line"] == 2
+    assert original["original_end_line"] == 3
+    # the old keys survive for one release
+    assert original["source_line"] == 2
+    assert original["target_line"] == 3
+
+
 def test_missing_member_is_unmapped_not_ambiguous(mapping_file):
     handler = MappingHandler()
     for query in (
