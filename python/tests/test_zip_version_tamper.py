@@ -80,6 +80,25 @@ def test_apk_read_signature_reports_the_tamper_without_crashing(tampered_apk):
     assert "version" in text.lower() or "stdlib zipfile" in text, out
 
 
+def test_apk_read_signature_keeps_the_tamper_warning_without_apksigner(tampered_apk, monkeypatch):
+    """The no-apksigner path used to ASSIGN over `out['warnings']`, silently
+    dropping the tamper note — CI's runners (no apksigner on PATH) exposed
+    it while a host with apksigner passed the same suite."""
+    import shutil as _shutil
+
+    import android_re_mcp.handlers.apkops as apkops_mod
+
+    real_which = _shutil.which
+    monkeypatch.setattr(
+        apkops_mod.shutil, "which",
+        lambda name, *a, **k: None if name == "apksigner" else real_which(name, *a, **k))
+    out = _call("apk_read_signature", {"apk_path": str(tampered_apk)})
+    assert out["status"] == "ok", out
+    text = str(out.get("output", {}))
+    assert "stdlib zipfile cannot read" in text, out
+    assert "apksigner not on PATH" in text, out  # the stage's own warning survives too
+
+
 def test_apk_build_check_reports_the_tampered_apk(tampered_apk):
     out = _call("apk_build_check", {"apk_path": str(tampered_apk)})
     assert out["status"] in ("error", "ok"), out
