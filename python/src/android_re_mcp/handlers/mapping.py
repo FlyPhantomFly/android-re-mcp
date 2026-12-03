@@ -93,10 +93,12 @@ def _split_args(args: str) -> list[str]:
 
 
 class MethodRecord:
-    __slots__ = ("ret", "name", "args", "line_start", "line_end", "obfuscated", "line_no")
+    __slots__ = ("ret", "name", "args", "line_start", "line_end", "obfuscated",
+                 "line_no", "obfuscated_range")
 
     def __init__(self, ret: str, name: str, args: str, line_start: Optional[str],
-                 line_end: Optional[str], obfuscated: str, line_no: int) -> None:
+                 line_end: Optional[str], obfuscated: str, line_no: int,
+                 obfuscated_range: Optional[str] = None) -> None:
         self.ret = ret
         self.name = name
         self.args = args
@@ -104,6 +106,7 @@ class MethodRecord:
         self.line_end = line_end
         self.obfuscated = obfuscated
         self.line_no = line_no
+        self.obfuscated_range = obfuscated_range
 
     @property
     def descriptor(self) -> str:
@@ -114,8 +117,17 @@ class MethodRecord:
         return {"original": f"{self.ret} {self.name}({self.args})", "name": self.name,
                 "descriptor": self.descriptor, "obfuscated": self.obfuscated,
                 "line_no": self.line_no,
-                **({"source_line": int(self.line_start), "target_line": int(self.line_end)}
-                   if self.line_start and self.line_end else {})}
+                # `source_line`/`target_line` predate the honest names: both
+                # are the ORIGINAL side (start/end of the original method);
+                # target_line was never the obfuscated target line. Kept one
+                # release for compatibility.
+                **({"source_line": int(self.line_start),
+                    "target_line": int(self.line_end),
+                    "original_start_line": int(self.line_start),
+                    "original_end_line": int(self.line_end)}
+                   if self.line_start and self.line_end else {}),
+                **({"obfuscated_range": self.obfuscated_range}
+                   if self.obfuscated_range else {})}
 
 
 class FieldRecord:
@@ -233,7 +245,8 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
         if method_match and current is not None:
             record = MethodRecord(method_match.group(1), method_match.group(2),
                                   method_match.group(3), method_match.group(4),
-                                  method_match.group(5), method_match.group(6), line_no)
+                                  method_match.group(5), method_match.group(6), line_no,
+                                  frames.rstrip(":") or None)
             current.methods.append(record)
             continue
         field_match = _FIELD_LINE.match(member_line)
@@ -253,31 +266,67 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
     return parsed
 
 
+def _dedupe_originals(records: list[Any]) -> list[list[Any]]:
+    """Group records by original identity (name + descriptor).
+
+    R8 splits one original method across several line-range records that all
+    repeat the same signature — three records of `void doIt()` are one
+    original method, not an ambiguity."""
+    groups: dict[tuple[str, str], list[Any]] = {}
+    for record in records:
+        groups.setdefault((record.name, record.descriptor), []).append(record)
+    return list(groups.values())
+
+
 def _member_result(records: list[Any], obfuscated: str, want_descriptor: Optional[str],
                    kind: str, max_candidates: int = _MAX_CANDIDATES) -> dict:
     """Shared member resolution: name match, then descriptor/type verification.
     A name match whose descriptor does not verify is never `mapped`; no
-    record at all is ``unmapped`` (a fact about the file), not ambiguous."""
+    record at all is ``unmapped`` (a fact about the file), not ambiguous.
+    Line-range records of the SAME original (R8 splits) dedupe to one."""
     limit = max(1, min(max_candidates, _MAX_CANDIDATES))
     if not records:
         return {"status": "unmapped", "candidate_count": 0,
                 "note": f"no {kind} record for '{obfuscated}' in this mapping file"}
     candidates = [r.as_dict() for r in records[:limit]]
+    split_note = ("R8 split one original method across line-range records; "
+                  "they resolve as one")
+
+    def _as_one(group: list[Any], extra: dict) -> dict:
+        original = dict(group[0].as_dict())
+        if len(group) > 1:
+            original["line_records"] = [r.as_dict() for r in group]
+            extra["note"] = (f"{len(group)} line-range records describe the same "
+                             f"original {kind}: {split_note}")
+        return extra | {"original": original}
+
     if want_descriptor is not None:
         verified = [r for r in records if r.descriptor == want_descriptor]
-        if len(verified) == 1:
-            return {"status": "mapped", "verified_by": kind,
-                    "original": verified[0].as_dict(), "candidate_count": len(records)}
-        reason = "multiple-records" if len(verified) > 1 else "descriptor-mismatch" \
+        if verified:
+            groups = _dedupe_originals(verified)
+            if len(groups) == 1:
+                return {"status": "mapped", "verified_by": kind,
+                        "candidate_count": len(records),
+                        **_as_one(groups[0], {})}
+        reason = "multiple-records" if verified else "descriptor-mismatch" \
             if kind == "method" else "type-mismatch"
         return {"status": "ambiguous", "reason": reason,
                 "candidate_count": len(records), "candidates": candidates}
-    if len(records) == 1:
+    groups = _dedupe_originals(records)
+    if len(groups) == 1:
         return {"status": "mapped", "verified_by": f"unique-{kind}-name",
-                "original": records[0].as_dict(), "candidate_count": 1}
-    return {"status": "ambiguous", "reason": "multiple-records",
-            "candidate_count": len(records), "candidates": candidates,
-            "hint": f"pass {'descriptor' if kind == 'method' else 'field_type'} to disambiguate"}
+                "candidate_count": len(records),
+                **_as_one(groups[0], {})}
+    shown = [g[0].as_dict() for g in groups[:limit]]
+    result = {"status": "ambiguous", "reason": "multiple-records",
+              "candidate_count": len(records),
+              "distinct_originals": len(groups), "candidates": shown,
+              "hint": f"pass {'descriptor' if kind == 'method' else 'field_type'} to disambiguate"}
+    for group in groups:
+        if len(group) > 1:
+            result.setdefault("note", split_note)
+            break
+    return result
 
 
 def mapping_block(parsed: ParsedMapping, path: str, raw_class: str,
