@@ -191,6 +191,70 @@ def test_patch_output_path_skips_bak(fake_run, tmp_path):
     assert "next_step" in result["result"]
 
 
+def _patch_result(monkeypatch, ops_out):
+    """Fake _run returning a canned dex_patch ops list."""
+    monkeypatch.setattr(DexHandler, "_require",
+                        staticmethod(lambda tool: ("/fake/dexfile-cli.jar", "/fake/java")))
+
+    def fake(tool, cli_args):
+        if tool == "dex_patch":
+            return {"status": "ok", "tool": tool, "result": {"out": "fake", "ops": ops_out}}
+        return {"status": "ok", "tool": tool, "result": {}}
+
+    monkeypatch.setattr(DexHandler, "_run", staticmethod(fake))
+
+
+def test_patch_surfaces_partially_unmatched_ops(monkeypatch, tmp_path):
+    dex = tmp_path / "a.dex"
+    dex.write_bytes(b"dex\n035\x00fake")
+    _patch_result(monkeypatch, [{"op": "rename", "matched": 0},
+                                {"op": "rename", "matched": 2}])
+    result = DexHandler().dex_patch({
+        "dex_path": str(dex),
+        "ops": [{"op": "rename", "target": "class", "class": "a", "new_name": "b"},
+                {"op": "rename", "target": "class", "class": "c", "new_name": "d"}]})
+    assert result["status"] == "ok", result
+    assert result["result"]["unmatched_ops"] == ["rename"], result["result"]
+    assert "next_step" in result["result"]
+
+
+def test_patch_all_ops_unmatched_is_a_warning_without_next_step(monkeypatch, tmp_path):
+    """The CLI exits 0 even when every op matched 0; the Python result must
+    not present that as a normal ok-with-next-step."""
+    dex = tmp_path / "a.dex"
+    dex.write_bytes(b"dex\n035\x00fake")
+    monkeypatch.setattr(DexHandler, "_require",
+                        staticmethod(lambda tool: ("/fake/dexfile-cli.jar", "/fake/java")))
+
+    def fake_zero(tool, cli_args):
+        if tool == "dex_patch":
+            return {"status": "ok", "tool": tool, "result": {
+                "out": "fake", "ops": [{"op": "rename", "matched": 0}],
+                "note": "matched=0 means the op found nothing — check class/method names"}}
+        return {"status": "ok", "tool": tool, "result": {}}
+
+    monkeypatch.setattr(DexHandler, "_run", staticmethod(fake_zero))
+    result = DexHandler().dex_patch({
+        "dex_path": str(dex),
+        "ops": [{"op": "rename", "target": "class", "class": "a", "new_name": "b"}]})
+    assert result["status"] == "warning", result
+    assert result["result"]["unmatched_ops"] == ["rename"]
+    assert "next_step" not in result["result"]
+    assert "matched=0" in result["result"].get("note", ""), result["result"]
+
+
+def test_patch_all_matched_keeps_the_ok_shape(monkeypatch, tmp_path):
+    dex = tmp_path / "a.dex"
+    dex.write_bytes(b"dex\n035\x00fake")
+    _patch_result(monkeypatch, [{"op": "rename", "matched": 1}])
+    result = DexHandler().dex_patch({
+        "dex_path": str(dex),
+        "ops": [{"op": "rename", "target": "class", "class": "a", "new_name": "b"}]})
+    assert result["status"] == "ok", result
+    assert "unmatched_ops" not in result["result"]
+    assert result["result"]["note"] == "all requested operations matched"
+
+
 def test_patch_missing_jar_does_not_write_bak(fake_tools, tmp_path):
     """A missing-tool call must not leave a .bak next to the input."""
     dex = tmp_path / "app.dex"

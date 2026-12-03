@@ -395,14 +395,27 @@ class DexHandler:
         if result.get("status") == "ok":
             payload = {**result.get("result", {})}
             ops = payload.get("ops")
-            if (isinstance(ops, list) and ops
-                    and all(isinstance(op, dict) and (op.get("matched") or 0) > 0
-                            for op in ops)):
-                # the CLI's note explains matched=0; do not present it as if
-                # something failed when every op matched
-                payload["note"] = "all requested operations matched"
-            payload["next_step"] = ("zip the patched dex back into an APK copy, "
-                                    "then apk_sign")
+            if isinstance(ops, list) and ops:
+                zero = [op.get("op") for op in ops
+                        if isinstance(op, dict) and not (op.get("matched") or 0)]
+                if zero and len(zero) == len(ops):
+                    # every op matched nothing: the CLI still exits 0, but a
+                    # plain ok-with-next-step would read as success
+                    payload["unmatched_ops"] = zero
+                    result["status"] = "warning"
+                elif zero:
+                    payload["unmatched_ops"] = zero
+                    payload["next_step"] = ("zip the patched dex back into an APK copy, "
+                                            "then apk_sign")
+                else:
+                    # the CLI's note explains matched=0; do not present it as if
+                    # something failed when every op matched
+                    payload["note"] = "all requested operations matched"
+                    payload["next_step"] = ("zip the patched dex back into an APK copy, "
+                                            "then apk_sign")
+            else:
+                payload["next_step"] = ("zip the patched dex back into an APK copy, "
+                                        "then apk_sign")
             result["result"] = payload
         return result
 

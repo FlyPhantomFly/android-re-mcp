@@ -168,6 +168,67 @@ def test_every_subprocess_call_detaches_stdin():
         f"are allow-listed with a reason): {offenders}")
 
 
+def _text_decode_less_calls(tree, path_name: str) -> list[tuple[str, int, str]]:
+    """subprocess call sites with text=True but no errors=/encoding=: one
+    truncated multibyte byte in the child's output used to kill the whole
+    capture (the logcat reader died on a single invalid byte)."""
+    module_aliases, function_map = _subprocess_names(tree)
+    offenders = []
+    for node in ast.walk(tree):
+        fn_name = _call_fn_name(node, function_map)
+        if fn_name is None:
+            continue
+        if isinstance(node.func, ast.Attribute):
+            if node.func.value.id not in module_aliases:
+                continue
+        elif node.func.id not in function_map:
+            continue
+        has_text = any(kw.arg == "text" and _kw_true(kw) for kw in node.keywords)
+        if not has_text:
+            continue
+        if any(kw.arg in ("errors", "encoding") for kw in node.keywords):
+            continue
+        enclosing = [n.name for n in ast.walk(tree)
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.lineno <= node.lineno <= n.end_lineno]
+        fn = enclosing[-1] if enclosing else "<module>"
+        offenders.append((path_name, node.lineno, fn))
+    return offenders
+
+
+def _kw_true(kw) -> bool:
+    """text=True (an ast.Constant True); `text=text` variables are assumed
+    deliberate and skipped."""
+    return isinstance(kw.value, ast.Constant) and kw.value.value is True
+
+
+def test_every_text_subprocess_decodes_with_errors_or_encoding():
+    offenders = []
+    for path in sorted(_SRC.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for file_name, lineno, fn in _text_decode_less_calls(tree, path.name):
+            offenders.append(f"{file_name}:{lineno} in {fn}")
+    assert offenders == [], (
+        "text=True subprocess calls without errors=/encoding= die on the "
+        f"first invalid byte in the child's output: {offenders}")
+
+
+def test_the_decode_scan_catches_a_new_offender(tmp_path):
+    """The scanner actually fires (it is the guard, so it must not rot)."""
+    bad = tmp_path / "badmod.py"
+    bad.write_text("import subprocess\n"
+                   "def f():\n"
+                   "    subprocess.run(['ls'], text=True)\n")
+    tree = ast.parse(bad.read_text())
+    assert _text_decode_less_calls(tree, "badmod.py")
+    good = tmp_path / "goodmod.py"
+    good.write_text("import subprocess\n"
+                    "def f():\n"
+                    "    subprocess.run(['ls'], text=True, errors='replace')\n")
+    tree = ast.parse(good.read_text())
+    assert _text_decode_less_calls(tree, "goodmod.py") == []
+
+
 def test_every_create_script_attaches_a_log_handler():
     """Pin the call sites: every `X.create_script(...)` result must be
     wrapped in attach_log_handler(...) (or set_log_handler called on it)
