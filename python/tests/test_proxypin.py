@@ -167,6 +167,29 @@ def test_rebuilt_same_version_apk_is_a_pin_mismatch(env, monkeypatch):
     assert "PIN MISMATCH" in out["output"]["pin_note"]
 
 
+def test_unverifiable_listener_uid_is_said_out_loud(env, monkeypatch):
+    """On a non-root device the port-owner check silently skipped; the result
+    now says the ownership was not verified."""
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    monkeypatch.setattr(ProxyPinHandler, "_listener_uid", lambda self, port, serial: None)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    o = out["output"]
+    assert o["listener_uid"] is None
+    assert "not verified" in o["listener_check"].lower(), o
+
+
+def test_verified_listener_uid_says_verified(env, monkeypatch):
+    server = _mcp_server(TOOLS)
+    _mount(monkeypatch, server)
+    monkeypatch.setattr(ProxyPinHandler, "_listener_uid", lambda self, port, serial: 10123)
+    monkeypatch.setattr(ProxyPinHandler, "_app_uid", lambda self, serial: 10123)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    assert "verified" in out["output"]["listener_check"].lower()
+
+
 def test_token_is_not_sent_when_another_uid_owns_the_port(env, monkeypatch):
     server = _mcp_server(TOOLS)
     _mount(monkeypatch, server)
