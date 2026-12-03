@@ -308,6 +308,75 @@ def test_unknown_abi_refused_before_anything_is_written(gadget_env, bad_abi):
     assert not (env["apk"].parent / "app_gadget_work").exists()
 
 
+def test_signed_rename_survives_a_cross_filesystem_move(gadget_env, monkeypatch):
+    """Path.rename fails with EXDEV across filesystems; the signer's output
+    must still land at final_apk (shutil.move falls back to copy+delete)."""
+    env = gadget_env
+    _fake_java(env["tmp"], "ok")
+
+    def cross_device(self, target):
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(Path, "rename", cross_device)
+    out = _run(env)
+    assert out["status"] == "ok", out
+    assert out["output"]["signed"] is True, out
+    assert Path(out["output"]["signed_apk"]).is_file(), out
+
+
+def test_gadget_target_falls_back_to_the_launcher_when_the_app_class_has_no_smali(tmp_path):
+    """The manifest declares an application class that apktool did not emit;
+    the launcher activity is still a valid injection target."""
+    manifest = """<?xml version="1.0"?>
+<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:name=".GhostApp">
+    <activity android:name=".MainActivity">
+      <intent-filter>
+        <action android:name="android.intent.action.MAIN"/>
+        <category android:name="android.intent.category.LAUNCHER"/>
+      </intent-filter>
+    </activity>
+  </application>
+</manifest>"""
+    work_dir = _write_decoded(tmp_path, manifest, {
+        "com/example/app/MainActivity.smali":
+            ".class public Lcom/example/app/MainActivity;\n.super Landroid/app/Activity;\n"})
+    target = PatcherHandler()._inject_loadlibrary(work_dir)
+    assert target is not None, "the launcher fallback did not engage"
+    content = Path(target).read_text()
+    assert "MainActivity" in content and "loadLibrary" in content
+
+
+def test_gadget_target_refuses_non_utf8_smali_instead_of_dropping_bytes(tmp_path, monkeypatch):
+    """errors='ignore' then write-back silently dropped undecodable bytes —
+    a corrupted smali built fine and produced a broken APK. The target is
+    read strictly and the handler answers with an error."""
+    manifest = """<?xml version="1.0"?>
+<manifest package="com.example.app" xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:name=".MyApp"/>
+</manifest>"""
+    bad_smali = tmp_path / "bad" / "com" / "example" / "app" / "MyApp.smali"
+    bad_smali.parent.mkdir(parents=True)
+    bad_smali.write_bytes(
+        b".class public Lcom/example/app/MyApp;\n.super Landroid/app/Application;\n\xff\xfe\n")
+    monkeypatch.setattr(PatcherHandler, "_gadget_target_smali",
+                        lambda self, work_dir: bad_smali)
+    apk = tmp_path / "x.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", "<manifest/>")
+    so = tmp_path / "gadget.so"
+    so.write_bytes(b"\x7fELF")
+    import android_re_mcp.handlers.apktoolbin as apktoolbin
+    monkeypatch.setattr(apktoolbin, "resolve_apktool",
+                        lambda *a, **k: (["java", "-jar", "x.jar"], "2.12.1"))
+    _fake_java(tmp_path, "ok")
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    out = PatcherHandler().inject_gadget({"apk_path": str(tmp_path / "x.apk"),
+                                          "gadget_path": str(so)})
+    assert out["status"] == "error", out
+    assert "UTF-8" in out["error"], out
+
+
 def test_inject_gadget_full_flow_errors_when_no_target(tmp_path, monkeypatch):
     """The emulated decode produces a manifest with NO target class: the tool
     must return status error — never ok with a bogus patched_class."""
