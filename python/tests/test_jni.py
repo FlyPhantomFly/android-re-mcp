@@ -79,6 +79,62 @@ def test_descriptor_args_split():
     assert _descriptor_args("()V") == []
 
 
+def test_short_name_escapes_the_dollar_like_javac_h():
+    """javac -h (probed live on this host) emits Java_p_Outer_00024Inner_run
+    for com.example.Outer$Inner.run — HotSpot escapes every '$'. The old
+    code emitted Outer$Inner, so every native in a nested class (and any
+    Kotlin Companion) could never match an export."""
+    assert jni_mangled_short("com.example.Outer$Inner", "run") == \
+        "Java_com_example_Outer_00024Inner_run"
+    # Kotlin's companion object is a nested class in the bytecode
+    assert jni_mangled_short("com.example.Foo$Companion", "go") == \
+        "Java_com_example_Foo_00024Companion_go"
+    assert jni_mangled_long("com.example.Outer$Inner", "run", ["[B"]) == \
+        "Java_com_example_Outer_00024Inner_run___3B"
+    # a '$' in a method name escapes identically
+    assert jni_mangled_short("com.example.Foo", "a$b") == \
+        "Java_com_example_Foo_a_00024b"
+
+
+def test_descriptor_regex_accepts_array_signatures():
+    """JNINativeMethod rows with array arguments ([B, [[I, (I[BJ)Z) are real
+    registrations; the old regex rejected them, silently dropping the rows."""
+    import re as _re
+    from android_re_mcp.handlers.jni import _DESCRIPTOR
+
+    for sig in ("([B)V", "([[I)V", "(I[BJ)Z", "([[IJZ)I",
+                "([Ljava/lang/String;I[B)V", "()[B", "(I)V"):
+        assert _re.match(_DESCRIPTOR, sig), f"real signature rejected: {sig}"
+    for bad in ("([)V", "(B", "(B]", ")V", "(Lcom/;)"):
+        assert not _re.match(_DESCRIPTOR, bad), f"implausible string accepted: {bad}"
+
+
+def test_descriptor_args_malformed_raises_valueerror():
+    """A malformed descriptor must raise the documented ValueError, not a
+    bare IndexError."""
+    with pytest.raises(ValueError):
+        _descriptor_args("([)V")
+
+
+def test_link_survives_a_malformed_descriptor():
+    """A dex whose declaration carries an unparseable descriptor still gets
+    its short-name comparison; the long name is dropped, not fabricated."""
+    from android_re_mcp.handlers.jni import link
+
+    decl = {
+        "source_index": 0, "class_name": "com.example.Foo", "method_name": "bar",
+        "descriptor": "([)V", "dex_entry": "classes.dex",
+        "short_jni_name": jni_mangled_short("com.example.Foo", "bar"),
+    }
+    lib = {"abi": "arm64-v8a", "path": "/x/libA.so",
+           "_jni_exports": [{"name": decl["short_jni_name"], "address": 0x1000}],
+           "table_rows": [], "table_unknowns": []}
+    rows, attributions, counts = link([decl], [decl],
+                                      {"examined": [lib], "unexamined": []}, True)
+    assert rows[0]["status"] == "matched", rows[0]  # the short export matches
+    assert rows[0]["candidates"][0]["kind"] == "short"
+
+
 # ── declaration discovery ─────────────────────────────────────────────────
 
 
