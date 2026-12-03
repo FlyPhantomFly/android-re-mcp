@@ -19,10 +19,15 @@ from android_re_mcp.handlers import flutter
 
 FAKE_BLUTTER = """\
 import json, os, sys
-open(os.environ["BLUTTER_CAPTURE"], "w").write(json.dumps(sys.argv))
+arg = {"argv": sys.argv,
+       "input_is_dir": os.path.isdir(sys.argv[1]),
+       "input_files": sorted(os.listdir(sys.argv[1])) if os.path.isdir(sys.argv[1]) else None,
+       "input_is_file": os.path.isfile(sys.argv[1]),
+       "input_head": open(sys.argv[1], "rb").read(16).hex() if os.path.isfile(sys.argv[1]) else None}
+open(os.environ["BLUTTER_CAPTURE"], "w").write(json.dumps(arg))
 out = sys.argv[2]
 os.makedirs(out, exist_ok=True)
-open(os.path.join(out, "ida_script.py"), "w").write("# fake\\n")
+open(os.path.join(out, "ida_script.py"), "w").write("# fake" + chr(10))
 """
 
 
@@ -55,12 +60,10 @@ def test_apk_input_becomes_a_directory_with_both_libraries(env):
         {"apk_path": str(apk), "output_dir": str(out)}
     )
     assert result["status"] == "ok", result
-    argv = json.loads(capture.read_text())
-    indir = Path(argv[1])
-    assert indir.is_dir(), f"Blutter needs a directory, got {indir}"
-    assert (indir / "libapp.so").read_bytes() == b"\x7fELF-app"
-    assert (indir / "libflutter.so").read_bytes() == b"\x7fELF-flutter"
-    assert "--dart-version" not in argv
+    rec = json.loads(capture.read_text())
+    assert rec["input_is_dir"] is True, rec
+    assert rec["input_files"] == ["libapp.so", "libflutter.so"], rec
+    assert "--dart-version" not in rec["argv"]
     assert (out / "ida_script.py").is_file()
 
 
@@ -78,9 +81,10 @@ def test_apk_with_dart_version_does_not_require_libflutter(env):
     result = flutter.FlutterHandler().blutter_extract(
         {"apk_path": str(apk), "dart_version": "3.4.2_android_arm64"})
     assert result["status"] == "ok", result
-    argv = json.loads(capture.read_text())
-    assert Path(argv[1]).name == "libapp.so" and Path(argv[1]).is_file()
-    assert "--dart-version" in argv
+    rec = json.loads(capture.read_text())
+    assert rec["input_is_file"] is True and rec["input_is_dir"] is False, rec
+    assert rec["input_head"].startswith("7f454c462d617070"), rec
+    assert "--dart-version" in rec["argv"]
 
 
 def test_bare_libapp_without_libflutter_is_refused_clearly(env):
@@ -99,9 +103,8 @@ def test_sibling_libflutter_is_used_as_a_directory(env):
     (tmp / "libflutter.so").write_bytes(b"\x7fELF-flutter")
     result = flutter.FlutterHandler().blutter_extract({"so_path": str(so)})
     assert result["status"] == "ok", result
-    argv = json.loads(capture.read_text())
-    indir = Path(argv[1])
-    assert indir.is_dir() and (indir / "libflutter.so").is_file()
+    rec = json.loads(capture.read_text())
+    assert rec["input_is_dir"] is True and rec["input_files"] == ["libapp.so", "libflutter.so"], rec
 
 
 def test_dart_version_passes_the_file_and_the_flag(env):
@@ -112,7 +115,40 @@ def test_dart_version_passes_the_file_and_the_flag(env):
         {"so_path": str(so), "dart_version": "3.4.2_android_arm64"}
     )
     assert result["status"] == "ok", result
-    argv = json.loads(capture.read_text())
-    assert Path(argv[1]).is_file(), argv
-    assert "--dart-version" in argv
-    assert argv[argv.index("--dart-version") + 1] == "3.4.2_android_arm64"
+    rec = json.loads(capture.read_text())
+    assert rec["input_is_file"] is True, rec
+    assert "--dart-version" in rec["argv"]
+    assert rec["argv"][rec["argv"].index("--dart-version") + 1] == "3.4.2_android_arm64"
+
+
+def test_staged_input_copies_are_cleaned_up(env):
+    """The staged libapp/libflutter copies under scratch/ used to persist
+    forever (15-30 MB per call, nothing swept them)."""
+    tmp_path, _capture = env
+    apk = _apk(tmp_path / "f.apk")
+    out = flutter.FlutterHandler().blutter_extract({"apk_path": str(apk)})
+    assert out["status"] == "ok", out
+    flutter_root = tmp_path / "scratch" / "flutter"
+    leftovers = [d for d in flutter_root.iterdir() if d.is_dir()] if flutter_root.exists() else []
+    assert leftovers == [], f"staged input dirs leaked: {leftovers}"
+    # the OUTPUT dir survives (the caller reads the scripts from it)
+    out_dir = Path(out["output"]["output_dir"])
+    assert (out_dir / "ida_script.py").is_file()
+
+
+def test_stale_staged_dirs_are_swept(env):
+    """A crashed earlier call left its staged dir behind; the next call prunes
+    it instead of letting scratch/ grow without bound."""
+    tmp_path, _capture = env
+    import os
+    stale = tmp_path / "scratch" / "flutter" / "input-stale"
+    stale.mkdir(parents=True)
+    (stale / "libapp.so").write_bytes(b"\x7fELF-old")
+    import time as _time
+    _old = _time.time() - 7200
+    os.utime(stale, (_old, _old))
+
+    apk = _apk(tmp_path / "f.apk")
+    out = flutter.FlutterHandler().blutter_extract({"apk_path": str(apk)})
+    assert out["status"] == "ok", out
+    assert not stale.exists(), "the stale staged dir survived the sweep"
