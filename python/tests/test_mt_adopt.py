@@ -255,7 +255,7 @@ def test_native_map_address_both_directions(tmp_path):
     from android_re_mcp.handlers.sosec import SoSecHandler
     out = SoSecHandler().native_map_address({"so_path": str(so), "address": "0x100044"})["output"]
     assert out["file_offset"] == "0x44"
-    assert out["mapped_in_exec"] is True
+    assert out["file_backed"] is True
     back = SoSecHandler().native_map_address({"so_path": str(so), "address": "0x44",
                                               "address_kind": "file_offset"})["output"]
     assert back["va"] == "0x100044"

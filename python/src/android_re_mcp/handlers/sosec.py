@@ -27,6 +27,7 @@ Honest limits (documented in each tool):
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 from pathlib import Path
@@ -115,15 +116,20 @@ def _va_of_offset(data: bytes, offset: int) -> int | None:
 
 # ── shared input loading ──────────────────────────────────────────────────
 
-def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str, bytes] | dict:
+def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str, bytes, Path] | dict:
     """Resolve so_path, or apk_path+abi (largest lib wins), to raw bytes.
 
-    Returns ``(name, data)`` or an error-result dict shaped for the tool.
+    Returns ``(name, data, source_path)`` — the real path matters: in-place
+    patching must write beside the SOURCE (a bare ``name`` once wrote next
+    to the server's CWD, silently clobbering a same-named file there), and
+    an APK-extracted lib is a scratch copy that must not be patched
+    in place — or an error-result dict shaped for the tool.
     """
     so_path = args.get("so_path", "")
     apk_path = args.get("apk_path", "")
     abi = args.get("abi", abi_default)
     path: Path | None = None
+    extracted_from_apk = False
     if so_path:
         path = Path(so_path)
         if not path.is_file():
@@ -136,14 +142,49 @@ def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str
             return {"status": "error", "tool": tool,
                     "error": f"no .so files under lib/{abi} in the APK", "hint": "Check abi (arm64-v8a, armeabi-v7a, x86_64)."}
         path = max(files, key=lambda f: f.stat().st_size)
+        extracted_from_apk = True
     else:
         return {"status": "error", "tool": tool, "error": "provide either so_path or apk_path."}
     try:
         from android_re_mcp.handlers.apkscan import read_file_capped
 
-        return path.name, read_file_capped(path)
+        return path.name, read_file_capped(path), path, extracted_from_apk
     except OSError as exc:
         return {"status": "error", "tool": tool, "error": str(exc)}
+
+
+def _write_patched(source: Path, patched: bytes, args: dict, tool: str,
+                   from_apk: bool) -> dict:
+    """Write a patched .so honestly.
+
+    In-place (no ``output_path``) is only allowed for a real ``so_path``
+    source: the extracted-from-APK path is a scratch copy. The write goes
+    through a temp file + ``os.replace`` so a failed write never leaves a
+    half-patched file, and an in-place patch keeps its ``.bak`` beside the
+    source.
+    """
+    out_path = args.get("output_path")
+    if out_path:
+        target = Path(out_path)
+    elif from_apk:
+        return {"status": "error", "tool": tool,
+                "error": ("the .so came from apk_path (a scratch copy) — in-place patching "
+                          "is refused; pass output_path for the patched file")}
+    else:
+        target = source
+    bak = None
+    if out_path is None:
+        bak = target.with_name(target.name + ".bak")
+        if not bak.exists():
+            shutil.copy2(target, bak)
+    tmp = target.with_name(target.name + f".patch-{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(patched)
+        os.replace(tmp, target)
+    except OSError as exc:
+        tmp.unlink(missing_ok=True)
+        return {"status": "error", "tool": tool, "error": f"write failed: {exc}"}
+    return {"ok": True, "target": target, "bak": bak}
 
 
 def _capstone_for(machine: int):
@@ -223,7 +264,7 @@ class SoSecHandler:
         loaded = _load_so(args, "so_xrefs")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data = loaded[:2]
 
         raw = args.get("address", "")
         try:
@@ -307,7 +348,7 @@ class SoSecHandler:
         loaded = _load_so(args, "rop_gadgets")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data = loaded[:2]
 
         depth = max(1, min(int(args.get("depth", 5) or 5), 20))
         needle = str(args.get("filter", "") or "").lower()
@@ -378,7 +419,7 @@ class SoSecHandler:
         loaded = _load_so(args, "elf_checksec")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data = loaded[:2]
         tool = "elf_checksec"
 
         if data[:4] != _ELF_MAGIC or len(data) < 0x34:
@@ -514,7 +555,7 @@ class SoSecHandler:
         loaded = _load_so(args, "native_crypto_constants")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data = loaded[:2]
 
         hits: list[dict] = []
         for label, pattern, note in self._CONSTANTS:
@@ -595,7 +636,7 @@ class SoSecHandler:
         loaded = _load_so(args, "native_map_address")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data = loaded[:2]
 
         address = str(args.get("address", "")).strip()
         kind = args.get("address_kind", "va")
@@ -628,7 +669,7 @@ class SoSecHandler:
 
     @staticmethod
     def _map_result(name: str, addr: int, in_kind: str, out_kind: str,
-                    out_addr: int, seg: dict, inside_exec: bool) -> dict:
+                    out_addr: int, seg: dict, file_backed: bool) -> dict:
         return {"status": "ok", "tool": "native_map_address", "output": {
             "lib": name,
             "input": f"0x{addr:x}", "kind": in_kind, out_kind: f"0x{out_addr:x}",
@@ -636,7 +677,9 @@ class SoSecHandler:
                         "flags": seg["flags"], "vaddr": f"0x{seg['vaddr']:x}",
                         "filesz": seg["filesz"]},
             "inside_exec": bool(seg["flags"] & 0x1),
-            "mapped_in_exec": inside_exec,
+            # what the flag always meant: the mapped byte exists in the file
+            # (within filesz), not in the segment's zero-filled tail
+            "file_backed": file_backed,
         }}
 
     # ── native_patch_string ───────────────────────────────────────────────
@@ -646,7 +689,7 @@ class SoSecHandler:
         loaded = _load_so(args, "native_patch_string")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data, source, from_apk = loaded
         expected = args.get("expected_text", "")
         replacement = args.get("replacement_text", "")
         padding = args.get("padding_mode", "zero")
@@ -677,18 +720,15 @@ class SoSecHandler:
             sites.append({"file_offset": off, "address": f"0x{va:x}" if va else None,
                           "before_hex": before.hex(), "after_hex": padded.hex(),
                           "bytes_written": len(expected_bytes)})
-        out_path = args.get("output_path")
-        target = Path(out_path) if out_path else Path(name)
-        if out_path is None:
-            bak = target.with_name(target.name + ".bak")
-            if not bak.exists():
-                shutil.copy2(target, bak)
-        target.write_bytes(bytes(patched))
+        written = _write_patched(source, bytes(patched), args, "native_patch_string", from_apk)
+        if "ok" not in written:
+            return written
+        target = written["target"]
         return {"status": "ok", "tool": "native_patch_string", "output": {
             "lib": name, "out": str(target), "occurrences": len(sites), "sites": sites,
+            **({"backup": str(written["bak"])} if written["bak"] else {}),
             "note": "the remainder is zero-padded; re-sign/repack afterwards "
                     "(zip_update swap back into the APK, then apk_sign)"}}
-
     # ── native_patch_instructions ─────────────────────────────────────────
 
     def native_patch_instructions(self, args: dict) -> dict:
@@ -696,7 +736,7 @@ class SoSecHandler:
         loaded = _load_so(args, "native_patch_instructions")
         if isinstance(loaded, dict):
             return loaded
-        name, data = loaded
+        name, data, source, from_apk = loaded
 
         address = str(args.get("address", "")).strip()
         expected_hex = str(args.get("expected_hex", "")).replace(" ", "").lower()
@@ -720,22 +760,38 @@ class SoSecHandler:
                     "error": f"bad expected_hex: {exc}"}
 
         segments = self._program_headers(data)
+        machine = _elf_machine(data)
+        thumb = machine == 40 and bool(addr & 1)
+        # an odd code address is the ARM/Thumb interworking marker: the
+        # executable bytes live at the EVEN file offset (addr & ~1), while
+        # keystone still wants the odd address for PC-relative encodings
+        effective = (addr & ~1) if thumb else addr
         file_offset = None
+        in_zero_fill = False
         if segments:
             for seg in segments:
-                if seg["type"] == self._PT_LOAD and seg["vaddr"] <= addr < seg["vaddr"] + seg["memsz"]:
-                    file_offset = seg["offset"] + (addr - seg["vaddr"])
+                if seg["type"] != self._PT_LOAD:
+                    continue
+                if seg["vaddr"] <= effective < seg["vaddr"] + seg["filesz"]:
+                    file_offset = seg["offset"] + (effective - seg["vaddr"])
                     break
+                if seg["vaddr"] + seg["filesz"] <= effective < seg["vaddr"] + seg["memsz"]:
+                    # inside the segment's memory image but past the file
+                    # body: BSS / zero-fill, nothing file-backed to patch
+                    in_zero_fill = True
         if file_offset is None:
+            detail = (f"address 0x{addr:x} is in the zero-fill (BSS) region of "
+                      "a PT_LOAD segment — it has no file-backed bytes to patch"
+                      if in_zero_fill else
+                      f"address 0x{addr:x} is not mapped in '{name}' (no PT_LOAD covers it)")
             return {"status": "error", "tool": "native_patch_instructions",
-                    "error": f"address 0x{addr:x} is not mapped in '{name}' (no PT_LOAD covers it)"}
+                    "error": detail}
         if file_offset + len(expected) > len(data):
             return {"status": "error", "tool": "native_patch_instructions",
                     "error": "address extends past end of file"}
 
-        machine = _elf_machine(data)
         try:
-            assembled = self._assemble(machine, assembly, addr)
+            assembled = self._assemble(machine, assembly, addr, thumb)
         except ImportError:
             return {"status": "missing_tool", "tool": "native_patch_instructions",
                     "error": "keystone-engine is not installed in this Python environment.",
@@ -751,35 +807,40 @@ class SoSecHandler:
             return {"status": "error", "tool": "native_patch_instructions",
                     "error": f"expected_hex mismatch — bytes at 0x{addr:x} are "
                              f"{actual.hex()}, not {expected.hex()}"}
-        padded = assembled + self._nop_fill(machine, len(expected) - len(assembled))
+        padded = assembled + self._nop_fill(machine, len(expected) - len(assembled), thumb)
         patched = bytearray(data)
         patched[file_offset:file_offset + len(padded)] = padded
 
-        out_path = args.get("output_path")
-        target = Path(out_path) if out_path else Path(name)
-        if out_path is None:
-            bak = target.with_name(target.name + ".bak")
-            if not bak.exists():
-                shutil.copy2(target, bak)
-        target.write_bytes(bytes(patched))
+        written = _write_patched(source, bytes(patched), args, "native_patch_instructions", from_apk)
+        if "ok" not in written:
+            return written
+        target = written["target"]
         return {"status": "ok", "tool": "native_patch_instructions", "output": {
             "lib": name, "out": str(target), "address": f"0x{addr:x}",
             "file_offset": file_offset, "before_hex": actual.hex(),
             "after_hex": padded.hex(), "bytes_written": len(padded),
             "assembled_bytes": len(assembled),
+            **({"thumb": True} if thumb else {}),
+            **({"backup": str(written["bak"])} if written["bak"] else {}),
             "note": "re-sign/repack afterwards (zip_update swap back, then apk_sign)"}}
 
     @staticmethod
-    def _assemble(machine: int, assembly: str, address: int) -> bytes:
+    def _assemble(machine: int, assembly: str, address: int, thumb: bool = False) -> bytes:
         import keystone as ks_mod
-        arch_map = {183: (ks_mod.KS_ARCH_ARM64, ks_mod.KS_MODE_LITTLE_ENDIAN),
-                    40: (ks_mod.KS_ARCH_ARM, ks_mod.KS_MODE_ARM),
-                    62: (ks_mod.KS_ARCH_X86, ks_mod.KS_MODE_64),
-                    3: (ks_mod.KS_ARCH_X86, ks_mod.KS_MODE_32)}
-        if machine not in arch_map:
-            raise RuntimeError(f"machine {_MACHINE_NAMES.get(machine, machine)} is not supported "
-                               "(supported: AArch64, ARM, x86, x86_64)")
-        arch, mode = arch_map[machine]
+        if machine == 40 and thumb:
+            # an odd code address is the ARM/Thumb interworking marker; ARM
+            # mode produced 4-byte encodings (and 4-byte NOP padding) that
+            # would not even decode on the target
+            arch, mode = ks_mod.KS_ARCH_ARM, ks_mod.KS_MODE_THUMB
+        else:
+            arch_map = {183: (ks_mod.KS_ARCH_ARM64, ks_mod.KS_MODE_LITTLE_ENDIAN),
+                        40: (ks_mod.KS_ARCH_ARM, ks_mod.KS_MODE_ARM),
+                        62: (ks_mod.KS_ARCH_X86, ks_mod.KS_MODE_64),
+                        3: (ks_mod.KS_ARCH_X86, ks_mod.KS_MODE_32)}
+            if machine not in arch_map:
+                raise RuntimeError(f"machine {_MACHINE_NAMES.get(machine, machine)} is not supported "
+                                   "(supported: AArch64, ARM, x86, x86_64)")
+            arch, mode = arch_map[machine]
         ks = ks_mod.Ks(arch, mode)
         try:
             encoded, _count = ks.asm(assembly, addr=address)
@@ -788,17 +849,19 @@ class SoSecHandler:
         return bytes(bytearray(encoded))
 
     @staticmethod
-    def _nop_fill(machine: int, size: int) -> bytes:
+    def _nop_fill(machine: int, size: int, thumb: bool = False) -> bytes:
         if machine == 183:  # arm64: 4-byte NOP
             return (b"\x1f\x20\x03\xd5" * ((size + 3) // 4))[:size]
+        if machine == 40 and thumb:  # Thumb: 2-byte NOP (0xBF00)
+            return (b"\x00\xbf" * ((size + 1) // 2))[:size]
         if machine == 40:  # arm: MOV R0,R0
             return (b"\x00\x00\xa0\xe1" * ((size + 3) // 4))[:size]
         return b"\x90" * size  # x86/x64: 1-byte NOP
 
     # ── syscall_lookup ────────────────────────────────────────────────────
 
-    _ARM64_SYSCALL_NUMS = "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 240 241 242 243 244 260 261 262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278 279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 424 425 426 427 428 429 430 431 432 433 434 435 436 437 438 439 440 441 442 443 444 445 446 447 448 449 450 451 452 453 454 455 456 457 458 459 460 461 462 463 464 465 466 467 468 469 470 471"
-    _ARM64_SYSCALL_NAMES = "io_setup io_destroy io_submit io_cancel io_getevents setxattr lsetxattr fsetxattr getxattr lgetxattr fgetxattr listxattr llistxattr flistxattr removexattr lremovexattr fremovexattr getcwd lookup_dcookie eventfd2 epoll_create1 epoll_ctl epoll_pwait dup dup3 fcntl inotify_init1 inotify_add_watch inotify_rm_watch ioctl ioprio_set ioprio_get flock mknodat mkdirat unlinkat symlinkat linkat renameat umount2 mount pivot_root nfsservctl statfs fstatfs truncate ftruncate fallocate faccessat chdir fchdir chroot fchmod fchmodat fchownat fchown openat close vhangup pipe2 quotactl getdents64 lseek read write readv writev pread64 pwrite64 preadv pwritev sendfile pselect6 ppoll signalfd4 vmsplice splice tee readlinkat newfstatat fstat sync fsync fdatasync sync_file_range timerfd_create timerfd_settime timerfd_gettime utimensat acct capget capset personality exit exit_group waitid set_tid_address unshare futex set_robust_list get_robust_list nanosleep getitimer setitimer kexec_load init_module delete_module timer_create timer_gettime timer_getoverrun timer_settime timer_delete clock_settime clock_gettime clock_getres clock_nanosleep syslog ptrace sched_setparam sched_setscheduler sched_getscheduler sched_getparam sched_setaffinity sched_getaffinity sched_yield sched_get_priority_max sched_get_priority_min sched_rr_get_interval restart_syscall kill tkill tgkill sigaltstack rt_sigsuspend rt_sigaction rt_sigprocmask rt_sigpending rt_sigtimedwait rt_sigqueueinfo rt_sigreturn setpriority getpriority reboot setregid setgid setreuid setuid setresuid getresuid setresgid getresgid setfsuid setfsgid times setpgid getpgid getsid setsid getgroups setgroups uname sethostname setdomainname getrlimit setrlimit getrusage umask prctl getcpu gettimeofday settimeofday adjtimex getpid getppid getuid geteuid getgid getegid gettid sysinfo mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr msgget msgctl msgrcv msgsnd semget semctl semtimedop semop shmget shmctl shmat shmdt socket socketpair bind listen accept connect getsockname getpeername sendto recvfrom setsockopt getsockopt shutdown sendmsg recvmsg readahead brk munmap mremap add_key request_key keyctl clone execve mmap fadvise64 rt_tgsigqueueinfo perf_event_open accept4 recvmmsg arch_specific_syscall wait4 prlimit64 fanotify_init fanotify_mark name_to_handle_at open_by_handle_at clock_adjtime syncfs setns sendmmsg process_vm_readv process_vm_writev kcmp finit_module sched_setattr sched_getattr renameat2 seccomp getrandom memfd_create bpf execveat userfaultfd membarrier mlock2 copy_file_range preadv2 pwritev2 pkey_mprotect pkey_alloc pkey_free statx io_pgetevents rseq kexec_file_load pidfd_send_signal io_uring_setup io_uring_enter io_uring_register open_tree move_mount fsopen fsconfig fsmount fspick pidfd_open clone3 close_range openat2 pidfd_getfd faccessat2 process_madvise epoll_pwait2 mount_setattr quotactl_fd landlock_create_ruleset landlock_add_rule landlock_restrict_self memfd_secret process_mrelease futex_waitv set_mempolicy_home_node cachestat fchmodat2 map_shadow_stack futex_wake futex_wait futex_requeue statmount listmount lsm_get_self_attr lsm_set_self_attr lsm_list_modules mseal setxattrat getxattrat listxattrat removexattrat open_tree_attr file_getattr file_setattr listns rseq_slice_yield"
+    _ARM64_SYSCALL_NUMS = "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 260 261 262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278 279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 424 425 426 427 428 429 430 431 432 433 434 435 436 437 438 439 440 441 442 443 444 445 446 447 448 449 450 451 452 453 454 455 456 457 458 459 460 461 462 463 464 465 466 467 468 469 470 471"
+    _ARM64_SYSCALL_NAMES = "io_setup io_destroy io_submit io_cancel io_getevents setxattr lsetxattr fsetxattr getxattr lgetxattr fgetxattr listxattr llistxattr flistxattr removexattr lremovexattr fremovexattr getcwd lookup_dcookie eventfd2 epoll_create1 epoll_ctl epoll_pwait dup dup3 fcntl inotify_init1 inotify_add_watch inotify_rm_watch ioctl ioprio_set ioprio_get flock mknodat mkdirat unlinkat symlinkat linkat renameat umount2 mount pivot_root nfsservctl statfs fstatfs truncate ftruncate fallocate faccessat chdir fchdir chroot fchmod fchmodat fchownat fchown openat close vhangup pipe2 quotactl getdents64 lseek read write readv writev pread64 pwrite64 preadv pwritev sendfile pselect6 ppoll signalfd4 vmsplice splice tee readlinkat newfstatat fstat sync fsync fdatasync sync_file_range timerfd_create timerfd_settime timerfd_gettime utimensat acct capget capset personality exit exit_group waitid set_tid_address unshare futex set_robust_list get_robust_list nanosleep getitimer setitimer kexec_load init_module delete_module timer_create timer_gettime timer_getoverrun timer_settime timer_delete clock_settime clock_gettime clock_getres clock_nanosleep syslog ptrace sched_setparam sched_setscheduler sched_getscheduler sched_getparam sched_setaffinity sched_getaffinity sched_yield sched_get_priority_max sched_get_priority_min sched_rr_get_interval restart_syscall kill tkill tgkill sigaltstack rt_sigsuspend rt_sigaction rt_sigprocmask rt_sigpending rt_sigtimedwait rt_sigqueueinfo rt_sigreturn setpriority getpriority reboot setregid setgid setreuid setuid setresuid getresuid setresgid getresgid setfsuid setfsgid times setpgid getpgid getsid setsid getgroups setgroups uname sethostname setdomainname getrlimit setrlimit getrusage umask prctl getcpu gettimeofday settimeofday adjtimex getpid getppid getuid geteuid getgid getegid gettid sysinfo mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr msgget msgctl msgrcv msgsnd semget semctl semtimedop semop shmget shmctl shmat shmdt socket socketpair bind listen accept connect getsockname getpeername sendto recvfrom setsockopt getsockopt shutdown sendmsg recvmsg readahead brk munmap mremap add_key request_key keyctl clone execve mmap fadvise64 swapon swapoff mprotect msync mlock munlock mlockall munlockall mincore madvise remap_file_pages mbind get_mempolicy set_mempolicy migrate_pages move_pages rt_tgsigqueueinfo perf_event_open accept4 recvmmsg arch_specific_syscall wait4 prlimit64 fanotify_init fanotify_mark name_to_handle_at open_by_handle_at clock_adjtime syncfs setns sendmmsg process_vm_readv process_vm_writev kcmp finit_module sched_setattr sched_getattr renameat2 seccomp getrandom memfd_create bpf execveat userfaultfd membarrier mlock2 copy_file_range preadv2 pwritev2 pkey_mprotect pkey_alloc pkey_free statx io_pgetevents rseq kexec_file_load pidfd_send_signal io_uring_setup io_uring_enter io_uring_register open_tree move_mount fsopen fsconfig fsmount fspick pidfd_open clone3 close_range openat2 pidfd_getfd faccessat2 process_madvise epoll_pwait2 mount_setattr quotactl_fd landlock_create_ruleset landlock_add_rule landlock_restrict_self memfd_secret process_mrelease futex_waitv set_mempolicy_home_node cachestat fchmodat2 map_shadow_stack futex_wake futex_wait futex_requeue statmount listmount lsm_get_self_attr lsm_set_self_attr lsm_list_modules mseal setxattrat getxattrat listxattrat removexattrat open_tree_attr file_getattr file_setattr listns rseq_slice_yield"
     _X86_64_SYSCALL_NUMS = "0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 66 67 68 69 70 71 72 73 74 75 76 77 78 79 80 81 82 83 84 85 86 87 88 89 90 91 92 93 94 95 96 97 98 99 100 101 102 103 104 105 106 107 108 109 110 111 112 113 114 115 116 117 118 119 120 121 122 123 124 125 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 191 192 193 194 195 196 197 198 199 200 201 202 203 204 205 206 207 208 209 210 211 212 213 214 215 216 217 218 219 220 221 222 223 224 225 226 227 228 229 230 231 232 233 234 235 236 237 238 239 240 241 242 243 244 245 246 247 248 249 250 251 252 253 254 255 256 257 258 259 260 261 262 263 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278 279 280 281 282 283 284 285 286 287 288 289 290 291 292 293 294 295 296 297 298 299 300 301 302 303 304 305 306 307 308 309 310 311 312 313 314 315 316 317 318 319 320 321 322 323 324 325 326 327 328 329 330 331 332 333 334 335 336 424 425 426 427 428 429 430 431 432 433 434 435 436 437 438 439 440 441 442 443 444 445 446 447 448 449 450 451 452 453 454 455 456 457 458 459 460 461 462 463 464 465 466 467 468 469 470 471"
     _X86_64_SYSCALL_NAMES = "read write open close stat fstat lstat poll lseek mmap mprotect munmap brk rt_sigaction rt_sigprocmask rt_sigreturn ioctl pread64 pwrite64 readv writev access pipe select sched_yield mremap msync mincore madvise shmget shmat shmctl dup dup2 pause nanosleep getitimer alarm setitimer getpid sendfile socket connect accept sendto recvfrom sendmsg recvmsg shutdown bind listen getsockname getpeername socketpair setsockopt getsockopt clone fork vfork execve exit wait4 kill uname semget semop semctl shmdt msgget msgsnd msgrcv msgctl fcntl flock fsync fdatasync truncate ftruncate getdents getcwd chdir fchdir rename mkdir rmdir creat link unlink symlink readlink chmod fchmod chown fchown lchown umask gettimeofday getrlimit getrusage sysinfo times ptrace getuid syslog getgid setuid setgid geteuid getegid setpgid getppid getpgrp setsid setreuid setregid getgroups setgroups setresuid getresuid setresgid getresgid getpgid setfsuid setfsgid getsid capget capset rt_sigpending rt_sigtimedwait rt_sigqueueinfo rt_sigsuspend sigaltstack utime mknod uselib personality ustat statfs fstatfs sysfs getpriority setpriority sched_setparam sched_getparam sched_setscheduler sched_getscheduler sched_get_priority_max sched_get_priority_min sched_rr_get_interval mlock munlock mlockall munlockall vhangup modify_ldt pivot_root _sysctl prctl arch_prctl adjtimex setrlimit chroot sync acct settimeofday mount umount2 swapon swapoff reboot sethostname setdomainname iopl ioperm create_module init_module delete_module get_kernel_syms query_module quotactl nfsservctl getpmsg putpmsg afs_syscall tuxcall security gettid readahead setxattr lsetxattr fsetxattr getxattr lgetxattr fgetxattr listxattr llistxattr flistxattr removexattr lremovexattr fremovexattr tkill time futex sched_setaffinity sched_getaffinity set_thread_area io_setup io_destroy io_getevents io_submit io_cancel get_thread_area lookup_dcookie epoll_create epoll_ctl_old epoll_wait_old remap_file_pages getdents64 set_tid_address restart_syscall semtimedop fadvise64 timer_create timer_settime timer_gettime timer_getoverrun timer_delete clock_settime clock_gettime clock_getres clock_nanosleep exit_group epoll_wait epoll_ctl tgkill utimes vserver mbind set_mempolicy get_mempolicy mq_open mq_unlink mq_timedsend mq_timedreceive mq_notify mq_getsetattr kexec_load waitid add_key request_key keyctl ioprio_set ioprio_get inotify_init inotify_add_watch inotify_rm_watch migrate_pages openat mkdirat mknodat fchownat futimesat newfstatat unlinkat renameat linkat symlinkat readlinkat fchmodat faccessat pselect6 ppoll unshare set_robust_list get_robust_list splice tee sync_file_range vmsplice move_pages utimensat epoll_pwait signalfd timerfd_create eventfd fallocate timerfd_settime timerfd_gettime accept4 signalfd4 eventfd2 epoll_create1 dup3 pipe2 inotify_init1 preadv pwritev rt_tgsigqueueinfo perf_event_open recvmmsg fanotify_init fanotify_mark prlimit64 name_to_handle_at open_by_handle_at clock_adjtime syncfs sendmmsg setns getcpu process_vm_readv process_vm_writev kcmp finit_module sched_setattr sched_getattr renameat2 seccomp getrandom memfd_create kexec_file_load bpf execveat userfaultfd membarrier mlock2 copy_file_range preadv2 pwritev2 pkey_mprotect pkey_alloc pkey_free statx io_pgetevents rseq uretprobe uprobe pidfd_send_signal io_uring_setup io_uring_enter io_uring_register open_tree move_mount fsopen fsconfig fsmount fspick pidfd_open clone3 close_range openat2 pidfd_getfd faccessat2 process_madvise epoll_pwait2 mount_setattr quotactl_fd landlock_create_ruleset landlock_add_rule landlock_restrict_self memfd_secret process_mrelease futex_waitv set_mempolicy_home_node cachestat fchmodat2 map_shadow_stack futex_wake futex_wait futex_requeue statmount listmount lsm_get_self_attr lsm_set_self_attr lsm_list_modules mseal setxattrat getxattrat listxattrat removexattrat open_tree_attr file_getattr file_setattr listns rseq_slice_yield"
 
