@@ -1,0 +1,3 @@
+DOES NOT VERIFY
+ERROR: JAR signer ANDROIDD.RSA: JAR signature META-INF/ANDROIDD.SF indicates the APK is signed using APK Signature Scheme v2 but no such signature was found. Signature stripped?
+ERROR: JAR signer ANDROIDD.RSA: JAR signature META-INF/ANDROIDD.SF indicates the APK is signed using APK Signature Scheme v3 but no such signature was found. Signature stripped?
