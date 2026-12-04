@@ -61,7 +61,8 @@ def _fake_java(tmp_path, behavior):
     """Fake `java` on PATH: emulates uber-apk-signer's --out handling.
 
     Behaviors: ok (signed output only), ok-idsig (plus the v4 sidecar),
-    silent (exits 0 writing nothing), two (two fresh outputs), fail (rc 1).
+    echo (the output is a copy of the input), silent (exits 0 writing nothing),
+    two (two fresh outputs), fail (rc 1).
     Mirrors the naming captured from a real 1.3.0 run:
     '<stem>-aligned-debugSigned.apk' + '<that>.apk.idsig'.
     """
@@ -87,6 +88,7 @@ for a in "$@"; do
       two)
         printf 'a' > "$d/${{stem}}-aligned-debugSigned.apk"
         printf 'b' > "$d/${{stem}}-aligned-debugSigned2.apk" ;;
+      echo) cp "$apk" "$d/${{stem}}-aligned-debugSigned.apk" ;;
       silent) : ;;
       fail) echo 'signer failure text' >&2; exit 1 ;;
     esac
@@ -184,8 +186,8 @@ def test_apk_sign_stale_output_from_an_earlier_run_is_not_reused(tmp_path, monke
     monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
     apk = _apk(tmp_path)
 
-    from android_re_mcp.paths import scratch_dir
-    stale_dir = scratch_dir("signing")
+    from android_re_mcp.paths import artifact_key, scratch_dir
+    stale_dir = scratch_dir("signing", artifact_key(str(apk)))
     stale_dir.mkdir(parents=True, exist_ok=True)
     stale = stale_dir / "app-aligned-debugSigned.apk"
     stale.write_bytes(b"stale bytes from an earlier failed run")
@@ -194,6 +196,50 @@ def test_apk_sign_stale_output_from_an_earlier_run_is_not_reused(tmp_path, monke
     assert out["status"] == "error"
     assert "0 fresh signed outputs matched" in out["error"]
     assert "(1 pre-existing file(s) not counted)" in out["error"]
+
+
+def _distinct_apks(tmp_path):
+    """Two different APKs with the same file name in different folders."""
+    paths = []
+    for folder, marker in (("a", "first"), ("b", "second-and-longer")):
+        d = tmp_path / folder
+        d.mkdir()
+        apk = d / "base.apk"
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("AndroidManifest.xml", f"<manifest app='{marker}'/>")
+        paths.append(apk)
+    return paths
+
+
+def test_apk_sign_same_named_inputs_do_not_overwrite_each_other(tmp_path, monkeypatch):
+    """pass-2 F-26: every input signed into one shared dir, so a/base.apk and
+    b/base.apk got the same signed_path and the second run replaced the first
+    result's file."""
+    _signing_env(tmp_path, monkeypatch)
+    _fake_java(tmp_path, "echo")
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    first, second = _distinct_apks(tmp_path)
+
+    r1 = SigningHandler().apk_sign({"apk_path": str(first)})
+    r2 = SigningHandler().apk_sign({"apk_path": str(second)})
+    assert r1["status"] == "ok" and r2["status"] == "ok", (r1, r2)
+    p1, p2 = Path(r1["output"]["signed_path"]), Path(r2["output"]["signed_path"])
+    assert p1 != p2
+    assert p1.read_bytes() == first.read_bytes()
+    assert p2.read_bytes() == second.read_bytes()
+
+
+def test_apk_sign_same_input_twice_still_signs(tmp_path, monkeypatch):
+    """A rerun overwrites its own previous output; that overwrite is fresh, not stale."""
+    _signing_env(tmp_path, monkeypatch)
+    _fake_java(tmp_path, "echo")
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    apk = _apk(tmp_path)
+
+    r1 = SigningHandler().apk_sign({"apk_path": str(apk)})
+    r2 = SigningHandler().apk_sign({"apk_path": str(apk)})
+    assert r1["status"] == "ok" and r2["status"] == "ok", (r1, r2)
+    assert r1["output"]["signed_path"] == r2["output"]["signed_path"]
 
 
 # ── live tests against the real pinned uber-apk-signer 1.3.0 ──────────────

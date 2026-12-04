@@ -11,7 +11,7 @@ import subprocess
 from pathlib import Path
 
 from android_re_mcp.config import load_config, signer_jar
-from android_re_mcp.paths import scratch_dir
+from android_re_mcp.paths import artifact_key, scratch_dir
 
 logger = logging.getLogger(__name__)
 
@@ -107,8 +107,11 @@ class SigningHandler:
         # '<stem>-aligned-debugSigned.apk' (+ '.idsig') next to its input
         # by default, and the old code reported a '<stem>_signed.apk' path
         # that the signer never produced. The private dir is snapshotted
-        # first so only a fresh output can count.
-        out_dir = scratch_dir("signing")
+        # first so only a fresh output can count. One dir per input
+        # (artifact_key = stem + hash of path/size/mtime): a shared dir let
+        # a/app.apk and b/app.apk, or any two base.apk, overwrite each
+        # other's signed output and return the same path (pass-2 F-26).
+        out_dir = scratch_dir("signing", artifact_key(apk_path))
         before = snapshot_dir(out_dir)
         cmd = sign_command(apk_path, out_dir=str(out_dir))
 
