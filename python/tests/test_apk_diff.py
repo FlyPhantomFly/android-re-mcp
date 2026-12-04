@@ -192,8 +192,10 @@ def test_entry_cap_skips_oversized_entries(tmp_path, monkeypatch):
     })
     assert result["status"] == "ok"
     nl = result["output"]["native_libraries"]
-    # both entries unreadable → hash None on both sides → reported unchanged,
-    # and the skip is visible in the archive notes
-    assert nl["old_count"] == 1 and nl["all_identical"] is True
+    # both entries unreadable → no hash on either side. That is unknown, not
+    # "unchanged" (pass-2 F-34): the library is listed as unverified, all_identical
+    # is not claimed, and the skip is visible in the archive notes
+    assert nl["old_count"] == 1 and nl["all_identical"] is False
+    assert nl["unverified"] == ["arm64-v8a/libhuge.so"] and nl["changed"] == []
     notes = result["output"]["archive"]["notes"]
     assert any("above the per-entry cap" in n for n in notes)

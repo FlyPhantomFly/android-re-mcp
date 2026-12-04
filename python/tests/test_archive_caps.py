@@ -261,7 +261,7 @@ def test_no_raw_whole_entry_reads_outside_the_shared_helper():
     the receiver is bound to ``zipfile.ZipFile(...)`` / ``open_apk(...)`` /
     ``_open_zip(...)`` (with-item or assignment) or is a function
     parameter named like an archive. The one read inside
-    ``apkscan._read_entry`` is the only one allowed.
+    ``apkscan.read_entry_ex`` (which ``_read_entry`` wraps) is the only one allowed.
     """
     import ast
 
@@ -290,7 +290,7 @@ def test_no_raw_whole_entry_reads_outside_the_shared_helper():
                         if isinstance(target, ast.Name):
                             zip_vars.add(target.id)
             elif (isinstance(node, ast.FunctionDef) and path.name == "apkscan.py"
-                    and node.name == "_read_entry"):
+                    and node.name == "read_entry_ex"):
                 helper_span = (node.lineno, node.end_lineno)
         for node in ast.walk(tree):
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
@@ -312,10 +312,10 @@ def test_no_raw_whole_entry_reads_outside_the_shared_helper():
                 continue
             if (helper_span is not None
                     and helper_span[0] <= node.lineno <= helper_span[1]):
-                continue  # the one sanctioned read inside apkscan._read_entry
+                continue  # the one sanctioned read inside apkscan.read_entry_ex
             offenders.append(f"{path.name}:{node.lineno}: {ast.unparse(node)[:80]}")
 
-    assert offenders == [], "raw whole-entry zip reads outside apkscan._read_entry:\n" + "\n".join(offenders)
+    assert offenders == [], "raw whole-entry zip reads outside apkscan.read_entry_ex:\n" + "\n".join(offenders)
 
 
 # ── R5-1: zip_update and dex_swap stream instead of loading the archive ──
