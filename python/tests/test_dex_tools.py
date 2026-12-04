@@ -215,6 +215,9 @@ def test_patch_surfaces_partially_unmatched_ops(monkeypatch, tmp_path):
                 {"op": "rename", "target": "class", "class": "c", "new_name": "d"}]})
     assert result["status"] == "ok", result
     assert result["result"]["unmatched_ops"] == ["rename"], result["result"]
+    # F-16 wrapper round: per-op counts mean two same-type ops can differ —
+    # the zero op is identified by its 0-based index in the caller's list
+    assert result["result"]["unmatched_op_indexes"] == [0], result["result"]
     assert "next_step" in result["result"]
 
 
