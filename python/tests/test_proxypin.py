@@ -369,3 +369,68 @@ def test_guard_automatic_port_check_for_proxypin_call():
         validate("proxypin_call", {"tool": "list_flows", "port": 80})
     args = validate("proxypin_call", {"tool": "list_flows", "port": 9127})
     assert args["port"] == 9127
+
+
+# ── pass-2 F-37 ─────────────────────────────────────────────────────────────
+
+def test_listener_check_is_not_verified_when_the_app_uid_cannot_be_read(env, monkeypatch):
+    """A known port owner proves nothing without ProxyPin's own uid to compare it with."""
+    _mount(monkeypatch, _mcp_server(TOOLS))
+    monkeypatch.setattr(ProxyPinHandler, "_listener_uid", lambda self, port, serial: 10123)
+    monkeypatch.setattr(ProxyPinHandler, "_app_uid", lambda self, serial: None)
+    out = ProxyPinHandler().proxypin_connect({})
+    assert out["status"] == "ok", out
+    check = out["output"]["listener_check"]
+    assert check.startswith("not verified: uid 10123 owns the port"), check
+    assert "ProxyPin's own uid could not be read" in check
+
+
+def test_listener_check_names_both_sides_when_the_uids_match(env, monkeypatch):
+    _mount(monkeypatch, _mcp_server(TOOLS))
+    monkeypatch.setattr(ProxyPinHandler, "_listener_uid", lambda self, port, serial: 10123)
+    monkeypatch.setattr(ProxyPinHandler, "_app_uid", lambda self, serial: 10123)
+    check = ProxyPinHandler().proxypin_connect({})["output"]["listener_check"]
+    assert check == "verified: uid 10123 owns the port and is ProxyPin's uid"
+
+
+def test_listener_check_is_never_verified_without_a_comparison(env, monkeypatch):
+    """Every (listener, app) combination that reaches the token: only an actual match may say verified."""
+    for listener, app, verified in ((None, 10123, False), (None, None, False), (10123, None, False),
+                                    (10123, 10123, True)):
+        _mount(monkeypatch, _mcp_server(TOOLS))
+        monkeypatch.setattr(ProxyPinHandler, "_listener_uid", lambda self, port, serial, v=listener: v)
+        monkeypatch.setattr(ProxyPinHandler, "_app_uid", lambda self, serial, v=app: v)
+        check = ProxyPinHandler().proxypin_connect({})["output"]["listener_check"]
+        assert check.startswith("verified:") is verified, (listener, app, check)
+
+
+def test_a_failed_tool_list_refresh_is_reported_with_the_unknown_tool(env, monkeypatch):
+    inner = _mcp_server(TOOLS)
+    seen = {"tools_list": 0}
+
+    def flaky(port, token, payload, timeout=10.0, session_id=None):
+        if payload.get("method") == "tools/list":
+            seen["tools_list"] += 1
+            if seen["tools_list"] > 1:  # the connect-time list worked; the refresh does not
+                raise urllib.error.URLError("Connection reset")
+        return inner(port, token, payload, timeout, session_id)
+
+    _mount(monkeypatch, flaky)
+    out = ProxyPinHandler().proxypin_call({"tool": "newly_added_tool"})
+    assert out["status"] == "error" and seen["tools_list"] == 2, (out, seen)
+    assert "'newly_added_tool' is not a ProxyPin tool (3 available)" in out["error"]
+    assert "refresh of the tool list failed" in out["error"] and "Connection reset" in out["error"]
+    assert "may be out of date" in out["error"]
+
+
+def test_a_successful_refresh_does_not_claim_the_list_is_stale(env, monkeypatch):
+    _mount(monkeypatch, _mcp_server(TOOLS))
+    out = ProxyPinHandler().proxypin_call({"tool": "nope"})
+    assert "out of date" not in out["error"]
+
+
+def test_null_arguments_reach_upstream_as_an_empty_object(env, monkeypatch):
+    _mount(monkeypatch, _mcp_server(TOOLS))
+    out = ProxyPinHandler().proxypin_call({"tool": "get_proxy_status", "arguments": None})
+    assert out["status"] == "ok", out
+    assert out["output"]["content"][0]["data"] == {"echo": {"name": "get_proxy_status", "arguments": {}}}
