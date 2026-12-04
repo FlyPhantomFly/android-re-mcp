@@ -519,6 +519,7 @@ class StaticHandler:
         cap = output_cap() or None  # 0 disables capping
         matches: list[dict] = []
         total = 0
+        reader_error: list[str] = []
         stderr_tmp = tempfile.TemporaryFile()
         proc = subprocess.Popen(
             ["rg", "--json", "--text", "-e", pattern, "--", path],
@@ -554,12 +555,19 @@ class StaticHandler:
                     if path_text is None:
                         continue
                     total += 1
-                    if len(matches) < cap:
+                    # cap is None when the cap is disabled — compare only
+                    # against a real cap (a bare `len(matches) < cap`
+                    # raised TypeError with cap=None and killed the reader
+                    # thread mid-stream: ok with no matches and a total
+                    # frozen at 1).
+                    if cap is None or len(matches) < cap:
                         matches.append({
                             "file": path_text,
                             "line": data.get("line_number"),
                             "text": text[:_MATCH_TEXT_MAX],
                         })
+            except Exception as exc:  # noqa: BLE001 - surface, never swallow
+                reader_error.append(f"{type(exc).__name__}: {exc}")
             finally:
                 if proc.stdout and not proc.stdout.closed:
                     proc.stdout.close()
@@ -577,6 +585,14 @@ class StaticHandler:
         stderr_tmp.seek(0)
         stderr = stderr_tmp.read().decode("utf-8", errors="replace")
         stderr_tmp.close()
+
+        if reader_error:
+            return {
+                "status": "error", "tool": "ripgrep",
+                "error": (f"ripgrep result reader failed mid-stream "
+                          f"({reader_error[0]}) — the output is incomplete"),
+                "total_seen": total,
+            }
 
         # rg: 0 = matches, 1 = no matches, 2 = usage/regex/IO error.
         if returncode not in (0, 1):
