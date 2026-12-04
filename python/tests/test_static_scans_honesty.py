@@ -28,9 +28,14 @@ FIXTURE_APK = Path(__file__).parent / "fixtures" / "notesdemo.apk"
 
 HAS_APKID = find_cli("apkid") is not None
 HAS_APKLEAKS = find_cli("apkleaks") is not None
+HAS_JADX = find_cli("jadx") is not None
 
 require_apkid = pytest.mark.skipif(not HAS_APKID, reason="apkid not installed")
 require_apkleaks = pytest.mark.skipif(not HAS_APKLEAKS, reason="apkleaks not installed")
+# apkleaks decompiles with jadx, so a real scan needs both (pass-2 F-44: a host with apkleaks and no
+# jadx failed the success test with "no jadx on PATH" instead of skipping it).
+require_apkleaks_and_jadx = pytest.mark.skipif(
+    not (HAS_APKLEAKS and HAS_JADX), reason="a real apkleaks scan needs apkleaks and jadx on PATH")
 
 
 # ── apk_identify honesty ──────────────────────────────────────────────────
@@ -104,7 +109,7 @@ def test_apk_scan_secrets_failure_does_not_touch_sibling_file(tmp_path, monkeypa
     assert sibling.read_text() == sentinel
 
 
-@require_apkleaks
+@require_apkleaks_and_jadx
 def test_apk_scan_secrets_success_writes_private_report(tmp_path):
     """A successful scan writes the report into the private scratch dir, not
     beside the APK, and a pre-existing sibling file is left untouched."""
