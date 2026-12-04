@@ -254,9 +254,51 @@ def test_elf_checksec_rejects_non_elf(tmp_path):
 
 # ── native_crypto_constants ───────────────────────────────────────────────
 
+def _sha_images() -> dict[str, bytes]:
+    """The six SHA-family IV byte images, derived from their definitions (not copied
+    from the handler): SHA-2's IVs are the first 32 or 64 fractional bits of the
+    square roots of the first eight primes; SHA-1/MD5 use the fixed words of
+    RFC 1321 section 3.3 and FIPS 180-4 section 5.3.1."""
+    from math import isqrt
+
+    primes = (2, 3, 5, 7, 11, 13, 17, 19)
+    h256 = [isqrt(p << 64) & 0xFFFFFFFF for p in primes]
+    h512 = [isqrt(p << 128) & 0xFFFFFFFFFFFFFFFF for p in primes]
+    assert h256[0] == 0x6A09E667 and h512[0] == 0x6A09E667F3BCC908  # FIPS 180-4 5.3.3 / 5.3.5
+    md5 = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]
+    return {
+        "SHA-256 IV (BE)": struct.pack(">4I", *h256[:4]),
+        "SHA-256 IV (LE)": struct.pack("<4I", *h256[:4]),
+        "SHA-512 IV (BE)": struct.pack(">2Q", *h512[:2]),
+        "SHA-512 IV (LE)": struct.pack("<2Q", *h512[:2]),
+        "SHA-1/MD5 IV (BE)": struct.pack(">4I", *md5),
+        "SHA-1/MD5 IV (LE)": struct.pack("<4I", *md5),
+    }
+
+
+def test_crypto_constant_sha_rows_match_their_definitions():
+    rows = {label: pattern for label, pattern, _ in SoSecHandler._CONSTANTS}
+    images = _sha_images()
+    for label, expected in images.items():
+        assert rows.get(label) == expected, label
+    # every row that claims to be a SHA IV must be one of the six real images
+    for label, pattern, _ in SoSecHandler._CONSTANTS:
+        if label.startswith("SHA"):
+            assert pattern in images.values(), label
+
+
+@pytest.mark.parametrize("label", sorted(_sha_images()))
+def test_crypto_constants_finds_each_sha_image(label, tmp_path):
+    blob = _elf64([(".rodata", b"\x00" * 8 + _sha_images()[label] + b"\x00" * 8, 0x4000, 0x2)])
+    path = tmp_path / "libsha.so"
+    path.write_bytes(blob)
+    out = SoSecHandler().native_crypto_constants({"so_path": str(path)})["output"]
+    assert label in {c["name"] for c in out["constants"]}
+
+
 def test_crypto_constants_found_with_offsets_and_va():
     aes = bytes.fromhex("637C777BF26B6FC53001672BFED7AB76")
-    sha256_le = bytes.fromhex("67E6096A85AE67BB72F36E3C3AF34499")
+    sha256_le = _sha_images()["SHA-256 IV (LE)"]
     b64 = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     blob = _elf64([(".rodata", b"\x00" * 16 + aes + b"\xAA" * 3 + sha256_le + b64, 0x4000, 0x2)])
     import tempfile

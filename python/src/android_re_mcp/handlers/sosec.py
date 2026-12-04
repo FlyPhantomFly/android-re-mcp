@@ -541,10 +541,15 @@ class SoSecHandler:
     _CONSTANTS = [
         ("AES s-box", bytes.fromhex("637C777BF26B6FC53001672BFED7AB76"), "AES encryption table"),
         ("AES inverse s-box", bytes.fromhex("52096AD53036A538BF40A39E81F3D7FB"), "AES decryption table"),
-        ("SHA-256 IV (BE)", bytes.fromhex("6A09E667BB67AE853C6EF372A54FF53A"), "SHA-256/SHA-512 family initial hash"),
-        ("SHA-256 IV (LE)", bytes.fromhex("67E6096A85AE67BB72F36E3C3AF34499"), "SHA-256 IV stored little-endian"),
-        ("SHA-512 IV (BE)", bytes.fromhex("6A09E667F3BCC908BC91C980E7AF5A71"), "SHA-512 initial hash (64-bit words)"),
-        ("SHA-1/MD5 magic (BE)", bytes.fromhex("0123456789ABCDEF FEDCBA9876543210".replace(" ", "")), "SHA-1, MD5 and RIPEMD-160 initial state"),
+        # The SHA-2 IVs are the fractional bits of the square roots of the first primes
+        # (the tests re-derive them); each is listed big-endian and as the little-endian
+        # image that ARM and x86 builds keep in .rodata.
+        ("SHA-256 IV (BE)", bytes.fromhex("6A09E667BB67AE853C6EF372A54FF53A"), "SHA-256 initial hash, first four 32-bit words"),
+        ("SHA-256 IV (LE)", bytes.fromhex("67E6096A85AE67BB72F36E3C3AF54FA5"), "SHA-256 initial hash stored little-endian"),
+        ("SHA-512 IV (BE)", bytes.fromhex("6A09E667F3BCC908BB67AE8584CAA73B"), "SHA-512 initial hash, first two 64-bit words"),
+        ("SHA-512 IV (LE)", bytes.fromhex("08C9BCF367E6096A3BA7CA8485AE67BB"), "SHA-512 initial hash stored little-endian"),
+        ("SHA-1/MD5 IV (BE)", bytes.fromhex("67452301EFCDAB8998BADCFE10325476"), "SHA-1, MD5 and RIPEMD-160 initial state, big-endian words"),
+        ("SHA-1/MD5 IV (LE)", bytes.fromhex("0123456789ABCDEFFEDCBA9876543210"), "SHA-1, MD5 and RIPEMD-160 initial state stored little-endian"),
         ("MD5 T-table (LE)", bytes.fromhex("78A46AD7"), "MD5 sine table first word (0xd76aa478)"),
         ("CRC-32 table (LE)", bytes.fromhex("0000000096300777"), "reflected CRC-32 (IEEE 802.3) lookup table"),
         ("TEA/XTEA delta (BE)", bytes.fromhex("9E3779B9"), "golden-ratio delta used by TEA/XTEA/XXTEA"),
