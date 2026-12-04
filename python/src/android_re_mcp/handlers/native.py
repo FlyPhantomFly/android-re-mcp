@@ -11,23 +11,24 @@ Gaps covered:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
 import zipfile
 from pathlib import Path
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import find_cli, resolve_il2cpp_dumper
 from android_re_mcp.handlers.apkscan import read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
+from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers.caps import cap_items
-from android_re_mcp.paths import scratch_dir, tools_dir
+from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
+from android_re_mcp.paths import artifact_key, scratch_dir, tools_dir
 
 def _tools_dir() -> Path:
     """Late-bound tools dir (frozen at import time in 1.10.0)."""
@@ -379,6 +380,70 @@ def apk_native_inventory(apk_path: str) -> dict:
         "protection_signals": signals,
         "summary": {"total": total, "abis": len(by_abi), "identified": identified, **counts},
         "notes": notes[:5],
+    }
+
+
+# ---------------------------------------------------------------------------
+# il2cpp_dump helpers
+# ---------------------------------------------------------------------------
+
+_IL2CPP_METADATA_NAME = "global-metadata.dat"
+_IL2CPP_METADATA_CANONICAL = "assets/bin/Data/Managed/Metadata/global-metadata.dat"
+
+
+def _pick_il2cpp_entries(names: list[str], abi: str) -> tuple[dict, str | None]:
+    """Choose the metadata and library zip entries by exact name (pass-2 F-36).
+
+    A substring match used to take ``assets/global-metadata.dat.bak`` or
+    ``assets/lib/<abi>/libil2cpp.so`` — whichever the archive listed first — and
+    the dump then decoded the decoy. The library must be exactly
+    ``lib/<abi>/libil2cpp.so``; the metadata is an entry whose base name is exactly
+    ``global-metadata.dat``, the canonical Unity path preferred. Several
+    candidates with none canonical, or an entry listed twice, is ambiguous:
+    return the reason instead of guessing. Returns ``({"metadata", "lib"}, problem)``.
+    """
+    lib_name = f"lib/{abi}/libil2cpp.so"
+    candidates = sorted({n for n in names if n.rsplit("/", 1)[-1] == _IL2CPP_METADATA_NAME})
+    if _IL2CPP_METADATA_CANONICAL in candidates:
+        meta = _IL2CPP_METADATA_CANONICAL
+    elif len(candidates) == 1:
+        meta = candidates[0]
+    elif candidates:
+        return {}, ("several global-metadata.dat entries and none at "
+                    f"{_IL2CPP_METADATA_CANONICAL}: {', '.join(candidates[:5])}")
+    else:
+        meta = None
+    lib = lib_name if lib_name in names else None
+    for chosen in (meta, lib):
+        if chosen and names.count(chosen) > 1:
+            return {}, f"'{chosen}' is listed {names.count(chosen)} times in the archive"
+    return {"metadata": meta, "lib": lib}, None
+
+
+def _il2cpp_dumper_command(windows: bool | None = None) -> tuple[list[str] | None, dict | None]:
+    """``(argv prefix, None)`` that runs Il2CppDumper, or ``(None, error result)``."""
+    plan = resolve_il2cpp_dumper(windows)
+    if plan.argv is not None:
+        return plan.argv, None
+    if plan.problem == "no_dotnet":
+        return None, {
+            "status": "missing_tool", "tool": "dotnet",
+            "error": "'dotnet' not found; Il2CppDumper is a .NET 6 program",
+            "hint": ("Install a .NET runtime (6.0 or newer; a newer one works because il2cpp_dump "
+                     "sets DOTNET_ROLL_FORWARD=Major unless you set it)"),
+        }
+    if plan.problem == "apphost_only":
+        return None, {
+            "status": "missing_tool", "tool": "il2cpp_dump",
+            "error": "only Il2CppDumper.exe (the Windows apphost) is installed; the managed Il2CppDumper.dll is missing",
+            "hint": f"Re-run android-re-mcp --setup, or extract the Il2CppDumper-net6 release into {_tools_dir()}/il2cppdumper/",
+        }
+    return None, {
+        "status": "missing_tool", "tool": "il2cpp_dump",
+        "error": "Il2CppDumper not found",
+        "hint": ("Run android-re-mcp --setup, or download Il2CppDumper-net6 from "
+                 "https://github.com/Perfare/Il2CppDumper/releases and extract it to "
+                 f"{_tools_dir()}/il2cppdumper/"),
     }
 
 
@@ -748,9 +813,12 @@ class NativeHandler:
         """Run Il2CppDumper on a Unity IL2CPP APK.
 
         Extracts `global-metadata.dat` and `libil2cpp.so` from the APK,
-        then runs Il2CppDumper to recover a `dump.cs` symbol file.
+        then runs Il2CppDumper to recover a `dump.cs` symbol file. Success means this
+        run wrote a NEW `dump.cs`: Il2CppDumper catches its own errors and can exit 0 after
+        failing, and exits non-zero after succeeding when its config asks for a key press with
+        stdin closed, so the exit code is reported but is not the verdict.
 
-        Requires `dotnet` runtime + Il2CppDumper from https://github.com/Perfare/Il2CppDumper
+        Requires a .NET runtime and Il2CppDumper from https://github.com/Perfare/Il2CppDumper
         """
         apk_path = args.get("apk_path", "")
         abi = args.get("abi", "arm64-v8a")
@@ -760,41 +828,20 @@ class NativeHandler:
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": f"apk_path '{apk_path}' not found"}
 
-        # Find Il2CppDumper
-        dumper_paths = [
-            _tools_dir() / "il2cppdumper" / "Il2CppDumper",
-            _tools_dir() / "il2cppdumper" / "Il2CppDumper.exe",
-            Path("/opt/il2cppdumper/Il2CppDumper"),
-        ]
-        dumper_bin: Optional[Path] = None
-        for p in dumper_paths:
-            if p.exists():
-                dumper_bin = p
-                break
-        if dumper_bin is None and _check("Il2CppDumper"):
-            dumper_bin = Path(find_cli("Il2CppDumper"))  # type: ignore[arg-type]
+        command, problem = _il2cpp_dumper_command()
+        if problem is not None:
+            return problem
 
-        if dumper_bin is None:
-            return {
-                "status": "missing_tool",
-                "tool": "il2cpp_dump",
-                "error": "Il2CppDumper not found",
-                "hint": (
-                    "Download from https://github.com/Perfare/Il2CppDumper/releases\n"
-                    f"Extract to {_tools_dir()}/il2cppdumper/"
-                ),
-            }
-
-        out_dir = Path(output_dir) if output_dir else Path(apk_path).parent / "il2cpp_out"
+        # One folder per APK by default: the old shared <apk dir>/il2cpp_out let a
+        # second APK in the same directory find (and report) the first one's dump.cs.
+        # Absolute, because the dumper runs with out_dir as its cwd: a relative path
+        # was resolved a second time inside it and the dumper never found its inputs.
+        out_dir = (Path(output_dir) if output_dir
+                   else Path(apk_path).parent / "il2cpp_out" / artifact_key(apk_path)).resolve()
         # 1.10.0 extracted straight into out_dir: a failed extraction left a
         # STALE global-metadata.dat next to the new .so and the dump paired
         # them. Stage both, move only when both landed (R7-15).
         staging = Path(str(out_dir) + ".staging")
-        staging.mkdir(parents=True, exist_ok=True)
-
-        # Extract required files from APK — into staging; both move into
-        # out_dir only when BOTH landed, so a stale global-metadata.dat can
-        # never pair with a different .so (R7-15)
         staged_metadata = staging / "global-metadata.dat"
         staged_so = staging / f"libil2cpp_{abi}.so"
         metadata_path = out_dir / "global-metadata.dat"
@@ -802,76 +849,79 @@ class NativeHandler:
 
         try:
             with zipfile.ZipFile(apk_path) as zf:
-                names = zf.namelist()
-
-                meta_name = next(
-                    (n for n in names if "global-metadata.dat" in n), None
-                )
-                if meta_name:
-                    data = _read_entry(zf, zf.getinfo(meta_name), entry_cap_mb())
-                    if data is not None:
-                        staged_metadata.write_bytes(data)
-
-                il2cpp_name = next(
-                    (n for n in names if f"lib/{abi}/libil2cpp.so" in n), None
-                )
-                if il2cpp_name:
-                    data = _read_entry(zf, zf.getinfo(il2cpp_name), entry_cap_mb())
-                    if data is not None:
-                        staged_so.write_bytes(data)
-
+                picked, ambiguity = _pick_il2cpp_entries(zf.namelist(), abi)
+                if ambiguity:
+                    return {"status": "error", "tool": "il2cpp_dump",
+                            "error": f"cannot choose the IL2CPP inputs: {ambiguity}"}
+                if picked["metadata"] is None:
+                    return {"status": "error", "tool": "il2cpp_dump",
+                            "error": "global-metadata.dat not found in APK. Is this a Unity IL2CPP app?"}
+                if picked["lib"] is None:
+                    return {"status": "error", "tool": "il2cpp_dump",
+                            "error": f"libil2cpp.so for abi={abi} not found in APK."}
+                cap = entry_cap_mb()
+                staging.mkdir(parents=True, exist_ok=True)
+                for key, target in (("metadata", staged_metadata), ("lib", staged_so)):
+                    data, why = read_entry_ex(zf, zf.getinfo(picked[key]), cap)
+                    if data is None:
+                        shutil.rmtree(staging, ignore_errors=True)
+                        return {"status": "error", "tool": "il2cpp_dump",
+                                "error": f"'{picked[key]}' is {skip_reason_text(why, cap)}"}
+                    target.write_bytes(data)
         except Exception as exc:  # noqa: BLE001
             shutil.rmtree(staging, ignore_errors=True)
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": f"APK extraction failed: {exc}"}
-
-        if not staged_metadata.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-            return {"status": "error", "tool": "il2cpp_dump",
-                    "error": "global-metadata.dat not found in APK. Is this a Unity IL2CPP app?"}
-        if not staged_so.exists():
-            shutil.rmtree(staging, ignore_errors=True)
-            return {"status": "error", "tool": "il2cpp_dump",
-                    "error": f"libil2cpp.so for abi={abi} not found in APK."}
 
         out_dir.mkdir(parents=True, exist_ok=True)
         shutil.move(str(staged_metadata), str(metadata_path))
         shutil.move(str(staged_so), str(il2cpp_so_path))
         shutil.rmtree(staging, ignore_errors=True)
 
-        # Run Il2CppDumper
+        # What was already in the folder (an explicit output_dir can hold an older
+        # dump.cs): only a file this run creates or rewrites counts.
+        before = snapshot_dir(out_dir)
+        # Il2CppDumper 6.7.46 targets net6.0; let a newer installed runtime run it.
+        env = dict(os.environ)
+        env.setdefault("DOTNET_ROLL_FORWARD", "Major")
+
         try:
-            cmd = [str(dumper_bin), str(il2cpp_so_path), str(metadata_path), str(out_dir)]
-            if not _check("Il2CppDumper") and str(dumper_bin).endswith(".exe"):
-                cmd = ["dotnet", str(dumper_bin)] + cmd[1:]
-
             proc = subprocess.run(
-                cmd,
+                [*command, str(il2cpp_so_path), str(metadata_path), str(out_dir)],
                 capture_output=True, text=True, errors="replace",
-                cwd=str(out_dir),
+                cwd=str(out_dir), env=env,
                 timeout=_TIMEOUT_LONG,
-                       stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
-
-            dump_cs = out_dir / "dump.cs"
-            script_json = out_dir / "script.json"
-
-            return {
-                "status": "ok" if dump_cs.exists() else "error",
-                "tool": "il2cpp_dump",
-                "output": {
-                    "output_dir": str(out_dir),
-                    "dump_cs": str(dump_cs) if dump_cs.exists() else None,
-                    "script_json": str(script_json) if script_json.exists() else None,
-                    "raw": proc.stdout[-2000:] if proc.stdout else proc.stderr[-2000:],
-                    "note": (
-                        "dump.cs contains class/method names. "
-                        "Use with Ghidra Il2CppDumper script for full analysis."
-                    ),
-                },
-            }
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "il2cpp_dump",
                     "error": "Il2CppDumper timed out after 300s"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "il2cpp_dump", "error": str(exc)}
+
+        dump_cs = out_dir / "dump.cs"
+        script_json = out_dir / "script.json"
+        fresh_dump = dump_cs.is_file() and is_fresh(dump_cs, before)
+        output = {
+            "output_dir": str(out_dir),
+            "dump_cs": str(dump_cs) if fresh_dump else None,
+            "script_json": str(script_json) if script_json.is_file() and is_fresh(script_json, before) else None,
+            "returncode": proc.returncode,
+            "raw": proc.stdout[-2000:] if proc.stdout else (proc.stderr or "")[-2000:],
+            "note": (
+                "dump.cs contains class/method names. "
+                "Use with Ghidra Il2CppDumper script for full analysis."
+            ),
+        }
+        if not fresh_dump:
+            stale = " (a dump.cs from an earlier run is in the folder and was not used)" if dump_cs.is_file() else ""
+            return {
+                "status": "error", "tool": "il2cpp_dump", "output": output,
+                "error": (f"Il2CppDumper exited {proc.returncode} without writing a new dump.cs{stale}; "
+                          "see output.raw for its messages"),
+            }
+        if proc.returncode != 0:
+            output["warning"] = (
+                f"Il2CppDumper exited {proc.returncode} after writing dump.cs (its config.json can "
+                "ask for a key press, which fails with stdin closed); the dump itself is fresh")
+        return {"status": "ok", "tool": "il2cpp_dump", "output": output}

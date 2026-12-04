@@ -26,8 +26,20 @@ arg = {"argv": sys.argv,
        "input_head": open(sys.argv[1], "rb").read(16).hex() if os.path.isfile(sys.argv[1]) else None}
 open(os.environ["BLUTTER_CAPTURE"], "w").write(json.dumps(arg))
 out = sys.argv[2]
+mode = os.environ.get("FAKE_BLUTTER_MODE", "ok")
 os.makedirs(out, exist_ok=True)
-open(os.path.join(out, "ida_script.py"), "w").write("# fake" + chr(10))
+# the layout upstream's main.cpp writes: asm/, ida_script/addNames.py, pp.txt, objs.txt, blutter_frida.js
+if mode in ("ok", "partial_fail"):
+    os.makedirs(os.path.join(out, "asm"), exist_ok=True)
+    open(os.path.join(out, "asm", "libapp.txt"), "w").write("asm written by this run" + chr(10))
+if mode == "ok":
+    os.makedirs(os.path.join(out, "ida_script"), exist_ok=True)
+    open(os.path.join(out, "ida_script", "addNames.py"), "w").write("# fake" + chr(10))
+    open(os.path.join(out, "pp.txt"), "w").write("pp")
+    open(os.path.join(out, "objs.txt"), "w").write("objs")
+    open(os.path.join(out, "blutter_frida.js"), "w").write("// frida")
+print("fake blutter, mode " + mode)
+sys.exit(1 if mode in ("fail", "partial_fail") else 0)
 """
 
 
@@ -64,7 +76,7 @@ def test_apk_input_becomes_a_directory_with_both_libraries(env):
     assert rec["input_is_dir"] is True, rec
     assert rec["input_files"] == ["libapp.so", "libflutter.so"], rec
     assert "--dart-version" not in rec["argv"]
-    assert (out / "ida_script.py").is_file()
+    assert (out / "ida_script" / "addNames.py").is_file()
 
 
 def test_apk_without_libflutter_names_the_missing_entry(env):
@@ -133,7 +145,7 @@ def test_staged_input_copies_are_cleaned_up(env):
     assert leftovers == [], f"staged input dirs leaked: {leftovers}"
     # the OUTPUT dir survives (the caller reads the scripts from it)
     out_dir = Path(out["output"]["output_dir"])
-    assert (out_dir / "ida_script.py").is_file()
+    assert (out_dir / "ida_script" / "addNames.py").is_file()
 
 
 def test_stale_staged_dirs_are_swept(env):
@@ -152,3 +164,77 @@ def test_stale_staged_dirs_are_swept(env):
     out = flutter.FlutterHandler().blutter_extract({"apk_path": str(apk)})
     assert out["status"] == "ok", out
     assert not stale.exists(), "the stale staged dir survived the sweep"
+
+
+# ── pass-2 F-27 / F-51: what ok means, and which files are reported ────────
+
+def _stale_output(out: Path) -> None:
+    """What an earlier run left in an explicit output folder."""
+    (out / "asm").mkdir(parents=True)
+    (out / "asm" / "libapp.txt").write_text("stale")
+    (out / "pp.txt").write_text("stale")
+
+
+def test_a_good_run_reports_the_files_blutter_really_writes(env):
+    tmp, _ = env
+    out = tmp / "out"
+    result = flutter.FlutterHandler().blutter_extract({"apk_path": str(_apk(tmp / "app.apk")), "output_dir": str(out)})
+    assert result["status"] == "ok", result
+    files = result["output"]["files"]
+    assert set(files) == {"asm_dir", "ida_script", "frida_script", "pp_txt", "objs_txt"}
+    assert all(files.values()), files
+    assert Path(files["ida_script"]) == out / "ida_script" / "addNames.py"
+    assert Path(files["asm_dir"]) == out / "asm"
+    assert "addNames.py" in result["output"]["note"]
+    assert "ghidra" not in result["output"]["note"].lower()
+
+
+def test_a_failed_run_over_a_stale_output_folder_is_an_error(env, monkeypatch):
+    tmp, _ = env
+    out = tmp / "out"
+    _stale_output(out)
+    monkeypatch.setenv("FAKE_BLUTTER_MODE", "fail")
+    result = flutter.FlutterHandler().blutter_extract({"apk_path": str(_apk(tmp / "app.apk")), "output_dir": str(out)})
+    assert result["status"] == "error"
+    assert result["output"]["returncode"] == 1
+    assert "exited 1" in result["error"]
+    assert "fake blutter, mode fail" in result["output"]["raw_tail"]
+
+
+def test_exit_zero_without_new_asm_files_is_an_error(env, monkeypatch):
+    tmp, _ = env
+    out = tmp / "out"
+    _stale_output(out)
+    monkeypatch.setenv("FAKE_BLUTTER_MODE", "silent")
+    result = flutter.FlutterHandler().blutter_extract({"apk_path": str(_apk(tmp / "app.apk")), "output_dir": str(out)})
+    assert result["status"] == "error"
+    assert "no new files under asm/" in result["error"]
+    assert result["output"]["files"]["asm_dir"] == str(out / "asm"), "what is on disk is still listed"
+
+
+def test_a_rerun_that_rewrites_the_asm_files_counts_as_fresh(env):
+    tmp, _ = env
+    out = tmp / "out"
+    _stale_output(out)
+    result = flutter.FlutterHandler().blutter_extract({"apk_path": str(_apk(tmp / "app.apk")), "output_dir": str(out)})
+    assert result["status"] == "ok", result
+    assert (out / "asm" / "libapp.txt").read_text().startswith("asm written by this run")
+
+
+def test_a_non_zero_exit_with_partial_output_is_an_error_that_keeps_the_files(env, monkeypatch):
+    tmp, _ = env
+    monkeypatch.setenv("FAKE_BLUTTER_MODE", "partial_fail")
+    out = tmp / "out"
+    result = flutter.FlutterHandler().blutter_extract({"apk_path": str(_apk(tmp / "app.apk")), "output_dir": str(out)})
+    assert result["status"] == "error"
+    assert result["output"]["files"]["asm_dir"] == str(out / "asm")
+    assert result["output"]["files"]["pp_txt"] is None
+
+
+def test_the_dart_version_flag_documents_blutters_tag_format():
+    from android_re_mcp.server import TOOL_SCHEMAS
+
+    schema = next(t for t in TOOL_SCHEMAS if t["name"] == "blutter_extract")
+    assert "3.4.2_android_arm64" in schema["inputSchema"]["properties"]["dart_version"]["description"]
+    assert "ghidra_script" not in schema["description"] and "pp/" not in schema["description"]
+    assert "addNames.py" in schema["description"]
