@@ -25,6 +25,7 @@ from android_re_mcp.handlers.signing import (
     is_fresh,
     signer_output_candidates,
     sign_command,
+    signing_config_error,
     snapshot_dir,
 )
 from android_re_mcp import guard
@@ -289,6 +290,12 @@ class PatcherHandler:
         if isinstance(resolved, dict):
             return resolved
         prefix, _version = resolved
+
+        # inject_gadget always signs; a config.toml that exists but cannot be loaded may hold the
+        # keystore, so stop before any work instead of debug-signing silently (pass-2 F-33)
+        refused = signing_config_error()
+        if refused is not None:
+            return {**refused, "tool": "inject_gadget"}
 
         apk_path = Path(args.get("apk_path", ""))
         # Guard aliases (arm64/arm) are accepted at the guard layer for the

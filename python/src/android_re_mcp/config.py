@@ -2,28 +2,66 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from android_re_mcp.paths import tools_dir, user_config_path
 
+logger = logging.getLogger(__name__)
+
 _DEFAULTS = Path(__file__).parent / "config.toml"
+# (path, problem) pairs already logged, so a broken file warns once, not on every tool call
+_LOGGED: set[tuple[str, str]] = set()
 
 
-def _read(path: Path) -> dict:
+def _read_checked(path: Path) -> tuple[dict, str | None]:
+    """``(data, problem)``. *problem* is ``None`` when the file is absent or loaded.
+
+    An absent file is normal (the packaged defaults apply). A file that exists
+    but cannot be read or parsed used to look exactly the same, so one stray
+    quote in a ``[signing]`` section silently dropped the whole user config
+    (pass-2 F-33).
+    """
     try:
         import tomllib
     except ImportError:  # Python < 3.11 is not supported, kept for safety
-        return {}
+        return {}, None
     try:
         with open(path, "rb") as fh:
-            return tomllib.load(fh)
-    except (FileNotFoundError, PermissionError, ValueError):
-        return {}
+            return tomllib.load(fh), None
+    except FileNotFoundError:
+        return {}, None
+    except OSError as exc:  # PermissionError, a directory in the file's place, ...
+        return {}, f"cannot be read ({exc.strerror or type(exc).__name__})"
+    except ValueError as exc:  # TOMLDecodeError and UnicodeDecodeError both subclass it
+        return {}, f"is not valid TOML ({exc})"
+
+
+def _read(path: Path) -> dict:
+    return _read_checked(path)[0]
+
+
+def config_problem() -> str | None:
+    """Why the user's config.toml is being ignored, or ``None`` when it is absent or loads.
+
+    The text names the file, so it can be shown as it is. Logs a warning the
+    first time each distinct problem is seen.
+    """
+    path = user_config_path()
+    problem = _read_checked(path)[1]
+    if problem is None:
+        return None
+    text = f"{path} {problem}"
+    if (str(path), problem) not in _LOGGED:
+        _LOGGED.add((str(path), problem))
+        logger.warning("%s; its settings are being ignored and the packaged defaults are used", text)
+    return text
 
 
 def load_config() -> dict[str, dict[str, Any]]:
     merged = _read(_DEFAULTS)
+    config_problem()  # warns once when the user file exists but cannot be used
     for section, values in _read(user_config_path()).items():
         if isinstance(values, dict):
             merged.setdefault(section, {}).update(values)

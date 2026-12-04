@@ -10,7 +10,7 @@ import logging
 import subprocess
 from pathlib import Path
 
-from android_re_mcp.config import load_config, signer_jar
+from android_re_mcp.config import config_problem, load_config, signer_jar
 from android_re_mcp.paths import artifact_key, scratch_dir
 
 logger = logging.getLogger(__name__)
@@ -23,6 +23,26 @@ def _load_config() -> dict:
     cfg = dict(load_config().get("signing", {}))
     cfg["jar_path"] = str(signer_jar())
     return cfg
+
+
+def signing_config_error() -> dict | None:
+    """An error result when the user's config.toml exists but could not be loaded, else ``None``.
+
+    The file may hold the ``[signing]`` keystore, and without it the signer
+    quietly falls back to its debug key: an APK the user believes is release
+    signed would come out debug signed (pass-2 F-33). Refuse instead.
+    """
+    problem = config_problem()
+    if problem is None:
+        return None
+    return {
+        "status": "error",
+        "tool": "uber-apk-signer",
+        "error": (f"{problem}. Refusing to sign: that file may hold your [signing] keystore settings, "
+                  "and without them the APK would be signed with the debug key."),
+        "hint": ("Fix the file (`python -c \"import tomllib,sys; tomllib.load(open(sys.argv[1],'rb'))\" <file>` "
+                 "prints the line that fails), or move it aside to sign with the debug key on purpose."),
+    }
 
 
 def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
@@ -86,6 +106,9 @@ class SigningHandler:
 
     def apk_sign(self, args: dict) -> dict:
         apk_path = args.get("apk_path", "")
+        refused = signing_config_error()
+        if refused is not None:
+            return refused
         cfg = _load_config()
         jar_path = cfg.get("jar_path", "uber-apk-signer.jar")
 

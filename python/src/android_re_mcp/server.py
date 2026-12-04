@@ -36,7 +36,7 @@ from mcp.types import (
 )
 
 from android_re_mcp import __version__, guard
-from android_re_mcp.config import config_permission_warning
+from android_re_mcp.config import config_permission_warning, config_problem
 from android_re_mcp.handlers.device import DeviceHandler
 from android_re_mcp.handlers.dynamic import DynamicHandler
 from android_re_mcp.handlers.flutter import FlutterHandler
@@ -2114,6 +2114,7 @@ def create_server() -> Server:
     _config_warning = config_permission_warning()
     if _config_warning:
         logger.warning("%s", _config_warning)
+    config_problem()  # logs once when config.toml exists but cannot be loaded (pass-2 F-33)
 
     server = Server("android-re-mcp", version=__version__)
 

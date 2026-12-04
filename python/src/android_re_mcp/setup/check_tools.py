@@ -27,7 +27,7 @@ from android_re_mcp.clitools import find_cli
 @dataclass
 class ToolStatus:
     name: str
-    kind: str                   # "binary" | "python" | "java_jar" | "npm"
+    kind: str                   # "binary" | "python" | "java_jar" | "npm" | "config"
     available: bool
     version: Optional[str] = None
     path: Optional[str] = None
@@ -667,6 +667,20 @@ def check_all_tools(read_only: bool = False) -> dict:
         _check_binary("npm", "--version", hint="Bundled with Node.js",
                       used_by=["install_tool"]),
     ]
+
+    from android_re_mcp.config import config_problem
+    from android_re_mcp.paths import user_config_path
+
+    broken_config = config_problem()
+    if broken_config is not None:
+        # A config.toml that exists but cannot be loaded is silently replaced by the packaged defaults
+        # (debug-key signing, auto Frida endpoint, ...); report it as a missing piece (pass-2 F-33).
+        checks.append(ToolStatus(
+            name="config.toml", kind="config", available=False, path=str(user_config_path()),
+            error=broken_config,
+            install_hint="fix the file or move it aside; apk_sign and inject_gadget refuse to run until then",
+            used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget", "frida_*", "proxypin_*"],
+        ))
 
     tools_dict = {s.name: s.to_dict() for s in checks}
     available = sum(1 for s in checks if s.available)
