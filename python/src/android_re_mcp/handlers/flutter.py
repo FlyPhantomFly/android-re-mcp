@@ -10,6 +10,7 @@ Gaps covered:
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
@@ -32,6 +33,21 @@ from android_re_mcp.handlers.apkscan import (
     skip_reason_text,
 )
 from android_re_mcp.paths import scratch_dir, tools_dir
+
+
+def _tree_snapshot(root: Path) -> dict[str, tuple[int, int]]:
+    """(mtime_ns, size) of every file under *root*, keyed by its posix path: the baseline for
+    "did this run write anything" (a stale ``asm/`` from an earlier run must not count)."""
+    snap: dict[str, tuple[int, int]] = {}
+    for base, _dirs, names in os.walk(root):
+        for name in names:
+            path = Path(base) / name
+            try:
+                st = path.stat()
+            except OSError:
+                continue
+            snap[path.relative_to(root).as_posix()] = (st.st_mtime_ns, st.st_size)
+    return snap
 
 
 def _sweep_stale_staged_inputs(max_age_s: int = 3600) -> int:
@@ -299,19 +315,23 @@ class FlutterHandler:
     def blutter_extract(self, args: dict) -> dict:
         """Run Blutter on libapp.so to recover Dart class/method symbols.
 
-        Blutter produces:
-          - ida_script.py / ghidra_script.py — symbol import scripts
-          - asm/    — per-class Dart assembly
-          - pp/     — pseudo-code (pretty-printed Dart)
+        Blutter writes, into the output folder:
+          - asm/                      — per-library Dart assembly with symbols
+          - ida_script/addNames.py    — IDA script that names the Dart functions
+          - pp.txt, objs.txt          — the object pool, flat and nested
+          - blutter_frida.js          — a Frida script template for the app
+
+        ``status`` is ok only when Blutter exited 0 AND wrote new files under asm/ in this
+        run: an explicit ``output_dir`` can hold an earlier run's output (pass-2 F-27, F-51).
 
         Blutter must be installed: https://github.com/worawit/blutter
-        Requirements: Python + cmake + Ninja + ninja (blutter build)
+        Requirements: Python + cmake + ninja + a C++20 compiler (Blutter builds a Dart VM per version)
         """
         so_path = args.get("so_path", "")
         apk_path = args.get("apk_path", "")
         abi = args.get("abi", "arm64-v8a")
         output_dir = args.get("output_dir", "")
-        dart_version = args.get("dart_version", "")  # e.g. "3.1.0" — bypass auto-detect
+        dart_version = args.get("dart_version", "")  # Blutter's tag, e.g. "3.4.2_android_arm64" — bypass auto-detect
 
         # Locate blutter
         blutter_paths = [
@@ -409,37 +429,45 @@ class FlutterHandler:
         if dart_version:
             cmd += ["--dart-version", dart_version]
 
+        before = _tree_snapshot(out_dir)
         try:
             proc = subprocess.run(
                 cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
 
-            # Collect outputs
+            def found(*parts: str, directory: bool = False) -> Optional[str]:
+                target = out_dir.joinpath(*parts)
+                return str(target) if (target.is_dir() if directory else target.is_file()) else None
+
             output_files = {
-                "ida_script": str(out_dir / "ida_script.py") if (out_dir / "ida_script.py").exists() else None,
-                "ghidra_script": str(out_dir / "ghidra_script.py") if (out_dir / "ghidra_script.py").exists() else None,
-                "asm_dir": str(out_dir / "asm") if (out_dir / "asm").exists() else None,
-                "pp_dir": str(out_dir / "pp") if (out_dir / "pp").exists() else None,
+                "asm_dir": found("asm", directory=True),
+                "ida_script": found("ida_script", "addNames.py"),
+                "frida_script": found("blutter_frida.js"),
+                "pp_txt": found("pp.txt"),
+                "objs_txt": found("objs.txt"),
             }
-
-            success = any(v for v in output_files.values())
-
-            return {
-                "status": "ok" if success else "error",
-                "tool": "blutter",
-                "output": {
-                    "libapp_path": str(libapp_path),
-                    "output_dir": str(out_dir),
-                    "files": output_files,
-                    "raw_tail": (proc.stdout or proc.stderr)[-2000:],
-                    "returncode": proc.returncode,
-                    "note": (
-                        "Load ida_script.py in IDA Pro or ghidra_script.py in Ghidra "
-                        "to import all Dart symbols into your disassembler."
-                    ),
-                },
+            after = _tree_snapshot(out_dir)
+            wrote_asm = any(k.startswith("asm/") and before.get(k) != v for k, v in after.items())
+            output = {
+                "libapp_path": str(libapp_path),
+                "output_dir": str(out_dir),
+                "files": output_files,
+                "raw_tail": (proc.stdout or proc.stderr)[-2000:],
+                "returncode": proc.returncode,
+                "note": (
+                    "Load ida_script/addNames.py in IDA Pro to name the Dart functions; "
+                    "blutter_frida.js is a Frida script template for the app."
+                ),
             }
+            if proc.returncode != 0:
+                return {"status": "error", "tool": "blutter", "output": output,
+                        "error": f"Blutter exited {proc.returncode}; see output.raw_tail"}
+            if not wrote_asm:
+                return {"status": "error", "tool": "blutter", "output": output,
+                        "error": ("Blutter exited 0 but wrote no new files under asm/ in this run "
+                                  "(anything already in the folder is from an earlier run)")}
+            return {"status": "ok", "tool": "blutter", "output": output}
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "blutter",
                     "error": "Blutter timed out after 600s (large app — try --dart-version to skip auto-detect)"}

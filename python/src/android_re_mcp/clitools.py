@@ -16,6 +16,9 @@ import os
 import shutil
 import sys
 from pathlib import Path
+from typing import NamedTuple
+
+from android_re_mcp.paths import tools_dir
 
 
 def find_cli(name: str) -> str | None:
@@ -46,3 +49,48 @@ def find_cli(name: str) -> str | None:
             except OSError:  # pragma: no cover - defensive
                 continue
     return None
+
+
+class Il2CppDumperPlan(NamedTuple):
+    """How Il2CppDumper can be started on this machine (:func:`resolve_il2cpp_dumper`)."""
+
+    argv: list[str] | None   # the command prefix to run, None when it cannot be started
+    problem: str | None      # "not_installed" | "no_dotnet" | "apphost_only" when argv is None
+    path: str | None         # the installed dumper file, even when argv is None
+
+
+def resolve_il2cpp_dumper(windows: bool | None = None) -> Il2CppDumperPlan:
+    """Find Il2CppDumper by file and say how to start it. Nothing is executed.
+
+    ``il2cpp_dump`` and ``check_tools`` both resolve through this, so the inventory
+    reports what the tool will really run. The pinned release (6.7.46, net6) is a
+    managed ``Il2CppDumper.dll`` plus a Windows-only apphost ``Il2CppDumper.exe`` and
+    nothing named plain ``Il2CppDumper``, so a PATH lookup of that name never finds it
+    on Linux or macOS and running ``dotnet Il2CppDumper.exe`` cannot work anywhere
+    (pass-2 F-28). Order: a plain ``Il2CppDumper`` (wrapper script, native build or a
+    PATH install) runs directly on any OS; the apphost runs directly on Windows; the
+    dll runs under ``dotnet`` everywhere else.
+    """
+    windows = (os.name == "nt") if windows is None else windows
+    roots = [tools_dir() / "il2cppdumper", Path("/opt/il2cppdumper")]
+
+    def first(name: str) -> Path | None:
+        return next((r / name for r in roots if (r / name).is_file()), None)
+
+    plain = first("Il2CppDumper")
+    if plain is None:
+        on_path = find_cli("Il2CppDumper")
+        plain = Path(on_path) if on_path else None
+    if plain is not None:
+        return Il2CppDumperPlan([str(plain)], None, str(plain))
+    dll, exe = first("Il2CppDumper.dll"), first("Il2CppDumper.exe")
+    if windows and exe is not None:
+        return Il2CppDumperPlan([str(exe)], None, str(exe))
+    if dll is not None:
+        dotnet = find_cli("dotnet")
+        if dotnet is None:
+            return Il2CppDumperPlan(None, "no_dotnet", str(dll))
+        return Il2CppDumperPlan([dotnet, str(dll)], None, str(dll))
+    if exe is not None:
+        return Il2CppDumperPlan(None, "apphost_only", str(exe))
+    return Il2CppDumperPlan(None, "not_installed", None)

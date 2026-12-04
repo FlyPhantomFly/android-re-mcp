@@ -302,7 +302,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | --- | --- | --- |
 | `flutter_version` | engine commit hash + SDK/Dart version fingerprints from libflutter.so for `abi` | nothing |
 | `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
-| `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols, asm, pseudo-code for IDA/Ghidra; `output_dir` selects the target | blutter clone |
+| `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols as per-library asm, object-pool dumps, an IDA names script and a Frida template; `output_dir` selects the target | blutter clone |
 
 **RASP assessment (2)**
 

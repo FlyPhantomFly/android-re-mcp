@@ -122,6 +122,71 @@ def _check_binary(
         return ToolStatus(name=name, kind=kind, available=True, path=path, error=str(exc), used_by=used_by)
 
 
+_DOTNET_RUNTIME = re.compile(r"^Microsoft\.NETCore\.App\s+(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
+
+
+def _check_il2cpp_dumper() -> ToolStatus:
+    """Il2CppDumper, found by file and never executed (pass-2 F-28).
+
+    The pinned release ships ``Il2CppDumper.dll`` and a Windows-only
+    ``Il2CppDumper.exe`` and no plain ``Il2CppDumper``, so the generic by-name probe
+    reported it missing on Linux and macOS right after a good install (and ``--setup``
+    downloaded it again every run), while on Windows running the apphost with a version
+    flag opens its file-picker dialog. The lookup is the one ``il2cpp_dump`` runs; a
+    missing .NET runtime is the ``dotnet`` row's business, not an uninstalled dumper.
+    """
+    from android_re_mcp.clitools import resolve_il2cpp_dumper
+
+    used_by = ["il2cpp_dump"]
+    plan = resolve_il2cpp_dumper()
+    if plan.argv is not None or plan.problem == "no_dotnet":
+        return ToolStatus(name="Il2CppDumper", kind="binary", available=True, path=plan.path,
+                          used_by=used_by)
+    error = ("only Il2CppDumper.exe (the Windows apphost) is installed; the managed Il2CppDumper.dll is missing"
+             if plan.problem == "apphost_only"
+             else "Il2CppDumper not found in the tools directory's il2cppdumper folder or on PATH")
+    return ToolStatus(name="Il2CppDumper", kind="binary", available=False, used_by=used_by, error=error,
+                      install_hint="Run android-re-mcp --setup, or extract Il2CppDumper-net6 into "
+                                   "<tools dir>/il2cppdumper yourself")
+
+
+def _check_dotnet(used_by: Optional[list[str]] = None, probe: Optional[bool] = None) -> ToolStatus:
+    """dotnet, judged by the runtimes it lists.
+
+    Il2CppDumper 6.7.46 targets net6.0 and il2cpp_dump lets a newer runtime run it
+    (DOTNET_ROLL_FORWARD=Major), so any Microsoft.NETCore.App 6 or newer will do. A
+    dotnet host with no runtime, or only an older one, cannot. ``probe=False`` (plan
+    mode) resolves the host and does not run it.
+    """
+    used_by = used_by or []
+    hint = "Install a .NET runtime, 6.0 or newer (https://dotnet.microsoft.com/download/dotnet); the runtime alone is enough"
+    path = find_cli("dotnet")
+    if path is None:
+        return ToolStatus(name="dotnet", kind="binary", available=False, used_by=used_by,
+                          error="'dotnet' not found on PATH (or next to the interpreter)", install_hint=hint)
+    probe = _PROBE.get() if probe is None else probe
+    if not probe:
+        return ToolStatus(name="dotnet", kind="binary", available=True, path=path, used_by=used_by)
+    try:
+        result = subprocess.run([path, "--list-runtimes"], capture_output=True, text=True, errors="replace",
+                                timeout=10, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return ToolStatus(name="dotnet", kind="binary", available=True, version="timeout", path=path, used_by=used_by)
+    except Exception as exc:  # noqa: BLE001
+        return ToolStatus(name="dotnet", kind="binary", available=False, path=path, error=str(exc),
+                          used_by=used_by, install_hint=hint)
+    runtimes = sorted((tuple(int(g) for g in m.groups()) for m in _DOTNET_RUNTIME.finditer(result.stdout or "")),
+                      reverse=True)
+    if runtimes and runtimes[0][0] >= 6:
+        return ToolStatus(name="dotnet", kind="binary", available=True,
+                          version="Microsoft.NETCore.App " + ".".join(map(str, runtimes[0])),
+                          path=path, used_by=used_by)
+    seen = ("Microsoft.NETCore.App " + ".".join(map(str, runtimes[0]))) if runtimes else "no Microsoft.NETCore.App runtime"
+    return ToolStatus(name="dotnet", kind="binary", available=False, path=path, used_by=used_by,
+                      error=f"dotnet --list-runtimes shows {seen}; Il2CppDumper needs 6.0 or newer",
+                      install_hint=hint)
+
+
 def _check_python_module(
     name: str,
     import_name: Optional[str] = None,
@@ -577,8 +642,7 @@ def check_all_tools(read_only: bool = False) -> dict:
         # install_tool("smali") / ("baksmali") — Maven Central, or the apktool
         # bundle — and that is guidance, not a check row that would always
         # report missing.
-        _check_binary("Il2CppDumper", hint="Run android-re-mcp --setup, or install il2cppdumper yourself",
-                      used_by=["il2cpp_dump"]),
+        _check_il2cpp_dumper(),
 
         # ── Test keystore ──────────────────────────────────────────────────
         _check_file(
@@ -596,7 +660,8 @@ def check_all_tools(read_only: bool = False) -> dict:
 
         # ── Runtimes ───────────────────────────────────────────────────────
         _check_binary("java", "-version", hint="Install JDK 21+ from https://adoptium.net/",
-                      used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget", "il2cpp_dump", "blutter_extract"]),
+                      used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget", "blutter_extract"]),
+        _check_dotnet(used_by=["il2cpp_dump"]),
         _check_binary("node", "--version", hint="Download from https://nodejs.org/",
                       used_by=["install_tool"]),
         _check_binary("npm", "--version", hint="Bundled with Node.js",

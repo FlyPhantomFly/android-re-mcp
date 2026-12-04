@@ -261,7 +261,7 @@ def _install_apkeditor() -> dict:
 def _install_il2cppdumper() -> dict:
     def run() -> dict:
         _download_zip("il2cppdumper.zip", tools_dir() / "il2cppdumper")
-        return {"status": "ok", "message": "Il2CppDumper 6.7.46 installed and verified"}
+        return {"status": "ok", "message": "Il2CppDumper 6.7.46 installed and verified; running it needs a .NET runtime (6.0 or newer)"}
 
     return _result(run)
 

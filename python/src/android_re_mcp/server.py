@@ -561,7 +561,9 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "il2cpp_dump",
         "description": (
             "Run Il2CppDumper on a Unity IL2CPP APK to recover class/method symbols.\n"
-            "Extracts libil2cpp.so + global-metadata.dat then produces dump.cs + script.json."
+            "Extracts libil2cpp.so + global-metadata.dat then produces dump.cs + script.json. "
+            "Needs a .NET runtime. Default output folder: <apk folder>/il2cpp_out/<apk name>-<hash>; "
+            "status ok means this run wrote a new dump.cs."
         ),
         "inputSchema": {
             "type": "object",
@@ -1330,7 +1332,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "blutter_extract",
         "description": (
             "Run Blutter on libapp.so to recover Dart class/method symbols.\n"
-            "Produces ida_script.py + ghidra_script.py + asm/ + pp/ directories.\n"
+            "Writes asm/, pp.txt, objs.txt, ida_script/addNames.py and blutter_frida.js into the output folder; "
+            "status ok means Blutter exited 0 and wrote new asm/ files in this run.\n"
             "Use dart_version arg to skip Blutter auto-detect if header is wiped."
         ),
         "inputSchema": {
