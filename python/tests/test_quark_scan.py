@@ -49,8 +49,27 @@ def test_quark_scan_reports_missing_engine():
     assert result["hint"]
 
 
-def test_analyze_full_never_errors_from_an_optional_missing_stage():
+def _stub_secrets_stage(monkeypatch):
+    """Replace the real apkleaks stage with a controlled ok result.
+
+    apk_analyze_full's quark tests care about the quark stage; running the
+    real apkleaks here would invoke an external binary inside a unit test.
+    """
+    monkeypatch.setattr(
+        static_mod.StaticHandler, "apk_scan_secrets",
+        lambda self, args: {
+            "status": "ok", "tool": "apkleaks",
+            "output": {"findings": {}, "report_path": ""},
+        },
+    )
+
+
+def test_analyze_full_never_errors_from_an_optional_missing_stage(tmp_path, monkeypatch):
     """apk_analyze_full stays healthy when the optional quark stage is absent."""
+    # Hermetic: the secrets stage is stubbed so the run never invokes the
+    # real apkleaks (a failed-scan stage composition is covered in
+    # test_static_scans_honesty.py).
+    _stub_secrets_stage(monkeypatch)
     handler = static_mod.StaticHandler()
     result = handler.apk_analyze_full({"apk_path": str(FIXTURE)})
     statuses = result["output"]["tool_statuses"]
@@ -73,7 +92,9 @@ def test_quark_rules_dir_discovery(tmp_path):
     empty.mkdir()
     assert static_mod._quark_rules_dir(str(empty)) is None
     assert static_mod._quark_rules_dir(str(tmp_path / "does-not-exist")) is None
-    assert static_mod._quark_rules_dir(None) is None or HAS_QUARK  # freshquark may exist
+    # conftest isolates HOME, so freshquark's ~/.quark-engine location is
+    # empty here — no rules dir is discoverable without an explicit one.
+    assert static_mod._quark_rules_dir(None) is None
 
     populated = tmp_path / "rules"
     populated.mkdir()
@@ -104,7 +125,8 @@ def test_quark_scan_handcrafted_rule_pipeline(tmp_path):
     assert out["rules_total"] == 2
     assert out["rules_evaluated"] == 1  # the malformed rule was skipped, keyword filter held
     assert out["keywords"] == ["lifecycle"]
-    assert out["match_count"] == out["match_count"]  # report built either way
+    assert out["match_count"] >= 0  # the report is built either way
+    assert isinstance(out["match_count"], int)
     assert "=== Quark Behaviour Scan ===" in out["report"]
     assert "90001" in out["report"] or out["match_count"] == 0
     assert out["rule_error_count"] >= 1  # the broken JSON is reported, not swallowed
@@ -117,6 +139,8 @@ def test_analyze_full_quark_stage_ok_when_rules_present(tmp_path, monkeypatch):
     rules_dir.mkdir()
     (rules_dir / "90001.json").write_text(json.dumps(_LIFECYCLE_RULE))
     monkeypatch.setattr(static_mod, "_QUARK_RULES_CANDIDATES", (str(rules_dir),))
+    # Hermetic: stub the secrets stage (see the other analyze_full test).
+    _stub_secrets_stage(monkeypatch)
 
     handler = static_mod.StaticHandler()
     result = handler.apk_analyze_full({"apk_path": str(FIXTURE)})

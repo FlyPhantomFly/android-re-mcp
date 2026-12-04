@@ -147,16 +147,24 @@ def test_handler_and_check_tools_resolve_the_same_apkleaks(tmp_path, monkeypatch
     assert tools["apkleaks"]["path"] == resolved
     assert tools["apkleaks"]["available"] is True
 
+    # The handler requires a real APK file (a directory is refused before
+    # the CLI runs), so point it at a minimal one.
+    apk = tmp_path / "sample.apk"
+    apk.write_bytes(b"PK\x03\x04minimal")
+
     def _run(cmd, **kwargs):  # mirror subprocess.run signature used by the handler
+        out_json = Path(cmd[cmd.index("-o") + 1])
+        out_json.write_text('{"URLs": []}')
+
         class P:
             returncode = 0
-            stdout = '{"URLs": []}'
+            stdout = ""
             stderr = ""
 
         return P()
 
     monkeypatch.setattr(static_mod.subprocess, "run", _run)
-    out = static_mod.StaticHandler().apk_scan_secrets({"apk_path": str(tmp_path)})
+    out = static_mod.StaticHandler().apk_scan_secrets({"apk_path": str(apk)})
     assert out["status"] == "ok"
 
 

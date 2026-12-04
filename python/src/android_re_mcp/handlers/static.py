@@ -19,6 +19,7 @@ from pathlib import Path
 
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers.caps import output_cap
+from android_re_mcp.paths import artifact_key, scratch_dir
 
 from android_re_mcp.clitools import find_cli as _find_cli
 
@@ -183,6 +184,9 @@ class StaticHandler:
             return _missing("apkid")
 
         apk_path = args.get("apk_path", "")
+        if not apk_path or not Path(apk_path).is_file():
+            return _not_found("apk_identify", apk_path)
+
         try:
             proc = subprocess.run(
                 [apkid_cli, "--json", apk_path],
@@ -191,21 +195,38 @@ class StaticHandler:
                 timeout=_TIMEOUT_DEFAULT,
                        stdin=subprocess.DEVNULL,
             )
-            try:
-                parsed = json.loads(proc.stdout)
-            except json.JSONDecodeError:
-                parsed = {"raw_output": proc.stdout}
-
-            return {
-                "status": "ok",
-                "tool": "apkid",
-                "output": parsed,
-                "raw": proc.stdout,
-            }
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "apkid", "error": "Timeout after 120s"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "apkid", "error": str(exc)}
+
+        # apkid exits 0 for ANY input (even a missing file) and prints its
+        # JSON result — or nothing at all when it cannot scan. An empty or
+        # unparseable report is an honest error, never an "ok" with no data.
+        parsed = None
+        try:
+            parsed = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            pass
+        if proc.returncode != 0 or not isinstance(parsed, dict) \
+                or not isinstance(parsed.get("files"), list):
+            return {
+                "status": "error",
+                "tool": "apkid",
+                "error": (f"apkid produced no readable result "
+                          f"(exit {proc.returncode})"),
+                "detail": {
+                    "stdout_tail": proc.stdout[-400:],
+                    "stderr_tail": (proc.stderr or "")[-400:],
+                },
+            }
+
+        return {
+            "status": "ok",
+            "tool": "apkid",
+            "output": parsed,
+            "raw": proc.stdout,
+        }
 
     # ── apk_scan_secrets ───────────────────────────────────────────────────
 
@@ -216,7 +237,16 @@ class StaticHandler:
             return _missing("apkleaks")
 
         apk_path = args.get("apk_path", "")
-        out_json = str(Path(apk_path).with_suffix("")) + "_apkleaks.json"
+        if not apk_path or not Path(apk_path).is_file():
+            return _not_found("apk_scan_secrets", apk_path)
+
+        # apkleaks opens its -o file with "w" (truncates) and os.remove()s
+        # it when nothing was scanned — writing beside the APK destroyed a
+        # pre-existing <name>_apkleaks.json in both directions. The report
+        # goes to the private scratch dir instead; nothing outside it is
+        # ever written or deleted.
+        out_json = str(scratch_dir("apkleaks")
+                       / f"{artifact_key(apk_path)}.json")
 
         try:
             proc = subprocess.run(
@@ -226,22 +256,46 @@ class StaticHandler:
                 timeout=_TIMEOUT_LONG,
                        stdin=subprocess.DEVNULL,
             )
-            try:
-                with open(out_json) as fh:
-                    findings = json.load(fh)
-            except (FileNotFoundError, json.JSONDecodeError):
-                findings = {"raw_output": proc.stdout}
-
-            return {
-                "status": "ok",
-                "tool": "apkleaks",
-                "output": {"findings": findings, "report_path": out_json},
-                "raw": proc.stdout,
-            }
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "apkleaks", "error": "Timeout after 300s"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "apkleaks", "error": str(exc)}
+
+        detail = {
+            "stdout_tail": (proc.stdout or "")[-400:],
+            "stderr_tail": (proc.stderr or "")[-400:],
+        }
+        if proc.returncode != 0 or "Can't find jadx binary" in (proc.stdout or "") \
+                or "Can't find jadx binary" in (proc.stderr or ""):
+            error = (f"apkleaks failed (exit {proc.returncode}): no jadx on PATH"
+                     if "Can't find jadx binary" in (proc.stdout or "")
+                     else f"apkleaks failed (exit {proc.returncode})")
+            return {
+                "status": "error",
+                "tool": "apkleaks",
+                "error": error,
+                "hint": ("Run android-re-mcp --setup to install jadx 1.5.6 "
+                         "(apkleaks decompiles the APK with it)."),
+                "detail": detail,
+            }
+        try:
+            with open(out_json) as fh:
+                findings = json.load(fh)
+        except (FileNotFoundError, json.JSONDecodeError):
+            return {
+                "status": "error",
+                "tool": "apkleaks",
+                "error": (f"apkleaks exited 0 but wrote no readable report "
+                          f"at {out_json}"),
+                "detail": detail,
+            }
+
+        return {
+            "status": "ok",
+            "tool": "apkleaks",
+            "output": {"findings": findings, "report_path": out_json},
+            "raw": proc.stdout,
+        }
 
     # ── apk_analyze_full ───────────────────────────────────────────────────
 
