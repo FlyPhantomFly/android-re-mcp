@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers.caps import output_cap
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.paths import scratch_dir
 
 _TIMEOUT = 120
@@ -342,12 +343,13 @@ class DeviceHandler:
 
         React Native apps ship with a pre-compiled Hermes bytecode file
         (typically assets/index.android.bundle or similar). This tool
-        extracts and decompiles it using `hermes-dec` (or `hbctool`).
+        extracts and decompiles it.
 
         Strategy:
           1. Extract the .bundle file from the APK
-          2. Run hermes-dec (pip install hermes-dec) to produce readable JS
-          3. Fall back to hbctool if hermes-dec is unavailable
+          2. Run hbc-decompiler (the pip `hermes-dec` package's console
+             script) to produce readable JS
+          3. Fall back to hbctool if hbc-decompiler is unavailable
 
         Args:
             apk_path:     path to the APK
@@ -386,30 +388,33 @@ class DeviceHandler:
         out_dir.mkdir(parents=True, exist_ok=True)
         out_js = out_dir / (bundle_file.stem + "_decoded.js")
 
-        # 2. Try hermes-dec first (pip install hermes-dec)
-        if shutil.which("hermes-dec"):
+        # 2. Try hbc-decompiler first (the pip `hermes-dec` package's
+        #    console script; that package installs hbc-decompiler,
+        #    hbc-disassembler and hbc-file-parser — no binary named
+        #    `hermes-dec`, so resolving that name never found anything)
+        hbc_decompiler = find_cli("hbc-decompiler")
+        if hbc_decompiler:
             try:
                 proc = subprocess.run(
-                    ["hermes-dec", str(bundle_file), "-o", str(out_js)],
+                    [hbc_decompiler, str(bundle_file), str(out_js)],
                     capture_output=True, text=True, errors="replace", timeout=120,
                            stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0 and out_js.exists():
-                    return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
-                # hermes-dec sometimes writes to stdout instead — only on a
-                # clean exit; a failing run's stdout is diagnostics, not a
-                # decode (1.10.0 treated ANY non-empty stdout as success)
-                if proc.returncode == 0 and proc.stdout:
-                    out_js.write_text(proc.stdout, encoding="utf-8")
-                    return self._hermes_success(bundle_file, out_js, out_dir, "hermes-dec", proc)
+                    return self._hermes_success(bundle_file, out_js, out_dir, "hbc-decompiler", proc)
+                # hbc-decompiler writes the decompiled JS to its output
+                # argument; a run whose file is missing fails even on a
+                # clean exit (1.10.0 treated ANY non-empty stdout as a
+                # decode — the stdout is diagnostics, not a decode)
             except Exception:  # noqa: BLE001
                 pass
 
-        # 3. Try hbctool (npm install -g hbctool)
-        if shutil.which("hbctool"):
+        # 3. Try hbctool (pip hbctool; npm installs a same-named tool)
+        hbctool_cli = find_cli("hbctool")
+        if hbctool_cli:
             try:
                 proc = subprocess.run(
-                    ["hbctool", "disasm", str(bundle_file), str(out_dir / "hbc_disasm")],
+                    [hbctool_cli, "disasm", str(bundle_file), str(out_dir / "hbc_disasm")],
                     capture_output=True, text=True, errors="replace", timeout=120,
                            stdin=subprocess.DEVNULL,
                 )
@@ -421,7 +426,7 @@ class DeviceHandler:
                             "bundle_file": str(bundle_file),
                             "output_dir": str(out_dir / "hbc_disasm"),
                             "decoder": "hbctool",
-                            "note": "hbctool produces assembly-level output. For JS-level, install hermes-dec.",
+                            "note": "hbctool produces assembly-level output. For JS-level, install hermes-dec (hbc-decompiler).",
                         },
                     }
             except Exception:  # noqa: BLE001
@@ -430,10 +435,10 @@ class DeviceHandler:
         return {
             "status": "missing_tool",
             "tool": "hermes_decode",
-            "error": "Neither hermes-dec nor hbctool found",
+            "error": "Neither hbc-decompiler (pip hermes-dec) nor hbctool found",
             "hint": (
-                "pip install hermes-dec    # preferred — outputs readable JS\n"
-                "npm install -g hbctool   # alternative — outputs HBC assembly"
+                "pip install hermes-dec    # preferred — installs hbc-decompiler, outputs readable JS\n"
+                "pip install hbctool       # alternative — outputs HBC assembly"
             ),
             "bundle_found_at": str(bundle_file),
         }

@@ -1610,7 +1610,7 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "hermes_decode",
-        "description": "Decode a React Native Hermes bytecode bundle (.hbc) using hermes-dec or hbctool.",
+        "description": "Decode a React Native Hermes bytecode bundle (.hbc): hbc-decompiler (pip hermes-dec) to readable JS, hbctool disasm as fallback.",
         "inputSchema": {
             "type": "object",
             "properties": {
