@@ -142,33 +142,63 @@ class GoogleServicesHandler:
         return {"present": True, "entry": entry.filename, **self._gs_facts(parsed)}
 
     @staticmethod
-    def _gs_facts(parsed: dict) -> dict:
-        proj = parsed.get("project_info") or {}
+    def _gs_facts(parsed: object) -> dict:
+        """Facts from a parsed google-services.json.
+
+        Valid JSON that is not shaped like the file (a list, a number, ``{"client": [1, 2]}``)
+        degrades per section instead of raising: an APK's asset is untrusted input
+        (pass-2 F-41: ``[]`` raised ``'list' object has no attribute 'get'``).
+        """
+        if not isinstance(parsed, dict):
+            return {"parse_error": f"google-services.json holds a JSON {type(parsed).__name__}, not an object",
+                    "project_info": {}, "client_count": 0, "clients": []}
+
+        def obj(value: object) -> dict:
+            return value if isinstance(value, dict) else {}
+
+        def items(value: object) -> list:
+            return value if isinstance(value, list) else []
+
+        problems: list[str] = []
+        raw_proj = parsed.get("project_info")
+        if raw_proj is not None and not isinstance(raw_proj, dict):
+            problems.append("project_info is not an object")
+        proj = obj(raw_proj)
         project_info = {
             key: proj[key]
             for key in ("project_number", "project_id", "firebase_url", "storage_bucket")
             if proj.get(key)
         }
+        raw_clients = parsed.get("client")
+        if raw_clients is not None and not isinstance(raw_clients, list):
+            problems.append("client is not a list")
         clients: list[dict] = []
-        for client in parsed.get("client") or []:
-            info = client.get("client_info") or {}
-            android_info = info.get("android_client_info") or {}
-            api_keys = (client.get("services") or {}).get("api_key") or []
+        skipped = 0
+        for client in items(raw_clients):
+            if not isinstance(client, dict):
+                skipped += 1
+                continue
+            info = obj(client.get("client_info"))
+            android_info = obj(info.get("android_client_info"))
+            api_keys = items(obj(client.get("services")).get("api_key"))
             oauth = [
                 {"client_id": oc.get("client_id"), "client_type": oc.get("client_type")}
-                for oc in (client.get("oauth_client") or [])
-                if oc.get("client_id")
+                for oc in items(client.get("oauth_client"))
+                if isinstance(oc, dict) and oc.get("client_id")
             ]
             clients.append({
                 "package_name": android_info.get("package_name"),
                 "app_id": info.get("mobilesdk_app_id"),
-                "api_key": (api_keys[0] or {}).get("current_key") if api_keys else None,
+                "api_key": obj(api_keys[0]).get("current_key") if api_keys else None,
                 "oauth_clients": oauth,
             })
+        if skipped:
+            problems.append(f"{skipped} client entr{'y' if skipped == 1 else 'ies'} that are not objects skipped")
         return {
             "project_info": project_info,
             "client_count": len(clients),
             "clients": clients,
+            **({"note": "; ".join(problems)} if problems else {}),
         }
 
     # ── res/values/strings.xml (smali_dir path) ──────────────────────────

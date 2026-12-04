@@ -10,6 +10,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from android_re_mcp.handlers import googleservices as googleservices_mod
 from android_re_mcp.handlers.googleservices import GoogleServicesHandler
 
@@ -208,3 +210,56 @@ def test_google_patterns_match_npm_names_and_risks():
     }
     got = {name: risk for name, _, risk in googleservices_mod._GOOGLE_PATTERNS}
     assert got == expected
+
+
+# ── pass-2 F-41: valid JSON that is not shaped like the file must not raise ──
+
+@pytest.mark.parametrize("document, parse_error", [
+    ("[]", "JSON list"),
+    ("5", "JSON int"),
+    ('"text"', "JSON str"),
+    ("null", "JSON NoneType"),
+])
+def test_a_json_document_that_is_not_an_object_is_reported_not_raised(tmp_path, document, parse_error):
+    apk = _write_apk(tmp_path, "a.apk", {"assets/google-services.json": document.encode()})
+    out = _handler().android_google_services({"apk_path": apk})
+    assert out["status"] == "ok", out
+    gs = out["output"]["google_services_json"]
+    assert gs["present"] is True and parse_error in gs["parse_error"]
+    assert gs["clients"] == [] and gs["client_count"] == 0
+
+
+def test_client_entries_that_are_not_objects_are_skipped_and_counted(tmp_path):
+    document = {"project_info": {"project_id": "p"}, "client": [1, "x", None, GS_JSON["client"][0]]}
+    apk = _write_apk(tmp_path, "a.apk", {"assets/google-services.json": json.dumps(document).encode()})
+    gs = _handler().android_google_services({"apk_path": apk})["output"]["google_services_json"]
+    assert gs["client_count"] == 1
+    assert gs["clients"][0]["package_name"] == "com.example.notes"
+    assert gs["project_info"] == {"project_id": "p"}
+    assert "3 client entries that are not objects skipped" in gs["note"]
+
+
+@pytest.mark.parametrize("document", [
+    {"project_info": "oops", "client": []},
+    {"client": {"not": "a list"}},
+    {"client": [{"client_info": []}]},
+    {"client": [{"client_info": {"android_client_info": 7}, "services": []}]},
+    {"client": [{"services": {"api_key": [3]}, "oauth_client": [1, {"client_id": "id"}]}]},
+    {"client": [{"services": {"api_key": "AIza-not-a-list"}}]},
+])
+def test_mis_shaped_sections_degrade_without_raising(document):
+    facts = GoogleServicesHandler._gs_facts(document)
+    assert set(facts) >= {"project_info", "client_count", "clients"}
+    assert isinstance(facts["clients"], list)
+
+
+def test_a_mis_shaped_project_info_and_client_list_are_called_out():
+    note = GoogleServicesHandler._gs_facts({"project_info": 3, "client": "x"})["note"]
+    assert "project_info is not an object" in note and "client is not a list" in note
+
+
+def test_a_well_formed_file_still_parses_identically(tmp_path):
+    apk = _write_apk(tmp_path, "a.apk", {"assets/google-services.json": json.dumps(GS_JSON).encode()})
+    gs = _handler().android_google_services({"apk_path": apk})["output"]["google_services_json"]
+    assert gs["clients"][0]["api_key"] == FAKE_API_KEY
+    assert "note" not in gs and "parse_error" not in gs
