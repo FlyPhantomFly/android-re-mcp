@@ -68,6 +68,13 @@ def main() -> None:
         stream=sys.stderr,
     )
 
+    from android_re_mcp.paths import ensure_tools_on_path
+
+    # Before --plan and --setup too (pass-2 F-31): both decide "already installed" by looking tools
+    # up on PATH, and the tools folder only gets onto PATH here. This ran after those branches, so
+    # a jadx extracted under <tools>/jadx/bin was "missing" and every --setup downloaded it again.
+    ensure_tools_on_path()
+
     if args.plan:
         # --setup --plan (and bare --plan) render the plan and exit: no
         # download, no install, no config write. Documented as the plan-only
@@ -88,10 +95,6 @@ def main() -> None:
         install_all_missing_tools()
         print("[*] Setup complete! You can now start the MCP server.")
         sys.exit(0)
-
-    from android_re_mcp.paths import ensure_tools_on_path
-
-    ensure_tools_on_path()
 
     # Import here so startup errors surface cleanly
     from android_re_mcp.server import create_server
