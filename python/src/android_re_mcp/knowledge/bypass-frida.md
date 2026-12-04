@@ -6,7 +6,7 @@ module name checks will fail to find it.
 
 ## L2: Hook /proc/maps reads
 ```js
-Interceptor.attach(Module.findExportByName("libc.so","fopen"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
         if (p && (p.indexOf("frida") !== -1 || p.indexOf("gum-js") !== -1))
@@ -17,7 +17,7 @@ Interceptor.attach(Module.findExportByName("libc.so","fopen"), {
 
 ## L3: Block port 27042 connections
 ```js
-Interceptor.attach(Module.findExportByName("libc.so","connect"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("connect"), {
     onEnter: function(args) {
         var port = args[1].add(2).readU16();
         port = ((port & 0xFF) << 8) | ((port >> 8) & 0xFF);

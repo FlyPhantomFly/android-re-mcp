@@ -19,8 +19,9 @@ Rebuild and sign. Good when Java-level hooks fail.
 ### Level 3 — Native SSL hook
 Hook `SSL_CTX_set_verify` in libssl.so / libboringssl.so.
 ```javascript
-Interceptor.attach(Module.findExportByName(null, "SSL_CTX_set_verify"), {
-    onEnter: function(args) { args[1] = ptr(0); args[2] = ptr(0); }
+Process.enumerateModules().forEach(function(m) {
+    var f = m.findExportByName("SSL_CTX_set_verify");
+    if (f) Interceptor.attach(f, { onEnter: function(args) { args[1] = ptr(0); args[2] = ptr(0); } });
 });
 ```
 
@@ -67,7 +68,7 @@ Download: https://github.com/hluwa/strongR-frida-android/releases
 
 ### Level 2 — Hook /proc/maps reads
 ```javascript
-Interceptor.attach(Module.findExportByName("libc.so", "fopen"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
         if (p && p.indexOf("frida") !== -1) args[0] = Memory.allocUtf8String("/dev/null");
@@ -77,7 +78,7 @@ Interceptor.attach(Module.findExportByName("libc.so", "fopen"), {
 
 ### Level 3 — Hook port scans
 ```javascript
-Interceptor.attach(Module.findExportByName("libc.so", "connect"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("connect"), {
     onEnter: function(args) {
         // Block connections to 127.0.0.1:27042
         var sockaddr = args[1];

@@ -22,7 +22,7 @@ Java.use("android.os.Build").TAGS.value = "release-keys";
 
 ## L4: Native checks — hook libc stat/access
 ```js
-Interceptor.attach(Module.findExportByName("libc.so","access"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("access"), {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
         if (p && p.indexOf("su") !== -1) args[0] = Memory.allocUtf8String("/dev/null");

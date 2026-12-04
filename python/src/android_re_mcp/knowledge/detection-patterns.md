@@ -44,7 +44,7 @@ Java.use("com.scottyab.rootbeer.RootBeer").isRooted.implementation = function() 
 
 ### D-Bus detection
 **Pattern**: App checks for D-Bus socket used by Frida internals
-**Bypass**: Use `--no-pause` flag and early spawn, or use Frida gadget embedded in APK
+**Bypass**: Spawn early (`frida -U -f <package> -l bypass.js`; the CLI resumes the app by itself, `--pause` keeps it paused), or use the Frida gadget embedded in the APK
 
 ### Named pipe / socket check
 **Pattern**: Looks for `/tmp/frida-*` sockets

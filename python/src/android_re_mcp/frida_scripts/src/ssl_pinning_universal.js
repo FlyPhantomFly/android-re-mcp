@@ -1,7 +1,7 @@
 // ssl_pinning_universal.js
 // Universal SSL pinning bypass — OkHttp3/4, TrustManagerImpl, Conscrypt,
 // TrustKit, native SSLContexts, hostname verifiers.
-// Usage: frida -U -f <package> -l ssl_pinning_universal.js --no-pause
+// Usage: frida -U -f <package> -l ssl_pinning_universal.js
 // Config: {type:'config', MODE:'log'}  (MODE: 'log' reports attempts, 'silent' hides them)
 
 var MODE = "silent";

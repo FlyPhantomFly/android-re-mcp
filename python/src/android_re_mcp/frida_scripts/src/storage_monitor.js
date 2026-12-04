@@ -3,7 +3,7 @@
 // (rawQuery / query / execSQL), files written via FileOutputStream,
 // KeyStore get/aliases and KeyStore key access.
 //
-// Usage: frida -U -f <package> -l storage_monitor.js --no-pause
+// Usage: frida -U -f <package> -l storage_monitor.js
 // Config: {type:'config', CAPTURE_VALUES:'true', MAX_VALUE:'256'}
 //   CAPTURE_VALUES  'true' includes the actual stored/read values
 //   MAX_VALUE       truncate long values to this many characters (default 256)

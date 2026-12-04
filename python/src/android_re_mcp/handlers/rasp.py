@@ -121,7 +121,7 @@ Java.perform(function() {
 """,
         "frida_detection": """\
 // Generic Frida detection bypass (port scan + string checks)
-Interceptor.attach(Module.findExportByName("libc.so", "fopen"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
         var path = args[0].readUtf8String();
         if (path && (path.indexOf("frida") !== -1 || path.indexOf("gum-js") !== -1)) {
@@ -173,7 +173,7 @@ if (libz) {
         "frida_detection": """\
 // Zimperium anti-Frida bypass — use hluda (StrongR-Frida) server for best results
 // This script patches the port scanner and /proc checks
-var fopen = Module.findExportByName("libc.so", "fopen");
+var fopen = Process.getModuleByName("libc.so").getExportByName("fopen");
 Interceptor.attach(fopen, {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
@@ -269,7 +269,7 @@ Java.perform(function() {
 """,
         "frida_detection": """\
 // Generic Frida detection bypass
-Interceptor.attach(Module.findExportByName("libc.so", "fopen"), {
+Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
         if (p && p.indexOf("frida") !== -1) {
@@ -444,7 +444,7 @@ class RaspHandler:
                 **({"note": note} if note else {}),
                 "script": script,
                 "usage": (
-                    "Save to bypass.js then: frida -U -f <package> -l bypass.js --no-pause"
+                    "Save to bypass.js then: frida -U -f <package> -l bypass.js"
                 ),
             },
         }

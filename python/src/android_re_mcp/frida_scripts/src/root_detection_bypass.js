@@ -2,7 +2,7 @@
 // Comprehensive root detection bypass at the Java level: File.exists,
 // Runtime.exec, PackageManager.getPackageInfo, Build properties, RootBeer,
 // common su/busybox/magisk paths.
-// Usage: frida -U -f <package> -l root_detection_bypass.js --no-pause
+// Usage: frida -U -f <package> -l root_detection_bypass.js
 // Config: {type:'config', VERBOSE:'true'}  (Verbose logging of every suppression)
 
 var VERBOSE = "false";
