@@ -1115,7 +1115,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "resource_table_list",
         "description": (
             "Structured resources.arsc view: packages, types, entries "
-            "(id + name), via androguard. Filter by type_name/package."
+            "(id + name), via aapt2 dump resources. Filter by "
+            "type_name/package."
         ),
         "inputSchema": {
             "type": "object",
