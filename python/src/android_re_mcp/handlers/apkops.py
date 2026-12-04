@@ -45,6 +45,26 @@ from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 _CRC_CHUNK = 1024 * 1024  # streamed CRC check chunk
 
 _TIMEOUT = 600
+
+
+def _coerce_int(raw: object, default: int, lo: int, hi: int) -> int:
+    """Coerce an optional integer argument into [lo, hi].
+
+    ``raw is None`` → default; an explicit 0 stays 0 (the old
+    ``int(args.get("x", d) or d)`` idiom turned an explicit 0 into the
+    default); non-numeric values fall back to the default instead of
+    raising past the handler.
+    """
+    if raw is None:
+        return max(lo, min(default, hi))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return max(lo, min(default, hi))
+    return max(lo, min(value, hi))
+
+
+_XREF_MATCH_CAP = 500  # resource_xref's match-walk cap, reported honestly
 logger = logging.getLogger(__name__)
 
 
@@ -997,6 +1017,7 @@ class ApkOpsHandler:
                 yield
             finally:
                 loguru_logger.enable("androguard")
+
         return _quiet()
 
     def resource_table_list(self, args: dict) -> dict:
@@ -1004,7 +1025,7 @@ class ApkOpsHandler:
         apk_path = args.get("apk_path", "")
         type_name = args.get("type_name")
         package = args.get("package")
-        limit = max(1, min(int(args.get("limit", 200) or 200), 2000))
+        limit = _coerce_int(args.get("limit"), 200, lo=1, hi=2000)
         if not Path(apk_path).is_file():
             return {"status": "error", "tool": "resource_table_list",
                     "error": f"apk_path '{apk_path}' not found"}
@@ -1043,27 +1064,38 @@ class ApkOpsHandler:
                 continue
             entry_m = re.match(r"\s+resource 0x([0-9a-f]+) (\S+)", line)
             if entry_m and cur_type is not None:
+                # type_name filters: types outside the filter are excluded
+                # from the output entirely (they used to be kept as empty
+                # husks and flagged truncated — a lie about what was seen)
                 if type_name and cur_type["name"] != type_name:
                     continue
-                cur_type["entry_count_check"] = cur_type["entry_count"]
-                if cur_type["entry_count_check"] <= limit or \
+                if cur_type["entry_count"] <= limit or \
                         len(cur_type["entries"]) < limit:
                     cur_type["entries"].append({"id": f"0x{entry_m.group(1)}",
                                                 "name": entry_m.group(2)})
         if package:
             packages = [p for p in packages if p["name"] == package]
+        if type_name:
+            # the header lines of non-matching types were collected before
+            # the filter could act — drop the husks here
+            for pkg in packages:
+                pkg["types"] = [t for t in pkg["types"] if t["name"] == type_name]
         for pkg in packages:
             for t in pkg["types"]:
                 if len(t["entries"]) < t["entry_count"]:
                     t["truncated"] = True
         return {"status": "ok", "tool": "resource_table_list",
-                "output": {"apk": apk_path, "packages": packages}}
+                "output": {"apk": apk_path, "packages": packages,
+                           "limit": limit}}
 
     def resource_read(self, args: dict) -> dict:
         """[TOOL] Resolve concrete resource variants (ids or type/name refs)."""
         apk_path = args.get("apk_path", "")
         ids = args.get("ids") or []
-        depth = max(0, min(int(args.get("resolve_depth", 1) or 1), 5))
+        # resolve_depth 0 is meaningful ("do not follow refs") — the old
+        # `int(args.get("resolve_depth", 1) or 1)` turned an explicit 0
+        # into the default 1
+        depth = _coerce_int(args.get("resolve_depth"), 1, lo=0, hi=5)
         if not Path(apk_path).is_file():
             return {"status": "error", "tool": "resource_read",
                     "error": f"apk_path '{apk_path}' not found"}
@@ -1097,26 +1129,45 @@ class ApkOpsHandler:
                 results.append({"query": spec, "ok": False,
                                 "id": f"0x{rid:08x}", "error": f"resolve failed: {exc}"})
                 continue
-            # resolve_depth: follow @type/name chains
-            follow = []
+            # resolve_depth: follow @type/name chains recursively (bounded
+            # by depth and cycle-guarded — depth used to gate a single
+            # level only, whatever it was set to)
+            follow: list[dict] = []
+            seen: set[int] = {rid}
             for v in variants[:20]:
                 val = v["value"]
                 if depth > 0 and isinstance(val, str) and val.startswith("@") and "/" in val:
-                    ref = val.lstrip("@").split("/", 1)
-                    if len(ref) == 2:
-                        inner_rid = p.get_res_id_by_key(package, ref[0], ref[1])
-                        if inner_rid:
-                            try:
-                                inner = [(self._config_name(c2), self._coerce_value(v2))
-                                         for c2, v2 in p.get_resolved_res_configs(inner_rid)[:10]]
-                                follow.append({"ref": val, "id": f"0x{inner_rid:08x}",
-                                               "variants": inner})
-                            except Exception:  # noqa: BLE001
-                                pass
+                    self._follow_ref(p, package, val, depth, seen, follow)
             results.append({"query": spec, "ok": True, "id": f"0x{rid:08x}",
                             "variants": variants, "references": follow[:depth * 4]})
         return {"status": "ok", "tool": "resource_read", "output": {"apk": apk_path,
                                                                    "results": results}}
+
+    def _follow_ref(self, p, package: str | None, val: str, depth: int,
+                    seen: set[int], follow: list[dict]) -> None:
+        """Recursively resolve one @type/name reference (F-09)."""
+        if depth <= 0 or len(follow) >= depth * 4:
+            return
+        ref = val.lstrip("@").split("/", 1)
+        if len(ref) != 2:
+            return
+        rtype, key = ref
+        try:
+            with self._quiet_androguard():
+                inner_rid = p.get_res_id_by_key(package, rtype, key)
+                if not inner_rid or inner_rid in seen:
+                    return
+                seen.add(inner_rid)
+                inner = [{"config": self._config_name(c2), "value": self._coerce_value(v2)}
+                         for c2, v2 in p.get_resolved_res_configs(inner_rid)[:10]]
+        except Exception:  # noqa: BLE001
+            return
+        entry: dict = {"ref": val, "id": f"0x{inner_rid:08x}", "variants": inner}
+        follow.append(entry)
+        for v2 in inner:
+            val2 = v2["value"]
+            if isinstance(val2, str) and val2.startswith("@") and "/" in val2:
+                self._follow_ref(p, package, val2, depth - 1, seen, follow)
 
     @staticmethod
     def _resolve_rid(p, package: str | None, spec: str) -> int | None:
@@ -1191,6 +1242,7 @@ class ApkOpsHandler:
         hex_plain = f"{rid:08x}"
         matches = []
         base = Path(smali_dir)
+        hit_cap = False
         for path in sorted(base.rglob("*")):
             if path.suffix not in (".smali", ".xml") or not path.is_file():
                 continue
@@ -1200,15 +1252,23 @@ class ApkOpsHandler:
                     if hex_full in line.lower() or hex_plain in line.lower():
                         matches.append({"file": str(path.relative_to(base)), "line": lineno,
                                         "snippet": line.strip()[:240]})
-                        if len(matches) >= 500:
+                        if len(matches) >= _XREF_MATCH_CAP:
+                            hit_cap = True
                             break
             except OSError:
                 continue
-            if len(matches) >= 500:
+            if hit_cap:
                 break
         shown, info = cap_items(matches, "narrow with a more specific resource id")
         out = {"resource_id": hex_full, "smali_dir": smali_dir,
                "total": info["total"], "matches": shown}
+        if hit_cap:
+            # the walk stopped at the cap: the total is a lower bound, and
+            # pretending it is exact hid real uses (F-09)
+            out["total_is_lower_bound"] = True
+            out["note"] = (f"stopped at the {_XREF_MATCH_CAP}-match cap; the real "
+                           "total is larger — narrow with a more specific id or a "
+                           "smaller smali_dir")
         if info["truncated"]:
             out["truncated"] = True
             out["hint"] = info["hint"]
