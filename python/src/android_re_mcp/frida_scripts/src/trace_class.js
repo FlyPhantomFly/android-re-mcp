@@ -1,4 +1,4 @@
-// $ frida -Uf com.whatsapp --no-pause -l wa.js
+// $ frida -Uf com.whatsapp -l wa.js
 
 var Color = {
     RESET: "\x1b[39;49;00m", Black: "0;01", Blue: "4;01", Cyan: "6;01", Gray: "7;11", Green: "2;01", Purple: "5;01", Red: "1;01", Yellow: "3;01",

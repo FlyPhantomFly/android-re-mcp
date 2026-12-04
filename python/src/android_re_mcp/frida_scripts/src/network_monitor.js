@@ -3,7 +3,7 @@
 // requests/responses, HttpURLConnection, WebView.loadUrl/postUrl, and
 // DNS resolution (InetAddress).
 //
-// Usage: frida -U -f <package> -l network_monitor.js --no-pause
+// Usage: frida -U -f <package> -l network_monitor.js
 // Config: {type:'config', CAPTURE_BODY:'false', MAX_BODY:'512'}
 //   CAPTURE_BODY  'true' includes request/response bodies (up to MAX_BODY)
 //   MAX_BODY      truncation limit in characters (default 512)

@@ -38,7 +38,7 @@ SCRIPT_CATALOGUE: list[dict] = [
         "category": "ssl_pinning",
         "description": "Universal SSL pinning bypass — OkHttp3/4, TrustKit, Conscrypt, native BoringSSL",
         "tags": ["ssl", "pinning", "okhttp", "trustkit", "conscrypt", "boring"],
-        "usage": "frida -U -f <package> -l ssl_pinning_universal.js --no-pause; config: {type:'config', MODE:'log'}",
+        "usage": "frida -U -f <package> -l ssl_pinning_universal.js; config: {type:'config', MODE:'log'}",
     },
     {
         "name": "root_detection_bypass",
@@ -46,7 +46,7 @@ SCRIPT_CATALOGUE: list[dict] = [
         "category": "root_detection",
         "description": "Comprehensive root detection bypass — File.exists, Runtime.exec, PackageManager, Build props, RootBeer, native libc stat/access",
         "tags": ["root", "magisk", "supersu", "rootbeer", "libc"],
-        "usage": "frida -U -f <package> -l root_detection_bypass.js --no-pause; config: {type:'config', VERBOSE:'true'}",
+        "usage": "frida -U -f <package> -l root_detection_bypass.js; config: {type:'config', VERBOSE:'true'}",
     },
     {
         "name": "frida_detection_bypass",
@@ -62,7 +62,7 @@ SCRIPT_CATALOGUE: list[dict] = [
         "category": "crypto",
         "description": "Monitor all javax.crypto operations — log key material, IV, plaintext, ciphertext, HMAC, hash",
         "tags": ["crypto", "aes", "hmac", "sha", "key", "iv", "cipher"],
-        "usage": "frida -U -f <package> -l crypto_monitor.js --no-pause; config: {type:'config', INCLUDE_HEX:'false'}",
+        "usage": "frida -U -f <package> -l crypto_monitor.js; config: {type:'config', INCLUDE_HEX:'false'}",
     },
     {
         "name": "memory_scan",
@@ -86,7 +86,7 @@ SCRIPT_CATALOGUE: list[dict] = [
         "category": "storage",
         "description": "Monitor SharedPreferences writes, SQLite queries, FileInputStream/OutputStream, KeyStore",
         "tags": ["storage", "sharedprefs", "sqlite", "file", "keystore"],
-        "usage": "frida -U -f <package> -l storage_monitor.js --no-pause; config: {type:'config', CAPTURE_VALUES:'true'}",
+        "usage": "frida -U -f <package> -l storage_monitor.js; config: {type:'config', CAPTURE_VALUES:'true'}",
     },
     {
         "name": "network_monitor",
@@ -94,7 +94,7 @@ SCRIPT_CATALOGUE: list[dict] = [
         "category": "network",
         "description": "Monitor OkHttp requests/responses, HttpURLConnection, WebView.loadUrl, DNS lookups",
         "tags": ["network", "http", "okhttp", "webview", "dns", "request"],
-        "usage": "frida -U -f <package> -l network_monitor.js --no-pause; config: {type:'config', CAPTURE_BODY:'true'}",
+        "usage": "frida -U -f <package> -l network_monitor.js; config: {type:'config', CAPTURE_BODY:'true'}",
     },
     {
         "name": "ssl_multiple_unpinning",
@@ -102,7 +102,7 @@ SCRIPT_CATALOGUE: list[dict] = [
         "category": "ssl_pinning",
         "description": "Maurizio Siddu multi-method SSL unpinning — TrustManager, OkHttp3, TrustKit, Conscrypt, WebView",
         "tags": ["ssl", "pinning", "trustmanager", "okhttp", "trustkit", "conscrypt"],
-        "usage": "frida -U -f <package> -l ssl_multiple_unpinning.js --no-pause; no config options",
+        "usage": "frida -U -f <package> -l ssl_multiple_unpinning.js; no config options",
     },
     {
         "name": "trace_class",

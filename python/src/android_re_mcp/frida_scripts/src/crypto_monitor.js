@@ -2,7 +2,7 @@
 // Observe every javax.crypto / java.security operation: Cipher uploads and
 // results, key material of SecretKeySpec, HMAC, hashes, IVs, Android Keystore
 // references.
-// Usage: frida -U -f <package> -l crypto_monitor.js --no-pause
+// Usage: frida -U -f <package> -l crypto_monitor.js
 // Config: {type:'config', INCLUDE_HEX:'true', VERBOSE:'false'}
 
 var INCLUDE_HEX = "true";

@@ -5,7 +5,7 @@ Android ssl certificate pinning bypass script for various methods
 	by Maurizio Siddu
 	
 	Run with:
-	frida -U -f [APP_ID] -l android_multiple_unpinning.js --no-pause
+	frida -U -f [APP_ID] -l android_multiple_unpinning.js
 */
 
 setTimeout(function () {
