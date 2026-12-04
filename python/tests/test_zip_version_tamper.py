@@ -104,5 +104,5 @@ def test_apk_build_check_reports_the_tampered_apk(tampered_apk):
     assert out["status"] in ("error", "ok"), out
     # either an honest error, or ok with the problem surfaced as a blocker
     if out["status"] == "ok":
-        assert any("version" in str(b).lower() or "unsupported" in str(b).lower()
+        assert any(b.get("code") == "APK_NOT_A_ZIP"
                    for b in out["output"].get("blockers", [])), out["output"]

@@ -23,6 +23,8 @@ Return structured JSON, degrade honestly (a missing section reports the real rea
 
 If the tool parses the output of another program, add a fixture under `python/tests/fixtures/` taken from the real program and a test beside it. The manifest analyzer once read `aapt` output wrongly and called a bad APK clean, which is why those tests exist.
 
+**Fixture rule:** a fixture another program produced must be live-captured — record the tool, its version, the exact command, the input file (with its sha256) and the date in a `*_PROVENANCE.md` note beside it. Never write a fixture or an expected output from memory: an idealized format that the real tool does not print makes the parser test pass while the parser is wrong (the 2026-12-03 review's F-02/F-03 were exactly that). Parser tests run against the captured fixture, read-only.
+
 ## Adding a detection pattern
 Secret scanning (`apk_scan_secrets`) runs [apkleaks](https://github.com/dwisiswant0/apkleaks) with its own rule set; the zero-dependency scanners carry their pattern tables beside the tool that uses them — `_SECRET_PATTERNS` in `python/src/android_re_mcp/handlers/apkdiff.py` (the `apk_diff` secret deltas) and `_GOOGLE_PATTERNS` in `python/src/android_re_mcp/handlers/googleservices.py`. Add an entry there:
 ```python

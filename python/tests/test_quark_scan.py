@@ -74,12 +74,10 @@ def test_analyze_full_never_errors_from_an_optional_missing_stage(tmp_path, monk
     result = handler.apk_analyze_full({"apk_path": str(FIXTURE)})
     statuses = result["output"]["tool_statuses"]
     assert "quark" in statuses
-    if HAS_QUARK:
-        # conftest isolates HOME, so the freshquark location is empty here —
-        # the stage reports its rules as missing (missing_tool), not ok.
-        assert statuses["quark"] in {"ok", "missing_tool", "error"}
-    else:
-        assert statuses["quark"] == "missing_tool"
+    # conftest isolates HOME, so the freshquark location is empty — the
+    # quark stage reports its rules as missing (missing_tool), not ok,
+    # whether or not quark-engine itself is importable
+    assert statuses["quark"] == "missing_tool"
     # Any static run with real stages must not collapse to "error".
     assert result["status"] in {"ok", "degraded"}
     assert statuses.get("apkid") in {"ok", "missing_tool"}

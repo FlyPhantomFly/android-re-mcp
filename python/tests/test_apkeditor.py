@@ -395,6 +395,10 @@ def test_live_merge_of_the_committed_bundle(tmp_path, real_tools):
     if o["verification"]["aapt2"] == "ok":
         assert o["manifest"]["package"] == "com.example.notes"
         assert o["manifest"]["version_code"] == "23"
+    else:
+        # aapt2 may be absent in CI, but then the verification must say so
+        # honestly instead of silently skipping the check
+        assert o["verification"]["aapt2"] in ("unavailable", "failed"), o["verification"]
 
 
 def test_module_stats_ignores_directory_entries(tmp_path):
