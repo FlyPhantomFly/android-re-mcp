@@ -650,8 +650,15 @@ class NetworkHandler:
                 stdin=subprocess.DEVNULL,
             )
         except subprocess.TimeoutExpired:
-            probe = None
-        if probe is None or probe.returncode != 0:
+            # A slow interpreter says nothing about whether mitmproxy imports (pass-2 F-42: this
+            # branch used to read probe.stderr off None and crash instead of answering).
+            return {
+                "status": "error", "tool": "mitm_export_har",
+                "error": (f"could not check that 'mitmproxy' imports under the server's Python "
+                          f"({sys.executable}): the import probe timed out after 30s"),
+                "hint": "retry; if it keeps timing out, run that interpreter's `-c 'import mitmproxy'` by hand",
+            }
+        if probe.returncode != 0:
             detail = (probe.stderr or "").strip().splitlines()
             return {
                 "status": "missing_tool", "tool": "mitm_export_har",

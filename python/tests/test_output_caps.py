@@ -367,6 +367,27 @@ def test_mitm_export_har_gates_on_mitmproxy_importability(tmp_path, monkeypatch)
     assert "mitmproxy" in out["error"], out
 
 
+def test_mitm_export_har_answers_when_the_import_probe_times_out(tmp_path, monkeypatch):
+    """pass-2 F-42: a probe timeout used to crash with AttributeError on None.stderr."""
+    import subprocess
+
+    from android_re_mcp.handlers import network as network_mod
+    from android_re_mcp.handlers.network import NetworkHandler
+
+    monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
+    cap = tmp_path / "cap.mitm"
+    cap.write_bytes(b"junk")
+
+    def slow(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, 30)
+
+    monkeypatch.setattr(network_mod.subprocess, "run", slow)
+    out = NetworkHandler().mitm_export_har({"capture_path": str(cap)})
+    assert out["status"] == "error", out
+    assert "timed out after 30s" in out["error"] and "could not check" in out["error"]
+    assert out["tool"] == "mitm_export_har"
+
+
 def test_mitm_export_har_reports_truncated_bodies_and_no_response(tmp_path, monkeypatch):
     from android_re_mcp.handlers import network as network_mod
     from android_re_mcp.handlers.network import NetworkHandler
