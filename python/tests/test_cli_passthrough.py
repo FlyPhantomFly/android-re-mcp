@@ -354,7 +354,9 @@ def test_adb_shell_command_arrives_as_one_argument(monkeypatch):
     """R7-8: the command is ONE argv element — adb joins its shell
     arguments with spaces on the device, so splitting here loses the
     command's own quoting. The command is never shell-evaluated by the
-    host, and device-side operators survive as data inside the string."""
+    host; the DEVICE's shell parses the string, so device-side operators
+    inside it DO evaluate on the device (documented since the 1.11.0
+    change and in the Unreleased doc round)."""
     calls: dict = {}
     _prepare("adb_shell", monkeypatch, calls)
     handler = device_mod.DeviceHandler()

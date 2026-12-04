@@ -266,33 +266,16 @@ class DexHandler:
     def dex_extract(self, args: dict) -> dict:
         """[TOOL] Pull every classes*.dex out of an APK (041 containers split)."""
         input_path = args.get("apk_path") or args.get("dex_path") or ""
-        # A hostile APK can carry two entries with the same name; the CLI
-        # extracts by name, so the second silently overwrites the first.
-        # Refuse rather than lose evidence.
-        try:
-            with zipfile.ZipFile(input_path) as zf:
-                counts: dict[str, int] = {}
-                for name in zf.namelist():
-                    if name.lower().endswith(".dex"):
-                        counts[name] = counts.get(name, 0) + 1
-                duplicates = {name: count for name, count in counts.items() if count > 1}
-        except (zipfile.BadZipFile, NotImplementedError, OSError):
-            # the CLI (like Android) ignores the extract-version field, so an
-            # APK CPython refuses can still extract — only the pre-flight skips
-            duplicates = {}
-        if duplicates:
-            return {
-                "status": "error", "tool": "dex_extract", "kind": "duplicate_entries",
-                "error": ("duplicate dex entry names: "
-                          + ", ".join(f"{name} ({count})" for name, count in duplicates.items())
-                          + " — extract-by-name would overwrite one; inspect the archive manually"),
-            }
         out_dir = args.get("output_dir") or self._default_dir(input_path, "_extract")
         cli_args = ["extract", input_path, "--out", out_dir]
         if args.get("api"):
             cli_args += ["--api", str(args["api"])]
         if args.get("era"):
             cli_args += ["--era", str(args["era"])]
+        # Duplicate entry names are the CLI's business since 0.4.0: each
+        # copy is written under its own `.dupN` name with a
+        # `duplicate_entry` warning, which passes through in the result.
+        # The old wrapper-side refusal contradicted the pinned CLI.
         return self._run("dex_extract", cli_args)
 
     # ── dex_convert ───────────────────────────────────────────────────────

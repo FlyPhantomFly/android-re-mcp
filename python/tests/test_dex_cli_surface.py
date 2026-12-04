@@ -71,7 +71,12 @@ def test_dex_extract_surfaces_the_cli_skipped_array(fake_cli):
     assert result["result"]["dex_count"] == 1
 
 
-def test_dex_extract_refuses_duplicate_dex_entry_names(fake_cli, tmp_path, monkeypatch):
+def test_dex_extract_surfaces_the_cli_dupN_warning(fake_cli, tmp_path, monkeypatch):
+    """F-13/F-22 alignment: the pinned CLI 0.4.0 no longer overwrites
+    duplicate entry names — it writes each copy under its own `.dupN`
+    name and reports a `duplicate_entry` warning. The wrapper must not
+    pre-flight-refuse what the CLI handles; it passes the CLI's warning
+    through (captured from a real 0.4.0 run on a two-entry archive)."""
     import zipfile
 
     apk = tmp_path / "dup.apk"
@@ -79,14 +84,27 @@ def test_dex_extract_refuses_duplicate_dex_entry_names(fake_cli, tmp_path, monke
         z.writestr("classes.dex", b"dex\n035\0first")
         z.writestr("classes.dex", b"dex\n035\0second")
 
-    def no_run(*args, **kwargs):  # noqa: ANN001
-        raise AssertionError("the CLI must not run on a duplicate-entry archive")
-
-    monkeypatch.setattr(DexHandler, "_run", no_run)
+    fake_cli({
+        "input": str(apk),
+        "out_dir": str(tmp_path / "o"),
+        "dex_files": [
+            {"name": "classes.dex", "path": str(tmp_path / "o" / "classes.dex")},
+            {"name": "classes.dup1.dex", "path": str(tmp_path / "o" / "classes.dup1.dex")},
+        ],
+        "dex_count": 2,
+        "duplicate_entry": {
+            "severity": "warning",
+            "message": ("the archive carries duplicate entry names; each copy was "
+                        "written under its own .dupN name so nothing was overwritten"),
+            "entries": [{"entry": "classes.dex", "written_as": "classes.dup1.dex"}],
+        },
+    }, 0)
     out = DexHandler().dex_extract({"apk_path": str(apk), "output_dir": str(tmp_path / "o")})
-    assert out["status"] == "error"
-    assert out["kind"] == "duplicate_entries"
-    assert "classes.dex (2)" in out["error"]
+    assert out["status"] == "ok", out
+    assert out["result"]["dex_count"] == 2
+    assert out["result"]["duplicate_entry"]["severity"] == "warning"
+    assert out["result"]["duplicate_entry"]["entries"] == [
+        {"entry": "classes.dex", "written_as": "classes.dup1.dex"}]
 
 
 def test_dex_patch_replaces_the_matched_zero_note_when_all_ops_match(fake_cli, tmp_path):
