@@ -1,0 +1,73 @@
+"""flutter_version: the engine-commit table and the commit lookup (pass-2 F-25).
+
+GROUND_TRUTH is bin/internal/engine.version at each flutter/flutter tag
+(``git show <tag>:bin/internal/engine.version``), read from GitHub on 2026-12-04.
+It is deliberately a separate copy: the test pins the handler's table to the
+upstream values instead of re-reading the table it checks.
+"""
+
+import pytest
+
+from android_re_mcp.handlers.flutter import FlutterHandler, _ENGINE_TO_SDK
+
+GROUND_TRUTH = {
+    "3.19.0": "04817c99c9fd4956f27505204f7e344335810aed",
+    "3.16.9": "f40e976bedff57e69e1b3d89a7c2a3c617a03dad",
+    "3.16.0": "74d16627b940bb15e50891f82cad6c3e3465bd6d",
+    "3.13.9": "0545f8705df301877d787107bac1a6e9fc9ee1ad",
+    "3.10.6": "cdbeda788a293fa29665dc3fa3d6e63bd221cb0d",
+    "3.7.12": "1a65d409c7a1438a34d21b60bf30a6fd5db59314",
+    "3.3.10": "3316dd8728419ad3534e3f6112aa6291f587078a",
+    "2.10.5": "57d3bac3dd5cb5b0e464ab70e7bc8a0d8cf083ab",
+    "2.8.1": "890a5fca2e34db413be624fc83aeea8e61d42ce6",
+}
+
+
+def _lib(*strings: bytes) -> bytes:
+    """A stand-in libflutter.so: an ELF magic plus NUL-separated strings."""
+    return b"\x7fELF" + b"\x00" * 60 + b"\x00".join(strings) + b"\x00"
+
+
+def _analyze(tmp_path, blob: bytes) -> dict:
+    so = tmp_path / "libflutter.so"
+    so.write_bytes(blob)
+    result = FlutterHandler().flutter_version({"so_path": str(so)})
+    assert result["status"] == "ok"
+    return result["output"]
+
+
+def test_table_is_exactly_the_upstream_ground_truth():
+    assert _ENGINE_TO_SDK == {commit: version for version, commit in GROUND_TRUTH.items()}
+
+
+@pytest.mark.parametrize("version,commit", sorted(GROUND_TRUTH.items()))
+def test_known_engine_commit_maps_to_its_release(tmp_path, version, commit):
+    out = _analyze(tmp_path, _lib(commit.encode()))
+    assert out["engine_commit"] == commit
+    assert out["flutter_sdk_version"] == version
+
+
+def test_a_seven_char_prefix_no_longer_names_a_release(tmp_path):
+    # f40e976 is the start of the 3.16.9 engine; the old table keyed 7-char
+    # prefixes and labelled it 3.7.12. A different commit with that prefix is unknown.
+    out = _analyze(tmp_path, _lib(b"f40e976" + b"0" * 33))
+    assert out["flutter_sdk_version"] == "unknown (commit: f40e976)"
+
+
+def test_unknown_commit_is_reported_with_the_commit(tmp_path):
+    out = _analyze(tmp_path, _lib(b"ab" * 20))
+    assert out["engine_commit"] == "ab" * 20
+    assert out["flutter_sdk_version"] == "unknown (commit: abababa)"
+
+
+def test_known_commit_beats_an_earlier_unrelated_hash(tmp_path):
+    out = _analyze(tmp_path, _lib(b"1" * 40, GROUND_TRUTH["3.16.9"].encode()))
+    assert out["engine_commit"] == GROUND_TRUTH["3.16.9"]
+    assert out["flutter_sdk_version"] == "3.16.9"
+
+
+def test_a_hex_run_longer_than_forty_is_not_a_commit(tmp_path):
+    # a 42-hex run (a SHA-256 digest, say) that merely starts with a real commit
+    out = _analyze(tmp_path, _lib(GROUND_TRUTH["3.19.0"].encode() + b"ab"))
+    assert out["engine_commit"] is None
+    assert out["flutter_sdk_version"] is None

@@ -78,18 +78,21 @@ def _missing(tool: str, hint: str = "") -> dict:
 # Dart / Flutter version fingerprints
 # ---------------------------------------------------------------------------
 
-# Maps known engine commit hashes (first 8 chars) → Flutter SDK version
-# Sourced from https://github.com/flutter/flutter/blob/master/bin/internal/engine.version
+# Maps full 40-hex engine commits → the Flutter SDK release that shipped them.
+# Each value is that tag's bin/internal/engine.version in flutter/flutter
+# (git show <tag>:bin/internal/engine.version). The table is a sample of stable
+# releases, not a complete list: an engine commit that is not here is reported
+# as unknown together with the commit, never guessed from a prefix.
 _ENGINE_TO_SDK: dict[str, str] = {
-    "5419d2a": "3.19.0",
-    "a6bc36d": "3.16.9",
-    "efeeed2": "3.16.0",
-    "899ab0c": "3.13.9",
-    "535e2e2": "3.10.6",
-    "f40e976": "3.7.12",
-    "90c721b": "3.3.10",
-    "5d07e58": "2.10.5",
-    "273f12f": "2.8.1",
+    "04817c99c9fd4956f27505204f7e344335810aed": "3.19.0",
+    "f40e976bedff57e69e1b3d89a7c2a3c617a03dad": "3.16.9",
+    "74d16627b940bb15e50891f82cad6c3e3465bd6d": "3.16.0",
+    "0545f8705df301877d787107bac1a6e9fc9ee1ad": "3.13.9",
+    "cdbeda788a293fa29665dc3fa3d6e63bd221cb0d": "3.10.6",
+    "1a65d409c7a1438a34d21b60bf30a6fd5db59314": "3.7.12",
+    "3316dd8728419ad3534e3f6112aa6291f587078a": "3.3.10",
+    "57d3bac3dd5cb5b0e464ab70e7bc8a0d8cf083ab": "2.10.5",
+    "890a5fca2e34db413be624fc83aeea8e61d42ce6": "2.8.1",
 }
 
 # Dart snapshot magic bytes → Dart version range
@@ -172,14 +175,14 @@ class FlutterHandler:
 
         # 1. Search for engine commit hash pattern: 40-char hex string
         #    Embedded as "engineVersion":<hash> or standalone in .rodata
-        commit_pattern = re.compile(rb"([0-9a-f]{40})", re.IGNORECASE)
-        commits = commit_pattern.findall(data)
+        #    A 40-hex run inside a longer hex string (a SHA-256 digest, say) is not
+        #    a commit; a known engine commit beats an earlier unrelated hash.
+        commit_pattern = re.compile(rb"(?<![0-9a-f])([0-9a-f]{40})(?![0-9a-f])", re.IGNORECASE)
+        commits = [c.decode("ascii").lower() for c in commit_pattern.findall(data)]
         if commits:
-            commit = commits[0].decode("ascii")
+            commit = next((c for c in commits if c in _ENGINE_TO_SDK), commits[0])
             result["engine_commit"] = commit
-            # Look up SDK version
-            short = commit[:7]
-            result["flutter_sdk_version"] = _ENGINE_TO_SDK.get(short, f"unknown (commit: {short})")
+            result["flutter_sdk_version"] = _ENGINE_TO_SDK.get(commit, f"unknown (commit: {commit[:7]})")
             result["is_flutter"] = True
 
         # 2. Dart version string: "Dart VM version: X.Y.Z ..."
