@@ -338,3 +338,23 @@ def test_guard_refuses_an_unknown_abi_shape():
         validate("jni_bindings", {"apk_path": "/x/a.apk", "method_names": "foo"})
     args = validate("jni_bindings", {"apk_path": "/x/a.apk", "abis": ["arm64-v8a"]})
     assert args["abis"] == ["arm64-v8a"]
+
+
+def test_the_missing_pyelftools_message_does_not_call_it_undeclared(monkeypatch):
+    """pass-2 F-43(d): pyelftools is a declared core dependency; the old text told the reader to declare it."""
+    import builtins
+    from pathlib import Path
+
+    from android_re_mcp.handlers import jni
+
+    real_import = builtins.__import__
+
+    def refuse(name, *args, **kwargs):
+        if name.startswith("elftools"):
+            raise ImportError("blocked for the test")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", refuse)
+    exports, error = jni._elf_exports(Path("/nonexistent/libx.so"))
+    assert exports == []
+    assert "declare it" not in error and "core dependency" in error and "pyelftools~=0.33" in error

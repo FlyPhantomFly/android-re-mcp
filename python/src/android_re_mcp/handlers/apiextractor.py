@@ -37,7 +37,8 @@ _ANNOTATION = re.compile(
 # npm's pattern demanded a space before "Lokhttp3/" (`.field .*? Lokhttp3/`),
 # which real apktool output — `.field name:Lokhttp3/Type;` — never matches;
 # the port drops the space so canonical field declarations are found too.
-_OKHTTP_FIELD = re.compile(r"\.field .*?Lokhttp3/")
+# through the type's terminating ";" (the match used to stop at "Lokhttp3/" and drop the type; pass-2 F-43)
+_OKHTTP_FIELD = re.compile(r"\.field [^\n]*?Lokhttp3/[^;\n]*;")
 _VALUE = re.compile(r'value = "([^"]+)"')
 
 # E-NPM-5: harvest every URL literal the dex compiler kept as a string

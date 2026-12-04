@@ -69,8 +69,10 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ),
     ("PEM Private Key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "CRITICAL"),
     ("SendGrid API Key", re.compile(r"SG\.[a-zA-Z0-9_\-]{22}\.[a-zA-Z0-9_\-]{43}"), "HIGH"),
-    ("Twilio Account SID", re.compile(r"AC[0-9a-fA-F]{32}"), "HIGH"),
-    ("Twilio Key SID", re.compile(r"SK[0-9a-fA-F]{32}"), "HIGH"),
+    # Boundaries: without them any 64-hex digest that happens to contain "AC" or "SK" matched
+    # (a SHA-256 pin in assets/pins.txt read as a leaked Twilio SID; pass-2 F-43).
+    ("Twilio Account SID", re.compile(r"(?<![0-9A-Za-z])AC[0-9a-fA-F]{32}(?![0-9A-Za-z])"), "HIGH"),
+    ("Twilio Key SID", re.compile(r"(?<![0-9A-Za-z])SK[0-9a-fA-F]{32}(?![0-9A-Za-z])"), "HIGH"),
     ("Mapbox Token", re.compile(r"pk\.eyJ1[A-Za-z0-9_\-]{60,}"), "MEDIUM"),
     ("Slack Token", re.compile(r"xox[baprs]-[0-9A-Za-z\-]{10,}"), "HIGH"),
     ("Basic Auth Header", re.compile(r"Basic [A-Za-z0-9+/]{20,}={0,2}"), "HIGH"),
@@ -329,17 +331,24 @@ class ApkDiffHandler:
             new_names = {i.filename for i in new_infos}
             entry_added = sum(1 for i in new_infos if i.filename not in old_names)
             entry_removed = sum(1 for n in old_names if n not in new_names)
-            entry_changed = sum(
-                1 for i in new_infos
-                if i.filename in old_names
-                and old_zip.getinfo(i.filename).file_size != i.file_size
-            )
+            # pass-2 F-43: size alone missed a same-size edit (prod.example.com -> evil.example.com);
+            # the zip directory carries each entry's CRC-32 for free. It is the archive's own claim, not
+            # a content hash, so it flags changes and cannot prove identity.
+            entry_changed_size = entry_changed = 0
+            for i in new_infos:
+                if i.filename not in old_names:
+                    continue
+                before = old_zip.getinfo(i.filename)
+                entry_changed_size += before.file_size != i.file_size
+                entry_changed += (before.file_size, before.CRC) != (i.file_size, i.CRC)
             output["archive"] = {
                 "old_entries": len(old_names),
                 "new_entries": len(new_names),
                 "added": entry_added,
                 "removed": entry_removed,
-                "changed_size": entry_changed,
+                "changed": entry_changed,
+                "changed_size": entry_changed_size,
+                "compared_by": "size and CRC-32 from the zip directory",
             }
             output["archive"]["notes"] = notes[:5]
         finally:

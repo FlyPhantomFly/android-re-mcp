@@ -308,7 +308,7 @@ def _elf_exports(so_path: Path) -> tuple[list[dict[str, Any]], Optional[str]]:
     try:
         from elftools.elf.elffile import ELFFile  # noqa: PLC0415
     except ImportError:
-        return [], "pyelftools not installed (declare it; install_tool does not cover it)"
+        return [], "pyelftools is not importable (it is a core dependency: pip install 'pyelftools~=0.33' into the interpreter running android-re-mcp)"
     try:
         with open(so_path, "rb") as fh:
             elf = ELFFile(fh)
