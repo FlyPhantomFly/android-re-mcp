@@ -190,7 +190,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `adb_pull` / `adb_push` | copy files between host and device; optional `serial` selects the device | adb |
 | `adb_logcat_start` / `adb_logcat_read` / `adb_logcat_stop` | stream and buffer up to 50k log lines in the background; `serial` selects the device, `filter` is the logcat tag filter, reads are capped per call (`ANDROID_RE_MCP_MAX_OUTPUT_LINES`) | adb |
 | `adb_ui_dump` | the current UI as structured elements (class, text, resource-id, bounds, clickable) from `serial` | adb |
-| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS | hermes-dec or hbctool |
+| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS | hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 | `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
 | `scrcpy_screenshot` | capture a PNG of the current screen from `serial` | adb only |
 
