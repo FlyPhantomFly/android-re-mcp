@@ -9,7 +9,9 @@ network is needed: the version probe is faked at the subprocess boundary.
 
 from __future__ import annotations
 
+import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -131,3 +133,34 @@ def test_system_apktool_on_path_is_ignored(fake_tools, fake_java, monkeypatch, t
     assert prefix == ["/usr/bin/java", "-jar", str(fake_tools)], \
         "PATH apktool is never consulted; the pinned jar runs"
     assert version == ""
+
+
+# ── sweep E: apk_decompile's returned out_dir must exist ─────────────────
+
+# captured at import time, before the autouse isolated_env points HOME at
+# tmp_path (the pattern test_dex_tools.py uses)
+_REAL_TOOLS_DIR = os.environ.get("ANDROID_RE_MCP_TOOLS_DIR") or str(Path.home() / "tools")
+
+
+def test_apk_decompile_real_out_dir_exists(tmp_path, monkeypatch):
+    """Path honesty (sweep E): the tool returns out_dir — run the real
+    pinned apktool and assert the directory exists with the decoded tree."""
+    import shutil
+    # conftest clears ANDROID_RE_MCP_TOOLS_DIR; re-pin it to the real dir
+    # captured before isolation (the pattern test_dex_tools.py uses)
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", _REAL_TOOLS_DIR)
+    jar = Path(_REAL_TOOLS_DIR) / "apktool.jar"
+    if not jar.is_file() or shutil.which("java") is None:
+        pytest.skip("pinned apktool.jar / java not available")
+    # the handler decompiles NEXT TO the APK by design; copy the fixture
+    # to tmp so the run never touches the repo
+    apk = tmp_path / "notesdemo.apk"
+    shutil.copyfile(Path(__file__).parent / "fixtures" / "notesdemo.apk", apk)
+    from android_re_mcp.handlers.static import StaticHandler
+    out = StaticHandler().apk_decompile({"apk_path": str(apk)})["output"]
+    out_dir = Path(out["out_dir"])
+    assert out_dir.is_dir(), f"returned out_dir does not exist: {out_dir}"
+    assert (out_dir / "AndroidManifest.xml").is_file()
+    assert any((out_dir / "smali").rglob("*.smali")), "smali sources exist"
+    # and nothing was left beside the fixture copy other than the tree
+    assert out_dir.parent == tmp_path
