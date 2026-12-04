@@ -453,7 +453,12 @@ class ProxyPinHandler:
         if not isinstance(tool_name, str) or not tool_name:
             return {"status": "error", "tool": "proxypin_call", "error": "'tool' must be a non-empty string"}
         arguments = args.get("arguments", {})
-        max_chars = min(max(int(args.get("max_chars") or _DEFAULT_MAX_CHARS), 1), _MAX_CHARS_CAP)
+        raw = args.get("max_chars")
+        try:
+            max_chars = min(max(int(raw) if raw is not None else _DEFAULT_MAX_CHARS, 1),
+                            _MAX_CHARS_CAP)
+        except (TypeError, ValueError):
+            max_chars = _DEFAULT_MAX_CHARS
 
         conn, error = self._connect(args, start_app=bool(args.get("start_app", True)))
         if error:

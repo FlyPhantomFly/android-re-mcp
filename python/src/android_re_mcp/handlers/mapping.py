@@ -401,7 +401,11 @@ def mapping_lookup(args: dict) -> dict:
     field_name = args.get("field_name") or None
     descriptor = args.get("descriptor") or None
     field_type = args.get("field_type") or None
-    max_candidates = max(1, min(int(args.get("max_candidates") or 8), _MAX_CANDIDATES))
+    raw = args.get("max_candidates")
+    try:
+        max_candidates = max(1, min(int(raw) if raw is not None else 8, _MAX_CANDIDATES))
+    except (TypeError, ValueError):
+        max_candidates = 8
 
     output: dict[str, Any] = {"mapping": parsed.summary(str(source))}
     if not class_name:

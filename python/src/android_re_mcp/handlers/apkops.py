@@ -229,6 +229,11 @@ class ApkOpsHandler:
                 [openssl, "pkcs7", "-inform", "DER", "-print_certs", "-text"],
                 input=cert_der, capture_output=True, timeout=30,
             )
+            # a failed openssl used to yield an all-None detail dict —
+            # name the failure instead (sweep B: honest status)
+            if proc.returncode != 0:
+                stderr = (proc.stderr or b"").decode("utf-8", errors="replace")
+                return {"error": f"openssl exited {proc.returncode}: {stderr.strip()[:200]}"}
             text = proc.stdout.decode("utf-8", errors="replace")
         except Exception as exc:  # noqa: BLE001
             return {"error": f"openssl failed: {exc}"}

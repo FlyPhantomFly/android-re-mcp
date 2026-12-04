@@ -35,7 +35,7 @@ import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
-from android_re_mcp.handlers.apkops import ApkOpsHandler
+from android_re_mcp.handlers.apkops import ApkOpsHandler, _coerce_int
 from android_re_mcp import guard
 from android_re_mcp.handlers.apkscan import (
     _read_entry,
@@ -246,7 +246,7 @@ class DexHandler:
         if args.get("scan"):
             cli_args += ["--scan"]
         if args.get("classes"):
-            limit = max(1, int(args.get("limit", 200) or 200))
+            limit = _coerce_int(args.get("limit"), 200, lo=1, hi=2000)
             cli_args += ["--classes", "--limit", str(limit)]
         result = self._run("dex_info", cli_args)
         if result.get("status") != "ok":
@@ -659,8 +659,8 @@ class DexHandler:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": f"method '{method}' not found in '{class_name}' (brace-matched slice)"}
 
-        offset = max(0, int(args.get("offset_lines", 0) or 0))
-        max_lines = max(1, min(int(args.get("max_lines", 400) or 400), 2000))
+        offset = _coerce_int(args.get("offset_lines"), 0, lo=0, hi=2**31 - 1)
+        max_lines = _coerce_int(args.get("max_lines"), 400, lo=1, hi=2000)
         window = lines[offset:offset + max_lines]
         numbered = "\n".join(f"{i:>4}| {line}" for i, line in
                             enumerate(window, start=offset + 1))
