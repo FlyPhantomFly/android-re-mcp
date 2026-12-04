@@ -27,7 +27,9 @@ from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers.apkscan import (
     _read_entry,
     entry_cap_mb,
+    read_entry_ex,
     read_file_capped,
+    skip_reason_text,
 )
 from android_re_mcp.paths import scratch_dir, tools_dir
 
@@ -238,11 +240,12 @@ class FlutterHandler:
                 with zipfile.ZipFile(apk_path) as zf:
                     target = f"lib/{abi}/libapp.so"
                     if target in zf.namelist():
-                        data = _read_entry(zf, zf.getinfo(target), entry_cap_mb())
+                        data, why = read_entry_ex(zf, zf.getinfo(target), entry_cap_mb())
                         if data is None:
-                            return {"status": "error", "tool": "dart_snapshot_info",
-                                    "error": (f"libapp.so is above the {entry_cap_mb()} MB "
-                                              "entry cap (raise ANDROID_RE_MCP_MAX_ENTRY_MB)")}
+                            error = (f"libapp.so is above the {entry_cap_mb()} MB "
+                                     "entry cap (raise ANDROID_RE_MCP_MAX_ENTRY_MB)"
+                                     if why == "over_cap" else f"libapp.so is {skip_reason_text(why)}")
+                            return {"status": "error", "tool": "dart_snapshot_info", "error": error}
             except Exception as exc:  # noqa: BLE001
                 return {"status": "error", "tool": "dart_snapshot_info", "error": str(exc)}
         else:

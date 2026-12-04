@@ -30,7 +30,13 @@ import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers import apkscan
-from android_re_mcp.handlers.apkscan import _env_max_mb, _open_zip, _printable_strings, _read_entry
+from android_re_mcp.handlers.apkscan import (
+    _env_max_mb,
+    _open_zip,
+    _printable_strings,
+    read_entry_ex,
+    skip_reason_text,
+)
 
 # Verbatim from the npm patterns.ts GOOGLE_PATTERNS (names + risks).
 _GOOGLE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
@@ -118,12 +124,12 @@ class GoogleServicesHandler:
             return {"present": False, "note": "not found in APK assets"}
 
         cap = _env_max_mb(apkscan.ENTRY_CAP_ENV, apkscan.DEFAULT_ENTRY_CAP_MB)
-        data = _read_entry(zf, entry, cap)
+        data, why = read_entry_ex(zf, entry, cap)
         if data is None:
             return {
                 "present": True,
                 "entry": entry.filename,
-                "parse_error": f"entry above the {cap} MB per-entry cap",
+                "parse_error": f"entry {skip_reason_text(why, cap)}",
             }
         try:
             parsed = json.loads(data.decode("utf-8", "replace"))
@@ -194,11 +200,11 @@ class GoogleServicesHandler:
         if entry is None:
             return {"present": False, "note": "resources.arsc not found in APK"}
         cap = _env_max_mb(apkscan.ENTRY_CAP_ENV, apkscan.DEFAULT_ENTRY_CAP_MB)
-        data = _read_entry(zf, entry, cap)
+        data, why = read_entry_ex(zf, entry, cap)
         if data is None:
             return {
                 "present": True,
-                "note": f"resources.arsc above the {cap} MB per-entry cap — scan skipped",
+                "note": f"resources.arsc {skip_reason_text(why, cap)} — scan skipped",
             }
         # strings -a -n 8 over the arsc, scanned with the Google patterns
         results = apkscan.scan_text(_printable_strings(data), _GOOGLE_PATTERNS)

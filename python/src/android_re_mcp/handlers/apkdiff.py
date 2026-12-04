@@ -32,7 +32,13 @@ import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers import apkscan
-from android_re_mcp.handlers.apkscan import PayloadTooLarge, _env_max_mb, _open_zip, _read_entry
+from android_re_mcp.handlers.apkscan import (
+    PayloadTooLarge,
+    _env_max_mb,
+    _open_zip,
+    read_entry_ex,
+    skip_reason_text,
+)
 from android_re_mcp.handlers.static import _load_androguard
 
 _LIST_CAP = 20
@@ -86,10 +92,10 @@ def _native_libs(zf: zipfile.ZipFile, notes: list[str], entry_cap: int) -> dict[
         match = _LIB_ENTRY.match(info.filename)
         if not match:
             continue
-        data = _read_entry(zf, info, entry_cap)
+        data, why = read_entry_ex(zf, info, entry_cap)
         digest: str | None = None
         if data is None:
-            notes.append(f"skipped: '{info.filename}' above the per-entry cap")
+            notes.append(f"skipped: '{info.filename}' {skip_reason_text(why)}")
         else:
             digest = hashlib.sha256(data).hexdigest()[:16]
         libs[info.filename] = {
@@ -272,9 +278,17 @@ class ApkDiffHandler:
             new_libs = _native_libs(new_zip, notes, entry_cap)
             lib_added = sorted(new_libs[n]["abi"] + "/" + new_libs[n]["basename"]
                                for n in new_libs if n not in old_libs)
+            # A library that could not be read on either side has no hash: it is
+            # unverified, not "unchanged" (None == None) and not "changed" (None != hash).
+            lib_unverified = sorted(new_libs[n]["abi"] + "/" + new_libs[n]["basename"]
+                                    for n in new_libs
+                                    if n in old_libs and (old_libs[n]["hash"] is None
+                                                          or new_libs[n]["hash"] is None))
             lib_changed = sorted(new_libs[n]["abi"] + "/" + new_libs[n]["basename"]
                                  for n in new_libs
-                                 if n in old_libs and old_libs[n]["hash"] != new_libs[n]["hash"])
+                                 if n in old_libs and old_libs[n]["hash"] is not None
+                                 and new_libs[n]["hash"] is not None
+                                 and old_libs[n]["hash"] != new_libs[n]["hash"])
             lib_removed = sorted(old_libs[n]["abi"] + "/" + old_libs[n]["basename"]
                                  for n in old_libs if n not in new_libs)
             output["native_libraries"] = {
@@ -283,10 +297,12 @@ class ApkDiffHandler:
                 "added": lib_added[:_LIST_CAP],
                 "changed": lib_changed[:_LIST_CAP],
                 "removed": lib_removed[:_LIST_CAP],
+                "unverified": lib_unverified[:_LIST_CAP],
                 "added_extra": max(0, len(lib_added) - _LIST_CAP),
                 "changed_extra": max(0, len(lib_changed) - _LIST_CAP),
                 "removed_extra": max(0, len(lib_removed) - _LIST_CAP),
-                "all_identical": not (lib_added or lib_changed or lib_removed),
+                "unverified_extra": max(0, len(lib_unverified) - _LIST_CAP),
+                "all_identical": not (lib_added or lib_changed or lib_removed or lib_unverified),
             }
 
             # ── Secrets (optional) ──────────────────────────────────────

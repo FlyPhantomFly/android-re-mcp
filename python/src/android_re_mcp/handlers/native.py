@@ -328,11 +328,11 @@ def apk_native_inventory(apk_path: str) -> dict:
                 "size": info.file_size,
                 "identified": match_known_lib(basename),
             }
-            data = apkscan._read_entry(zf, info, entry_cap)
+            data, why = apkscan.read_entry_ex(zf, info, entry_cap)
             if data is None:
                 lib["elf"] = None
-                lib["note"] = f"skipped: above the {entry_cap} MB per-entry cap"
-                notes.append(f"skipped: '{info.filename}' above the per-entry cap")
+                lib["note"] = f"skipped: {apkscan.skip_reason_text(why, entry_cap)}"
+                notes.append(f"skipped: '{info.filename}' {apkscan.skip_reason_text(why)}")
             else:
                 elf = inspect_elf(data)
                 lib["elf"] = elf

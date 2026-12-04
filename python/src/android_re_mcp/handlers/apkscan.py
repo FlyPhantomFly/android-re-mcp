@@ -74,14 +74,43 @@ def _open_zip(path: str) -> zipfile.ZipFile:
         raise zipfile.BadZipFile(f"cannot open {path} as a zip archive: {exc}") from exc
 
 
-def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap_mb: int) -> bytes | None:
-    """One entry under *cap_mb* MB (0 disables); None = skip."""
+def read_entry_ex(
+    zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap_mb: int
+) -> tuple[bytes | None, str | None]:
+    """One entry under *cap_mb* MB (0 disables): ``(data, None)`` or ``(None, reason)``.
+
+    The reason is ``over_cap``, ``corrupt`` (bad CRC, damaged deflate stream or
+    header), ``encrypted`` or ``unsupported`` (compression method). Hostile
+    APKs plant unreadable entries on purpose, so a caller that skips one must be
+    able to say why (pass-2 F-34: a bad CRC used to be reported as "above the cap").
+    """
     if entry_over_cap(info, cap_mb):
-        return None
+        return None, "over_cap"
     try:
-        return zf.read(info)
-    except Exception:  # noqa: BLE001 — corrupt entry: skip, don't fail the scan
-        return None
+        return zf.read(info), None
+    except NotImplementedError:
+        return None, "unsupported"
+    except RuntimeError as exc:  # zipfile signals an encrypted entry this way
+        text = str(exc).lower()
+        return None, "encrypted" if ("encrypted" in text or "password" in text) else "corrupt"
+    except Exception:  # noqa: BLE001 — BadZipFile (CRC/header), zlib.error, EOFError, OSError
+        return None, "corrupt"
+
+
+def skip_reason_text(reason: str | None, cap_mb: int | None = None) -> str:
+    """Words for a :func:`read_entry_ex` reason, for notes and error strings."""
+    if reason == "over_cap":
+        return f"above the {cap_mb} MB per-entry cap" if cap_mb else "above the per-entry cap"
+    return {
+        "corrupt": "unreadable (corrupt entry: bad CRC or damaged data)",
+        "encrypted": "unreadable (encrypted entry)",
+        "unsupported": "unreadable (unsupported compression method)",
+    }.get(reason or "", "unreadable")
+
+
+def _read_entry(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap_mb: int) -> bytes | None:
+    """One entry under *cap_mb* MB (0 disables); None = skip (see read_entry_ex for why)."""
+    return read_entry_ex(zf, info, cap_mb)[0]
 
 
 def sha256_file(path) -> str:
@@ -185,15 +214,15 @@ def scan_zip(
     for info in zf.infolist():
         name = info.filename
         if (dex and DEX_ENTRY_RX.match(name)) or (arsc and name == "resources.arsc"):
-            data = _read_entry(zf, info, entry_cap)
+            data, why = read_entry_ex(zf, info, entry_cap)
             if data is None:
-                notes.append(f"skipped: '{name}' above the per-entry cap")
+                notes.append(f"skipped: '{name}' {skip_reason_text(why)}")
                 continue
             absorb(scan_text(_printable_strings(data), patterns))
         elif text_assets and name.startswith("assets/") and name.endswith(DEFAULT_TEXT_EXTS):
-            data = _read_entry(zf, info, entry_cap)
+            data, why = read_entry_ex(zf, info, entry_cap)
             if data is None:
-                notes.append(f"skipped: '{name}' above the per-entry cap")
+                notes.append(f"skipped: '{name}' {skip_reason_text(why)}")
                 continue
             absorb(scan_text(data.decode("utf-8", "ignore"), patterns))
     return merged
