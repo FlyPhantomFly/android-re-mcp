@@ -199,3 +199,52 @@ def test_entry_cap_skips_oversized_entries(tmp_path, monkeypatch):
     assert nl["unverified"] == ["arm64-v8a/libhuge.so"] and nl["changed"] == []
     notes = result["output"]["archive"]["notes"]
     assert any("above the per-entry cap" in n for n in notes)
+
+
+# ── pass-2 F-43(a): a same-size edit is a change ───────────────────────────
+
+def test_a_same_size_content_edit_is_reported_as_changed(tmp_path):
+    old = _write_apk(tmp_path, "old.apk", {"AndroidManifest.xml": STUB_MANIFEST, "assets/config.txt": b"host=prod.example.com\n"})
+    new = _write_apk(tmp_path, "new.apk", {"AndroidManifest.xml": STUB_MANIFEST, "assets/config.txt": b"host=evil.example.com\n"})
+    assert len(b"prod.example.com") == len(b"evil.example.com")
+    out = apkdiff_mod.ApkDiffHandler().apk_diff({"old_path": old, "new_path": new, "skip_secrets": True})["output"]
+    arch = out["archive"]
+    assert arch["changed"] == 1
+    assert arch["changed_size"] == 0, "the size really is unchanged; the new key carries the edit"
+    assert "CRC-32" in arch["compared_by"]
+
+
+def test_identical_content_reports_no_change_by_either_measure(tmp_path):
+    files = {"AndroidManifest.xml": STUB_MANIFEST, "assets/a.txt": b"same bytes"}
+    old, new = _write_apk(tmp_path, "old.apk", files), _write_apk(tmp_path, "new.apk", files)
+    arch = apkdiff_mod.ApkDiffHandler().apk_diff({"old_path": old, "new_path": new, "skip_secrets": True})["output"]["archive"]
+    assert (arch["changed"], arch["changed_size"]) == (0, 0)
+
+
+# ── pass-2 F-43(b): Twilio SIDs need boundaries ────────────────────────────
+
+def _pattern(name):
+    return next(rx for label, rx, _risk in apkdiff_mod._SECRET_PATTERNS if label == name)
+
+
+def test_a_sha256_digest_is_not_a_twilio_sid():
+    digest = "a1b2" + "AC" + "567890ABCDEF1234567890ABCDEF1234" + "c" * 26  # 64 hex characters
+    assert len(digest) == 64 and int(digest, 16) >= 0
+    assert _pattern("Twilio Account SID").search(f"pin sha256 {digest}") is None
+
+
+def test_longer_runs_that_contain_a_sid_shaped_slice_are_not_sids():
+    assert _pattern("Twilio Account SID").search("AC" + "0123456789abcdef" * 2 + "0") is None  # 33 hex after AC
+    assert _pattern("Twilio Key SID").search("Qz" + "SK" + "0123456789abcdef" * 2 + "Zq") is None  # inside a base62 blob
+    assert _pattern("Twilio Key SID").search("SK" + "0123456789abcdef" * 2 + "0") is None
+    # the leading boundary on its own: nothing follows the 32 hex characters
+    assert _pattern("Twilio Account SID").search("xyAC" + "0123456789abcdef" * 2) is None
+    assert _pattern("Twilio Key SID").search("xySK" + "0123456789abcdef" * 2) is None
+
+
+def test_real_twilio_sids_still_match():
+    sid = "AC" + "0123456789abcdef" * 2
+    key = "SK" + "fedcba9876543210" * 2
+    assert _pattern("Twilio Account SID").search(f'sid="{sid}"').group(0) == sid
+    assert _pattern("Twilio Key SID").search(f"key: {key}\n").group(0) == key
+    assert _pattern("Twilio Account SID").search(sid).group(0) == sid  # a bare value on its own line

@@ -212,3 +212,25 @@ def test_missing_apktool_reports_missing_tool(tmp_path, monkeypatch):
     result = mod.ApiExtractorHandler().android_api_extractor({"apk_path": str(tmp_path / "x.apk")})
     assert result["status"] == "missing_tool"
     assert "apktool.jar not found" in result["error"]
+
+
+# ── pass-2 F-43(c): the OkHttp field match keeps the type ──────────────────
+
+def test_okhttp_fields_carry_the_full_declaration(tmp_path):
+    out = ApiExtractorHandler().android_api_extractor({"smali_dir": _smali_tree(tmp_path)})["output"]
+    assert out["okhttp3_fields"] == [
+        ".field private static final OKCLIENT:Lokhttp3/OkHttpClient;",
+        ".field public client:Lokhttp3/OkHttpClient;",
+    ]
+
+
+def test_okhttp_field_pattern_ends_at_the_type_terminator():
+    from android_re_mcp.handlers.apiextractor import _OKHTTP_FIELD
+
+    text = (".field private final client:Lokhttp3/OkHttpClient;\n"
+            ".field public static final JSON:Lokhttp3/MediaType; = null\n"
+            ".field private list:Ljava/util/List;\n")
+    assert [m.group(0) for m in _OKHTTP_FIELD.finditer(text)] == [
+        ".field private final client:Lokhttp3/OkHttpClient;",
+        ".field public static final JSON:Lokhttp3/MediaType;",
+    ]
