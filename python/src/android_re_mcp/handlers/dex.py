@@ -630,16 +630,23 @@ class DexHandler:
             except subprocess.TimeoutExpired:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": "jadx --single-class timed out after 600s"}
-            hits = sorted(cache_dir.rglob(f"{rel.rsplit('/', 1)[-1]}.java"))
-            if not hits and proc.returncode != 0:
+            # jadx writes <out>/sources/<pkg path>/<Class>.java, so the exact path is the answer
+            # (pass-2 F-30: the same-SimpleName rglob below found two files whenever another
+            # package's `a.java` was already cached, discarded both, and reported "no source"
+            # although sources/<pkg>/a.java existed — obfuscated apps hit that on most first reads)
+            source_file = next((c for c in candidates if c.is_file()), None)
+            hits = [] if source_file is not None else sorted(
+                cache_dir.rglob(f"{rel.rsplit('/', 1)[-1]}.java"))
+            if source_file is None and not hits and proc.returncode != 0:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": f"jadx failed on '{class_name}': "
                                  f"{(proc.stderr or proc.stdout).strip()[:400]}",
                         "hint": "use dex_read_class_outline for the structure (smali-level)"}
-            # A13: a same-SimpleName rglob hit is only the class's file
-            # when exactly one exists; several hits are ambiguous (the
-            # wrong package's file was returned as ok in 1.10.0)
-            source_file = hits[0] if len(hits) == 1 else None
+            # A13: for an output layout this code does not know, a same-SimpleName rglob hit
+            # is only the class's file when exactly one exists; several hits are ambiguous
+            # (the wrong package's file was returned as ok in 1.10.0)
+            if source_file is None:
+                source_file = hits[0] if len(hits) == 1 else None
             if source_file is not None:
                 try:
                     guard.resolve_inside(cache_dir, source_file, "the class source file")
