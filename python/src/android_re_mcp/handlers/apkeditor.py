@@ -36,6 +36,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.handlers.zipstruct import apkeditor_markers
 from android_re_mcp.paths import scratch_dir
@@ -69,7 +70,7 @@ class ApkEditorHandler:
         from android_re_mcp.config import apkeditor_jar
 
         jar = apkeditor_jar()
-        java = shutil.which("java")
+        java = find_cli("java")
         if not jar.is_file() or not java:
             return _missing()
         return jar, java

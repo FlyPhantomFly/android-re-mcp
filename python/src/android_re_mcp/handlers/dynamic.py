@@ -28,6 +28,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.frida_scripts.index import (
     get_categories,
@@ -60,7 +61,7 @@ def _dump_total_mb() -> int:
 
 
 def _check_tool(name: str) -> bool:
-    return shutil.which(name) is not None
+    return find_cli(name) is not None
 
 
 _STEALTH_ENDPOINT = "127.0.0.1:31337"
@@ -445,7 +446,7 @@ class DynamicHandler:
         # objection always talks to USB discovery — on a stealth-server setup
         # (ANDROID_RE_MCP_FRIDA_ENDPOINT) that is a different server, or the
         # jailed default server, so every objection call failed.
-        cmd = ["objection"]
+        cmd = [find_cli("objection") or "objection"]
         endpoint = frida_endpoint()
         if endpoint:
             host, _, port = endpoint.rpartition(":")
@@ -701,9 +702,10 @@ class DynamicHandler:
 
         # Determine frida version
         frida_version: Optional[str] = None
-        if _check_tool("frida"):
+        frida_cli = find_cli("frida")
+        if frida_cli:
             try:
-                r = subprocess.run(["frida", "--version"], capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
+                r = subprocess.run([frida_cli, "--version"], capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
                 frida_version = r.stdout.strip()
             except Exception:  # noqa: BLE001
                 pass
@@ -804,7 +806,7 @@ class DynamicHandler:
             decompressed_note = f"decompressed {server_binary.name} with lzma before pushing"
 
         # Push to device (serial goes to every adb call; 1.10.0 ignored it)
-        adb_cmd = ["adb"] + (["-s", serial] if serial else [])
+        adb_cmd = [find_cli("adb") or "adb"] + (["-s", serial] if serial else [])
         try:
             push = subprocess.run(
                 adb_cmd + ["push", str(push_path), remote_path],

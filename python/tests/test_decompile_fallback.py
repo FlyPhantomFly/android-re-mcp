@@ -7,6 +7,7 @@ a missing_tool; jadx errors pass through unchanged.
 
 from android_re_mcp.handlers import static as static_mod
 from android_re_mcp.handlers.static import StaticHandler
+from pathlib import Path
 
 
 class _Proc:
@@ -37,7 +38,7 @@ def test_jadx_available_uses_jadx(monkeypatch):
     assert result["tool"] == "jadx"
     assert result["output"]["engine"] == "jadx"
     assert result["output"]["out_dir"] == "/x/notes_jadx"
-    assert seen["cmd"][0] == "jadx"
+    assert Path(seen["cmd"][0]).name == "jadx"  # resolved through find_cli (F-06)
 
 
 def test_jadx_missing_falls_back_to_apktool(monkeypatch):

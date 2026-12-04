@@ -29,6 +29,7 @@ import subprocess
 import tempfile
 import time
 
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers import mapping as mapping_mod
 import zipfile
 from pathlib import Path
@@ -76,7 +77,7 @@ class DexHandler:
 
     def _require(self, tool: str) -> dict | tuple[str, str]:
         jar = tools_dir() / _JAR_NAME
-        java = shutil.which("java")
+        java = find_cli("java")
         if not jar.is_file():
             return {
                 "status": "missing_tool",
@@ -609,7 +610,7 @@ class DexHandler:
             guard.check_class_name(class_name)
         except guard.GuardError as exc:
             return {"status": "error", "tool": "dex_read_pseudocode", "error": str(exc)}
-        jadx = shutil.which("jadx")
+        jadx = find_cli("jadx")
         if jadx is None:
             return {"status": "missing_tool", "tool": "dex_read_pseudocode",
                     "error": "jadx not found on PATH.",

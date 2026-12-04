@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 600   # Blutter can be very slow on large apps
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers.apkscan import (
     _read_entry,
     entry_cap_mb,
@@ -61,7 +62,7 @@ def _tools_dir() -> Path:
 
 
 def _check(name: str) -> bool:
-    return shutil.which(name) is not None
+    return find_cli(name) is not None
 
 
 def _missing(tool: str, hint: str = "") -> dict:

@@ -9,6 +9,7 @@ is not attachable.
 from __future__ import annotations
 
 from android_re_mcp.handlers import dynamic
+from pathlib import Path
 
 
 class _Proc:
@@ -35,7 +36,7 @@ def test_endpoint_becomes_network_flags(monkeypatch):
     )
     assert result["status"] == "ok"
     cmd = captured["cmd"]
-    assert cmd[:1] == ["objection"]
+    assert Path(cmd[0]).name == "objection"  # resolved through find_cli (F-06)
     assert cmd[cmd.index("-N") + 1 : cmd.index("-N") + 3] == ["-h", "127.0.0.1"]
     assert cmd[cmd.index("-P") + 1] == "27043"
     assert cmd[cmd.index("-n") + 1] == "com.example.notes"

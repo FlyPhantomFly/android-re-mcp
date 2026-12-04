@@ -6,6 +6,8 @@ Tools: rasp_identify, rasp_bypass
 
 from __future__ import annotations
 
+from android_re_mcp.clitools import find_cli
+
 import logging
 import re
 from pathlib import Path
@@ -316,9 +318,7 @@ class RaspHandler:
         # Strategy 2: apkid output (if available) — finding lines only; the
         # header echoes the input path, and a path carrying a vendor word
         # must not become a detection.
-        import shutil
-
-        if shutil.which("apkid"):
+        if find_cli("apkid"):
             import subprocess
 
             try:

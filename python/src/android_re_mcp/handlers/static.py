@@ -33,10 +33,8 @@ _MATCH_TEXT_MAX = 2000
 
 
 def _check_tool(name: str) -> bool:
-    """Return True if *name* is available on PATH."""
-    import shutil
-
-    return shutil.which(name) is not None
+    """Resolve through the shared CLI resolver (check_tools parity)."""
+    return _find_cli(name) is not None
 
 
 def _missing(tool: str) -> dict:
@@ -117,12 +115,13 @@ class StaticHandler:
         (run ``android-re-mcp --setup`` to install jadx 1.5.6).
         """
         apk_path = args.get("apk_path", "")
-        if _check_tool("jadx"):
+        jadx_cli = _check_tool("jadx") and (_find_cli("jadx") or "jadx")
+        if jadx_cli:
             out_dir = str(Path(apk_path).with_suffix("")) + "_jadx"
 
             try:
                 proc = subprocess.run(
-                    ["jadx", "-d", out_dir, apk_path],
+                    [jadx_cli, "-d", out_dir, apk_path],
                     capture_output=True,
                     text=True, errors="replace",
                     timeout=_TIMEOUT_LONG,
@@ -522,7 +521,7 @@ class StaticHandler:
         reader_error: list[str] = []
         stderr_tmp = tempfile.TemporaryFile()
         proc = subprocess.Popen(
-            ["rg", "--json", "--text", "-e", pattern, "--", path],
+            [_find_cli("rg") or "rg", "--json", "--text", "-e", pattern, "--", path],
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
             stderr=stderr_tmp,
             text=True, errors="replace",

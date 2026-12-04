@@ -21,11 +21,11 @@ authority on what the jar is.
 from __future__ import annotations
 
 import hashlib
-import shutil
 import subprocess
 from pathlib import Path
 from typing import Optional, Union
 
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.paths import tools_dir
 
 
@@ -82,7 +82,7 @@ def resolve_apktool(tool: str = "apktool") -> Union[dict, tuple[list[str], str]]
                 "hint": ("Run android-re-mcp --setup, or install_tool apktool to replace "
                          "it; a system apktool on PATH is not used"),
             }
-    java = shutil.which("java")
+    java = find_cli("java")
     if java is None:
         return {
             "status": "missing_tool",

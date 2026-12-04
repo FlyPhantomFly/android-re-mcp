@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers.apkscan import read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
@@ -34,7 +35,7 @@ def _tools_dir() -> Path:
 
 
 def _check(name: str) -> bool:
-    return shutil.which(name) is not None
+    return find_cli(name) is not None
 
 
 def _missing(tool: str, hint: str = "") -> dict:
@@ -771,7 +772,7 @@ class NativeHandler:
                 dumper_bin = p
                 break
         if dumper_bin is None and _check("Il2CppDumper"):
-            dumper_bin = Path(shutil.which("Il2CppDumper"))  # type: ignore[arg-type]
+            dumper_bin = Path(find_cli("Il2CppDumper"))  # type: ignore[arg-type]
 
         if dumper_bin is None:
             return {

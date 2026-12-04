@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import queue
-import shutil
 import subprocess
 import threading
 import time
@@ -30,9 +29,7 @@ _TIMEOUT = 120
 
 
 def _check_adb() -> bool:
-    import shutil
-
-    return shutil.which("adb") is not None
+    return find_cli("adb") is not None
 
 
 def _missing_adb() -> dict:
@@ -44,7 +41,7 @@ def _missing_adb() -> dict:
 
 
 def _adb(*args: str, serial: Optional[str] = None, timeout: int = _TIMEOUT) -> subprocess.CompletedProcess:
-    cmd = ["adb"]
+    cmd = [find_cli("adb") or "adb"]
     if serial:
         cmd += ["-s", serial]
     cmd += list(args)
@@ -202,7 +199,7 @@ class DeviceHandler:
         filter_str = args.get("filter", "*:V")
         serial = args.get("serial")
 
-        cmd = ["adb"]
+        cmd = [find_cli("adb") or "adb"]
         if serial:
             cmd += ["-s", serial]
         cmd += ["logcat", *filter_str.split()]
@@ -511,7 +508,7 @@ class DeviceHandler:
             record_file:  path to record a .mp4 (optional)
             no_display:   if true, run headless (record only)
         """
-        if not shutil.which("scrcpy"):
+        if not find_cli("scrcpy"):
             return {
                 "status": "missing_tool",
                 "tool": "scrcpy",
@@ -529,7 +526,7 @@ class DeviceHandler:
         record_file = args.get("record_file", "")
         no_display = bool(args.get("no_display", False))
 
-        cmd = ["scrcpy", f"--video-bit-rate={bitrate}M", f"--max-fps={max_fps}"]
+        cmd = [find_cli("scrcpy") or "scrcpy", f"--video-bit-rate={bitrate}M", f"--max-fps={max_fps}"]
         if serial:
             cmd += ["--serial", serial]
         if record_file:
@@ -581,7 +578,7 @@ class DeviceHandler:
                                str(scratch_dir("screenshots") / f"screenshot_{int(time.time())}.png"))
         serial = args.get("serial", "")
 
-        cmd = ["adb"]
+        cmd = [find_cli("adb") or "adb"]
         if serial:
             cmd += ["-s", serial]
         cmd += ["exec-out", "screencap", "-p"]
