@@ -17,6 +17,10 @@ node_modules/
 # apktool / decompiled output folders
 *_decompiled/
 
+# apkleaks reports (the handler writes them into the private scratch dir;
+# never track one beside an APK)
+*_apkleaks.json
+
 # local-only planning docs (shared with android-unidbg-mcp; do not publish)
 mcp_consideration.md
 mcp-playbook.md
