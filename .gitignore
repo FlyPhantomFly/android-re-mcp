@@ -17,6 +17,8 @@ node_modules/
 
 # apktool / decompiled output folders
 *_decompiled/
+*_apktool/
+*_jadx/
 
 # apkleaks reports (the handler writes them into the private scratch dir;
 # never track one beside an APK)
