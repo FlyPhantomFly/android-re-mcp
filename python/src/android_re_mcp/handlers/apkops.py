@@ -26,6 +26,7 @@ import subprocess
 import time
 import zipfile
 import zlib
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
@@ -780,12 +781,32 @@ class ApkOpsHandler:
             except zipfile.BadZipFile as exc:
                 blockers.append({"code": "APK_NOT_A_ZIP", "message": f"bad zip: {exc}"})
         if manifest_bytes is not None:
-            # minimal sanity: binary AXML magic
-            stats["manifest_ok"] = manifest_bytes[:4] in (b"\x03\x00\x08\x00", b"\x00\x00\x08\x00")
-            if not stats["manifest_ok"]:
-                blockers.append({"code": "MANIFEST_UNPARSEABLE",
-                                 "message": "AndroidManifest.xml is not binary AXML",
-                                 "fix_hint": "check the decompile; manifest_parse can confirm"})
+            # A decoded tree's manifest is TEXT XML (apktool decodes it);
+            # a built APK's manifest is binary AXML. Accept the world each
+            # actually comes from: text XML (well-formed) or the AXML
+            # magic for a decoded tree, AXML magic for a built APK. A
+            # healthy apktool decode used to raise MANIFEST_UNPARSEABLE
+            # because the text-XML manifest failed the binary-magic test.
+            if smali_dir:
+                if manifest_bytes[:4] in (b"\x03\x00\x08\x00", b"\x00\x00\x08\x00"):
+                    stats["manifest_ok"] = True
+                else:
+                    try:
+                        ET.fromstring(manifest_bytes)
+                        stats["manifest_ok"] = True
+                    except ET.ParseError as exc:
+                        stats["manifest_ok"] = False
+                        blockers.append({
+                            "code": "MANIFEST_UNPARSEABLE",
+                            "message": (f"AndroidManifest.xml is neither binary AXML "
+                                        f"nor well-formed text XML: {exc}"),
+                            "fix_hint": "check the decompile; manifest_parse can confirm"})
+            else:
+                stats["manifest_ok"] = manifest_bytes[:4] in (b"\x03\x00\x08\x00", b"\x00\x00\x08\x00")
+                if not stats["manifest_ok"]:
+                    blockers.append({"code": "MANIFEST_UNPARSEABLE",
+                                     "message": "AndroidManifest.xml is not binary AXML",
+                                     "fix_hint": "check the decompile; manifest_parse can confirm"})
 
         # 2b. APKEditor-style archive hostility (fake encryption, marker
         # paths, path aliases) — stdlib inspection, no jar, no aapt2
@@ -823,55 +844,91 @@ class ApkOpsHandler:
                                  "message": "aapt2 not found — resource compile check skipped",
                                  "fix_hint": "install Android build-tools and put aapt2 on PATH"})
 
-        # 4. dex sanity via dexfile-cli (jar present) on the apk or decompile sources
+        # 4. dex sanity: for a built APK the classes*.dex entries are
+        # checked (magic always, dexfile-cli when available); for a
+        # decoded tree apktool produces smali*/ directories with .smali
+        # sources, so THAT is what gets counted — the old
+        # `smali_classes*.dex` glob never matched anything and the stage
+        # read as a pass with zero files checked.
         jar = tools_dir() / "dexfile-cli.jar"
         java = shutil.which("java")
         dex_ok = None
-        if jar.is_file() and java:
+        if smali_dir:
+            smali_dirs = [d for d in sorted(base.glob("smali*")) if d.is_dir()]
+            smali_files = [p for d in smali_dirs for p in sorted(d.rglob("*.smali"))]
+            stats["smali_files_checked"] = len(smali_files)
+            if not smali_dirs:
+                warnings.append({
+                    "code": "NO_SMALI_DIRS",
+                    "message": ("no smali/ or smali_classes*/ directories in the decompile "
+                                "(resources-only decode?) — the dex stage checked nothing"),
+                    "fix_hint": "re-run apk_decompile without mode=resources"})
+            elif not smali_files:
+                blockers.append({
+                    "code": "SMALI_EMPTY",
+                    "message": "smali directories exist but contain no .smali files",
+                    "fix_hint": "check the decompile; an empty smali tree cannot rebuild"})
+            else:
+                dex_ok = True
+        elif apk_path and Path(apk_path).is_file():
             dex_files: list[Path] = []
-            if smali_dir:
-                dex_files = sorted(base.glob("smali_classes*.dex")) + sorted(base.glob("classes*.dex"))
-            elif apk_path and Path(apk_path).is_file():
-                try:
-                    with zipfile.ZipFile(apk_path) as z:
-                        scratch = Path(data_dir()) / "build-check"
-                        scratch.mkdir(parents=True, exist_ok=True)
-                        # previous runs' dexes live here too — start clean so a
-                        # stale dex never re-enters the check (R7-15)
-                        for stale in scratch.iterdir():
-                            stale.unlink(missing_ok=True)
-                        cap = entry_cap_mb()
-                        for name in z.namelist():
-                            if name.startswith("classes") and name.endswith(".dex"):
-                                data = _read_entry(z, z.getinfo(name), cap)
-                                if data is None:
-                                    continue
-                                p = scratch / Path(name).name
-                                p.write_bytes(data)
-                                dex_files.append(p)
-                except NotImplementedError as exc:
-                    # CPython refuses a tampered "version needed to extract";
-                    # Android ignores the field. Surface it, don't crash.
-                    blockers.append({"code": "APK_NOT_A_ZIP",
-                                     "message": f"unsupported zip: {exc} (Android "
-                                                "ignores the field)"})
-                except zipfile.BadZipFile:
-                    pass
-            failures = []
-            for dex_file in dex_files[:12]:
-                r = self._run_dex_info(jar, java, str(dex_file))
-                if r.get("status") != "ok":
-                    failures.append({"file": Path(dex_file).name, "error": r.get("error", "")[:200]})
-            dex_ok = not failures
-            stats["dex_ok"] = dex_ok
+            try:
+                with zipfile.ZipFile(apk_path) as z:
+                    scratch = Path(data_dir()) / "build-check"
+                    scratch.mkdir(parents=True, exist_ok=True)
+                    # previous runs' dexes live here too — start clean so a
+                    # stale dex never re-enters the check (R7-15)
+                    for stale in scratch.iterdir():
+                        stale.unlink(missing_ok=True)
+                    cap = entry_cap_mb()
+                    for name in z.namelist():
+                        if name.startswith("classes") and name.endswith(".dex"):
+                            data = _read_entry(z, z.getinfo(name), cap)
+                            if data is None:
+                                continue
+                            p = scratch / Path(name).name
+                            p.write_bytes(data)
+                            dex_files.append(p)
+            except NotImplementedError as exc:
+                # CPython refuses a tampered "version needed to extract";
+                # Android ignores the field. Surface it, don't crash.
+                blockers.append({"code": "APK_NOT_A_ZIP",
+                                 "message": f"unsupported zip: {exc} (Android "
+                                            "ignores the field)"})
+            except zipfile.BadZipFile:
+                pass
+
             stats["dex_files_checked"] = len(dex_files)
-            if failures:
-                blockers.append({"code": "DEX_UNREADABLE", "message": json.dumps(failures)[:800],
-                                 "fix_hint": "dex_info on each file for the full error"})
-        else:
-            warnings.append({"code": "DEXFILE_CLI_MISSING",
-                             "message": "dexfile-cli.jar/java not available — dex sanity skipped",
-                             "fix_hint": "run android-re-mcp --setup"})
+            if not dex_files:
+                warnings.append({
+                    "code": "NO_DEX_ENTRIES",
+                    "message": ("no classes*.dex entries in the archive — the dex stage "
+                                "checked nothing (split APK or resources-only artifact?)")})
+            else:
+                failures = []
+                for dex_file in dex_files[:12]:
+                    # cheap magic check first: a non-dex blob must fail
+                    # even without the jar
+                    if dex_file.read_bytes()[:4] != b"dex\n":
+                        failures.append({"file": dex_file.name,
+                                         "error": "no dex magic (file does not start with 'dex\\n')"})
+                        continue
+                    if jar.is_file() and java:
+                        r = self._run_dex_info(jar, java, str(dex_file))
+                        if r.get("status") != "ok":
+                            failures.append({"file": dex_file.name,
+                                             "error": r.get("error", "")[:200]})
+                dex_ok = not failures
+                if failures:
+                    blockers.append({"code": "DEX_UNREADABLE", "message": json.dumps(failures)[:800],
+                                     "fix_hint": "dex_info on each file for the full error"})
+                if not (jar.is_file() and java):
+                    warnings.append({"code": "DEXFILE_CLI_MISSING",
+                                     "message": "dexfile-cli.jar/java not available — "
+                                                "only the magic check ran",
+                                     "fix_hint": "run android-re-mcp --setup"})
+        if dex_ok is not None:
+            stats["dex_ok"] = dex_ok
 
         ok = not blockers
         return {"status": "ok", "tool": "apk_build_check",

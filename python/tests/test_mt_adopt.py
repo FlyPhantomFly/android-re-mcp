@@ -447,11 +447,87 @@ def test_native_patch_instructions_too_long_rejected(tmp_path):
 
 # ── apk_build_check ───────────────────────────────────────────────────────
 
-def test_build_check_clean_dir(tmp_path):
-    (tmp_path / "AndroidManifest.xml").write_bytes(b"\x03\x00\x08\x00fake-axml")
-    out = ApkOpsHandler().apk_build_check({"smali_dir": str(tmp_path)})["output"]
+def _decoded_tree(tmp_path: Path) -> Path:
+    """The real apktool 2.12.1 decode of notesdemo.apk (live-captured
+    fixture — see fixtures/apktool_decode_PROVENANCE.md)."""
+    import tarfile
+    with tarfile.open(Path(__file__).parent / "fixtures"
+                      / "notesdemo_apktool_decode.tar.gz") as t:
+        t.extractall(tmp_path)
+    return tmp_path / "dec"
+
+
+def test_build_check_real_decoded_tree_has_no_false_blockers(tmp_path):
+    """F-03: the text-XML manifest of a healthy apktool decode must not
+    raise MANIFEST_UNPARSEABLE, and the smali sources must be counted."""
+    dec = _decoded_tree(tmp_path)
+    out = ApkOpsHandler().apk_build_check({"smali_dir": str(dec)})["output"]
+    assert out["blockers"] == [], [b["code"] for b in out["blockers"]]
     assert out["stats"]["manifest_ok"] is True
-    assert out["ok"] is True  # no blockers
+    assert out["stats"]["smali_files_checked"] == 1  # Notes.smali
+    assert out["stats"]["dex_ok"] is True
+
+
+def test_build_check_text_manifest_accepted_in_decoded_tree(tmp_path):
+    (tmp_path / "AndroidManifest.xml").write_text(
+        '<?xml version="1.0" encoding="utf-8"?>\n<manifest package="com.x"/>')
+    smali = tmp_path / "smali" / "com" / "x"
+    smali.mkdir(parents=True)
+    (smali / "A.smali").write_text(".class public Lcom/x/A;\n.super Ljava/lang/Object;\n")
+    out = ApkOpsHandler().apk_build_check({"smali_dir": str(tmp_path)})["output"]
+    assert out["ok"] is True
+    assert out["stats"]["manifest_ok"] is True
+
+
+def test_build_check_corrupt_manifest_still_blocks(tmp_path):
+    """Neither text XML nor binary AXML — must block in either world."""
+    (tmp_path / "AndroidManifest.xml").write_bytes(b"garbage not xml at all")
+    out = ApkOpsHandler().apk_build_check({"smali_dir": str(tmp_path)})["output"]
+    assert any(b["code"] == "MANIFEST_UNPARSEABLE" for b in out["blockers"])
+
+
+def test_build_check_empty_smali_blocks(tmp_path):
+    (tmp_path / "AndroidManifest.xml").write_text('<manifest package="com.x"/>')
+    (tmp_path / "smali").mkdir()
+    out = ApkOpsHandler().apk_build_check({"smali_dir": str(tmp_path)})["output"]
+    assert any(b["code"] == "SMALI_EMPTY" for b in out["blockers"])
+
+
+def test_build_check_missing_smali_dirs_warns(tmp_path):
+    (tmp_path / "AndroidManifest.xml").write_text('<manifest package="com.x"/>')
+    out = ApkOpsHandler().apk_build_check({"smali_dir": str(tmp_path)})["output"]
+    assert any(w["code"] == "NO_SMALI_DIRS" for w in out["warnings"])
+    assert out["stats"].get("dex_ok") is None  # zero files checked ≠ pass
+
+
+def test_build_check_built_apk_manifest_magic_still_checked(tmp_path):
+    """A BUILT APK keeps the binary-AXML rule: a text-XML manifest entry
+    in an APK is wrong (apktool b writes binary)."""
+    apk = tmp_path / "built.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", '<manifest package="com.x"/>')
+        z.writestr("classes.dex", b"dex\n035\x00" + b"\x00" * 40)
+    out = ApkOpsHandler().apk_build_check({"apk_path": str(apk)})["output"]
+    assert any(b["code"] == "MANIFEST_UNPARSEABLE" for b in out["blockers"])
+
+
+def test_build_check_built_apk_bad_dex_magic_blocks(tmp_path):
+    apk = tmp_path / "built2.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00fake-axml")
+        z.writestr("classes.dex", b"not a dex at all")
+    out = ApkOpsHandler().apk_build_check({"apk_path": str(apk)})["output"]
+    assert any(b["code"] == "DEX_UNREADABLE" for b in out["blockers"])
+    assert out["stats"]["dex_ok"] is False
+
+
+def test_build_check_zero_dex_entries_never_passes(tmp_path):
+    apk = tmp_path / "nodex.apk"
+    with zipfile.ZipFile(apk, "w") as z:
+        z.writestr("AndroidManifest.xml", b"\x03\x00\x08\x00fake-axml")
+    out = ApkOpsHandler().apk_build_check({"apk_path": str(apk)})["output"]
+    assert any(w["code"] == "NO_DEX_ENTRIES" for w in out["warnings"])
+    assert out["stats"].get("dex_ok") is None  # nothing checked ≠ ok
 
 
 def test_build_check_flags_bak_and_missing_manifest(tmp_path):
@@ -459,6 +535,16 @@ def test_build_check_flags_bak_and_missing_manifest(tmp_path):
     out = ApkOpsHandler().apk_build_check({"smali_dir": str(tmp_path)})["output"]
     assert any(b["code"] == "MANIFEST_MISSING" for b in out["blockers"])
     assert any(w["code"] == "PENDING_EDITS" for w in out["warnings"])
+
+
+def test_build_check_real_built_apk_clean():
+    """End to end on the committed real signed APK: no false blockers, the
+    dex stage actually checked the classes dex."""
+    apk = Path(__file__).parent / "fixtures" / "notesdemo_debugSigned.apk"
+    out = ApkOpsHandler().apk_build_check({"apk_path": str(apk)})["output"]
+    assert out["blockers"] == [], [b["code"] for b in out["blockers"]]
+    assert out["stats"]["dex_files_checked"] == 1
+    assert out["stats"]["dex_ok"] is True
 
 
 # ── resource tools (androguard-gated) ─────────────────────────────────────
