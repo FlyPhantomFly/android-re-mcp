@@ -386,9 +386,17 @@ class DexHandler:
                     # every op matched nothing: the CLI still exits 0, but a
                     # plain ok-with-next-step would read as success
                     payload["unmatched_ops"] = zero
+                    payload["unmatched_op_indexes"] = list(range(len(ops)))
                     result["status"] = "warning"
                 elif zero:
                     payload["unmatched_ops"] = zero
+                    # F-16 wrapper round: per-op counts (dexfile-cli with the
+                    # matched-per-op counting) make two same-type ops differ;
+                    # the 0-based indexes name the failed ones. Older jars
+                    # report per-type counts — the same shape, coarser values.
+                    payload["unmatched_op_indexes"] = [
+                        i for i, op in enumerate(ops)
+                        if isinstance(op, dict) and not (op.get("matched") or 0)]
                     payload["next_step"] = ("zip the patched dex back into an APK copy, "
                                             "then apk_sign")
                 else:
