@@ -17,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+from android_re_mcp.clitools import find_cli
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -381,7 +383,7 @@ def install_tool(tool_name: str) -> dict:
 
     npm_pkg = _NPM_TOOLS.get(tool_name)
     if npm_pkg:
-        if shutil.which("npm"):
+        if find_cli("npm"):
             return _npm_install(tool_name, npm_pkg)
         return {"status": "error", "error": "npm not found. Install Node.js first."}
 

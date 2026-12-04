@@ -30,6 +30,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers import zipstruct
 from android_re_mcp.handlers.apkscan import (
     ENTRY_CAP_ENV,
@@ -72,7 +73,7 @@ class ApkOpsHandler:
                 "the field; apksigner may still verify it)")
         except zipfile.BadZipFile:
             pass
-        apksigner = shutil.which("apksigner")
+        apksigner = find_cli("apksigner")
         if apksigner:
             try:
                 proc = subprocess.run(
@@ -106,7 +107,7 @@ class ApkOpsHandler:
                 "(install Android build-tools for the full picture)")
 
         # openssl path for subject/issuer/validity/key details from META-INF certs
-        openssl = shutil.which("openssl")
+        openssl = find_cli("openssl")
         meta_signers = self._meta_inf_signers(apk_path)
         if openssl and meta_signers:
             try:
@@ -851,7 +852,7 @@ class ApkOpsHandler:
         # `smali_classes*.dex` glob never matched anything and the stage
         # read as a pass with zero files checked.
         jar = tools_dir() / "dexfile-cli.jar"
-        java = shutil.which("java")
+        java = find_cli("java")
         dex_ok = None
         if smali_dir:
             smali_dirs = [d for d in sorted(base.glob("smali*")) if d.is_dir()]
@@ -936,7 +937,7 @@ class ApkOpsHandler:
 
     @staticmethod
     def _find_aapt2() -> str | None:
-        found = shutil.which("aapt2")
+        found = find_cli("aapt2")
         if found:
             return found
         # standard SDK layout: $ANDROID_HOME/build-tools/<ver>/aapt2

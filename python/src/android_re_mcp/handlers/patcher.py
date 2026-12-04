@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.config import load_config, signer_jar
 from android_re_mcp.handlers.signing import (
     is_fresh,
@@ -40,7 +41,7 @@ def _gadgets_dir() -> Path:
 
 
 def _check(name: str) -> bool:
-    return shutil.which(name) is not None
+    return find_cli(name) is not None
 
 
 def _get_signing_config() -> dict:

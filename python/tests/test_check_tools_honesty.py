@@ -196,7 +196,7 @@ def test_dexfile_cli_used_by_covers_every_jar_tool():
 
 
 def test_java_jar_hint_is_per_tool(tmp_path, monkeypatch):
-    monkeypatch.setattr(ct.shutil, "which", lambda name: "/usr/bin/java")
+    monkeypatch.setattr(ct, "find_cli", lambda name: "/usr/bin/java")
     status = ct._check_java_jar(
         "dexfile-cli",
         str(tmp_path / "missing.jar"),
@@ -210,7 +210,7 @@ def test_java_jar_hint_is_per_tool(tmp_path, monkeypatch):
 
 
 def test_java_jar_java_hint_is_per_tool(monkeypatch):
-    monkeypatch.setattr(ct.shutil, "which", lambda name: None)
+    monkeypatch.setattr(ct, "find_cli", lambda name: None)
     status = ct._check_java_jar(
         "dexfile-cli", "/x/dexfile-cli.jar", java_hint="install JDK 17+"
     )

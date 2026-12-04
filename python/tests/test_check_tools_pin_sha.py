@@ -18,7 +18,7 @@ from android_re_mcp.setup import check_tools as ct
 
 @pytest.fixture
 def fake_java(monkeypatch):
-    monkeypatch.setattr(ct.shutil, "which", lambda cmd: "/fake/java" if cmd == "java" else None)
+    monkeypatch.setattr(ct, "find_cli", lambda cmd: "/fake/java" if cmd == "java" else None)
     monkeypatch.setattr(ct, "_probe_java_version", lambda java: (17, 0))
 
 

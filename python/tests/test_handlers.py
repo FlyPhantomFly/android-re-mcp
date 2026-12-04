@@ -7,6 +7,7 @@ from android_re_mcp.handlers import native as native_mod
 from android_re_mcp.handlers import network as network_mod
 from android_re_mcp.handlers import static as static_mod
 from android_re_mcp.setup import install_tool as inst
+from pathlib import Path
 
 
 def test_memory_roundtrip_and_traversal(isolated_env):
@@ -54,7 +55,7 @@ def test_search_strings_cannot_inject_rg_options(monkeypatch):
     monkeypatch.setattr(static_mod.subprocess, "Popen", fake_popen)
     static_mod.StaticHandler().search_strings({"pattern": "--pre=/tmp/evil.sh", "path": "/work"})
     cmd = seen["cmd"]
-    assert cmd[:2] == ["rg", "--json"]
+    assert Path(cmd[0]).name == "rg" and cmd[1] == "--json"  # resolved argv (F-06)
     assert cmd[cmd.index("-e") + 1] == "--pre=/tmp/evil.sh"
     assert cmd[-2:] == ["--", "/work"]
 

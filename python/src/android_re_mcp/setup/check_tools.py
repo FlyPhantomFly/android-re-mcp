@@ -14,7 +14,6 @@ import hashlib
 import importlib
 import json
 import re
-import shutil
 import subprocess
 import sys
 from contextvars import ContextVar
@@ -272,7 +271,7 @@ def _check_java_jar(
     them.
     """
     used_by = used_by or []
-    java_path = shutil.which("java")
+    java_path = find_cli("java")
     if java_path is None:
         return ToolStatus(
             name=display_name, kind="java_jar", available=False, used_by=used_by,

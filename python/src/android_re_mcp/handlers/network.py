@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from android_re_mcp.clitools import find_cli
 from android_re_mcp.paths import captures_dir
 
 logger = logging.getLogger(__name__)
@@ -36,9 +37,7 @@ _BOOT_POLL_MAX = 50  # ~150 s, then the honest failure
 
 
 def _check_tool(name: str) -> bool:
-    import shutil
-
-    return shutil.which(name) is not None
+    return find_cli(name) is not None
 
 
 def _missing(tool: str) -> dict:
@@ -177,7 +176,7 @@ class NetworkHandler:
             # closes here instead of lingering for the life of the server.
             with open(err_file, "ab") as err_fh:
                 self._mitm_proc = subprocess.Popen(
-                    ["mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
+                    [find_cli("mitmdump") or "mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
                     stdout=subprocess.DEVNULL,
                     stderr=err_fh,
                     stdin=subprocess.DEVNULL,
@@ -307,8 +306,9 @@ class NetworkHandler:
 
         if not _check_tool("openssl"):
             return _missing("openssl")
+        openssl_cli = find_cli("openssl") or "openssl"
         subject = subprocess.run(
-            ["openssl", "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject"],
+            [openssl_cli, "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject"],
             capture_output=True, text=True, errors="replace", timeout=30, stdin=subprocess.DEVNULL,
         )
         if subject.returncode != 0:
@@ -319,7 +319,7 @@ class NetworkHandler:
                          f"{(subject.stderr or subject.stdout or '').strip()[:200]}",
             }
         hashed = subprocess.run(
-            ["openssl", "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject_hash_old"],
+            [openssl_cli, "x509", "-inform", "PEM", "-in", str(pem), "-noout", "-subject_hash_old"],
             capture_output=True, text=True, errors="replace", timeout=30, stdin=subprocess.DEVNULL,
         )
         cert_hash = (hashed.stdout or "").strip()

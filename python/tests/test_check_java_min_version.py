@@ -20,7 +20,7 @@ def java_env(monkeypatch, tmp_path):
     """Pin `shutil.which("java")` and fake `java -version` output."""
     jar = tmp_path / "dexfile-cli.jar"
     jar.write_bytes(b"PK\x03\x04")  # exists, content irrelevant here
-    monkeypatch.setattr(ct.shutil, "which", lambda cmd: "/fake/java" if cmd == "java" else None)
+    monkeypatch.setattr(ct, "find_cli", lambda cmd: "/fake/java" if cmd == "java" else None)
     return jar
 
 
@@ -72,7 +72,7 @@ def test_unparseable_fails_open(java_env, monkeypatch):
 
 
 def test_java_not_found_branch_distinct(java_env, monkeypatch):
-    monkeypatch.setattr(ct.shutil, "which", lambda cmd: None)
+    monkeypatch.setattr(ct, "find_cli", lambda cmd: None)
     status = ct._check_java_jar("dexfile-cli", str(java_env), min_java=(17, 0))
     assert status.available is False
     assert status.error == "java not found on PATH — required to run the jar", \
