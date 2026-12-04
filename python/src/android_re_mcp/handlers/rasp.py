@@ -318,12 +318,13 @@ class RaspHandler:
         # Strategy 2: apkid output (if available) — finding lines only; the
         # header echoes the input path, and a path carrying a vendor word
         # must not become a detection.
-        if find_cli("apkid"):
+        apkid_cli = find_cli("apkid")
+        if apkid_cli:
             import subprocess
 
             try:
                 proc = subprocess.run(
-                    ["apkid", apk_path],
+                    [apkid_cli, apk_path],
                     capture_output=True,
                     text=True, errors="replace",
                     timeout=120,

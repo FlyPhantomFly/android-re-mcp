@@ -350,7 +350,11 @@ class SoSecHandler:
             return loaded
         name, data = loaded[:2]
 
-        depth = max(1, min(int(args.get("depth", 5) or 5), 20))
+        raw = args.get("depth")
+        try:
+            depth = max(1, min(int(raw) if raw is not None else 5, 20))
+        except (TypeError, ValueError):
+            depth = 5
         needle = str(args.get("filter", "") or "").lower()
 
         machine = _elf_machine(data)
