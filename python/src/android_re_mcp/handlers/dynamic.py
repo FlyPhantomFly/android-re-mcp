@@ -216,6 +216,18 @@ class DynamicHandler:
         except Exception:  # noqa: BLE001 — best effort; the session is going away
             pass
         self._frida_session = None
+        # the script belonged to the detached session: keeping the slot
+        # made frida_status report script_loaded for a session with no
+        # script after a re-attach/respawn without one
+        self._frida_script = None
+
+    def _reset_frida_state(self) -> None:
+        """Clear every session-scoped slot (failure paths that killed or
+        detached the session must not leave stale claims behind)."""
+        self._frida_session = None
+        self._frida_device = None
+        self._frida_script = None
+        self._attached_package = None
 
     def frida_spawn(self, args: dict) -> dict:
         """Spawn an app with Frida and optionally inject a script."""
@@ -263,8 +275,7 @@ class DynamicHandler:
                 killed = True
             except Exception:  # noqa: BLE001 — best effort
                 killed = False
-            self._frida_session = None
-            self._frida_device = None
+            self._reset_frida_state()
             return {"status": "error", "tool": "frida", "error": str(exc),
                     "output": {"package": package, "pid": pid, "killed": killed}}
 
@@ -626,10 +637,7 @@ class DynamicHandler:
         if self._frida_session is not None:
             # a new session replaces the old one — detach it first so its
             # hooks die with it instead of leaking (R7-11)
-            try:
-                self._frida_session.detach()
-            except Exception:  # noqa: BLE001 — already gone
-                pass
+            self._detach_existing()
 
         pid = None
         try:
@@ -678,6 +686,9 @@ class DynamicHandler:
                     device.resume(pid)
                 except Exception:  # noqa: BLE001 — best effort
                     pass
+            # the (already detached) session and its slots must not stay
+            # assigned: frida_status kept reporting the dead session
+            self._reset_frida_state()
             return {"status": "error", "tool": "frida_hluda", "error": str(exc),
                     "hint": ("Start a matching hluda server on port 27043. StrongR-Frida has "
                              "no published 17.x binaries; use the stealth msgsvc setup or a "
