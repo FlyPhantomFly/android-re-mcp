@@ -95,12 +95,17 @@ _ENGINE_TO_SDK: dict[str, str] = {
     "890a5fca2e34db413be624fc83aeea8e61d42ce6": "2.8.1",
 }
 
-# Dart snapshot magic bytes → Dart version range
+# Every Dart snapshot header starts with the int32 Snapshot::kMagicValue
+# 0xdcdcf5f5 (dart-lang/sdk runtime/vm/snapshot.h), stored little-endian, in
+# every Dart version. It says "this is a Dart snapshot", not which version or
+# whether it is AOT or JIT — the old table's other magics and version ranges
+# were not from the SDK.
 _SNAPSHOT_MAGIC: dict[bytes, str] = {
-    bytes.fromhex("dcadbeef"): "Dart >= 2.15 (AppJITSnapshot)",
-    bytes.fromhex("dcdcdcdc"): "Dart >= 2.12 (AOT, ELF-embedded)",
-    bytes.fromhex("f5f5dcdc"): "Dart < 2.12 (AOT, standalone)",
+    bytes.fromhex("f5f5dcdc"): "Dart snapshot header (magic 0xdcdcf5f5)",
 }
+
+# lib/<abi>/libflutter.so, exactly; "libflutter.so.bak" or "liblibflutter.so" are not it.
+_LIBFLUTTER_ENTRY = re.compile(r"^lib/[^/]+/libflutter\.so$")
 
 
 class FlutterHandler:
@@ -155,7 +160,7 @@ class FlutterHandler:
                         return data, target
                 # Try other ABIs
                 for name in zf.namelist():
-                    if "libflutter.so" in name:
+                    if _LIBFLUTTER_ENTRY.match(name):
                         data = _read_entry(zf, zf.getinfo(name), cap)
                         if data is not None:
                             return data, name
@@ -255,7 +260,7 @@ class FlutterHandler:
         magic_found = None
         for magic, desc in _SNAPSHOT_MAGIC.items():
             if magic in data[:512]:
-                snapshot_kind = "AOT (embedded snapshot)"
+                snapshot_kind = "Dart snapshot (AOT or JIT not determined)"
                 magic_found = desc
                 break
 

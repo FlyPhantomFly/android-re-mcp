@@ -71,3 +71,46 @@ def test_a_hex_run_longer_than_forty_is_not_a_commit(tmp_path):
     out = _analyze(tmp_path, _lib(GROUND_TRUTH["3.19.0"].encode() + b"ab"))
     assert out["engine_commit"] is None
     assert out["flutter_sdk_version"] is None
+
+
+# ── F-40: exact libflutter.so entry, and the real Dart snapshot magic ─────────
+
+def _apk(tmp_path, entries: dict[str, bytes]):
+    import zipfile
+
+    path = tmp_path / "app.apk"
+    with zipfile.ZipFile(path, "w") as zf:
+        for name, data in entries.items():
+            zf.writestr(name, data)
+    return path
+
+
+def test_apk_fallback_takes_only_an_exact_libflutter_entry(tmp_path):
+    real = _lib(GROUND_TRUTH["3.19.0"].encode())
+    decoy = _lib(GROUND_TRUTH["2.8.1"].encode())
+    apk = _apk(tmp_path, {"lib/arm64-v8a/libflutter.so.bak": decoy, "assets/libflutter.so": decoy,
+                          "lib/x86_64/libflutter.so": real})
+    result = FlutterHandler().flutter_version({"apk_path": str(apk), "abi": "arm64-v8a"})
+    assert result["status"] == "ok"
+    assert result["output"]["source"] == "lib/x86_64/libflutter.so"
+    assert result["output"]["flutter_sdk_version"] == "3.19.0"
+
+
+def test_apk_with_only_look_alike_entries_has_no_libflutter(tmp_path):
+    apk = _apk(tmp_path, {"lib/arm64-v8a/libflutter.so.bak": _lib(b"ab" * 20)})
+    result = FlutterHandler().flutter_version({"apk_path": str(apk)})
+    assert result["status"] == "error"
+    assert "libflutter.so not found" in result["error"]
+
+
+def test_dart_snapshot_info_knows_only_the_real_magic(tmp_path):
+    handler = FlutterHandler()
+    real = tmp_path / "vm_snapshot_data"
+    real.write_bytes(bytes.fromhex("f5f5dcdc") + b"\x00" * 64)
+    out = handler.dart_snapshot_info({"so_path": str(real)})["output"]
+    assert "0xdcdcf5f5" in out["snapshot_magic"]
+    # the two other "magics" the old table listed (and labelled with Dart version ranges) are not Dart's
+    for invented in ("dcdcdcdc", "dcadbeef"):
+        fake = tmp_path / f"fake_{invented}"
+        fake.write_bytes(bytes.fromhex(invented) + b"\x00" * 64)
+        assert handler.dart_snapshot_info({"so_path": str(fake)})["output"]["snapshot_magic"] is None
