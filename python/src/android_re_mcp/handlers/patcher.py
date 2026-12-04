@@ -20,7 +20,12 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
 from android_re_mcp.config import load_config, signer_jar
-from android_re_mcp.handlers.signing import sign_command
+from android_re_mcp.handlers.signing import (
+    is_fresh,
+    signer_output_candidates,
+    sign_command,
+    snapshot_dir,
+)
 from android_re_mcp import guard
 from android_re_mcp.paths import tools_dir
 
@@ -392,8 +397,7 @@ class PatcherHandler:
             # snapshot the output dir (name, mtime_ns, size) so only a NEW
             # or CHANGED file can count as the signed output (R8-4: a stale
             # file from an earlier failed run was accepted verbatim)
-            before = {c.name: (c.stat().st_mtime_ns, c.stat().st_size)
-                      for c in apk_path.parent.iterdir() if c.is_file()}
+            before = snapshot_dir(apk_path.parent)
             try:
                 sp = subprocess.run(sign_cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
                 if sp.returncode == 0:
@@ -402,15 +406,8 @@ class PatcherHandler:
                     # which the 1.10.0 lowercase glob never matched; find it
                     # case-insensitively and require exactly one match that
                     # exists before claiming the APK is signed
-                    def is_fresh(c: Path) -> bool:
-                        now = (c.stat().st_mtime_ns, c.stat().st_size)
-                        return c.name not in before or now != before[c.name]
-
-                    matches = [c for c in apk_path.parent.iterdir()
-                               if c.is_file() and c.name != out_apk_unsigned.name
-                               and c.name.lower().startswith(out_apk_unsigned.stem.lower())
-                               and "signed" in c.name.lower() and is_fresh(c)
-                               and c.name.lower().endswith(".apk")]
+                    candidates = signer_output_candidates(apk_path.parent, out_apk_unsigned)
+                    matches = [c for c in candidates if is_fresh(c, before)]
                     if len(matches) == 1 and matches[0].exists():
                         # L3: the signer may also write apksigner's v4 sidecar
                         # '<signed>.apk.idsig'; capture it before the rename so
@@ -425,14 +422,9 @@ class PatcherHandler:
                             idsig = str(idsig_path)
                         signed_ok = True
                     else:
-                        stale_count = sum(
-                            1 for c in apk_path.parent.iterdir()
-                            if c.is_file() and c.name != out_apk_unsigned.name
-                            and c.name.lower().startswith(out_apk_unsigned.stem.lower())
-                            and "signed" in c.name.lower())
                         sign_error = (
                             f"the signer exited 0 but {len(matches)} fresh signed outputs matched "
-                            f"({stale_count} pre-existing file(s) not counted); expected exactly "
+                            f"({len(candidates)} pre-existing file(s) not counted); expected exactly "
                             "one new '<unsigned>-aligned-*Signed.apk'")
                 else:
                     # strip the JVM's 'Picked up JAVA_TOOL_OPTIONS…' banner

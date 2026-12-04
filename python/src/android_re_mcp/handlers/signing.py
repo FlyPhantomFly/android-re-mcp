@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from android_re_mcp.config import load_config, signer_jar
+from android_re_mcp.paths import scratch_dir
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,41 @@ def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
     return cmd
 
 
+def snapshot_dir(d: Path) -> dict[str, tuple[int, int]]:
+    """(mtime_ns, size) of every file in *d* — the fresh-output baseline."""
+    return {c.name: (c.stat().st_mtime_ns, c.stat().st_size)
+            for c in d.iterdir() if c.is_file()}
+
+def signer_output_candidates(out_dir: Path, unsigned: Path) -> list[Path]:
+    """Files in *out_dir* that look like the signer's output for *unsigned*.
+
+    uber-apk-signer names its debug-keystore output
+    '<unsigned-stem>-aligned-debugSigned.apk' (capital S; a lowercase glob
+    never matched it) and writes an apksigner v4 sidecar '<that>.apk.idsig'
+    next to it. The unsigned input itself is never a candidate, even when
+    its own name contains 'signed'.
+    """
+    return [c for c in out_dir.iterdir()
+            if c.is_file() and c.name != unsigned.name
+            and c.name.lower().startswith(unsigned.stem.lower())
+            and "signed" in c.name.lower() and c.name.lower().endswith(".apk")]
+
+
+def fresh_signer_output(out_dir: Path, unsigned: Path,
+                        before: dict[str, tuple[int, int]]) -> list[Path]:
+    """The candidates that are NEW or CHANGED since the snapshot (R8-4: a
+    stale file from an earlier failed run was accepted verbatim when the
+    signer exited 0 writing nothing; a signer that overwrites a stale
+    same-name file still counts via mtime/size)."""
+    return [c for c in signer_output_candidates(out_dir, unsigned) if is_fresh(c, before)]
+
+
+def is_fresh(c: Path, before: dict[str, tuple[int, int]]) -> bool:
+    """True when *c* is new or changed since the *before* snapshot."""
+    now = (c.stat().st_mtime_ns, c.stat().st_size)
+    return c.name not in before or now != before[c.name]
+
+
 class SigningHandler:
     """APK signing handler using uber-apk-signer."""
 
@@ -60,23 +96,68 @@ class SigningHandler:
                 "error": f"uber-apk-signer jar not found at '{jar_path}'.",
                 "hint": "Run android-re-mcp --setup, or set [signing].jar_path in ~/.config/android-re-mcp/config.toml.",
             }
+        if not apk_path or not Path(apk_path).is_file():
+            return {
+                "status": "error",
+                "tool": "uber-apk-signer",
+                "error": f"apk_path '{apk_path}' not found",
+            }
 
-        cmd = sign_command(apk_path)
+        # Sign into the private scratch dir: the signer writes
+        # '<stem>-aligned-debugSigned.apk' (+ '.idsig') next to its input
+        # by default, and the old code reported a '<stem>_signed.apk' path
+        # that the signer never produced. The private dir is snapshotted
+        # first so only a fresh output can count.
+        out_dir = scratch_dir("signing")
+        before = snapshot_dir(out_dir)
+        cmd = sign_command(apk_path, out_dir=str(out_dir))
 
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
-            signed_path = str(Path(apk_path).with_suffix("")) + "_signed.apk"
-            return {
-                "status": "ok" if proc.returncode == 0 else "error",
-                "tool": "uber-apk-signer",
-                "output": {"apk_path": apk_path, "signed_path": signed_path},
-                "raw": proc.stdout,
-                "error": proc.stderr if proc.returncode != 0 else None,
-            }
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "uber-apk-signer", "error": "Timeout after 120s"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "uber-apk-signer", "error": str(exc)}
+
+        def _no_jvm_banner(text: str) -> str:
+            return "\n".join(line for line in (text or "").splitlines()
+                             if not line.startswith("Picked up "))
+
+        if proc.returncode != 0:
+            return {
+                "status": "error",
+                "tool": "uber-apk-signer",
+                "output": {"apk_path": apk_path, "signed_path": None},
+                "raw": proc.stdout,
+                "error": _no_jvm_banner(proc.stderr or proc.stdout),
+            }
+
+        matches = fresh_signer_output(out_dir, Path(apk_path), before)
+        if len(matches) != 1:
+            stale = len(signer_output_candidates(out_dir, Path(apk_path)))
+            return {
+                "status": "error",
+                "tool": "uber-apk-signer",
+                "output": {"apk_path": apk_path, "signed_path": None},
+                "raw": proc.stdout,
+                "error": (f"the signer exited 0 but {len(matches)} fresh signed outputs "
+                          f"matched ({stale} pre-existing file(s) not counted); expected "
+                          "exactly one new '<unsigned>-aligned-*Signed.apk' in the "
+                          "private signing dir"),
+            }
+
+        signed = matches[0]
+        idsig = signed.with_name(signed.name + ".idsig")
+        return {
+            "status": "ok",
+            "tool": "uber-apk-signer",
+            "output": {
+                "apk_path": apk_path,
+                "signed_path": str(signed),
+                "idsig": str(idsig) if idsig.is_file() else None,
+            },
+            "raw": proc.stdout,
+        }
 
     def apk_rebuild_sign(self, args: dict) -> dict:
         smali_dir = args.get("smali_dir", "")
