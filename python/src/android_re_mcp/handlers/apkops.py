@@ -135,34 +135,59 @@ class ApkOpsHandler:
 
     @staticmethod
     def _parse_schemes(stdout: str) -> dict:
+        """apksigner verify --verbose's scheme matrix.
+
+        Real lines (build-tools 34.0.0, captured live — see
+        tests/fixtures/apksigner_outputs_PROVENANCE.md):
+            Verified using v1 scheme (JAR signing): true
+            Verified using v2 scheme (APK Signature Scheme v2): true
+            Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+            Verified for SourceStamp: false
+        """
         schemes = {}
         patterns = {
-            "v1": r"Verified using v1 Scheme \(APK Signature Scheme v1\)\s*:\s*(\w+)",
-            "v2": r"Verified using v2 Scheme \(APK Signature Scheme v2\)\s*:\s*(\w+)",
-            "v3": r"Verified using v3 Scheme \(APK Signature Scheme v3\)\s*:\s*(\w+)",
-            "v3_1": r"Verified using v3\.1 Scheme \(APK Signature Scheme v3\.1\)\s*:\s*(\w+)",
-            "v4": r"Verified using v4 Scheme \(APK Signature Scheme v4\)\s*:\s*(\w+)",
-            "sourceStamp": r"Verified using SourceStamp\s*:\s*(\w+)",
+            "v1": r"Verified using v1 [Ss]cheme \(JAR signing\)\s*:\s*(\w+)",
+            "v2": r"Verified using v2 [Ss]cheme \(APK Signature Scheme v2\)\s*:\s*(\w+)",
+            "v3": r"Verified using v3 [Ss]cheme \(APK Signature Scheme v3\)\s*:\s*(\w+)",
+            "v3_1": r"Verified using v3\.1 [Ss]cheme \(APK Signature Scheme v3\.1\)\s*:\s*(\w+)",
+            "v4": r"Verified using v4 [Ss]cheme \(APK Signature Scheme v4\)\s*:\s*(\w+)",
+            "sourceStamp": r"Verified for SourceStamp\s*:\s*(\w+)",
         }
         for key, pattern in patterns.items():
             m = re.search(pattern, stdout)
             if m:
-                schemes[key] = m.group(1).lower() == "true"
+                # ': false' is a real answer (the scheme is absent or did
+                # not verify) — it is reported as False, not dropped
+                schemes[key] = m.group(1).strip().lower() == "true"
         return schemes
 
     @staticmethod
     def _parse_apksigner_certs(stdout: str) -> list[dict]:
+        """Parse the signer blocks of apksigner verify --print-certs --verbose.
+
+        Real block headers (ApkSignerTool bytecode + live captures):
+            Signer #1 certificate DN: CN=Android Debug, …
+            Signer (minSdkVersion=28) certificate DN: …   (v3 rotation)
+        'Source Stamp Signer certificate …' is intentionally NOT a numbered
+        signer (apksigner's own 'Number of signers:' excludes it).
+        """
         signers = []
-        for block in re.split(r"Signer #\d+ certificate certificate", stdout)[1:]:
-            dn = re.search(r"DN:\s*(.+)", block)
-            sha256 = re.search(r"SHA-256 digest:\s*([0-9a-f]+)", block)
-            sha1 = re.search(r"SHA-1 digest:\s*([0-9a-f]+)", block)
-            md5 = re.search(r"MD5 digest:\s*([0-9a-f]+)", block)
+        blocks = re.split(
+            r"(?=Signer (?:#\d+|\(minSdkVersion=\d+\)) certificate DN:)", stdout)
+        for block in blocks[1:]:
+            dn = re.search(r"certificate DN:\s*(.+)", block)
+            sha256 = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]+)", block)
+            sha1 = re.search(r"certificate SHA-1 digest:\s*([0-9a-fA-F]+)", block)
+            md5 = re.search(r"certificate MD5 digest:\s*([0-9a-fA-F]+)", block)
             if dn:
-                signers.append({"subject_dn": dn.group(1).strip(),
+                signer: dict = {"subject_dn": dn.group(1).strip(),
                                 "sha256": sha256.group(1) if sha256 else None,
                                 "sha1": sha1.group(1) if sha1 else None,
-                                "md5": md5.group(1) if md5 else None})
+                                "md5": md5.group(1) if md5 else None}
+                rotation = re.search(r"Signer \(minSdkVersion=(\d+)\)", block)
+                if rotation:
+                    signer["min_sdk_version"] = int(rotation.group(1))
+                signers.append(signer)
         return signers
 
     @staticmethod

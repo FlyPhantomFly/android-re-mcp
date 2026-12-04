@@ -580,9 +580,17 @@ def _tiny_apk(tmp_path):
 
 
 def test_apksigner_exit_zero_verifies(fake_apksigner, tmp_path):
-    fake_apksigner(0, "Verifies\nSigned using v2: true\n", "")
+    # real transcript shape (captured from build-tools 34.0.0 — see
+    # fixtures/apksigner_outputs_PROVENANCE.md), truncated to what this
+    # test needs
+    fake_apksigner(0,
+                   "Verifies\n"
+                   "Verified using v1 scheme (JAR signing): true\n"
+                   "Verified using v2 scheme (APK Signature Scheme v2): true\n",
+                   "")
     out = ApkOpsHandler().apk_read_signature({"apk_path": str(_tiny_apk(tmp_path))})
     assert out["output"]["verifies"] is True
+    assert out["output"]["schemes"] == {"v1": True, "v2": True}
     assert "verify_error" not in out["output"]
 
 

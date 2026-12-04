@@ -44,14 +44,101 @@ ROUNDTRIP = jar_gated(JAR_OK, "dexfile-cli.jar not available")
 
 # ── apk_read_signature ────────────────────────────────────────────────────
 
-def test_read_signature_on_real_apk():
+def test_read_signature_on_unsigned_apk():
     result = ApkOpsHandler().apk_read_signature({"apk_path": FIXTURE_APK})
     assert result["status"] == "ok"
     out = result["output"]
     assert out["ok"] is True
-    assert "verifies" in out
-    if out.get("schemes"):  # apksigner present on PATH
-        assert isinstance(out["schemes"], dict)
+    # notesdemo.apk is unsigned: apksigner (when present) answers
+    # DOES NOT VERIFY and the exit code is the verdict (R7-7)
+    if shutil.which("apksigner"):
+        assert out["verifies"] is False
+        assert "verify_error" in out
+    else:
+        assert "verifies" not in out or out["verifies"] is False
+
+
+def test_read_signature_parses_real_apksigner_output():
+    """The parsers against a live-captured apksigner transcript (F-02).
+
+    Fixture: tests/fixtures/apksigner_verify_verbose_v1v2v3.txt — captured
+    from build-tools 34.0.0 on the notesdemo debug-signed APK (see the
+    provenance note beside it).
+    """
+    h = ApkOpsHandler()
+    stdout = (Path(__file__).parent / "fixtures"
+              / "apksigner_verify_verbose_v1v2v3.txt").read_text()
+    schemes = h._parse_schemes(stdout)
+    assert schemes == {"v1": True, "v2": True, "v3": True,
+                       "v3_1": False, "v4": False, "sourceStamp": False}
+    signers = h._parse_apksigner_certs(stdout)
+    assert len(signers) == 1
+    assert signers[0]["subject_dn"] == "CN=Android Debug, OU=Android, O=US, L=US, ST=US, C=US"
+    assert signers[0]["sha256"] == ("1e08a903aef9c3a721510b64ec764d01d3d094eb"
+                                    "954161b62544ea8f187b5953")
+    assert signers[0]["sha1"] == "5d08264b44e0e53fbccc70b4f016474cc6c5ab5c"
+
+
+def test_read_signature_parses_multiple_signers():
+    """Two numbered signers from a real v1+v2 two-signer APK capture."""
+    h = ApkOpsHandler()
+    stdout = (Path(__file__).parent / "fixtures"
+              / "apksigner_multisigner_verbose.txt").read_text()
+    signers = h._parse_apksigner_certs(stdout)
+    assert len(signers) == 2
+    assert signers[0]["subject_dn"] == "CN=Test Key Two, O=Tests, C=US"
+    assert signers[1]["subject_dn"] == "CN=debug"
+
+
+def test_read_signature_parses_min_sdk_version_rotation_signer():
+    """The v3-rotation signer header form (from ApkSignerTool's bytecode:
+    'Signer (minSdkVersion=N) certificate …')."""
+    h = ApkOpsHandler()
+    stdout = (
+        "Verifies\n"
+        "Number of signers: 1\n"
+        "Signer (minSdkVersion=28) certificate DN: CN=New Key\n"
+        "Signer (minSdkVersion=28) certificate SHA-256 digest: "
+        "aabb00112233445566778899aabbccddeeff00112233445566778899aabbccdd\n"
+    )
+    signers = h._parse_apksigner_certs(stdout)
+    assert len(signers) == 1
+    assert signers[0]["subject_dn"] == "CN=New Key"
+    assert signers[0]["min_sdk_version"] == 28
+
+
+def test_read_signature_scheme_false_lines_are_reported():
+    h = ApkOpsHandler()
+    stdout = ("Verified using v1 scheme (JAR signing): false\n"
+              "Verified for SourceStamp: false\n")
+    assert h._parse_schemes(stdout) == {"v1": False, "sourceStamp": False}
+
+
+def test_read_signature_tampered_transcript_yields_no_fake_schemes():
+    """A DOES-NOT-VERIFY capture (rc 1) carries no scheme or signer lines —
+    the parsers must return nothing rather than invent data."""
+    h = ApkOpsHandler()
+    stdout = (Path(__file__).parent / "fixtures"
+              / "apksigner_tampered_verbose.txt").read_text()
+    assert h._parse_schemes(stdout) == {}
+    assert h._parse_apksigner_certs(stdout) == []
+
+
+def test_read_signature_end_to_end_on_real_signed_apk():
+    """apk_read_signature on the committed real signed APK: schemes and
+    certs parsed from real apksigner output (F-02 end to end)."""
+    signed = Path(__file__).parent / "fixtures" / "notesdemo_debugSigned.apk"
+    if not shutil.which("apksigner"):
+        pytest.skip("apksigner (Android build-tools) not on PATH")
+    out = ApkOpsHandler().apk_read_signature({"apk_path": str(signed)})["output"]
+    assert out["verifies"] is True
+    schemes = out["schemes"]
+    assert schemes, "empty scheme matrix against a real signed APK"
+    assert schemes["v1"] is True and schemes["v2"] is True and schemes["v3"] is True
+    assert schemes["v4"] is False and schemes["sourceStamp"] is False
+    assert out["signers"], "no signer parsed against a real signed APK"
+    dn = out["signers"][0]["subject_dn"]
+    assert dn.startswith("CN=Android Debug"), dn
 
 
 def test_read_signature_on_unsigned_zip(tmp_path):
