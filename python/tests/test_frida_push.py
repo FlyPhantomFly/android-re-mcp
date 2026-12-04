@@ -146,3 +146,27 @@ def test_serial_reaches_every_adb_call(push_env):
     argv = adb_argvs(env["argv_log"])
     assert argv[:2] == ["-s", "emulator-5554"], f"serial ignored: {argv}"
     assert "shell" in argv, "the chmod call is missing"
+
+
+# ── F-11: the start command binds 127.0.0.1, not all interfaces ───────────
+
+def test_start_command_binds_loopback_only(push_env):
+    env = push_env
+    (env["tools"] / "frida-server-16.1.11-android-arm64").write_bytes(b"\x7fELF")
+    out = DynamicHandler().frida_server_push({"abi": "arm64"})
+    assert out["status"] == "ok"
+    cmd = out["output"]["start_command"]
+    assert "-l 127.0.0.1:31337" in cmd
+    assert "0.0.0.0" not in cmd, "an all-interfaces frida-server bind was suggested"
+    assert out["output"]["adb_forward"] == "adb forward tcp:31337 tcp:31337"
+    assert out["output"]["host_endpoint"] == "127.0.0.1:31337"
+
+
+def test_hluda_start_command_binds_loopback_only(push_env):
+    env = push_env
+    (env["tools"] / "hluda-server-16.1.11-android-arm64").write_bytes(b"\x7fELF")
+    out = DynamicHandler().frida_server_push({"abi": "arm64", "hluda": True})
+    assert out["status"] == "ok"
+    cmd = out["output"]["start_command"]
+    assert "-l 127.0.0.1:27043" in cmd
+    assert "0.0.0.0" not in cmd

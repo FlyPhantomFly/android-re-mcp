@@ -849,12 +849,21 @@ class DynamicHandler:
                     "hluda": use_hluda,
                     "serial": serial,
                     "port": 27043 if use_hluda else 31337,
+                    "host_port": 27043 if use_hluda else 31337,
                     "start_command": (
-                        f"adb shell \"su -c '{remote_path} -l 0.0.0.0:"
+                        f"adb shell \"su -c '{remote_path} -l 127.0.0.1:"
                         f"{27043 if use_hluda else 31337} >/dev/null 2>&1 &'\""),
-                    "note": ("Start the server with the returned command (root), then re-run "
-                             "your Frida tool. The stealth name/port is the default; pass "
-                             "remote_path for a stock /data/local/tmp/frida-server install."),
+                    "adb_forward": (
+                        f"adb forward tcp:{27043 if use_hluda else 31337} "
+                        f"tcp:{27043 if use_hluda else 31337}"),
+                    "host_endpoint": f"127.0.0.1:{27043 if use_hluda else 31337}",
+                    "note": ("Start the server with the returned command (root), run the "
+                             "adb forward, then re-run your Frida tool against the host "
+                             "endpoint. The server binds 127.0.0.1 on the device only — "
+                             "an all-interfaces bind would expose an unauthenticated "
+                             "frida-server to the device's network. The stealth name/port "
+                             "is the default; pass remote_path for a stock "
+                             "/data/local/tmp/frida-server install."),
                     **({"decompressed": decompressed_note} if decompressed_note else {}),
                 },
             }
