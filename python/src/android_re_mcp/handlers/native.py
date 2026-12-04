@@ -653,7 +653,14 @@ class NativeHandler:
         return exports
 
     def _parse_elf_exports(self, so_path: Path) -> list[dict]:
-        """Minimal ELF dynamic symbol table parser (pure Python, ARM64/x86_64)."""
+        """Minimal ELF dynamic symbol table parser (pure Python; ELF32 and ELF64, either byte order).
+
+        The last resort after readelf and nm, so it keeps no dependency and does not need section
+        names. ELF32 was wrong twice (pass-2 F-35): the section-table fields were read from offsets
+        48/50/52 instead of 46/48/50, and Elf32_Sym (name, value, size, info, other, shndx) was
+        unpacked in the Elf64_Sym order (name, info, other, shndx, value, size), so every
+        armeabi-v7a or x86 library exported nothing on a host without binutils.
+        """
         try:
             data = read_file_capped(so_path)
         except Exception:  # noqa: BLE001
@@ -673,13 +680,13 @@ class NativeHandler:
             e_shoff, = struct.unpack_from(endian + "Q", data, 40)
             e_shentsize, e_shnum, _e_shstrndx = struct.unpack_from(endian + "HHH", data, 58)
             sh_fmt = endian + "IIQQQQIIQQ"
-            sym_fmt = endian + "IBBHQQ"
+            sym_fmt = endian + "IBBHQQ"  # Elf64_Sym: name, info, other, shndx, value, size
             sym_size = 24
         else:
             e_shoff, = struct.unpack_from(endian + "I", data, 32)
-            e_shentsize, e_shnum, _e_shstrndx = struct.unpack_from(endian + "HHH", data, 48)
+            e_shentsize, e_shnum, _e_shstrndx = struct.unpack_from(endian + "HHH", data, 46)
             sh_fmt = endian + "IIIIIIIIII"
-            sym_fmt = endian + "IIIBBH"
+            sym_fmt = endian + "IIIBBH"  # Elf32_Sym: name, value, size, info, other, shndx
             sym_size = 16
 
         exports: list[dict] = []
@@ -716,7 +723,10 @@ class NativeHandler:
                 count = ds_sz // sym_size
                 for i in range(count):
                     sym = struct.unpack_from(sym_fmt, data, ds_off + i * sym_size)
-                    name_off, st_info, _st_other, st_shndx, st_value, st_size = sym
+                    if is_64:
+                        name_off, st_info, _st_other, st_shndx, st_value, st_size = sym
+                    else:
+                        name_off, st_value, st_size, st_info, _st_other, st_shndx = sym
                     # Match the readelf path: imports are not exports, and
                     # only FUNC/OBJECT symbols are candidate exports.
                     if st_shndx == 0:
