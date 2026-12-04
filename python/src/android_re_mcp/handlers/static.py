@@ -1062,8 +1062,17 @@ def _as_int(value: object) -> int | None:
 
 
 def _clean_class_name(lform: object) -> str:
-    """'Lcom/example/Foo;' → 'com.example.Foo' (L-prefix form tolerated)."""
-    return str(lform).replace("/", ".").lstrip("L").rstrip(";")
+    """'Lcom/example/Foo;' → 'com.example.Foo' (L-prefix form tolerated).
+
+    Exactly one leading 'L' and one trailing ';' — lstrip("L") used to eat
+    every leading L ('LLambda;' → 'ambda', 'Lcom/x/Lib;' → fine by luck).
+    """
+    s = str(lform).replace("/", ".")
+    if s.startswith("L"):
+        s = s[1:]
+    if s.endswith(";"):
+        s = s[:-1]
+    return s
 
 
 def _format_ref(cls_name: object, meth_name: object) -> str:

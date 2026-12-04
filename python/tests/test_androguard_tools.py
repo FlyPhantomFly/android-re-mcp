@@ -370,3 +370,21 @@ def test_apk_analyze_full_reports_missing_file():
     out = static_mod.StaticHandler().apk_analyze_full({"apk_path": "/nowhere/app.apk"})
     assert out["status"] == "error"
     assert "not found" in out["error"]
+
+
+# ── F-08: _clean_class_name strips exactly one L and one ; ────────────────
+
+def test_clean_class_name_strips_exactly_one_l_and_semicolon():
+    f = static_mod._clean_class_name
+    assert f("LLambda;") == "Lambda"          # lstrip("L") returned 'ambda'
+    assert f("Lcom/x/Lib;") == "com.x.Lib"
+    assert f("LL;") == "L"                     # descriptor L only
+    assert f("LFoo;") == "Foo"
+    assert f("Lcom/x/Foo$Inner;") == "com.x.Foo$Inner"
+    assert f("com.example.Plain") == "com.example.Plain"  # no prefix form
+    assert f("") == ""
+
+
+def test_clean_class_name_keeps_slash_conversion():
+    f = static_mod._clean_class_name
+    assert f("Lcom/x/y/Z;") == "com.x.y.Z"
