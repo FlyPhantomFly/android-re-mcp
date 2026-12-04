@@ -336,9 +336,15 @@ class ProxyPinHandler:
         if listener_uid is None:
             listener_check = ("not verified: the device-local port owner could not be read "
                               "(root unavailable or restricted) — same trust as before the check existed")
+        elif app_uid is None:
+            # pass-2 F-37: this branch used to say "verified" too (the suffix expression had two identical
+            # arms), although without ProxyPin's own uid nothing was compared; if the app is not even
+            # installed, the port belongs to somebody else and the token is about to go to them
+            listener_check = (f"not verified: uid {listener_uid} owns the port, but ProxyPin's own uid could "
+                              "not be read to compare it with (is the app installed?) — same trust as before "
+                              "the check existed")
         else:
-            listener_check = (f"verified: uid {listener_uid} owns the port"
-                              + ("" if app_uid is None or app_uid == listener_uid else ""))
+            listener_check = f"verified: uid {listener_uid} owns the port and is ProxyPin's uid"
         conn = {
             "port": port,
             "token": token or "",
@@ -453,6 +459,8 @@ class ProxyPinHandler:
         if not isinstance(tool_name, str) or not tool_name:
             return {"status": "error", "tool": "proxypin_call", "error": "'tool' must be a non-empty string"}
         arguments = args.get("arguments", {})
+        if arguments is None:
+            arguments = {}  # JSON null is not an arguments object; upstream got "arguments": null (pass-2 F-37)
         raw = args.get("max_chars")
         try:
             max_chars = min(max(int(raw) if raw is not None else _DEFAULT_MAX_CHARS, 1),
@@ -475,11 +483,13 @@ class ProxyPinHandler:
                                if t.get("name") == tool_name), None)
             if schema is None:
                 names = sorted(t.get("name", "") for t in conn["tools"])
+                stale = (f" The refresh of the tool list failed ({tools_error}), so this list may be out of date."
+                         if refreshed is None else "")
                 return {
                     "status": "error",
                     "tool": "proxypin_call",
                     "error": f"'{tool_name}' is not a ProxyPin tool ({len(names)} available). "
-                             f"Use proxypin_tools; some names: {', '.join(names[:12])}…",
+                             f"Use proxypin_tools; some names: {', '.join(names[:12])}…{stale}",
                 }
 
         invalid = _validate_arguments(schema, arguments)
