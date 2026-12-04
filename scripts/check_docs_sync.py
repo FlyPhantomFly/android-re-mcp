@@ -42,6 +42,66 @@ ALWAYS_CHECK = {"api", "era", "allow_ambiguous", "scan", "allow_cdex", "allow_un
 JOINED_OPTIONAL_RE = re.compile(r"[a-z0-9)`]\s+optional\b", re.IGNORECASE)
 SEPARATOR_RE = re.compile(r":?-{3,}:?")
 
+_NUMBER_WORDS = {
+    1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven",
+    8: "eight", 9: "nine", 10: "ten", 11: "eleven", 12: "twelve", 13: "thirteen",
+    14: "fourteen", 15: "fifteen", 16: "sixteen", 17: "seventeen", 18: "eighteen",
+    19: "nineteen", 20: "twenty",
+}
+
+
+def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
+    """The README's Frida script claims must match the shipped catalogue.
+
+    The drifted claims are the failure modes: the tool row's digit
+    ("11 ship with the package"), the scripts paragraph's spelled-out
+    count and its enumeration of script names. A new or removed
+    catalogue script without a README update fails here.
+    """
+    index = repo / "python" / "src" / "android_re_mcp" / "frida_scripts" / "index.py"
+    if not index.is_file():
+        # nothing to compare in this repo (the checker's synthetic test
+        # repos carry no script catalogue)
+        return
+    try:
+        sys.path.insert(0, str(repo / "python" / "src"))
+        from android_re_mcp.frida_scripts.index import SCRIPT_CATALOGUE
+    except Exception as exc:  # noqa: BLE001
+        # a broken catalogue import is a review note, not a docs failure
+        reviews.append({"message": f"cannot read the Frida script catalogue: {exc}"})
+        return
+    count = len(SCRIPT_CATALOGUE)
+    readme = (repo / "README.md").read_text(encoding="utf-8")
+
+    if f"{count} ship with the package" not in readme:
+        failures.append({
+            "message": (f"README does not state that {count} Frida scripts ship "
+                        "(the tool row's count drifted from the catalogue)")})
+    word = _NUMBER_WORDS.get(count)
+    if word and f"{word.capitalize()} scripts ship with the package" not in readme:
+        failures.append({
+            "message": (f"README's scripts paragraph does not say '{word} scripts ship "
+                        "with the package' (the count drifted from the catalogue)")})
+    paragraph = re.search(r"scripts ship with the package \(([^)]*)\)", readme)
+    if paragraph:
+        listed = {n.strip().strip("`").rstrip(",")
+                  for n in paragraph.group(1).split(",") if n.strip()}
+        expected = {s["name"] for s in SCRIPT_CATALOGUE}
+        if listed != expected:
+            missing = sorted(expected - listed)
+            unknown = sorted(listed - expected)
+            detail = []
+            if missing:
+                detail.append(f"missing from the README enumeration: {missing}")
+            if unknown:
+                detail.append(f"in the README but not in the catalogue: {unknown}")
+            failures.append({
+                "message": "README's Frida script enumeration does not match the "
+                           "catalogue: " + "; ".join(detail)})
+    elif not word:
+        failures.append({"message": "README's scripts paragraph (scripts ship with "
+                                    "the package (...)) not found"})
+
 
 def find_repo(start: Path) -> Path:
     current = start.resolve()
@@ -337,6 +397,8 @@ def main(argv: list[str] | None = None) -> int:
                                 "message": f"changelog (Unreleased/newest release) does not name `{prop}`",
                             }
                         )
+
+    check_frida_script_count(repo, failures, reviews)
 
     ratchet_allowed = 0
     if args.ratchet:

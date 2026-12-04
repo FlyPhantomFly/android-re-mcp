@@ -359,7 +359,7 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "List built-in Frida JS scripts. Optional category filter.\n"
             "Categories: ssl_pinning, root_detection, frida_detection, "
-            "crypto, memory, hooks, storage, network"
+            "crypto, memory, hooks, storage, network, dump"
         ),
         "inputSchema": {
             "type": "object",
@@ -815,10 +815,12 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Surgical dex-model edits without decompiling the APK: "
             "replace-const-string, rename (class/method/field), "
-            "retarget-invoke, flip-flags, replace-method-body (smali text, "
-            "must carry .locals and .end method). Writes a .bak on first "
-            "in-place modify; per-op results report what matched. Fast loop: "
-            "dex_extract → dex_patch → zip the dex back → apk_sign."
+            "retarget-invoke, flip-flags, replace-method-body (smali text: "
+            "a bare body fragment that carries a .locals or .registers "
+            "directive, or a full .method block — .end method optional). "
+            "Writes a .bak on first in-place modify; per-op results report "
+            "what matched. Fast loop: dex_extract → dex_patch → zip the dex "
+            "back → apk_sign."
         ),
         "inputSchema": {
             "type": "object",
@@ -1519,10 +1521,10 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "adb_shell",
         "description": (
             "Run a shell command on the connected device via ADB. The "
-            "command is split on the host into a safe argv (never a shell), "
-            "so space-containing single arguments cannot be expressed and "
-            "device-side operators (|, &&) do not shell-evaluate — use a "
-            "device-side shell wrapper (`adb_shell 'sh -c \"...\"'`) for those."
+            "command is passed to adb as ONE argument (its own quoting "
+            "survives), so the DEVICE's shell parses it: operators such as "
+            "|, && and ; DO evaluate on the device, and `sh -c \"...\"` "
+            "wrappers work. The host never runs a shell."
         ),
         "inputSchema": {
             "type": "object",
@@ -1663,7 +1665,7 @@ TOOL_SCHEMAS: list[dict] = [
     # ── Network ────────────────────────────────────────────────────────────
     {
         "name": "mitm_start",
-        "description": "Start mitmproxy in transparent mode.",
+        "description": "Start mitmdump bound to 127.0.0.1 (a regular proxy — point the device's Wi-Fi proxy or an adb reverse at it).",
         "inputSchema": {
             "type": "object",
             "properties": {

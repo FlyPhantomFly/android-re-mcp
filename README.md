@@ -161,7 +161,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `frida_list_scripts` | list available hook scripts by category (ssl_pinning, root_detection, frida_detection, crypto, memory, hooks, storage, network, dump), including your own | nothing |
-| `frida_get_script` | read the JS source of a named script (`name`; 8 ship with the package; yours override) | nothing |
+| `frida_get_script` | read the JS source of a named script (`name`; 11 ship with the package; yours override) | nothing |
 | `frida_run_script` | spawn + inject a named built-in `script_name` for `package`, with `config` sent as `{'type':'config', …}` after load | frida |
 
 The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the setup script's stealth endpoint (`127.0.0.1:31337`) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
@@ -185,7 +185,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `adb_devices` | list devices with serial and state | adb |
-| `adb_shell` | run a shell command on the device (split on the host, safely); optional `serial` selects the device | adb |
+| `adb_shell` | run a shell command on the device (one argv argument — the device shell parses it, so `\|`, `&&`, `;` evaluate device-side and quoting is the caller's); optional `serial` selects the device | adb |
 | `adb_install` | install an APK (`install -r -t`) on `serial` | adb |
 | `adb_pull` / `adb_push` | copy files between host and device; optional `serial` selects the device | adb |
 | `adb_logcat_start` / `adb_logcat_read` / `adb_logcat_stop` | stream and buffer up to 50k log lines in the background; `serial` selects the device, `filter` is the logcat tag filter, reads are capped per call (`ANDROID_RE_MCP_MAX_OUTPUT_LINES`) | adb |
@@ -256,7 +256,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `dex_info` | version, target API, class/method/string counts, class list; magic-scans flat dex, 041 containers, wrapped cdex/dex (vdex parts incl. modern-era vdex, packer blobs, dey odex wrappers); optional `scan` walks instruction bodies (odex/era-ambiguity counts); optional `api`/`era` pin the read interpretation | dexfile-cli.jar, java 17+ |
-| `dex_extract` | pull every `.dex` entry out of an APK (041 containers split per part); duplicate entry names are refused because extract-by-name would overwrite one; optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
+| `dex_extract` | pull every `.dex` entry out of an APK (041 containers split per part); duplicate entry names are each written under their own `.dupN` name (the CLI's `duplicate_entry` warning is surfaced, nothing is overwritten); optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
 | `dex_convert` | read any version → write the target (vdex/cdex → 037 by default — dex037 was introduced in API 24 and covers the cdex era; flat dex → 035 for jadx; 035 → 041 container); odex instructions written verbatim **except era-ambiguous ones** (refused with kind `ambiguous_odex` when the write api/era differs from the read; optional `api`/`era` pin the interpretation on read and write, `allow_ambiguous` proceeds with a warning); cdex001 write requires `allow_unloadable=true` (standalone/analysis artifact) | dexfile-cli.jar |
 | `dex_patch` | surgical dex-model edits: `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, `replace-method-body` (smali text); `.bak` on first in-place modify; per-op matched counts with `unmatched_ops` listed (every op at 0 is a `warning` without next_step); optional `api`/`era`/`allow_ambiguous` pin or override the interpretation. | dexfile-cli.jar |
 | `dex_assemble` | one smali class → dex (`SmaliIO`; the text must carry `.locals` and `.end method`); optional `api`/`era` for era-pinned instructions. | dexfile-cli.jar |
@@ -333,7 +333,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 ### Files and settings
 
 - Notes, captures and scratch files: `~/.local/share/android-re-mcp` (`ANDROID_RE_MCP_HOME` to move; created `0700`)
-- Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — today just `[signing]` keystore paths and passwords. Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
+- Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — `[signing]` keystore paths and passwords, `[frida]` endpoint and `[proxypin]` port/token. Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
 - Downloaded tools: `~/tools` (`ANDROID_RE_MCP_TOOLS_DIR`); subfolders (jadx, platform-tools, il2cppdumper, scrcpy) are appended to the server's PATH if present
 - `ANDROID_RE_MCP_ALLOWED_DIRS` — folders (separated by `:`) that all file arguments must stay inside. **Empty by default**: without it, the denylist of sensitive locations below is the only confinement, so set it to the folders you actually analyze
 - `HOME` must resolve on the host running the server — the guard refuses path arguments when it cannot (arbitrary-UID containers with `HOME` unset fail here)
@@ -349,6 +349,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 This server runs commands on your phone and your computer, so treat its tools with care.
 
 - Every call passes the guard first: file arguments reject a leading `-`, NUL bytes, and protected locations (`~/.ssh`, `~/.config/gh`, shell rc files, keyrings, …); `package`, `serial`, `port` and similar arguments are pattern-checked; writes into `/etc` are refused.
+- `adb_shell` runs its command on the DEVICE's shell: the string goes to adb as one argument and the device shell parses it, so `|`, `&&` and `;` evaluate on the device. Treat it as a full shell tool (that is what the stateful-tools ask-first guidance below is for) — quoting inside the command is the caller's responsibility.
 - The stateful tools (`frida_spawn`, `adb_shell`, `adb_install`, `mitm_*`, signing) change a real device — set them to ask first in your client, and keep `ANDROID_RE_MCP_DISABLE_TOOLS` around anything you do not want reachable.
 - mitmproxy listens on 127.0.0.1. Run `adb reverse tcp:8080 tcp:8080` and point the phone's proxy at 127.0.0.1:8080.
 - SSE transport is loopback-only unless you set `ANDROID_RE_MCP_TOKEN`; on a loopback or specific-address bind foreign Host headers are rejected (DNS-rebinding protection), while a wildcard bind (`0.0.0.0`, `::` or any other spelling that binds every interface) accepts any Host header — the bearer token is the protection there. A non-ASCII token works; malformed `Authorization` headers answer 401. Loopback without a token is allowed for convenience, but it logs a warning: any local user can connect to a server that can run adb and Frida commands, so set a token on shared hosts.
