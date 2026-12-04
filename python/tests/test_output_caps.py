@@ -219,6 +219,101 @@ def test_search_strings_under_cap_unchanged_shape(monkeypatch, default_cap):
     assert out == {"matches": matches, "total": 1}
 
 
+def _fake_rg(matches: list[dict], monkeypatch):
+    class FakeProc:
+        returncode = 0
+        stdout = io.StringIO(_rg_output(matches))
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            return None
+
+    monkeypatch.setattr(static_mod, "_check_tool", lambda _name: True)
+    monkeypatch.setattr(static_mod.subprocess, "Popen", lambda *a, **k: FakeProc())
+
+
+# F-04: cap=0 documents "disable the cap" — it must not kill the reader
+# thread (`len(matches) < cap` with cap=None raised TypeError, the thread
+# died after the first match, and the tool answered ok with no matches).
+
+def test_search_strings_zero_cap_returns_all_matches(monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_OUTPUT_LINES", "0")
+    matches = [{"file": "a.smali", "line": 1, "text": "needle"},
+               {"file": "b.smali", "line": 2, "text": "needle"}]
+    _fake_rg(matches, monkeypatch)
+    out = StaticHandler().search_strings({"path": "/decomp", "pattern": "needle"})["output"]
+    assert out["matches"] == matches
+    assert out["total"] == 2
+
+
+def test_search_strings_cap_of_one_shows_one_and_truncates(monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_OUTPUT_LINES", "1")
+    matches = [{"file": "a.smali", "line": 1, "text": "needle"},
+               {"file": "b.smali", "line": 2, "text": "needle"}]
+    _fake_rg(matches, monkeypatch)
+    out = StaticHandler().search_strings({"path": "/decomp", "pattern": "needle"})["output"]
+    assert len(out["matches"]) == 1
+    assert out["total"] == 2
+    assert out["truncated"] is True
+    assert out["shown"] == 1
+
+
+def test_search_strings_exact_boundary_not_truncated(monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_OUTPUT_LINES", "2")
+    matches = [{"file": "a.smali", "line": 1, "text": "needle"},
+               {"file": "b.smali", "line": 2, "text": "needle"}]
+    _fake_rg(matches, monkeypatch)
+    out = StaticHandler().search_strings({"path": "/decomp", "pattern": "needle"})["output"]
+    assert out["matches"] == matches
+    assert out["total"] == 2
+    assert "truncated" not in out
+
+
+def test_search_strings_dying_reader_is_an_error(monkeypatch):
+    """A reader thread that dies mid-stream must surface as an error, not
+    ok with a silently truncated total."""
+    lines = _rg_output([{"file": "a.smali", "line": 1, "text": "needle"}] * 3).splitlines(True)
+
+    class RaisingStdout:
+        """Yields one valid line, then raises mid-iteration."""
+
+        def __init__(self):
+            self._it = iter(lines)
+            self._n = 0
+            self.closed = False
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            self._n += 1
+            if self._n == 2:
+                raise RuntimeError("simulated stream failure")
+            return next(self._it)
+
+        def close(self):
+            self.closed = True
+
+    class BrokenProc:
+        returncode = 0
+        stdout = RaisingStdout()
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            return None
+
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_OUTPUT_LINES", "0")
+    monkeypatch.setattr(static_mod, "_check_tool", lambda _name: True)
+    monkeypatch.setattr(static_mod.subprocess, "Popen", lambda *a, **k: BrokenProc())
+    result = StaticHandler().search_strings({"path": "/decomp", "pattern": "needle"})
+    assert result["status"] == "error"
+    assert "reader" in result["error"].lower()
+
+
 # ── native_strings ────────────────────────────────────────────────────────
 
 from android_re_mcp.handlers.native import NativeHandler  # noqa: E402
