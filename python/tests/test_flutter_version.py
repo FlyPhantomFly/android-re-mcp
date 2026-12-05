@@ -109,8 +109,40 @@ def test_dart_snapshot_info_knows_only_the_real_magic(tmp_path):
     real.write_bytes(bytes.fromhex("f5f5dcdc") + b"\x00" * 64)
     out = handler.dart_snapshot_info({"so_path": str(real)})["output"]
     assert "0xdcdcf5f5" in out["snapshot_magic"]
+    assert out["snapshot_offset"] == 0
     # the two other "magics" the old table listed (and labelled with Dart version ranges) are not Dart's
     for invented in ("dcdcdcdc", "dcadbeef"):
         fake = tmp_path / f"fake_{invented}"
         fake.write_bytes(bytes.fromhex(invented) + b"\x00" * 64)
         assert handler.dart_snapshot_info({"so_path": str(fake)})["output"]["snapshot_magic"] is None
+
+
+def test_dart_snapshot_info_finds_a_merged_dart_3_13_libapp(tmp_path):
+    """F-61: current gen_snapshot puts the merged _kDartSnapshotData at file
+    offset 0x2c0 (704) in a real libapp.so — beyond the old 512-byte scan
+    window, and its _kDart* names are symbols in .dynstr, not section names.
+    A real kitchenowl_126 libapp.so reported snapshot_magic null / kind
+    unknown while the magic and the symbols are both in the file."""
+    handler = FlutterHandler()
+    # ELF header, then the dynamic-header gap, then the snapshot header at
+    # 704, then a .dynstr-like tail carrying the merged symbol names.
+    libapp = (b"\x7fELF" + b"\x00" * 700
+              + bytes.fromhex("f5f5dcdc") + b"\x00" * 600
+              + b"_kDartSnapshotData\x00_kDartSnapshotText\x00")
+    f = tmp_path / "libapp.so"
+    f.write_bytes(libapp)
+    out = handler.dart_snapshot_info({"so_path": str(f)})["output"]
+    assert "0xdcdcf5f5" in out["snapshot_magic"]
+    assert out["snapshot_offset"] == 704
+    assert out["snapshot_kind"] == "AOT ELF"
+    assert "_kDartSnapshotData" in out["aot_sections_found"]
+
+
+def test_dart_snapshot_info_no_magic_still_honest(tmp_path):
+    handler = FlutterHandler()
+    f = tmp_path / "libapp.so"
+    f.write_bytes(b"\x7fELF" + b"\x00" * 2000)  # ELF but no snapshot content
+    out = handler.dart_snapshot_info({"so_path": str(f)})["output"]
+    assert out["snapshot_magic"] is None
+    assert out["snapshot_offset"] is None
+    assert out["snapshot_kind"] == "unknown"
