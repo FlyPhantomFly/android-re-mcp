@@ -458,24 +458,35 @@ class FlutterHandler:
             }
             after = _tree_snapshot(out_dir)
             wrote_asm = any(k.startswith("asm/") and before.get(k) != v for k, v in after.items())
+            # F-62: blutter.py can exit 0 after its own analysis step failed
+            # (live: "exception: Precompiled runtime requires a precompiled
+            # snapshot" on a Dart 2.18.6 app), and it sends that diagnostic to
+            # STDERR while the version banner goes to STDOUT — taking
+            # `stdout or stderr` lost the exception line. Combine both streams
+            # for the tail and carry it in the error text itself, the way F-60
+            # does for Hermes.
+            combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
             output = {
                 "libapp_path": str(libapp_path),
                 "output_dir": str(out_dir),
                 "files": output_files,
-                "raw_tail": (proc.stdout or proc.stderr)[-2000:],
+                "raw_tail": combined[-2000:],
                 "returncode": proc.returncode,
                 "note": (
                     "Load ida_script/addNames.py in IDA Pro to name the Dart functions; "
                     "blutter_frida.js is a Frida script template for the app."
                 ),
             }
+            tail = combined[-400:]
             if proc.returncode != 0:
                 return {"status": "error", "tool": "blutter", "output": output,
-                        "error": f"Blutter exited {proc.returncode}; see output.raw_tail"}
+                        "error": (f"Blutter exited {proc.returncode} — its output "
+                                  f"ended with: {tail}")}
             if not wrote_asm:
                 return {"status": "error", "tool": "blutter", "output": output,
-                        "error": ("Blutter exited 0 but wrote no new files under asm/ in this run "
-                                  "(anything already in the folder is from an earlier run)")}
+                        "error": ("Blutter exited 0 but wrote no new files under asm/ in this "
+                                  "run (anything already in the folder is from an earlier "
+                                  f"run) — its output ended with: {tail}")}
             return {"status": "ok", "tool": "blutter", "output": output}
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "blutter",
