@@ -277,18 +277,26 @@ class FlutterHandler:
 
         snapshot_kind = "unknown"
         magic_found = None
+        magic_offset = None
+        # F-61: the snapshot header is not necessarily inside the first 512
+        # bytes. On Dart 3.13 the merged _kDartSnapshotData starts at file
+        # offset 0x2c0 in a real gen_snapshot libapp.so (after the ELF and
+        # dynamic headers), so scan the whole file and report where it is.
         for magic, desc in _SNAPSHOT_MAGIC.items():
-            if magic in data[:512]:
+            hit = data.find(magic)
+            if hit != -1:
                 snapshot_kind = "Dart snapshot (AOT or JIT not determined)"
                 magic_found = desc
+                magic_offset = hit
                 break
 
-        # Dart AOT ELF: has specific section names _kDartBSSData, _kDartVmSnapshotData
-        aot_sections = []
-        for section_marker in [b"_kDartVmSnapshotData", b"_kDartIsolateSnapshotData",
-                                b"_kDartBSSData", b"_kDartVmSnapshotInstructions"]:
-            if section_marker in data:
-                aot_sections.append(section_marker.decode("ascii"))
+        # Dart AOT ELF: gen_snapshot emits _kDart* symbols; their name strings
+        # appear in .dynstr on current layouts and as section names on older
+        # ones, so a byte search covers both.
+        aot_markers = [b"_kDartVmSnapshotData", b"_kDartIsolateSnapshotData",
+                       b"_kDartBSSData", b"_kDartVmSnapshotInstructions",
+                       b"_kDartSnapshotData", b"_kDartSnapshotText"]
+        aot_sections = [m.decode("ascii") for m in aot_markers if m in data]
 
         return {
             "status": "ok",
@@ -298,6 +306,7 @@ class FlutterHandler:
                 "header_wiped": header_wiped,
                 "snapshot_kind": "AOT ELF" if aot_sections else snapshot_kind,
                 "snapshot_magic": magic_found,
+                "snapshot_offset": magic_offset,
                 "aot_sections_found": aot_sections,
                 "size_bytes": len(data),
                 "warnings": (
