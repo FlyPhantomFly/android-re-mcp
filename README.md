@@ -246,8 +246,8 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `elf_checksec` | checksec for an ELF: PIE, NX, RELRO, canary, fortify, RUNPATH; `abi` selects the APK entry when needed | nothing (pure Python) |
-| `so_xrefs` | scan-based xrefs to an address in a .so: branches, adrp+add pairs, movz/movk immediates (literal pools/GOT not followed); `abi` selects the APK entry | capstone |
-| `rop_gadgets` | ROP gadget search ending in ret/bx/jmp-reg; `depth` bounds runs, `filter` narrows (the cap hint names it), `abi` selects the APK entry | capstone |
+| `so_xrefs` | scan-based xrefs to an address in a .so: branch targets and adrp+add pairs (literal pools, adrp+ldr/str, GOT and movz/movk-built constants not followed; ARM32 is ARM mode only, no Thumb); `abi` selects the APK entry | capstone |
+| `rop_gadgets` | ROP gadget search ending in ret, bx, pop/ldm to pc, jmp-reg or call-reg (ARM32 is ARM mode only, no Thumb); `depth` bounds runs, `filter` narrows (the cap hint names it), `abi` selects the APK entry | capstone |
 | `native_crypto_constants` | AES s-box, SHA-1/MD5/SHA-256/SHA-512 IVs (big- and little-endian), MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
 

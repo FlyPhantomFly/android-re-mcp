@@ -17,12 +17,16 @@ Every heavy list rides the E-PY-15 caps (cap_items) with the honest total
 and a narrowing hint; nothing here cuts mid-JSON.
 
 Honest limits (documented in each tool):
-  * so_xrefs is scan-based: branch targets, adrp+add pairs and
-    movz/movk immediates are resolved; literal-pool data references and
-    GOT/PLT indirection are not followed.
+  * so_xrefs is scan-based: branch targets and adrp+add pairs are
+    resolved; literal-pool data references, adrp+ldr/str data accesses,
+    GOT/PLT indirection and addresses built with movz/movk are not
+    followed (the last was claimed here once and never implemented).
   * rop_gadgets decodes the forward instruction stream (resyncing past
     data), so gadgets starting mid-instruction are not found — exact on
     fixed-width ARM64, best-effort on variable-width x86.
+  * ARM32 is decoded in ARM mode only. Thumb and Thumb-2 code, which is
+    most of an armeabi-v7a library, is not decoded as such; both tools
+    say so in their note for that architecture.
 """
 
 from __future__ import annotations
@@ -240,11 +244,56 @@ def _decode_stream(md, chunk: bytes, base: int, width: int) -> list[dict]:
     return insns
 
 
+# ARM32 condition suffixes (popne, bxeq, blls ...); AL is the unsuffixed form
+_ARM_COND = r"(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)"
+_ARM_COND_SUFFIX = re.compile(_ARM_COND + "$")
+_ARM_BRANCH = re.compile(rf"b(?:l|x|lx|xj)?{_ARM_COND}?")
+_PC_IN_LIST = re.compile(r"\bpc\b")
+
+
+def _is_terminator(machine: int, insn: dict) -> bool:
+    """Does *insn* end a ROP gadget on this architecture?
+
+    ARM32 has no ``ret``: a return is ``bx lr``, ``pop {..., pc}`` (``ldm`` with pc
+    in the list), ``mov pc, lr`` or ``ldr pc, [sp], #4``, each possibly condition-
+    suffixed. The old set was ``{"ret", "bx"}``, which never matched a mnemonic that
+    capstone prints in ARM mode and so missed every pop-to-pc gadget.
+    """
+    mnem, ops = insn["mnemonic"], insn["op_str"]
+    if machine == 40:
+        base = _ARM_COND_SUFFIX.sub("", mnem)  # popne -> pop, bxeq -> bx
+        if base == "bx":
+            return True
+        if base in ("pop", "ldm", "ldmib", "ldmda", "ldmdb"):
+            return bool(_PC_IN_LIST.search(ops))
+        if base in ("mov", "ldr"):
+            return ops.replace(" ", "").startswith("pc,")
+        return False
+    return mnem in SoSecHandler._TERMINATORS.get(machine, {"ret"})
+
+
+def _is_branch(machine: int, insn: dict) -> bool:
+    """A control-flow transfer that ends the run of instructions before a terminator."""
+    mnem = insn["mnemonic"]
+    if mnem in _BRANCH_MNEMONICS or mnem.startswith("j"):
+        return True
+    if machine == 40:  # bne, bleq, blx ... are not in the generic set
+        return bool(_ARM_BRANCH.fullmatch(mnem)) or _is_terminator(machine, insn)
+    return False
+
+
 _BRANCH_MNEMONICS = {
     "b", "bl", "br", "blr", "cbz", "cbnz", "tbz", "tbnz", "ret",
     "jmp", "call", "loop", "jrcxz", "jge", "jle", "jg", "jl", "je", "jne",
     "ja", "jae", "jb", "jbe", "js", "jns", "jo", "jno", "jp", "jnp",
 }
+
+# ARM32 is decoded in ARM mode only (pass-2 F-32); say so wherever the result is for that architecture
+_ARM_MODE_NOTE = {"arm": (" ARM32 is decoded in ARM mode only: Thumb and Thumb-2 code, which is most of an "
+                          "armeabi-v7a library, is not decoded as such, so results there are incomplete "
+                          "and may include instructions that are really Thumb data.")}
+
+_ADD_IMM = re.compile(r"^(\w+), (\w+), #(0x[0-9a-fA-F]+|\d+)$")  # add Xd, Xn, #imm (no shift)
 
 _HEX_TAIL = re.compile(r"(0x[0-9a-fA-F]+)(?!.*0x[0-9a-fA-F]+)")
 
@@ -304,26 +353,23 @@ class SoSecHandler:
                     if dest == target:
                         refs.append({"address": insn["address"], "insn": f"{mnem} {insn['op_str']}".strip(),
                                      "kind": "branch", "section": section["name"]})
-                # 2. adrp Xn, page + add/ldr pairing → the computed address
+                # 2. adrp Xn, page + `add Xd, Xn, #lo12` -> the computed address. Xd may be another register
+                # (the page register stays live for a second add) and the pairing ends when anything
+                # overwrites Xn; a shifted immediate is not matched (the old parse read its shift amount).
                 if arch == "arm64" and mnem == "adrp":
                     page = _hex_in(insn["op_str"])
                     reg = insn["op_str"].split(",")[0].strip()
                     if page is not None:
                         for follow in insns[i + 1:i + 5]:
-                            if follow["mnemonic"] not in ("add", "ldr", "ldrb"):
+                            fm, fops = follow["mnemonic"], follow["op_str"]
+                            if fm not in ("add", "ldr", "ldrb"):
                                 break
-                            fops = follow["op_str"]
-                            if fops.startswith(f"{reg}, {reg}, #"):
-                                try:
-                                    imm = int(fops.rsplit("#", 1)[1].rstrip("]"), 0)
-                                except (ValueError, IndexError):
-                                    break
-                                if page + imm == target:
-                                    refs.append({"address": follow["address"], "insn": f"{follow['mnemonic']} {fops}",
-                                                 "kind": "adrp+add", "section": section["name"]})
-                                break
-                            if fops.startswith(reg) and "[" in fops:
-                                break  # ldr [reg, ...] with different base — stop pairing
+                            m = _ADD_IMM.match(fops) if fm == "add" else None
+                            if m is not None and m.group(2) == reg and page + int(m.group(3), 0) == target:
+                                refs.append({"address": follow["address"], "insn": f"{fm} {fops}",
+                                             "kind": "adrp+add", "section": section["name"]})
+                            if fops.split(",")[0].strip() == reg:
+                                break  # the page register is overwritten: the pairing is over
         refs.sort(key=lambda r: r["address"])
         shown, info = cap_items(
             refs, "the ref list is capped — raise ANDROID_RE_MCP_MAX_OUTPUT_LINES or scan a narrower .so")
@@ -333,15 +379,16 @@ class SoSecHandler:
             out["shown"] = info["shown"]
             out["truncated"] = True
             out["hint"] = info["hint"]
-        note = ("scan-based: branches, adrp+add pairs and movz/movk immediates are "
-                "resolved; literal pools and GOT/PLT indirection are not followed.")
+        note = ("scan-based: branch targets and adrp+add pairs are resolved; literal pools, adrp+ldr/str "
+                "data accesses, GOT/PLT indirection and movz/movk-built constants are not followed."
+                + _ARM_MODE_NOTE.get(arch, ""))
         return {"status": "ok", "tool": "so_xrefs", "output": {**out, "note": note}}
 
     # ── rop_gadgets ───────────────────────────────────────────────────────
 
+    # ARM32 (machine 40) is decided by _is_terminator: it has no `ret`
     _TERMINATORS = {
         183: {"ret"},
-        40: {"ret", "bx"},
         62: {"ret", "jmp", "call"},
         3: {"ret", "jmp", "call"},
     }
@@ -372,21 +419,20 @@ class SoSecHandler:
         if md is None:
             return {"status": "error", "tool": "rop_gadgets", "error": arch}
 
-        terms = self._TERMINATORS.get(machine, {"ret"})
         gadgets: list[dict] = []
         for section in _exec_sections(data):
             width = 4 if machine in (183, 40) else 1
             insns = _decode_stream(md, data[section["offset"]:section["offset"] + section["size"]],
                                    section["vaddr"], width)
             for i, insn in enumerate(insns):
-                if insn["mnemonic"] not in terms:
+                if not _is_terminator(machine, insn):
                     continue
                 # x86 jmp/call terminators only count when register-indirect
                 if insn["mnemonic"] in ("jmp", "call") and not insn["op_str"].startswith(("r", "e")):
                     continue
                 run: list[dict] = [insn]
                 for back in insns[max(0, i - depth):i][::-1]:
-                    if back["mnemonic"] in _BRANCH_MNEMONICS or back["mnemonic"].startswith("j"):
+                    if _is_branch(machine, back):
                         break  # a control-flow transfer ends the run
                     run.insert(0, back)
                 if len(run) < 2 and depth > 0:
@@ -405,7 +451,7 @@ class SoSecHandler:
             out["truncated"] = True
             out["hint"] = info["hint"]
         note = ("forward-stream decode with resync: gadgets starting mid-instruction "
-                "are not found (exact on ARM64, best-effort on x86).")
+                "are not found (exact on ARM64, best-effort on x86)." + _ARM_MODE_NOTE.get(arch, ""))
         return {"status": "ok", "tool": "rop_gadgets", "output": {**out, "note": note}}
 
     # ── elf_checksec ──────────────────────────────────────────────────────
