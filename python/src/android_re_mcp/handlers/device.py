@@ -389,6 +389,10 @@ class DeviceHandler:
         #    console script; that package installs hbc-decompiler,
         #    hbc-disassembler and hbc-file-parser — no binary named
         #    `hermes-dec`, so resolving that name never found anything)
+        # F-60: a found-but-failing decoder is not a missing decoder. Each
+        # attempt is recorded so a bundle no decoder can read answers with
+        # the actual failures instead of the "Neither found" lie.
+        failures: list[str] = []
         hbc_decompiler = find_cli("hbc-decompiler")
         if hbc_decompiler:
             try:
@@ -403,8 +407,11 @@ class DeviceHandler:
                 # argument; a run whose file is missing fails even on a
                 # clean exit (1.10.0 treated ANY non-empty stdout as a
                 # decode — the stdout is diagnostics, not a decode)
-            except Exception:  # noqa: BLE001
-                pass
+                tail = (proc.stderr or "").strip()[-300:]
+                failures.append(f"hbc-decompiler exit {proc.returncode}"
+                                + (f": {tail}" if tail else " (no stderr)"))
+            except Exception as exc:  # noqa: BLE001  # timeout / spawn failure
+                failures.append(f"hbc-decompiler {type(exc).__name__}: {exc}")
 
         # 3. Try hbctool (pip hbctool; npm installs a same-named tool)
         hbctool_cli = find_cli("hbctool")
@@ -426,8 +433,24 @@ class DeviceHandler:
                             "note": "hbctool produces assembly-level output. For JS-level, install hermes-dec (hbc-decompiler).",
                         },
                     }
-            except Exception:  # noqa: BLE001
-                pass
+                tail = (proc.stderr or "").strip()[-300:]
+                failures.append(f"hbctool exit {proc.returncode}"
+                                + (f": {tail}" if tail else " (no stderr)"))
+            except Exception as exc:  # noqa: BLE001  # timeout / spawn failure
+                failures.append(f"hbctool {type(exc).__name__}: {exc}")
+
+        if failures:
+            return {
+                "status": "error",
+                "tool": "hermes_decode",
+                "error": ("The Hermes bundle was found but no decoder could "
+                          "read it — " + "; ".join(failures)),
+                "hint": (
+                    "pip install hermes-dec    # preferred — installs hbc-decompiler, outputs readable JS\n"
+                    "pip install hbctool       # alternative — outputs HBC assembly"
+                ),
+                "bundle_found_at": str(bundle_file),
+            }
 
         return {
             "status": "missing_tool",
