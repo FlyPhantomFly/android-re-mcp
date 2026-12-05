@@ -19,7 +19,7 @@ from android_re_mcp.handlers.sosec import SoSecHandler
 
 capstone = pytest.importorskip("capstone")
 
-from tests.test_sosec import RET, _add_imm, _adrp, _elf64  # noqa: E402
+from test_sosec import RET, _add_imm, _adrp, _elf64  # noqa: E402
 
 PYTHON_DIR = Path(__file__).resolve().parents[1]
 REPO = PYTHON_DIR.parent
@@ -198,7 +198,7 @@ def test_arm32_bl_xrefs_are_found(tmp_path):
 # ── a real ELF32 file end to end ────────────────────────────────────────────
 
 def test_a_real_elf32_armeabi_v7a_library_gets_the_pop_pc_gadget(tmp_path):
-    from tests.test_sosec_elf32 import build_elf32
+    from test_sosec_elf32 import build_elf32
 
     blob = build_elf32([(".text", ARM["mov r0, r1"] + ARM["pop {r4, pc}"], 0x1000, 0x6)])
     texts, out = _gadgets(blob, tmp_path)
