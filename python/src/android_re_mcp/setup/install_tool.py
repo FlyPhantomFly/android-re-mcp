@@ -2,7 +2,7 @@
 setup/install_tool.py — Downloads helper tools into ~/tools (or $ANDROID_RE_MCP_TOOLS_DIR).
 
 Every downloaded release artifact is pinned to a URL and checked against a
-SHA-256 before it is used. pip/npm installs are not hash-pinned (Frida is held
+SHA-256 before it is used. pip installs are not hash-pinned (Frida is held
 to the installed versions with a constraints file); the tool prints what pip
 resolved. The install_tool MCP tool is off unless
 ANDROID_RE_MCP_ALLOW_INSTALL=1; `android-re-mcp --setup` always works.
@@ -363,7 +363,7 @@ _BINARY_INSTALLERS = {
 
 
 def install_tool(tool_name: str) -> dict:
-    """Install *tool_name* from a pinned download, pip, or npm."""
+    """Install *tool_name* from a pinned download or pip (the npm table is empty and stays a marker)."""
     if tool_name in _BINARY_INSTALLERS:
         return _BINARY_INSTALLERS[tool_name]()
 

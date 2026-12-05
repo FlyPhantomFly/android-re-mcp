@@ -63,6 +63,14 @@ _DEXFILE_CLI_TOOLS = [
     "dex_validate",
     "dex_merge",
 ]
+# The jars the handlers start with `java -jar`, and so the tools that need a JVM (pass-2 F-39: the java row
+# listed blutter_extract, which never runs java, and missed every dex, apktool and APKEditor tool).
+# apk_decompile_java reaches apktool as its fallback when jadx is absent.
+_SIGNER_TOOLS = ["apk_sign", "apk_rebuild_sign", "inject_gadget"]
+_APKTOOL_TOOLS = ["apk_decompile", "apk_decompile_java", "android_api_extractor", "inject_gadget",
+                  "apk_rebuild_sign"]
+_APKEDITOR_TOOLS = ["apk_merge_splits"]
+_JAVA_TOOLS = list(dict.fromkeys([*_SIGNER_TOOLS, *_APKTOOL_TOOLS, *_APKEDITOR_TOOLS, *_DEXFILE_CLI_TOOLS]))
 
 
 # ---------------------------------------------------------------------------
@@ -83,8 +91,13 @@ def _check_binary(
     used_by: Optional[list[str]] = None,
     probe: Optional[bool] = None,
     binary_name: Optional[str] = None,
+    dist: Optional[str] = None,
 ) -> ToolStatus:
     """Check a CLI by running it with a version flag.
+
+    ``dist`` names the pip distribution for a console script whose own flag is no version source
+    (apkid answers ``--version`` with its argparse usage, apkleaks with an ASCII-art banner); its
+    version then comes from the installed metadata and the tool is not run.
 
     Resolution goes through android_re_mcp.clitools.find_cli — the exact
     lookup the handlers use — so a console script living next to the
@@ -108,18 +121,34 @@ def _check_binary(
     if not probe:
         return ToolStatus(name=name, kind=kind, available=True, version=None,
                           path=path, used_by=used_by)
+    if dist is not None:
+        return ToolStatus(name=name, kind=kind, available=True, version=_dist_version(dist), path=path,
+                          used_by=used_by)
     try:
         result = subprocess.run(
             [path, version_flag], capture_output=True, text=True, errors="replace", timeout=10,
                      stdin=subprocess.DEVNULL,
         )
-        lines = (result.stdout or result.stderr).strip().splitlines()
+        # A JVM prints "Picked up JAVA_TOOL_OPTIONS: ..." before anything else when that variable is set,
+        # and that line is not a version (pass-2 F-39: java reported it, proxy settings included).
+        lines = [ln for ln in (result.stdout or result.stderr).strip().splitlines()
+                 if not ln.lower().startswith("picked up ")]
         version = lines[0].strip() if lines else "unknown"
         return ToolStatus(name=name, kind=kind, available=True, version=version, path=path, used_by=used_by)
     except subprocess.TimeoutExpired:
         return ToolStatus(name=name, kind=kind, available=True, version="timeout", path=path, used_by=used_by)
     except Exception as exc:  # noqa: BLE001
         return ToolStatus(name=name, kind=kind, available=True, path=path, error=str(exc), used_by=used_by)
+
+
+def _dist_version(dist: str) -> str:
+    """The installed version of pip distribution *dist*, from metadata (nothing is imported or run)."""
+    from importlib import metadata
+
+    try:
+        return metadata.version(dist)
+    except metadata.PackageNotFoundError:
+        return "unknown (installed outside this interpreter)"
 
 
 _DOTNET_RUNTIME = re.compile(r"^Microsoft\.NETCore\.App\s+(\d+)\.(\d+)\.(\d+)", re.MULTILINE)
@@ -483,7 +512,14 @@ def check_all_tools(read_only: bool = False) -> dict:
         "tools": { "<name>": { ToolStatus dict } }
     }
     """
-    _PROBE.set(not read_only)
+    probe_token = _PROBE.set(not read_only)
+    try:
+        return _check_all_tools(read_only)
+    finally:
+        _PROBE.reset(probe_token)  # a check that raised must not leave plan mode switched on for the next caller
+
+
+def _check_all_tools(read_only: bool) -> dict:
     cfg = _get_config_signing()
     jar_path = cfg.get("jar_path", "uber-apk-signer.jar")
 
@@ -519,8 +555,7 @@ def check_all_tools(read_only: bool = False) -> dict:
             tool_version=(_pinned_version("_APKTOOL")
                           if apktool_path == default_apktool else None),
             min_java=(8, 0),
-            used_by=["apk_decompile", "android_api_extractor", "inject_gadget",
-                     "apk_rebuild_sign"],
+            used_by=_APKTOOL_TOOLS,
             hint=(
                 "Run android-re-mcp --setup, or install_tool apktool; handlers invoke "
                 "this jar directly (java -jar), so a system apktool on PATH does not "
@@ -529,11 +564,15 @@ def check_all_tools(read_only: bool = False) -> dict:
             ),
             java_hint="Install JDK 8+ (apktool targets Java 8) and ensure java is on PATH",
         ),
+        # apkleaks decompiles with jadx, so the secrets scan depends on it too
         _check_binary("jadx", "--version", hint="Run android-re-mcp --setup, or install jadx yourself",
-                      used_by=["apk_decompile_java"]),
-        _check_binary("apkid", "--version", kind="python", hint="Run android-re-mcp --setup, or install apkid yourself",
-                      used_by=["apk_identify", "apk_analyze_full", "rasp_identify", "rasp_bypass"]),
-        _check_binary("apkleaks", "--version", kind="python", hint="Run android-re-mcp --setup, or install apkleaks yourself",
+                      used_by=["apk_decompile_java", "dex_read_pseudocode", "apk_scan_secrets",
+                               "apk_analyze_full"]),
+        _check_binary("apkid", "--version", kind="python", dist="apkid",
+                      hint="Run android-re-mcp --setup, or install apkid yourself",
+                      used_by=["apk_identify", "apk_analyze_full", "rasp_identify"]),
+        _check_binary("apkleaks", "--version", kind="python", dist="apkleaks",
+                      hint="Run android-re-mcp --setup, or install apkleaks yourself",
                       used_by=["apk_scan_secrets", "apk_analyze_full"]),
         _check_python_module("androguard", hint="Run android-re-mcp --setup, or install androguard yourself",
                              used_by=["manifest_parse", "analyze_code", "find_crypto_usage",
@@ -603,7 +642,7 @@ def check_all_tools(read_only: bool = False) -> dict:
                 _pinned_version("_UBER_APK_SIGNER_VERSION")
                 if Path(jar_path) == default_signer else None
             ),
-            used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget"],
+            used_by=_SIGNER_TOOLS,
         ),
         _check_java_jar(
             "dexfile-cli",
@@ -625,7 +664,7 @@ def check_all_tools(read_only: bool = False) -> dict:
             tool_version=(_pinned_version("_APKEDITOR_VERSION")
                           if apkeditor_path == default_apkeditor else None),
             min_java=(8, 0),
-            used_by=["apk_merge_splits"],
+            used_by=_APKEDITOR_TOOLS,
             hint=(
                 "Run install_tool apkeditor "
                 "(https://github.com/REAndroid/APKEditor/releases); Java 8+ required; "
@@ -659,13 +698,12 @@ def check_all_tools(read_only: bool = False) -> dict:
         _check_python_module("mcp", hint="pip install 'mcp>=1.30,<2'"),
 
         # ── Runtimes ───────────────────────────────────────────────────────
-        _check_binary("java", "-version", hint="Install JDK 21+ from https://adoptium.net/",
-                      used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget", "blutter_extract"]),
+        _check_binary("java", "-version",
+                      hint="Install JDK 17 or newer from https://adoptium.net/ (dexfile-cli needs 17; the other jars run on 8)",
+                      used_by=_JAVA_TOOLS),
         _check_dotnet(used_by=["il2cpp_dump"]),
-        _check_binary("node", "--version", hint="Download from https://nodejs.org/",
-                      used_by=["install_tool"]),
-        _check_binary("npm", "--version", hint="Bundled with Node.js",
-                      used_by=["install_tool"]),
+        # No node/npm rows: _NPM_TOOLS in install_tool.py is empty since the npm retirement, so nothing
+        # needs them, and a host without Node read as "degraded" for nothing (pass-2 F-39).
     ]
 
     from android_re_mcp.config import config_problem
@@ -686,7 +724,6 @@ def check_all_tools(read_only: bool = False) -> dict:
     available = sum(1 for s in checks if s.available)
     missing = len(checks) - available
     overall = "ok" if missing == 0 else ("degraded" if available > 0 else "error")
-    _PROBE.set(True)  # a later direct checker call must probe again
 
     return {
         "status": overall,

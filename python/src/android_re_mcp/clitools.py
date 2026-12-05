@@ -6,8 +6,14 @@ the server is started from an unactivated virtualenv — exactly the case
 where `pip show apkleaks` said available while the handler said
 missing_tool.
 
-check_tools and every handler resolve through this module, so what the
-inventory reports is what the tools really execute.
+check_tools and the handlers that run Python console scripts and downloaded
+tools (apkid, apkleaks, jadx, frida, objection, mitmdump, dotnet, the
+Il2CppDumper family) resolve through this module, so what the inventory reports
+is what those tools execute. A few handlers still start a system binary by its
+bare name once ``find_cli`` has found it: ``java`` in the signer command,
+``readelf``, ``nm``, ``strings`` and ``r2`` in the native tools. For those the
+two lookups agree whenever the binary is on PATH, which is where such tools
+live.
 """
 
 from __future__ import annotations

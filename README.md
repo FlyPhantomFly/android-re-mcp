@@ -322,7 +322,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `check_tools` | full inventory of your toolchain with versions, paths, install hints and the MCP tools that use each entry (`used_by`); JVM-backed jars report their artifact version plus the separate `java_version`, configured `[apktool]`/`[apkeditor]` jar overrides are honored, pip CLIs are probed as executables, and the `medusa` entry refuses the SSH-cracker namesake | nothing |
-| `install_tool` | install a missing `tool_name` from a pinned SHA-256-checked download, pip or npm; `medusa`/`fridump` deliberately have no auto-recipe (name-collision / unused) | off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1` |
+| `install_tool` | install a missing `tool_name` from a pinned SHA-256-checked download or pip; `medusa`/`fridump` deliberately have no auto-recipe (name-collision / unused) | off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1` |
 
 ### Knowledge packs and prompts
 
