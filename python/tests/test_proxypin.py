@@ -434,3 +434,44 @@ def test_null_arguments_reach_upstream_as_an_empty_object(env, monkeypatch):
     out = ProxyPinHandler().proxypin_call({"tool": "get_proxy_status", "arguments": None})
     assert out["status"] == "ok", out
     assert out["output"]["content"][0]["data"] == {"echo": {"name": "get_proxy_status", "arguments": {}}}
+
+
+def test_app_uid_reads_android_16_dumpsys_uid_line(monkeypatch):
+    """F-57: Android 16's dumpsys prints `uid=10424 gids=...` (no `userId=`); the
+    regex only accepted `userId=`, so on Android 16 the app uid was never read
+    and the listener check stayed 'not verified' even when the port belonged to
+    ProxyPin. Live evidence: device f982678d (API 36) prints
+    'uid=10424 gids=[] type=0 prot=signature'."""
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+
+    def fake_adb(*args, serial=None, timeout=30):
+        joined = " ".join(args)
+        if "dumpsys" in joined:
+            return type("P", (), {"returncode": 0, "stdout":
+                                  "Package [com.network.proxy] (abc)\n"
+                                  "    uid=10424 gids=[] type=0 prot=signature\n",
+                                  "stderr": ""})()
+        raise AssertionError(f"unexpected adb call: {joined}")
+
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    assert proxypin_mod.ProxyPinHandler()._app_uid(None) == 10424
+
+
+def test_null_arguments_pass_the_server_schema_and_reach_the_handler(monkeypatch):
+    """F-58: mcp's input-schema validation runs BEFORE the handler, so
+    arguments:null was refused with 'None is not of type object' and never
+    reached the F-37 normalization. Live evidence: call_tool.py through the real
+    server answered 'Input validation error: None is not of type object'
+    (mcp 1.30 validates input against inputSchema)."""
+    import asyncio
+    from mcp import types
+    from android_re_mcp.server import create_server
+
+    server = create_server()
+    tools = asyncio.run(
+        server.request_handlers[types.ListToolsRequest](None)).root.tools
+    schema = next(t for t in tools if t.name == "proxypin_call").inputSchema
+    import jsonschema
+    # null must pass schema validation (the handler normalizes it to {})
+    jsonschema.validate(instance={"tool": "get_proxy_status", "arguments": None},
+                        schema=schema)

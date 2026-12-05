@@ -147,7 +147,9 @@ class ProxyPinHandler:
 
     def _app_uid(self, serial: Optional[str]) -> Optional[int]:
         proc = self._adb("shell", f"dumpsys package {_PROXY_PACKAGE}", serial=serial, timeout=60)
-        match = re.search(r"\buserId=(\d+)", proc.stdout or "")
+        # Older Androids print `userId=10xxx`; Android 16 (API 36, live: device f982678d)
+        # prints `uid=10424 gids=[] type=0 prot=signature` (pass-2 F-57).
+        match = re.search(r"\b(?:userId|uid)=(\d+)", proc.stdout or "")
         return int(match.group(1)) if match else None
 
     def _listener_uid(self, port: int, serial: Optional[str]) -> Optional[int]:

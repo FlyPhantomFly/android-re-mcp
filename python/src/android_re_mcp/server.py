@@ -1791,8 +1791,10 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {
                 "tool": {"type": "string", "description": "ProxyPin tool name, e.g. list_flows"},
-                "arguments": {"type": "object", "description": "arguments for that tool "
-                                                               "(validated against its live schema)"},
+                "arguments": {"type": ["object", "null"],
+                              "description": "arguments for that tool (validated against its "
+                                             "live schema; null behaves as {}) — the MCP layer "
+                                             "must accept null so the handler can normalize it"},
                 "max_chars": {"type": "integer", "description": "cap per returned text block, "
                                                                 "default 20000, hard cap 200000"},
                 "start_app": {"type": "boolean",
