@@ -38,8 +38,15 @@ if mode == "ok":
     open(os.path.join(out, "pp.txt"), "w").write("pp")
     open(os.path.join(out, "objs.txt"), "w").write("objs")
     open(os.path.join(out, "blutter_frida.js"), "w").write("// frida")
+if mode == "silent_stderr":
+    print("Dart version: 2.18.6, Snapshot: b6d0a1f0, Target: android arm64")
+    print("flags: product dedup_instructions", file=sys.stderr)
+    print("exception: Precompiled runtime requires a precompiled snapshot",
+          file=sys.stderr)
+if mode == "fail_stderr":
+    print("error: cannot parse snapshot header", file=sys.stderr)
 print("fake blutter, mode " + mode)
-sys.exit(1 if mode in ("fail", "partial_fail") else 0)
+sys.exit(1 if mode in ("fail", "partial_fail") else 3 if mode == "fail_stderr" else 0)
 """
 
 
@@ -238,3 +245,32 @@ def test_the_dart_version_flag_documents_blutters_tag_format():
     assert "3.4.2_android_arm64" in schema["inputSchema"]["properties"]["dart_version"]["description"]
     assert "ghidra_script" not in schema["description"] and "pp/" not in schema["description"]
     assert "addNames.py" in schema["description"]
+
+
+def test_silent_analysis_failure_carries_blutters_own_diagnostic(env, monkeypatch):
+    """F-62: blutter.py exits 0 after its analysis step failed and prints the
+    diagnostic to stderr (live on a Dart 2.18.6 app: 'exception: Precompiled
+    runtime requires a precompiled snapshot'). The old error text — 'Blutter
+    exited 0 but wrote no new files under asm/' — and the old
+    `stdout or stderr` tail both dropped that line; the error must carry the
+    tail of Blutter's own output the way F-60 does for Hermes."""
+    tmp, capture = env
+    monkeypatch.setenv("FAKE_BLUTTER_MODE", "silent_stderr")
+    apk = _apk(tmp / "app.apk")
+    out = flutter.FlutterHandler().blutter_extract(
+        {"apk_path": str(apk), "output_dir": str(tmp / "out")})
+    assert out["status"] == "error"
+    assert "no new files under asm/" in out["error"]
+    assert "Precompiled runtime requires a precompiled snapshot" in out["error"]
+    assert "Dart version: 2.18.6" in out["error"]
+
+
+def test_non_zero_exit_error_text_carries_blutters_own_output(env, monkeypatch):
+    tmp, capture = env
+    monkeypatch.setenv("FAKE_BLUTTER_MODE", "fail_stderr")
+    apk = _apk(tmp / "app.apk")
+    out = flutter.FlutterHandler().blutter_extract(
+        {"apk_path": str(apk), "output_dir": str(tmp / "out")})
+    assert out["status"] == "error"
+    assert "exited 3" in out["error"]
+    assert "cannot parse snapshot header" in out["error"]
