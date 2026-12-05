@@ -121,6 +121,19 @@ def test_the_java_hint_asks_for_what_is_needed_not_for_21(rows):
     assert "JDK 17 or newer" in hint and "21" not in hint
 
 
+def test_every_jar_row_hint_asks_for_a_java_the_jars_can_run(rows):
+    # pass-2 F-53 coverage: the F-39 fix corrected the JDK hint to "17 or newer"
+    # in both places that name it (the java row and the per-jar java_hint); a
+    # mutant that re-aged one of them survived because only the java row was
+    # pinned.
+    for key, row in rows.items():
+        if row.get("kind") != "java_jar":
+            continue
+        hint = row.get("install_hint") or ""
+        assert "21" not in hint, (key, hint)
+        assert "17" in hint, (key, hint)
+
+
 # ── node and npm ────────────────────────────────────────────────────────────
 
 def test_node_and_npm_rows_exist_exactly_when_an_npm_tool_does(rows):
