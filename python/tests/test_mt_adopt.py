@@ -668,3 +668,26 @@ def test_dex_read_pseudocode_method_slice_hit_path(tmp_path):
     assert out["method"] == "getId"
     assert "return id;" in out["code"]
     assert "risky" not in out["code"]  # the slice excludes other methods
+
+
+def test_read_signature_parses_the_real_rotation_header_with_a_max_sdk():
+    """F-54: the real v3.1 rotation header carries BOTH a min and a max SDK:
+    'Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate DN: …'
+    (live-captured from build-tools 34.0.0 — see
+    fixtures/apksigner_rotation_PROVENANCE.md). The pass-2 parser only
+    accepted '(minSdkVersion=N)' with the closing paren right after the
+    digits, so the rotated signer was dropped entirely."""
+    h = ApkOpsHandler()
+    stdout = (Path(__file__).parent / "fixtures"
+              / "apksigner_rotation_verbose.txt").read_text()
+    signers = h._parse_apksigner_certs(stdout)
+    # the real capture carries both lineage signers, each with its own
+    # min/max SDK range: the new key for T+ and the old key for 24-32
+    assert len(signers) == 2, signers
+    assert signers[0]["subject_dn"] == "CN=Key Two, O=Tests, C=US"
+    assert signers[0]["sha256"] == "018c07a26cf77574f044e87b10c00976746a4bdfbcbcbc630383e5d7e9b343cf"
+    assert signers[0]["min_sdk_version"] == 33
+    assert signers[0]["max_sdk_version"] == 2147483647
+    assert signers[1]["subject_dn"] == "CN=Key One, O=Tests, C=US"
+    assert signers[1]["min_sdk_version"] == 24
+    assert signers[1]["max_sdk_version"] == 32
