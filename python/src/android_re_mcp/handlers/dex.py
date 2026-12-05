@@ -609,10 +609,25 @@ class DexHandler:
 
         cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / artifact_key(apk_path)))
         # jadx --single-class writes <out>/sources/<path>/<Class>.java
+        # An INNER class (a$b) is the exception: jadx decompiles the outer class as a unit and
+        # writes the OUTER file, sources/com/x/a.java (pass-2 F-55: the handler looked only for
+        # a$b.java and reported "no source" although the outer file holding the inner class was
+        # right there). The inner simple name must appear in the text for the outer file to count.
         rel = class_name.replace(".", "/")
         candidates = [cache_dir / "sources" / f"{rel}.java",
                       cache_dir / f"{rel}.java"]
+        if "$" in class_name:
+            outer_rel = rel.split("$", 1)[0]
+            candidates.insert(0, cache_dir / "sources" / f"{outer_rel}.java")
+            candidates.insert(1, cache_dir / f"{outer_rel}.java")
         source_file = next((c for c in candidates if c.is_file()), None)
+        if source_file is not None and "$" in class_name:
+            simple = class_name.rsplit("$", 1)[-1]
+            try:
+                if simple not in source_file.read_text(encoding="utf-8", errors="replace"):
+                    source_file = None
+            except OSError:
+                source_file = None
         if source_file is not None:
             try:
                 guard.resolve_inside(cache_dir, source_file, "the class source file")
@@ -635,6 +650,10 @@ class DexHandler:
             # package's `a.java` was already cached, discarded both, and reported "no source"
             # although sources/<pkg>/a.java existed — obfuscated apps hit that on most first reads)
             source_file = next((c for c in candidates if c.is_file()), None)
+            if source_file is not None and "$" in class_name:
+                simple = class_name.rsplit("$", 1)[-1]
+                if simple not in source_file.read_text(encoding="utf-8", errors="replace"):
+                    source_file = None
             hits = [] if source_file is not None else sorted(
                 cache_dir.rglob(f"{rel.rsplit('/', 1)[-1]}.java"))
             if source_file is None and not hits and proc.returncode != 0:

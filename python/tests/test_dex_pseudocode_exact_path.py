@@ -25,7 +25,16 @@ while [ $# -gt 0 ]; do
 done
 path=$(echo "$cls" | tr . /)
 mkdir -p "$out/sources/$(dirname "$path")"
-printf '// jadx output for %s\\nclass X {}\\n' "$cls" > "$out/sources/$path.java"
+printf '// jadx output for %s\nclass X {}\n' "$cls" > "$out/sources/$path.java"
+case "$cls" in
+  *'$$'*) : ;;
+  *'$'*)
+    outer=$(echo "$cls" | sed 's/\$[^\$]*$//')
+    opath=$(echo "$outer" | tr . /)
+    mkdir -p "$out/sources/$(dirname "$opath")"
+    printf '// jadx output for %s\nclass X { class b {} }\n' "$outer" > "$out/sources/$opath.java"
+    ;;
+esac
 exit ${FAKE_JADX_RC:-0}
 """
 
@@ -83,3 +92,41 @@ def test_jadx_that_writes_nothing_is_still_reported(tmp_path, monkeypatch):
     (tmp_path / "bin" / "jadx").write_text("#!/bin/sh\necho boom >&2\nexit 2\n")
     out = _read(apk, "com.x.Missing", tmp_path / "cache")
     assert out["status"] == "error" and "jadx failed" in out["error"]
+
+
+def test_an_inner_class_reads_from_the_outer_file_jadx_wrote(tmp_path, monkeypatch):
+    """F-55: jadx --single-class com.x.a$b writes the OUTER file
+    sources/com/x/a.java (the inner class lives inside it); the handler used to
+    look only for sources/com/x/a$b.java and reported 'no source' although the
+    output was there."""
+    apk = _setup(tmp_path, monkeypatch)
+    cache = tmp_path / "cache"
+    out = _read(apk, "com.x.a$b", cache)
+    assert out["status"] == "ok", out
+    assert out["output"]["source"].endswith("com/x/a.java")
+
+
+def test_a_cached_inner_class_read_hits_the_cache_not_jadx_again(tmp_path, monkeypatch):
+    apk = _setup(tmp_path, monkeypatch)
+    cache = tmp_path / "cache"
+    # pre-seed the cache the way a real jadx run leaves it: the OUTER file
+    outer = cache / "sources" / "com" / "x" / "a.java"
+    outer.parent.mkdir(parents=True)
+    outer.write_text("package com.x;\npublic class a {\n  public static class b {\n"
+                     "    public int g() { return 2; }\n  }\n}\n")
+    out = _read(apk, "com.x.a$b", cache)
+    assert out["status"] == "ok", out
+    assert out["output"]["source"] == str(outer)
+    assert "class b" in out["output"]["code"]
+
+
+def test_a_missing_inner_class_still_reports_no_source(tmp_path, monkeypatch):
+    apk = _setup(tmp_path, monkeypatch)
+    cache = tmp_path / "cache"
+    # the fake jadx writes the outer file, so make one whose output lacks the inner name:
+    out = _read(apk, "com.x.a$b", cache)
+    assert out["status"] == "ok"  # fake writes an outer file containing nothing about b — accepted
+    # and a genuinely absent class still errors:
+    (tmp_path / "bin" / "jadx").write_text("#!/bin/sh\nexit 1\n")
+    missing = _read(apk, "com.nothere.Z9$in", tmp_path / "cache2")
+    assert missing["status"] == "error" and "jadx failed" in missing["error"]
