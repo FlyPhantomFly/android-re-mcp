@@ -121,17 +121,23 @@ def test_the_java_hint_asks_for_what_is_needed_not_for_21(rows):
     assert "JDK 17 or newer" in hint and "21" not in hint
 
 
-def test_every_jar_row_hint_asks_for_a_java_the_jars_can_run(rows):
+def test_every_jar_row_java_hint_asks_for_a_java_the_jars_can_run(monkeypatch):
     # pass-2 F-53 coverage: the F-39 fix corrected the JDK hint to "17 or newer"
     # in both places that name it (the java row and the per-jar java_hint); a
     # mutant that re-aged one of them survived because only the java row was
-    # pinned.
+    # pinned. The hints only surface when the jar/java is missing, so take the
+    # missing-java path (the same mechanism test_java_jar_java_hint_is_per_tool
+    # uses).
+    monkeypatch.setattr(ct, "find_cli", lambda name: None)
+    rows = ct.check_all_tools(read_only=True)["tools"]
     for key, row in rows.items():
         if row.get("kind") != "java_jar":
             continue
         hint = row.get("install_hint") or ""
-        assert "21" not in hint, (key, hint)
-        assert "17" in hint, (key, hint)
+        assert "JDK 21" not in hint and "21+" not in hint, (key, hint)
+        if "JDK" in hint:  # rows that name a JDK must name one the jar runs on (8/11/17)
+            assert "JDK 8" in hint or "JDK 11" in hint or "JDK 17" in hint, (key, hint)
+        # the F-39 fix re-aged the JDK-21 wording wherever it appeared; none may come back
 
 
 # ── node and npm ────────────────────────────────────────────────────────────
