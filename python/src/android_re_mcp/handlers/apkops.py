@@ -190,12 +190,14 @@ class ApkOpsHandler:
         Real block headers (ApkSignerTool bytecode + live captures):
             Signer #1 certificate DN: CN=Android Debug, …
             Signer (minSdkVersion=28) certificate DN: …   (v3 rotation)
+            Signer (minSdkVersion=33, maxSdkVersion=2147483647) certificate
+            DN: …   (v3.1 rotation, real capture — pass-2 F-54)
         'Source Stamp Signer certificate …' is intentionally NOT a numbered
         signer (apksigner's own 'Number of signers:' excludes it).
         """
         signers = []
         blocks = re.split(
-            r"(?=Signer (?:#\d+|\(minSdkVersion=\d+\)) certificate DN:)", stdout)
+            r"(?=Signer (?:#\d+|\(minSdkVersion=\d+(?:, maxSdkVersion=\d+)?\)) certificate DN:)", stdout)
         for block in blocks[1:]:
             dn = re.search(r"certificate DN:\s*(.+)", block)
             sha256 = re.search(r"certificate SHA-256 digest:\s*([0-9a-fA-F]+)", block)
@@ -206,9 +208,12 @@ class ApkOpsHandler:
                                 "sha256": sha256.group(1) if sha256 else None,
                                 "sha1": sha1.group(1) if sha1 else None,
                                 "md5": md5.group(1) if md5 else None}
-                rotation = re.search(r"Signer \(minSdkVersion=(\d+)\)", block)
+                rotation = re.search(r"Signer \(minSdkVersion=(\d+)"
+                                     r"(?:, maxSdkVersion=(\d+))?\)", block)
                 if rotation:
                     signer["min_sdk_version"] = int(rotation.group(1))
+                    if rotation.group(2) is not None:
+                        signer["max_sdk_version"] = int(rotation.group(2))
                 signers.append(signer)
         return signers
 
