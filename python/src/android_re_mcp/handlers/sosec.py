@@ -90,7 +90,10 @@ def _elf_sections(data: bytes) -> list[dict] | None:
                 flags = int.from_bytes(data[base + 8:base + 16], "little")
                 addr_off, off_field, size_field = 0x10, 0x18, 0x20
             else:
-                flags = int.from_bytes(data[base + 24:base + 28], "little")
+                # Elf32_Shdr: name 0, type 4, flags 8, addr 12, offset 16, size 20, link 24 ... The old
+                # code read the flags from 24 (sh_link), so no 32-bit section ever looked executable or
+                # allocated (pass-2 F-52).
+                flags = int.from_bytes(data[base + 8:base + 12], "little")
                 addr_off, off_field, size_field = 0x0C, 0x10, 0x14
             vaddr = int.from_bytes(data[base + addr_off:base + addr_off + width], "little")
             offset = int.from_bytes(data[base + off_field:base + off_field + width], "little")
