@@ -100,7 +100,11 @@ def _missing(tool: str, hint: str = "") -> dict:
 # Each value is that tag's bin/internal/engine.version in flutter/flutter
 # (git show <tag>:bin/internal/engine.version). The table is a sample of stable
 # releases, not a complete list: an engine commit that is not here is reported
-# as unknown together with the commit, never guessed from a prefix.
+# as unknown together with the commit, never guessed from a prefix. Since the
+# 3.29 engine merge the release artifacts also stamp a content-aware hash that
+# is in no tag (live: 3.47.9's artifact carries both 89c39edf…, its
+# engine.version, and 8df24be…, its content-hash stamp — evidence/A2), so rows
+# are keyed on the engine.version string, which the binaries still carry.
 _ENGINE_TO_SDK: dict[str, str] = {
     "04817c99c9fd4956f27505204f7e344335810aed": "3.19.0",
     "f40e976bedff57e69e1b3d89a7c2a3c617a03dad": "3.16.9",
@@ -111,6 +115,17 @@ _ENGINE_TO_SDK: dict[str, str] = {
     "3316dd8728419ad3534e3f6112aa6291f587078a": "3.3.10",
     "57d3bac3dd5cb5b0e464ab70e7bc8a0d8cf083ab": "2.10.5",
     "890a5fca2e34db413be624fc83aeea8e61d42ce6": "2.8.1",
+    "235db911ba279722f5e685f38b0ed30fa7e8570a": "3.22.3",
+    "a18df97ca57a249df5d8d68cd0820600223ce262": "3.24.5",
+    "82bd5b7209295a5b7ff8cae0df96e7870171e3a5": "3.27.4",
+    "cf56914b326edb0ccb123ffdc60f00060bd513fa": "3.29.3",
+    "ef0cd000916d64fa0c5d09cc809fa7ad244a5767": "3.32.8",
+    "035316565ad77281a75305515e4682e6c4c6f7ca": "3.35.7",
+    "cafcda5721a78a7884db92f13c5e89f7643d52dd": "3.38.10",
+    "42d3d75a56efe1a2e9902f52dc8006099c45d937": "3.41.9",
+    "5a2a6a42cce67f965cf540fcecf616faca624aa1": "3.44.9",
+    "89c39edfdfae2949f6806e4a315c0c08522238b7": "3.47.9",
+    "243fd893673d44defeb76ee3f6d310a5f386b419": "3.50.2",
 }
 
 # Every Dart snapshot header starts with the int32 Snapshot::kMagicValue

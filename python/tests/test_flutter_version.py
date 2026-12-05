@@ -20,6 +20,20 @@ GROUND_TRUTH = {
     "3.3.10": "3316dd8728419ad3534e3f6112aa6291f587078a",
     "2.10.5": "57d3bac3dd5cb5b0e464ab70e7bc8a0d8cf083ab",
     "2.8.1": "890a5fca2e34db413be624fc83aeea8e61d42ce6",
+    # A2 rows, each from `git show <tag>:bin/internal/engine.version`
+    # (evidence/A2/engine_versions.txt); the last patch release of every
+    # stable minor from 3.22 up to the current latest.
+    "3.22.3": "235db911ba279722f5e685f38b0ed30fa7e8570a",
+    "3.24.5": "a18df97ca57a249df5d8d68cd0820600223ce262",
+    "3.27.4": "82bd5b7209295a5b7ff8cae0df96e7870171e3a5",
+    "3.29.3": "cf56914b326edb0ccb123ffdc60f00060bd513fa",
+    "3.32.8": "ef0cd000916d64fa0c5d09cc809fa7ad244a5767",
+    "3.35.7": "035316565ad77281a75305515e4682e6c4c6f7ca",
+    "3.38.10": "cafcda5721a78a7884db92f13c5e89f7643d52dd",
+    "3.41.9": "42d3d75a56efe1a2e9902f52dc8006099c45d937",
+    "3.44.9": "5a2a6a42cce67f965cf540fcecf616faca624aa1",
+    "3.47.9": "89c39edfdfae2949f6806e4a315c0c08522238b7",
+    "3.50.2": "243fd893673d44defeb76ee3f6d310a5f386b419",
 }
 
 
@@ -64,6 +78,23 @@ def test_known_commit_beats_an_earlier_unrelated_hash(tmp_path):
     out = _analyze(tmp_path, _lib(b"1" * 40, GROUND_TRUTH["3.16.9"].encode()))
     assert out["engine_commit"] == GROUND_TRUTH["3.16.9"]
     assert out["flutter_sdk_version"] == "3.16.9"
+
+
+def test_a_3_47_9_binary_resolves_through_its_engine_version_row(tmp_path):
+    """A2, live shape: a current release's stripped libflutter.so carries the
+    content-hash stamp FIRST (8df24be…, which is in no tag), then its
+    engine.version (89c39edf…), then junk 40-hex runs. The scan must pick the
+    table hit, not the first run — this is exactly kitchenowl_126/vernet_78."""
+    blob = _lib(
+        b"8df24be66531469e576a806749a0202ae26b8d08",   # content-hash stamp, no tag
+        GROUND_TRUTH["3.47.9"].encode(),               # engine.version, in the table
+        b"8" * 40,                                     # junk
+        b"80743bd43fd5b38fedc503308e7a652e23d3ec93",   # skia/dart-era stamp
+        b"97a699bf4812a18fb657c2779f5296a4ab2694d2",
+    )
+    out = _analyze(tmp_path, blob)
+    assert out["flutter_sdk_version"] == "3.47.9"
+    assert out["engine_commit"] == GROUND_TRUTH["3.47.9"]
 
 
 def test_a_hex_run_longer_than_forty_is_not_a_commit(tmp_path):
