@@ -394,7 +394,11 @@ class SoSecHandler:
                     page = _hex_in(insn["op_str"])
                     reg = insn["op_str"].split(",")[0].strip()
                     if page is not None:
+                        next_at = insn["address"] + insn["size"]
                         for follow in ahead:
+                            if follow["address"] != next_at:
+                                break  # undecodable bytes sit between the two: the pairing cannot run through them
+                            next_at += follow["size"]
                             fm, fops = follow["mnemonic"], follow["op_str"]
                             if fm not in ("add", "ldr", "ldrb"):
                                 break
@@ -464,8 +468,8 @@ class SoSecHandler:
                     continue
                 run: list[dict] = [insn]
                 for back in reversed(prev):
-                    if _is_branch(machine, back):
-                        break  # a control-flow transfer ends the run
+                    if _is_branch(machine, back) or back["address"] + back["size"] != run[0]["address"]:
+                        break  # a control-flow transfer, or undecodable bytes, end the run
                     run.insert(0, back)
                 if len(run) < 2 and depth > 0:
                     continue  # bare ret only — noise
