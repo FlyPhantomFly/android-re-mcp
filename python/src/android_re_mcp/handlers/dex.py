@@ -621,13 +621,8 @@ class DexHandler:
             candidates.insert(0, cache_dir / "sources" / f"{outer_rel}.java")
             candidates.insert(1, cache_dir / f"{outer_rel}.java")
         source_file = next((c for c in candidates if c.is_file()), None)
-        if source_file is not None and "$" in class_name:
-            simple = class_name.rsplit("$", 1)[-1]
-            try:
-                if simple not in source_file.read_text(encoding="utf-8", errors="replace"):
-                    source_file = None
-            except OSError:
-                source_file = None
+        if source_file is not None and "$" in class_name and not self._mentions_inner(source_file, class_name):
+            source_file = None
         if source_file is not None:
             try:
                 guard.resolve_inside(cache_dir, source_file, "the class source file")
@@ -650,10 +645,8 @@ class DexHandler:
             # package's `a.java` was already cached, discarded both, and reported "no source"
             # although sources/<pkg>/a.java existed — obfuscated apps hit that on most first reads)
             source_file = next((c for c in candidates if c.is_file()), None)
-            if source_file is not None and "$" in class_name:
-                simple = class_name.rsplit("$", 1)[-1]
-                if simple not in source_file.read_text(encoding="utf-8", errors="replace"):
-                    source_file = None
+            if source_file is not None and "$" in class_name and not self._mentions_inner(source_file, class_name):
+                source_file = None
             hits = [] if source_file is not None else sorted(
                 cache_dir.rglob(f"{rel.rsplit('/', 1)[-1]}.java"))
             if source_file is None and not hits and proc.returncode != 0:
@@ -712,6 +705,20 @@ class DexHandler:
                         "output": out, "mapping_error": annotated}
             out = annotated
         return {"status": "ok", "tool": "dex_read_pseudocode", "output": out}
+
+    @staticmethod
+    def _mentions_inner(source_file: Path, class_name: str) -> bool:
+        """Does the outer class's file hold the inner class ``class_name`` (``Outer$Inner``)?
+
+        The simple name appearing in the text is the test, so a one-letter name is weak evidence, but a
+        wrong yes only hands back the outer file jadx wrote and a wrong no turns a real class into an error.
+        An unreadable file is a no, on both the cached path and the one after jadx has run.
+        """
+        simple = class_name.rsplit("$", 1)[-1]
+        try:
+            return simple in source_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
 
     @staticmethod
     def _extract_method(lines: list[str], method: str) -> list[str] | None:

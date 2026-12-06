@@ -29,7 +29,7 @@ printf '// jadx output for %s\nclass X {}\n' "$cls" > "$out/sources/$path.java"
 case "$cls" in
   *'$$'*) : ;;
   *'$'*)
-    outer=$(echo "$cls" | sed 's/\$[^\$]*$//')
+    outer=$(echo "$cls" | sed 's/\\$[^\\$]*$//')
     opath=$(echo "$outer" | tr . /)
     mkdir -p "$out/sources/$(dirname "$opath")"
     printf '// jadx output for %s\nclass X { class b {} }\n' "$outer" > "$out/sources/$opath.java"
@@ -120,13 +120,30 @@ def test_a_cached_inner_class_read_hits_the_cache_not_jadx_again(tmp_path, monke
     assert "class b" in out["output"]["code"]
 
 
-def test_a_missing_inner_class_still_reports_no_source(tmp_path, monkeypatch):
+def test_a_jadx_failure_on_an_absent_inner_class_is_still_an_error(tmp_path, monkeypatch):
     apk = _setup(tmp_path, monkeypatch)
-    cache = tmp_path / "cache"
-    # the fake jadx writes the outer file, so make one whose output lacks the inner name:
-    out = _read(apk, "com.x.a$b", cache)
-    assert out["status"] == "ok"  # fake writes an outer file containing nothing about b — accepted
-    # and a genuinely absent class still errors:
     (tmp_path / "bin" / "jadx").write_text("#!/bin/sh\nexit 1\n")
     missing = _read(apk, "com.nothere.Z9$in", tmp_path / "cache2")
     assert missing["status"] == "error" and "jadx failed" in missing["error"]
+
+
+def test_an_outer_file_without_the_inner_name_is_not_taken_for_it(tmp_path, monkeypatch):
+    """F-69: the outer file only stands in for a$zq when it mentions zq. Here the cached and the freshly
+    written outer file both lack it (the fake writes `class b {}` and a separate a$zq.java), so the
+    handler must fall through to the file named for the class instead of answering with the outer one."""
+    apk = _setup(tmp_path, monkeypatch)
+    cache = tmp_path / "cache"
+    outer = cache / "sources" / "com" / "x" / "a.java"
+    outer.parent.mkdir(parents=True)
+    outer.write_text("package com.x;\npublic class a {\n  public int f() { return 1; }\n}\n")
+    out = _read(apk, "com.x.a$zq", cache)
+    assert out["status"] == "ok", out
+    assert out["output"]["source"].endswith("a$zq.java"), out["output"]["source"]
+
+
+def test_mentions_inner_checks_the_simple_name_and_tolerates_an_unreadable_file(tmp_path):
+    f = tmp_path / "a.java"
+    f.write_text("class a { class Inner {} }")
+    assert DexHandler._mentions_inner(f, "com.x.a$Inner")
+    assert not DexHandler._mentions_inner(f, "com.x.a$Other")
+    assert not DexHandler._mentions_inner(tmp_path, "com.x.a$Inner")  # a directory raises OSError on read
