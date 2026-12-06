@@ -381,6 +381,22 @@ class DeviceHandler:
             return {"status": "error", "tool": "hermes_decode",
                     "error": "Provide apk_path or bundle_path"}
 
+        try:
+            with open(bundle_file, "rb") as fh:
+                head = fh.read(2048)
+        except OSError:
+            head = b""
+        kind, bytecode_version = self._bundle_kind(head)
+        if kind == "text":
+            # React Native without Hermes (JSC) ships its JavaScript as is: nothing to decode
+            return {
+                "status": "error",
+                "tool": "hermes_decode",
+                "error": f"'{bundle_file.name}' is not Hermes bytecode: it is plain text, so this app ships its JavaScript uncompiled",
+                "hint": "A plain JavaScript bundle needs no decoding: read it as text (a JS formatter helps if it is minified).",
+                "bundle_found_at": str(bundle_file),
+            }
+
         out_dir = Path(output_dir) if output_dir else bundle_file.parent / "hermes_out"
         out_dir.mkdir(parents=True, exist_ok=True)
         out_js = out_dir / (bundle_file.stem + "_decoded.js")
@@ -440,17 +456,26 @@ class DeviceHandler:
                 failures.append(f"hbctool {type(exc).__name__}: {exc}")
 
         if failures:
-            return {
+            # F-66: the decoders that ran are installed, so "pip install" for them is the wrong advice
+            hint = ("The decoder that ran failed on this bundle: it may be truncated or damaged, or use a "
+                    "Hermes bytecode version the decoder does not support"
+                    + (" (see hermes_bytecode_version)." if bytecode_version is not None else "."))
+            absent = [f"pip install {pkg}    # {what}" for found, pkg, what in (
+                (hbc_decompiler, "hermes-dec", "installs hbc-decompiler, outputs readable JS"),
+                (hbctool_cli, "hbctool", "outputs HBC assembly")) if not found]
+            if absent:
+                hint += " Not installed, and worth trying as well:\n" + "\n".join(absent)
+            result = {
                 "status": "error",
                 "tool": "hermes_decode",
                 "error": ("The Hermes bundle was found but no decoder could "
                           "read it — " + "; ".join(failures)),
-                "hint": (
-                    "pip install hermes-dec    # preferred — installs hbc-decompiler, outputs readable JS\n"
-                    "pip install hbctool       # alternative — outputs HBC assembly"
-                ),
+                "hint": hint,
                 "bundle_found_at": str(bundle_file),
             }
+            if bytecode_version is not None:
+                result["hermes_bytecode_version"] = bytecode_version
+            return result
 
         return {
             "status": "missing_tool",
@@ -462,6 +487,33 @@ class DeviceHandler:
             ),
             "bundle_found_at": str(bundle_file),
         }
+
+    # React Native's JSBundleType.cpp: a Hermes bytecode file starts with this 8-byte magic (little-endian
+    # in the file), and a Metro HBC bundle with its own 4-byte one
+    _HERMES_MAGIC = bytes.fromhex("c6 1f bc 03 c1 03 19 1f")  # 0x1F1903C103BC1FC6
+    _METRO_HBC_MAGIC = bytes.fromhex("c3 c3 e7 ff")  # 0xFFE7C3C3
+
+    @classmethod
+    def _bundle_kind(cls, head: bytes) -> tuple[str, Optional[int]]:
+        """``(kind, bytecode_version)`` from the first bytes of a bundle.
+
+        kind is "hermes" (bytecode, version read from the header), "metro-hbc", "text" (no NUL in the
+        first bytes and they decode as UTF-8: a plain JavaScript bundle) or "unknown".
+        """
+        if head.startswith(cls._HERMES_MAGIC):
+            version = int.from_bytes(head[8:12], "little") if len(head) >= 12 else None
+            return "hermes", version
+        if head.startswith(cls._METRO_HBC_MAGIC):
+            return "metro-hbc", None
+        sample = head[:2048]
+        if sample and b"\x00" not in sample:
+            try:
+                sample.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                if exc.start < len(sample) - 3:  # a character cut by the slice is fine, anything else is not text
+                    return "unknown", None
+            return "text", None
+        return "unknown", None
 
     def _extract_hermes_bundle(self, apk_path: Path) -> Optional[Path]:
         """Extract the Hermes .bundle file from an APK into a private scratch folder."""

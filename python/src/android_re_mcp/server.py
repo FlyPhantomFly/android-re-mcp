@@ -1621,7 +1621,7 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "hermes_decode",
-        "description": "Decode a React Native Hermes bytecode bundle (.hbc): hbc-decompiler (pip hermes-dec) to readable JS, hbctool disasm as fallback.",
+        "description": "Decode a React Native Hermes bytecode bundle (.hbc): hbc-decompiler (pip hermes-dec) to readable JS, hbctool disasm as fallback. A bundle that is plain JavaScript (an app without Hermes) is reported as such, not decoded.",
         "inputSchema": {
             "type": "object",
             "properties": {
