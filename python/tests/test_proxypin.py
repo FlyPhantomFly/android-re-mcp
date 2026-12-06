@@ -475,3 +475,36 @@ def test_null_arguments_pass_the_server_schema_and_reach_the_handler(monkeypatch
     # null must pass schema validation (the handler normalizes it to {})
     jsonschema.validate(instance={"tool": "get_proxy_status", "arguments": None},
                         schema=schema)
+
+
+def _dumpsys_reply(monkeypatch, text):
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+
+    def fake_adb(*args, serial=None, timeout=30):
+        assert "dumpsys" in " ".join(args)
+        return type("P", (), {"returncode": 0, "stdout": text, "stderr": ""})()
+
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    return proxypin_mod.ProxyPinHandler()._app_uid(None)
+
+
+def test_app_uid_prefers_the_package_record_over_a_declared_permission_line(monkeypatch):
+    """F-70: Android 16 prints the package's id as `appId=`; a permission the package declares carries
+    `uid=` too and comes first in the output, so the package record must win when both are there."""
+    text = ("Permissions:\n"
+            "  Permission [com.network.proxy.SOME] (1a2b3c):\n"
+            "    sourcePackage=com.other.owner\n"
+            "    uid=10777 gids=[] type=0 prot=signature\n"
+            "Packages:\n"
+            "  Package [com.network.proxy] (abc):\n"
+            "    appId=10424\n")
+    assert _dumpsys_reply(monkeypatch, text) == 10424
+
+
+@pytest.mark.parametrize("line", ["    userId=10123\n", "    appId=10123\n"])
+def test_app_uid_reads_both_spellings_of_the_package_id(monkeypatch, line):
+    assert _dumpsys_reply(monkeypatch, "Packages:\n  Package [com.network.proxy] (abc):\n" + line) == 10123
+
+
+def test_app_uid_with_no_id_line_is_unknown(monkeypatch):
+    assert _dumpsys_reply(monkeypatch, "Packages:\n  Package [com.network.proxy] (abc):\n    versionCode=1\n") is None
