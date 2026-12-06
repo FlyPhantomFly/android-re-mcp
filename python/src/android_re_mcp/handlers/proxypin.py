@@ -147,9 +147,12 @@ class ProxyPinHandler:
 
     def _app_uid(self, serial: Optional[str]) -> Optional[int]:
         proc = self._adb("shell", f"dumpsys package {_PROXY_PACKAGE}", serial=serial, timeout=60)
-        # Older Androids print `userId=10xxx`; Android 16 (API 36, live: device f982678d)
-        # prints `uid=10424 gids=[] type=0 prot=signature` (pass-2 F-57).
-        match = re.search(r"\b(?:userId|uid)=(\d+)", proc.stdout or "")
+        # The package record says `userId=10xxx` on older Androids and `appId=10xxx` on Android 16
+        # (pass-3 F-70). The `uid=10424 gids=[] type=0 prot=signature` line of pass-2 F-57 belongs to a
+        # permission the package declares, so it exists only for an app that declares one, and it comes
+        # first in the output: it is the fallback, not the first choice.
+        text = proc.stdout or ""
+        match = re.search(r"\b(?:userId|appId)=(\d+)", text) or re.search(r"\buid=(\d+)", text)
         return int(match.group(1)) if match else None
 
     def _listener_uid(self, port: int, serial: Optional[str]) -> Optional[int]:
