@@ -177,3 +177,33 @@ def test_dart_snapshot_info_no_magic_still_honest(tmp_path):
     assert out["snapshot_magic"] is None
     assert out["snapshot_offset"] is None
     assert out["snapshot_kind"] == "unknown"
+
+
+# ── F-65: a release outside the table lists its candidates ───────────────────
+
+STAMP = b"8df24be66531469e576a806749a0202ae26b8d08"   # the build stamp: in no flutter tag
+NEW_ENGINE = b"0123456789abcdef0123456789abcdef01234567"  # an engine.version this table does not have yet
+
+
+def test_an_unlisted_release_lists_every_candidate(tmp_path):
+    """Live shape of a release the table lacks: the stamp comes first and is the reported commit, which
+    names no release; the real engine.version is 2nd. The caller gets all of them, in file order."""
+    out = _analyze(tmp_path, _lib(STAMP, NEW_ENGINE, b"8" * 40, STAMP))
+    assert out["engine_commit"] == STAMP.decode()
+    assert out["flutter_sdk_version"] == "unknown (commit: 8df24be)"
+    assert out["engine_commit_candidates"] == [STAMP.decode(), NEW_ENGINE.decode(), "8" * 40]
+
+
+def test_a_table_hit_needs_no_candidate_list(tmp_path):
+    out = _analyze(tmp_path, _lib(STAMP, GROUND_TRUTH["3.47.9"].encode()))
+    assert out["flutter_sdk_version"] == "3.47.9"
+    assert "engine_commit_candidates" not in out
+
+
+def test_a_single_unknown_commit_has_no_candidate_list(tmp_path):
+    assert "engine_commit_candidates" not in _analyze(tmp_path, _lib(b"ab" * 20))
+
+
+def test_the_candidate_list_is_capped(tmp_path):
+    runs = [f"{i:040x}".encode() for i in range(1, 30)]
+    assert len(_analyze(tmp_path, _lib(*runs))["engine_commit_candidates"]) == 8

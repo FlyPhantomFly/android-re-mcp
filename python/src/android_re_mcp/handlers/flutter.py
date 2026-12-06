@@ -216,12 +216,17 @@ class FlutterHandler:
         #    A 40-hex run inside a longer hex string (a SHA-256 digest, say) is not
         #    a commit; a known engine commit beats an earlier unrelated hash.
         commit_pattern = re.compile(rb"(?<![0-9a-f])([0-9a-f]{40})(?![0-9a-f])", re.IGNORECASE)
-        commits = [c.decode("ascii").lower() for c in commit_pattern.findall(data)]
+        commits = list(dict.fromkeys(c.decode("ascii").lower() for c in commit_pattern.findall(data)))
         if commits:
             commit = next((c for c in commits if c in _ENGINE_TO_SDK), commits[0])
             result["engine_commit"] = commit
             result["flutter_sdk_version"] = _ENGINE_TO_SDK.get(commit, f"unknown (commit: {commit[:7]})")
             result["is_flutter"] = True
+            if commit not in _ENGINE_TO_SDK and len(commits) > 1:
+                # No candidate is a release in the table, and the first run is not necessarily the engine
+                # commit: since 3.29 a release build carries a content-hash stamp that is in no tag just
+                # before its engine.version. Hand back every run so the caller can look each one up.
+                result["engine_commit_candidates"] = commits[:8]
 
         # 2. Dart version string: "Dart VM version: X.Y.Z ..."
         dart_ver = re.search(rb"Dart VM version:\s*([\d.a-z\-]+)", data)

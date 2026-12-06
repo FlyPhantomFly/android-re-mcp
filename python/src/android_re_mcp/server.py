@@ -1303,7 +1303,11 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "flutter_version",
         "description": (
             "Detect Flutter engine version and Dart SDK version from libflutter.so.\n"
-            "Searches engine commit hash and cross-references with known SDK versions."
+            "Searches engine commit hash and cross-references with known SDK versions "
+            "(a sample of stable releases, not all of them). A commit that is not in the table "
+            "comes back as unknown, with every 40-hex run found listed as engine_commit_candidates: "
+            "since Flutter 3.29 the binary also carries a build stamp that is in no tag, and "
+            "engine_commit may be that stamp rather than the engine commit."
         ),
         "inputSchema": {
             "type": "object",
