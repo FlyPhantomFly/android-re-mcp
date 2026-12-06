@@ -34,6 +34,8 @@ from __future__ import annotations
 import os
 import re
 import shutil
+from collections import deque
+from itertools import islice
 from pathlib import Path
 from typing import Optional
 
@@ -223,25 +225,59 @@ def _elf_machine(data: bytes) -> int | None:
     return int.from_bytes(data[0x12:0x14], "little")
 
 
-def _decode_stream(md, chunk: bytes, base: int, width: int) -> list[dict]:
-    """Disassemble a byte chunk into a full instruction stream.
+_SKIP = ".byte"        # the pseudo-instruction capstone emits for bytes it cannot decode
+_MAX_INSN_LEN = 15     # longest x86 instruction; ARM and AArch64 are fixed at 4
+_WINDOW = 1 << 20      # bytes decoded per capstone call: bounds memory, not the result
 
-    ``base`` is the chunk's virtual address (capstone resolves PC-relative
-    targets against it). Decoding resyncs past data with ``width``-byte
-    steps, so embedded constants split the stream instead of ending it.
+
+def _iter_insns(md, data: bytes, start: int, size: int, base: int, window: int | None = None):
+    """Yield the instruction stream of ``data[start:start + size]`` one dict at a time.
+
+    ``base`` is the section's virtual address (capstone resolves PC-relative targets
+    against it). Bytes capstone cannot decode are skipped (4 bytes on ARM and AArch64,
+    1 on x86) instead of ending the stream, so embedded constants split it rather than
+    cutting it short. The section is decoded ``window`` bytes at a time: the old loop
+    copied the whole rest of the section on every undecodable word, which is quadratic
+    on data-heavy sections, and kept every instruction of the section in a list.
     """
-    insns: list[dict] = []
-    pos = 0
-    while pos < len(chunk):
-        got = False
-        for insn in md.disasm(chunk[pos:], base + pos):
-            insns.append({"address": insn.address, "mnemonic": insn.mnemonic,
-                          "op_str": insn.op_str or "", "size": insn.size})
-            pos += insn.size
-            got = True
-        if not got:
-            pos += width  # resync past undecodable bytes
-    return insns
+    window = window or _WINDOW
+    md.skipdata = True
+    md.skipdata_setup = (_SKIP, None, None)
+    end = start + size
+    pos = start
+    while pos < end:
+        stop = min(end, pos + window)
+        # look a little past ``stop`` so an x86 instruction that straddles it decodes whole
+        view = data[pos:min(end, stop + _MAX_INSN_LEN)]
+        nxt = pos
+        for address, length, mnemonic, op_str in md.disasm_lite(view, base + (pos - start)):
+            offset = start + (address - base)
+            if offset >= stop:
+                break  # belongs to the next window
+            nxt = offset + length
+            if mnemonic != _SKIP:
+                yield {"address": address, "mnemonic": mnemonic, "op_str": op_str or "", "size": length}
+        if nxt == pos:
+            break  # fewer bytes left than the shortest instruction
+        pos = nxt
+
+
+def _with_context(stream, before: int, after: int):
+    """Yield ``(prev, insn, ahead)`` for each instruction of *stream*.
+
+    ``prev`` holds up to *before* instructions that precede it (oldest first) and
+    ``ahead`` the next *after* ones. Both are live deques that change on the next
+    step, so a caller reads them inside its loop body and keeps no reference.
+    """
+    it = iter(stream)
+    ahead: deque = deque(islice(it, after + 1))
+    prev: deque = deque(maxlen=before)
+    while ahead:
+        insn = ahead.popleft()
+        yield prev, insn, ahead
+        prev.append(insn)
+        for more in islice(it, 1):
+            ahead.append(more)
 
 
 # ARM32 condition suffixes (popne, bxeq, blls ...); AL is the unsuffixed form
@@ -342,10 +378,8 @@ class SoSecHandler:
 
         refs: list[dict] = []
         for section in _exec_sections(data):
-            width = 4 if machine in (183, 40) else 1
-            insns = _decode_stream(md, data[section["offset"]:section["offset"] + section["size"]],
-                                   section["vaddr"], width)
-            for i, insn in enumerate(insns):
+            stream = _iter_insns(md, data, section["offset"], section["size"], section["vaddr"])
+            for _prev, insn, ahead in _with_context(stream, 0, 4):
                 mnem = insn["mnemonic"]
                 # 1. branches whose target is the address
                 if mnem in _BRANCH_MNEMONICS:
@@ -360,7 +394,7 @@ class SoSecHandler:
                     page = _hex_in(insn["op_str"])
                     reg = insn["op_str"].split(",")[0].strip()
                     if page is not None:
-                        for follow in insns[i + 1:i + 5]:
+                        for follow in ahead:
                             fm, fops = follow["mnemonic"], follow["op_str"]
                             if fm not in ("add", "ldr", "ldrb"):
                                 break
@@ -421,17 +455,15 @@ class SoSecHandler:
 
         gadgets: list[dict] = []
         for section in _exec_sections(data):
-            width = 4 if machine in (183, 40) else 1
-            insns = _decode_stream(md, data[section["offset"]:section["offset"] + section["size"]],
-                                   section["vaddr"], width)
-            for i, insn in enumerate(insns):
+            stream = _iter_insns(md, data, section["offset"], section["size"], section["vaddr"])
+            for prev, insn, _ahead in _with_context(stream, depth, 0):
                 if not _is_terminator(machine, insn):
                     continue
                 # x86 jmp/call terminators only count when register-indirect
                 if insn["mnemonic"] in ("jmp", "call") and not insn["op_str"].startswith(("r", "e")):
                     continue
                 run: list[dict] = [insn]
-                for back in insns[max(0, i - depth):i][::-1]:
+                for back in reversed(prev):
                     if _is_branch(machine, back):
                         break  # a control-flow transfer ends the run
                     run.insert(0, back)
