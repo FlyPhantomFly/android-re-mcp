@@ -137,3 +137,68 @@ def test_neither_decoder_installed_still_says_so(tmp_path, monkeypatch):
         {"bundle_path": str(bundle), "output_dir": str(tmp_path / "out")})
     assert out["status"] == "missing_tool"
     assert "Neither" in out["error"]
+
+
+# ── F-66: a plain-JS bundle is not Hermes, and the failure hint is true ─────
+
+HERMES_MAGIC = bytes.fromhex("c6 1f bc 03 c1 03 19 1f")  # 0x1F1903C103BC1FC6, little-endian in the file
+
+
+def _hermes_bundle(tmp_path: Path, version: int = 94) -> Path:
+    b = tmp_path / "index.android.bundle"
+    b.write_bytes(HERMES_MAGIC + version.to_bytes(4, "little") + b"\x00" * 64)
+    return b
+
+
+def _stub_decoder(directory: Path, name: str) -> Path:
+    directory.mkdir(exist_ok=True)
+    s = directory / name
+    s.write_text("#!/bin/sh\necho 'cannot parse bundle' >&2\nexit 1\n")
+    s.chmod(stat.S_IRWXU)
+    return s
+
+
+@pytest.mark.parametrize("head, want", [
+    (HERMES_MAGIC + (96).to_bytes(4, "little") + b"\x00" * 8, ("hermes", 96)),
+    (HERMES_MAGIC, ("hermes", None)),
+    (bytes.fromhex("c3c3e7ff") + b"\x00" * 16, ("metro-hbc", None)),
+    (b"var __BUNDLE_START_TIME__=this.nativePerformanceNow?nativePerformanceNow():Date.now();", ("text", None)),
+    (("a" * 2047 + "é").encode()[:2048], ("text", None)),   # a character cut by the 2048-byte slice
+    (b"\xc6\x1f\xbc\x03" + b"\x00" * 32, ("unknown", None)),  # the old fixture: a NUL, not text
+    (b"\xff\xfe\xfd" * 100, ("unknown", None)),               # no NUL but not UTF-8
+    (b"", ("unknown", None)),
+])
+def test_bundle_kind_reads_the_magic(head, want):
+    assert DeviceHandler._bundle_kind(head) == want
+
+
+def test_a_plain_javascript_bundle_is_not_sent_to_the_decoders(tmp_path, decoder_bin):
+    bundle = tmp_path / "index.android.bundle"
+    bundle.write_text("var a=1;\n" * 200)
+    out = DeviceHandler().hermes_decode({"bundle_path": str(bundle), "output_dir": str(tmp_path / "out")})
+    assert out["status"] == "error"
+    assert "not Hermes bytecode" in out["error"] and "plain text" in out["error"]
+    assert "pip install" not in out["hint"], out
+    assert not decoder_bin.exists(), "no decoder should have been started"
+    assert not (tmp_path / "out").exists()
+
+
+def test_failing_decoders_that_are_installed_are_not_told_to_install_themselves(tmp_path, monkeypatch):
+    stub_dir = tmp_path / "stub-bin"
+    stubs = {n: str(_stub_decoder(stub_dir, n)) for n in ("hbc-decompiler", "hbctool")}
+    monkeypatch.setattr(device_mod, "find_cli", lambda name: stubs.get(name))
+    out = DeviceHandler().hermes_decode({"bundle_path": str(_hermes_bundle(tmp_path, 94)),
+                                         "output_dir": str(tmp_path / "out")})
+    assert out["status"] == "error" and "cannot parse bundle" in out["error"]
+    assert "pip install" not in out["hint"], out["hint"]
+    assert out["hermes_bytecode_version"] == 94
+    assert "hermes_bytecode_version" in out["hint"]
+
+
+def test_the_hint_names_only_the_decoder_that_is_missing(tmp_path, monkeypatch):
+    stubs = {"hbc-decompiler": str(_stub_decoder(tmp_path / "stub-bin", "hbc-decompiler"))}
+    monkeypatch.setattr(device_mod, "find_cli", lambda name: stubs.get(name))
+    out = DeviceHandler().hermes_decode({"bundle_path": str(_hermes_bundle(tmp_path)),
+                                         "output_dir": str(tmp_path / "out")})
+    assert out["status"] == "error"
+    assert "pip install hbctool" in out["hint"] and "pip install hermes-dec" not in out["hint"], out["hint"]
