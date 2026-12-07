@@ -140,8 +140,8 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `analyze_code` | cross-reference callers/callees for `class_filter`/`method_filter`, with `max_results` | androguard |
-| `find_crypto_usage` | list every javax.crypto / java.security call site and which API it uses | androguard |
+| `analyze_code` | cross-reference callers/callees for `class_filter`/`method_filter`, with `max_results`; builds Androguard's whole-APK analysis, so a large multi-dex app takes minutes and several GB | androguard |
+| `find_crypto_usage` | list every javax.crypto / java.security call site and which API it uses; same whole-APK analysis and cost as `analyze_code` | androguard |
 | `find_urls` | all URLs and hostnames from the DEX string table and assets (`include_assets`), sorted into api/auth endpoints | zip + DEX string table (no whole-APK analysis) |
 
 **Frida sessions (7)**
