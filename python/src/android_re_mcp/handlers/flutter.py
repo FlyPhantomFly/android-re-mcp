@@ -141,16 +141,21 @@ _SNAPSHOT_MAGIC: dict[bytes, str] = {
 _LIBFLUTTER_ENTRY = re.compile(r"^lib/[^/]+/libflutter\.so$")
 
 # A 40-hex run is not proof of Flutter: Unreal, Unity/il2cpp and LLVM libraries carry
-# build IDs, decimals and test patterns that fit the same shape. Only a file named
-# libflutter.so or one carrying a Dart/Flutter marker is treated as Flutter (pass-4 F-76).
-_FLUTTER_MARKERS = (
-    b"libflutter.so",
-    b"Dart VM version:",
-    b"Dart_",
-    b"dart:",
-    b"FlutterJNI",
-    b"io/flutter/",
-    b"flutter/",
+# build IDs, decimals and test patterns that fit the same shape (pass-4 F-76). And a
+# library of a Flutter app is not necessarily the engine: libapp.so (the Dart AOT
+# snapshot) and Dart FFI plugins carry Dart strings and 40-hex runs of their own, none
+# of them the engine commit (pass-5 F-83). Only the engine is asked for engine facts.
+_ENGINE_MARKERS = (
+    b"io/flutter/embedding/engine/FlutterJNI",   # the engine's JNI registration (Flutter 1.x and later)
+    b"io/flutter/view/FlutterNativeView",         # pre-embedding-v2 engines
+)
+_SNAPSHOT_SYMBOLS = (b"_kDartIsolateSnapshotData", b"_kDartVmSnapshotData")
+
+# The Dart VM inside libflutter.so carries its version line, for example
+# `3.5.4 (stable) (Wed Oct 16 16:18:51 2024 +0000) on "android_arm64"` (pass-5 F-82).
+_DART_VERSION_LINE = re.compile(
+    rb"(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?) \((stable|beta|dev|main|master)\) "
+    rb"\(([^()\x00]{4,64})\) on \"(?:android|ios|linux|macos|windows|fuchsia)_[a-z0-9_]+\""
 )
 
 
@@ -218,9 +223,10 @@ class FlutterHandler:
         """Extract version information from libflutter binary.
 
         ``trusted_name`` is true when the input is named libflutter.so (the
-        documented input). Any other file needs a Dart/Flutter marker; a 40-hex
-        run alone is not evidence, and reporting an Unreal/il2cpp build ID as a
-        Flutter engine commit was the pass-4 F-76 false positive.
+        documented input). Any other file must carry an engine marker (the
+        FlutterJNI registration or the Dart VM's version line) before engine
+        facts are read from it: a 40-hex run alone is not evidence (pass-4 F-76),
+        and libapp.so or a Dart FFI plugin is not the engine (pass-5 F-83).
         """
         result: dict = {
             "engine_commit": None,
@@ -230,13 +236,28 @@ class FlutterHandler:
             "is_flutter": False,
         }
 
-        is_flutter = trusted_name or any(marker in data for marker in _FLUTTER_MARKERS)
-        if not is_flutter:
-            result["note"] = (
-                "not a Flutter library: no Dart/Flutter marker and the file is not named "
-                "libflutter.so; no engine commit or SDK version reported"
-            )
+        version_line = _DART_VERSION_LINE.search(data)
+        is_engine = trusted_name or version_line is not None or any(m in data for m in _ENGINE_MARKERS)
+        if not is_engine:
+            if any(symbol in data for symbol in _SNAPSHOT_SYMBOLS):  # the engine dlsym()s these, so libapp.so keeps them
+                result["is_flutter"] = True
+                result["library_kind"] = "dart_aot_snapshot"
+                result["note"] = ("this is the app's Dart AOT snapshot (libapp.so), not the engine: the engine "
+                                  "commit and the Dart version are in libflutter.so; dart_snapshot_info reads "
+                                  "this file's snapshot hash")
+            elif b"Dart_" in data:
+                result["library_kind"] = "dart_ffi_library"
+                result["note"] = ("links the Dart C API (Dart_* symbols) but is not the Flutter engine: a native "
+                                  "plugin of a Dart or Flutter app; point so_path at libflutter.so")
+            else:
+                result["note"] = (
+                    "not a Flutter library: no Dart/Flutter marker and the file is not named "
+                    "libflutter.so; no engine commit or SDK version reported"
+                )
             return result
+
+        result["is_flutter"] = True
+        result["library_kind"] = "flutter_engine"
 
         # 1. Search for engine commit hash pattern: 40-char hex string
         #    Embedded as "engineVersion":<hash> or standalone in .rodata
@@ -254,28 +275,16 @@ class FlutterHandler:
                 # before its engine.version. Hand back every run so the caller can look each one up.
                 result["engine_commit_candidates"] = commits[:8]
 
-        # 2. Dart version string: "Dart VM version: X.Y.Z ..."
-        dart_ver = re.search(rb"Dart VM version:\s*([\d.a-z\-]+)", data)
-        if dart_ver:
-            result["dart_version_string"] = dart_ver.group(1).decode("ascii", errors="ignore")
+        # 2. The Dart version line gives the Dart SDK version, its channel and its build date. The old
+        #    scans for "Dart VM version:" (the `dart --version` banner, never in a binary), a NUL-framed
+        #    "stable"/"dev" (it matched ICU's language-code table: "dev") and the first dotted number
+        #    (it matched "127.0.0.1") gave nothing or nonsense on the real engines tried (pass-5 F-82).
+        if version_line:
+            result["dart_version_string"] = version_line.group(1).decode("ascii")
+            result["channel"] = version_line.group(2).decode("ascii")
+            result["dart_build_date"] = version_line.group(3).decode("ascii", errors="replace")
 
-        # These generic strings are only meaningful in a library already known
-        # to be Flutter; a "stable" NUL run or any version-like string in an
-        # arbitrary .so is not a Flutter channel or version.
-        result["is_flutter"] = True
-
-        # 3. Engine release channel (stable/beta/dev/master)
-        channel = re.search(rb"\x00(stable|beta|dev|master)\x00", data)
-        if channel:
-            result["channel"] = channel.group(1).decode("ascii")
-
-        # 4. Flutter version string
-        ver_str = re.search(rb"(\d+\.\d+\.\d+(?:\.\d+)?)\x00", data)
-        if ver_str:
-            candidate = ver_str.group(1).decode("ascii")
-            result["version_string"] = candidate
-
-        # 5. Check for snapshot magic in the binary (libapp.so might be embedded)
+        # 3. Check for snapshot magic in the binary (libapp.so might be embedded)
         for magic, desc in _SNAPSHOT_MAGIC.items():
             if magic in data:
                 result["snapshot_magic"] = desc
