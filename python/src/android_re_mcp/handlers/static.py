@@ -17,7 +17,7 @@ import re as _re
 import subprocess
 from pathlib import Path
 
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, open_apk
+from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers.caps import output_cap
 from android_re_mcp.paths import artifact_key, scratch_dir
 
@@ -845,14 +845,17 @@ class StaticHandler:
 
         urls_from_code: set[str] = set()
         urls_from_assets: set[str] = set()
+        skipped: list[dict] = []  # pass-5 F-81: a dex or asset that was not read is named, not dropped
+        cap = entry_cap_mb()
 
         try:
             with open_apk(apk_path) as zf:
                 for name in zf.namelist():
                     if not _DEX_ENTRY.match(name):
                         continue
-                    data = _read_entry(zf, zf.getinfo(name), entry_cap_mb())
+                    data, why = read_entry_ex(zf, zf.getinfo(name), cap)
                     if data is None:
+                        skipped.append({"entry": name, "reason": skip_reason_text(why, cap)})
                         continue
                     for text in _dex_strings(data):
                         if not text or not ("http" in text or "://" in text or "." in text):
@@ -870,8 +873,9 @@ class StaticHandler:
                     for name in zfile.namelist():
                         if name.startswith("assets/") and not name.endswith(".so"):
                             try:
-                                data = _read_entry(zfile, zfile.getinfo(name), entry_cap_mb())
+                                data, why = read_entry_ex(zfile, zfile.getinfo(name), cap)
                                 if data is None:
+                                    skipped.append({"entry": name, "reason": skip_reason_text(why, cap)})
                                     continue
                                 text = data.decode("utf-8", errors="ignore")
                                 for match in _URL_RE.findall(text):
@@ -889,18 +893,21 @@ class StaticHandler:
         auth_endpoints = [u for u in all_urls if any(k in u.lower() for k in
                           ["login", "auth", "token", "oauth", "sso", "sign"])]
 
-        return {
-            "status": "ok",
-            "tool": "find_urls",
-            "output": {
-                "total": len(all_urls),
-                "from_bytecode": len(urls_from_code),
-                "from_assets": len(urls_from_assets),
-                "all_urls": all_urls,
-                "api_endpoints": api_endpoints,
-                "auth_endpoints": auth_endpoints,
-            },
+        output: dict = {
+            "total": len(all_urls),
+            "from_bytecode": len(urls_from_code),
+            "from_assets": len(urls_from_assets),
+            "all_urls": all_urls,
+            "api_endpoints": api_endpoints,
+            "auth_endpoints": auth_endpoints,
         }
+        if skipped:
+            dex_skipped = sum(1 for item in skipped if _DEX_ENTRY.match(item["entry"]))
+            output["skipped"] = skipped[:20]
+            output["note"] = (f"{len(skipped)} entr{'y was' if len(skipped) == 1 else 'ies were'} not read "
+                              f"({dex_skipped} dex), so their URLs are missing; see skipped"
+                              + ("" if len(skipped) <= 20 else " (first 20 listed)"))
+        return {"status": "ok", "tool": "find_urls", "output": output}
 
 
 # ---------------------------------------------------------------------------

@@ -56,7 +56,8 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `resource_xref` | `{"apk_path":...,"resource_id":"string/app_name","smali_dir":...}` | `ok` after `apk_decompile` |
 | `search_strings` | `{"path":...,"pattern":"token"}` | `ok`; ripgrep |
 | `analyze_code` | `{"apk_path":...}` | `ok`; androguard xrefs |
-| `find_crypto_usage` / `find_urls` | `{"apk_path":...}` | `ok`; can be slow on large DEX |
+| `find_crypto_usage` | `{"apk_path":...}` | `ok`; can be slow on large DEX |
+| `find_urls` | `{"apk_path":...}` | `ok`; reads the DEX string table, seconds even on a multi-dex game |
 | `rasp_identify` | `{"apk_path":...}` | `ok`; vendor inventory |
 | `rasp_bypass` | `{"rasp_type":"guardsquare","protection":"root_detection"}` | `ok`; `rasp_type` is a vendor |
 | `android_google_services` | `{"apk_path":...}` | `ok`, possibly empty |
