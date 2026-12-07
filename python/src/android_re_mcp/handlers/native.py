@@ -93,15 +93,18 @@ def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a",
                 if len(parts) != 1 or ".." in parts or not parts[0] \
                         or relative.startswith("/"):
                     continue
-                data, why = read_entry_ex(zf, zf.getinfo(name), cap)
+                info = zf.getinfo(name)
+                data, why = read_entry_ex(zf, info, cap)
                 if data is None:
                     if skipped is not None:
-                        skipped.append({"entry": name, "reason": skip_reason_text(why, cap)})
+                        skipped.append({"entry": name, "reason": skip_reason_text(why, cap),
+                                        "size": info.file_size})
                     continue
-                # Keep the logical relative path in the filename, sanitized,
-                # with an index prefix so duplicates cannot collide.
-                safe = "__".join(part for part in parts if part)
-                tmp = work_dir / f"{index:03d}-{safe}"
+                # One directory per entry index keeps two entries apart, and the
+                # file keeps the library's own name: the tools report so.name, and
+                # "004-libapp.so" was a scratch name the APK does not have (pass-5 F-84).
+                tmp = work_dir / f"{index:03d}" / parts[0]
+                tmp.parent.mkdir()
                 tmp.write_bytes(data)
                 extracted.append(tmp)
     except Exception as exc:  # noqa: BLE001

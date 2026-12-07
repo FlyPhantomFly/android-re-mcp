@@ -147,11 +147,20 @@ def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str
     elif apk_path:
         from android_re_mcp.handlers.native import ApkExtractionError, _extract_native_libs
 
+        skipped: list[dict] = []
         try:
-            files = _extract_native_libs(apk_path, abi)
+            files = _extract_native_libs(apk_path, abi, skipped=skipped)
         except ApkExtractionError as exc:
             return {"status": "error", "tool": tool,
                     "error": f"APK extraction failed: {exc}"}
+        biggest_skip = max(skipped, key=lambda item: item["size"], default=None)
+        if biggest_skip and (not files or biggest_skip["size"] > max(f.stat().st_size for f in files)):
+            # "largest lib wins": answering for the next one down would describe a library the caller did not
+            # get, so say which one could not be read (pass-5 F-84)
+            return {"status": "error", "tool": tool,
+                    "error": f"the largest library, {biggest_skip['entry']}, was not read: {biggest_skip['reason']}",
+                    "hint": ("Extract it and pass so_path, or raise ANDROID_RE_MCP_MAX_ENTRY_MB "
+                             "if it is over the per-entry cap.")}
         if not files:
             return {"status": "error", "tool": tool,
                     "error": f"no .so files under lib/{abi} in the APK", "hint": "Check abi (arm64-v8a, armeabi-v7a, x86_64)."}

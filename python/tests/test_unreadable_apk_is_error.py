@@ -68,4 +68,4 @@ def test_a_readable_apk_with_a_library_is_unchanged(with_lib):
     out = _call("native_strings", with_lib)
     assert out["status"] == "ok", out
     assert out["output"]["libs_analyzed"] == 1
-    assert [name.split("-", 1)[1] for name in out["output"]["results"]] == ["libjni_fixture.so"]
+    assert list(out["output"]["results"]) == ["libjni_fixture.so"]  # the library's own name (pass-5 F-84)
