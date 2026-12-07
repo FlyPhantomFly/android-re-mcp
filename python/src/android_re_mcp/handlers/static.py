@@ -30,6 +30,7 @@ _TIMEOUT_LONG = 300
 # `--text` can surface a match inside a huge single-line binary blob;
 # clamp the per-match text we return (the honest total is unaffected).
 _MATCH_TEXT_MAX = 2000
+_BINARY_CONTEXT = 200  # bytes kept either side of a match in a binary file, inside its NUL-delimited string
 
 
 def _check_tool(name: str) -> bool:
@@ -541,29 +542,48 @@ class StaticHandler:
                     data = obj.get("data") or {}
                     lines = data.get("lines") or {}
                     if "text" in lines:
-                        text = str(lines["text"]).rstrip("\n")
+                        raw = str(lines["text"]).encode("utf-8", errors="replace")
                     elif "bytes" in lines:
                         try:
-                            text = base64.b64decode(str(lines["bytes"])).decode(
-                                "utf-8", errors="replace").rstrip("\n")
+                            raw = base64.b64decode(str(lines["bytes"]))
                         except (ValueError, TypeError):
-                            text = ""
+                            raw = b""
                     else:
                         continue
                     path_text = (data.get("path") or {}).get("text")
                     if path_text is None:
                         continue
-                    total += 1
                     # cap is None when the cap is disabled — compare only
                     # against a real cap (a bare `len(matches) < cap`
                     # raised TypeError with cap=None and killed the reader
                     # thread mid-stream: ok with no matches and a total
                     # frozen at 1).
-                    if cap is None or len(matches) < cap:
+                    if b"\x00" not in raw:
+                        total += 1  # a text line: one match per line, as rg counts them
+                        if cap is None or len(matches) < cap:
+                            matches.append({
+                                "file": path_text,
+                                "line": data.get("line_number"),
+                                "text": raw.decode("utf-8", errors="replace").rstrip("\n")[:_MATCH_TEXT_MAX],
+                            })
+                        continue
+                    # pass-4 F-72: in a binary file a "line" runs from newline to newline, often the whole
+                    # file, so 26,501 hits in a .so came back as one match whose text was the ELF header.
+                    # Each occurrence is its own match: the NUL-delimited string around it, with its offset.
+                    line_start = data.get("absolute_offset") or 0
+                    for sub in data.get("submatches") or []:
+                        total += 1
+                        if cap is not None and len(matches) >= cap:
+                            continue
+                        start, end = int(sub.get("start") or 0), int(sub.get("end") or 0)
+                        left = max(raw.rfind(b"\x00", 0, start) + 1, start - _BINARY_CONTEXT)
+                        right = raw.find(b"\x00", end)
+                        right = min(len(raw) if right < 0 else right, end + _BINARY_CONTEXT)
                         matches.append({
                             "file": path_text,
                             "line": data.get("line_number"),
-                            "text": text[:_MATCH_TEXT_MAX],
+                            "offset": line_start + start,
+                            "text": raw[left:right].decode("utf-8", errors="replace").strip("\n"),
                         })
             except Exception as exc:  # noqa: BLE001 - surface, never swallow
                 reader_error.append(f"{type(exc).__name__}: {exc}")

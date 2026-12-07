@@ -258,12 +258,14 @@ TOOL_SCHEMAS: list[dict] = [
             "ripgrep search across a decompiled output directory. Matches "
             "are capped per call (ANDROID_RE_MCP_MAX_OUTPUT_LINES, default "
             "200) with the honest total preserved — narrow the pattern for "
-            "full detail."
+            "full detail. In a binary file (a line holding NUL bytes) each "
+            "occurrence is its own match: the NUL-delimited string around it "
+            "and its byte offset."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "path": {"type": "string", "description": "Directory to search"},
+                "path": {"type": "string", "description": "Directory or file to search"},
                 "pattern": {"type": "string", "description": "Search pattern (regex supported)"},
             },
             "required": ["path", "pattern"],
