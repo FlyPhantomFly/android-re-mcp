@@ -93,7 +93,13 @@ def test_every_reading_tool_answers_the_same_for_the_flagged_copy(apks, tool):
     plain, flagged = apks
     want = _call(tool, plain)
     assert want["status"] == "ok", want
-    assert _call(tool, flagged) == want
+    got = _call(tool, flagged)
+    if tool == "rasp_identify":
+        # APKiD (when installed) cannot read flagged entries; since pass-5 F-87 the answer says so
+        # next to the same detections and tier
+        got["output"].pop("apkid_scan_errors", None)
+        got["output"].pop("note", None)
+    assert got == want
 
 
 def test_the_plain_answers_found_what_the_flagged_ones_used_to_miss(apks):

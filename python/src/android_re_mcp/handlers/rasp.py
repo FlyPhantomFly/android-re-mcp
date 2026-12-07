@@ -320,6 +320,7 @@ class RaspHandler:
         # header echoes the input path, and a path carrying a vendor word
         # must not become a detection.
         apkid_cli = find_cli("apkid")
+        apkid_unread: list[dict] = []
         if apkid_cli:
             import subprocess
 
@@ -339,6 +340,10 @@ class RaspHandler:
                             and not any(d["vendor"] == vendor for d in detected)):
                         detected.append({"vendor": vendor, "kind": "rasp",
                                          "confidence": "medium", "signals": ["apkid"]})
+                # pass-5 F-87: what APKiD could not open it leaves out silently (see apk_identify, F-73)
+                from android_re_mcp.handlers.static import _apkid_scan_errors
+
+                apkid_unread = _apkid_scan_errors(proc.stderr or "")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("apkid scan failed: %s", exc)
 
@@ -388,17 +393,19 @@ class RaspHandler:
                 protection_tier = "detected"
         tier_detail = (f"{len(detected)} detection(s), kinds={sorted({d['kind'] for d in detected})}"
                        if detected else None)
-        return {
-            "status": "ok",
-            "tool": "rasp_identify",
-            "output": {
-                "detected": detected,
-                "protection_tier": protection_tier,
-                "protection_tier_detail": tier_detail,
-                "primary_rasp": detected[0]["vendor"] if detected else None,
-                "native_libraries": native,
-            },
+        output = {
+            "detected": detected,
+            "protection_tier": protection_tier,
+            "protection_tier_detail": tier_detail,
+            "primary_rasp": detected[0]["vendor"] if detected else None,
+            "native_libraries": native,
         }
+        if apkid_unread:
+            output["apkid_scan_errors"] = apkid_unread[:20]
+            output["note"] = (f"APKiD could not read {len(apkid_unread)} entries, so its signals cover only the rest "
+                              f"(first: {apkid_unread[0]['entry']}: {apkid_unread[0]['reason'][:120]}); "
+                              "if they carry the zip encryption flag, zip_test says whether it is fake")
+        return {"status": "ok", "tool": "rasp_identify", "output": output}
 
     # ── rasp_bypass ────────────────────────────────────────────────────────
 
