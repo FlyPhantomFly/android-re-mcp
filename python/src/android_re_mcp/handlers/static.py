@@ -827,7 +827,10 @@ class StaticHandler:
     def find_urls(self, args: dict) -> dict:
         """Extract all hardcoded URLs, hostnames, and API endpoints from APK bytecode.
 
-        Uses androguard to scan string constants in all classes.
+        Reads the DEX string table directly (every ``classes*.dex`` entry) instead
+        of building Androguard's whole-APK analysis. The full analysis of a 20-dex,
+        287 MB game needed ~10 GB (pass-4 F-78); the string table is the same source
+        for ``const-string`` values and costs one dex at a time.
 
         Args:
             apk_path:       path to APK
@@ -840,37 +843,23 @@ class StaticHandler:
         if not apk_path or not Path(apk_path).exists():
             return _not_found("find_urls", apk_path)
 
-        if _load_androguard() is None:
-            return _missing("androguard")
-
-
         urls_from_code: set[str] = set()
         urls_from_assets: set[str] = set()
 
         try:
-            _apk, _dex, dx = _analyze_apk(apk_path)
-
-            # Scan all string constants in bytecode
-            for cls in dx.get_classes():
-                for method in cls.get_methods():
-                    try:
-                        for instruction in method.get_method().get_instructions():
-                            if hasattr(instruction, "get_string"):
-                                s = instruction.get_string()
-                                if s and ("http" in s or "://" in s or "." in s):
-                                    for match in _URL_RE.findall(s):
-                                        if len(match) > 6 and _host_like(match):
-                                            urls_from_code.add(match.rstrip(".,;"))
-                    except Exception:  # noqa: BLE001
+            with open_apk(apk_path) as zf:
+                for name in zf.namelist():
+                    if not _DEX_ENTRY.match(name):
                         continue
-
-            # Also scan string resources using AnalyzeAPK's string_analysis
-            for s, _ in dx.get_strings_analysis().items():
-                if s and ("http" in s or "://" in s):
-                    for match in _URL_RE.findall(s):
-                        if len(match) > 6 and _host_like(match):
-                            urls_from_code.add(match.rstrip(".,;"))
-
+                    data = _read_entry(zf, zf.getinfo(name), entry_cap_mb())
+                    if data is None:
+                        continue
+                    for text in _dex_strings(data):
+                        if not text or not ("http" in text or "://" in text or "." in text):
+                            continue
+                        for match in _URL_RE.findall(text):
+                            if len(match) > 6 and _host_like(match):
+                                urls_from_code.add(match.rstrip(".,;"))
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "find_urls", "error": str(exc)}
 
@@ -921,6 +910,56 @@ class StaticHandler:
 # Scheme URLs stay greedy; bare hosts require the full dotted domain (so
 # `tracker.example.io` is not truncated to `example.io`) and an identifier
 # boundary. Bare candidates are filtered by :func:`_host_like` below.
+_DEX_ENTRY = _re.compile(r"^classes\d*\.dex$")
+
+
+def _uleb128(data: bytes, pos: int) -> tuple[int, int]:
+    """Decode one DEX ULEB128 value at *pos* (bounded to five bytes)."""
+    value = 0
+    shift = 0
+    for _ in range(5):
+        if pos >= len(data):
+            raise ValueError("truncated uleb128")
+        byte = data[pos]
+        pos += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, pos
+        shift += 7
+    raise ValueError("uleb128 is longer than five bytes")
+
+
+def _dex_strings(data: bytes) -> list[str]:
+    """Every string in one DEX string table (class/method names and constants).
+
+    A malformed header yields an empty list, never an exception: one bad dex in a
+    multi-dex APK must not lose the other dexes (or the asset scan). MUTF-8 is
+    decoded as UTF-8 with replacement; a URL is ASCII, so the difference is only
+    in non-URL strings.
+    """
+    if len(data) < 0x70 or data[:4] != b"dex\n":
+        return []
+    size = int.from_bytes(data[0x38:0x3C], "little")
+    offset = int.from_bytes(data[0x3C:0x40], "little")
+    if size > 5_000_000 or offset < 0x70 or offset + 4 * size > len(data):
+        return []
+    out: list[str] = []
+    for index in range(size):
+        at = offset + 4 * index
+        string_at = int.from_bytes(data[at:at + 4], "little")
+        if string_at >= len(data):
+            continue
+        try:
+            _length, start = _uleb128(data, string_at)
+            end = data.find(b"\x00", start)
+            if end < 0:
+                continue
+            out.append(data[start:end].decode("utf-8", "replace"))
+        except (ValueError, IndexError):
+            continue
+    return out
+
+
 _URL_RE = _re.compile(
     r"https?://[^\s\"'<>)\]]+|"
     r"wss?://[^\s\"'<>)\]]+|"

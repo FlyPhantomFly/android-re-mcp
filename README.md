@@ -142,7 +142,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | --- | --- | --- |
 | `analyze_code` | cross-reference callers/callees for `class_filter`/`method_filter`, with `max_results` | androguard |
 | `find_crypto_usage` | list every javax.crypto / java.security call site and which API it uses | androguard |
-| `find_urls` | all URLs and hostnames from bytecode constants and assets (`include_assets`), sorted into api/auth endpoints | androguard |
+| `find_urls` | all URLs and hostnames from the DEX string table and assets (`include_assets`), sorted into api/auth endpoints | zip + DEX string table (no whole-APK analysis) |
 
 **Frida sessions (7)**
 
