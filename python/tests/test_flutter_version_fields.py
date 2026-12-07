@@ -70,3 +70,15 @@ def test_a_dart_ffi_plugin_is_not_the_engine(tmp_path):
     assert out["is_flutter"] is False
     assert out["library_kind"] == "dart_ffi_library"
     assert out["engine_commit"] is None
+
+
+def test_a_newer_libapp_snapshot_is_recognised_by_its_own_symbols(tmp_path):
+    # Flutter 3.47's libapp.so exports _kDartSnapshotText/_kDartSnapshotData and no
+    # _kDartVmSnapshotData; it also carries Dart_ symbols, which used to win the
+    # ffi-plugin branch (pass-5 F-88, live on KitchenOwl and Vernet).
+    blob = _blob(b"_kDartSnapshotText", b"_kDartSnapshotData", b"_kDartSnapshotBuildId",
+                 b"Dart_InitializeApiDL", b"dart:core", b"89c39edfdfae2949f6806e4a315c0c08522238b7")
+    out = _analyze(tmp_path, "libapp.so", blob)
+    assert out["is_flutter"] is True
+    assert out["library_kind"] == "dart_aot_snapshot"
+    assert out["engine_commit"] is None and "engine_commit_candidates" not in out

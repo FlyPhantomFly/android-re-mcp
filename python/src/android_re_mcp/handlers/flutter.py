@@ -149,7 +149,10 @@ _ENGINE_MARKERS = (
     b"io/flutter/embedding/engine/FlutterJNI",   # the engine's JNI registration (Flutter 1.x and later)
     b"io/flutter/view/FlutterNativeView",         # pre-embedding-v2 engines
 )
-_SNAPSHOT_SYMBOLS = (b"_kDartIsolateSnapshotData", b"_kDartVmSnapshotData")
+_SNAPSHOT_SYMBOLS = (
+    b"_kDartIsolateSnapshotData", b"_kDartVmSnapshotData",   # the names older engines dlsym()
+    b"_kDartSnapshotText", b"_kDartSnapshotData", b"_kDartSnapshotBuildId",  # newer libapp.so exports
+)
 
 # The Dart VM inside libflutter.so carries its version line, for example
 # `3.5.4 (stable) (Wed Oct 16 16:18:51 2024 +0000) on "android_arm64"` (pass-5 F-82).
