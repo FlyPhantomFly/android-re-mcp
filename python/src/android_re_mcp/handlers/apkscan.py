@@ -17,6 +17,7 @@ source-agnostic lives here.
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import zipfile
@@ -59,7 +60,7 @@ def _open_zip(path: str) -> zipfile.ZipFile:
                 f"(raise {FILE_CAP_ENV}, or set it to 0 to disable the cap)"
             )
     try:
-        return zipfile.ZipFile(path)
+        return ApkZip(path)
     except NotImplementedError as exc:
         # CPython refuses a "version needed to extract" above 6.3 while
         # reading the central directory; Android ignores that field and
@@ -72,6 +73,31 @@ def _open_zip(path: str) -> zipfile.ZipFile:
         ) from exc
     except zipfile.BadZipFile as exc:
         raise zipfile.BadZipFile(f"cannot open {path} as a zip archive: {exc}") from exc
+
+
+class ApkZip(zipfile.ZipFile):
+    """A zip read the way Android reads an APK: the encryption flag (bit 0) does not stop a read (pass-4 F-74).
+
+    Packers set the flag on entries they never encrypted. Android's libziparchive ignores it and installs and runs
+    the app, while zipfile refuses the entry ("password required"), so every tool that read lib/, assets/ or the
+    dexes through zipfile skipped them and answered ok with nothing found. Here the flag is cleared on a copy of the
+    entry's ZipInfo before reading; an entry that is really encrypted reads as garbage or fails its CRC, as it
+    would on the device. zip_test still reports the flag (zipstruct reads the raw headers).
+    """
+
+    def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+        if mode == "r":
+            info = name if isinstance(name, zipfile.ZipInfo) else self.getinfo(name)
+            if info.flag_bits & 0x1:
+                info = copy.copy(info)
+                info.flag_bits &= ~0x1
+            name = info
+        return super().open(name, mode, pwd=pwd, force_zip64=force_zip64)
+
+
+def open_apk(path) -> ApkZip:
+    """Open an APK for reading with ApkZip."""
+    return ApkZip(path)
 
 
 def read_entry_ex(

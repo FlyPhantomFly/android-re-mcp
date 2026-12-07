@@ -33,6 +33,7 @@ from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers import zipstruct
 from android_re_mcp.handlers.apkscan import (
+    open_apk,
     ENTRY_CAP_ENV,
     entry_cap_mb,
     entry_over_cap,
@@ -131,7 +132,7 @@ class ApkOpsHandler:
         meta_signers = self._meta_inf_signers(apk_path)
         if openssl and meta_signers:
             try:
-                with zipfile.ZipFile(apk_path) as z:
+                with open_apk(apk_path) as z:
                     details = []
                     cap = entry_cap_mb()
                     for name in meta_signers[:4]:
@@ -795,7 +796,7 @@ class ApkOpsHandler:
                                  "fix_hint": "re-run apk_decompile"})
         elif apk_path and Path(apk_path).is_file():
             try:
-                with zipfile.ZipFile(apk_path) as z:
+                with open_apk(apk_path) as z:
                     if "AndroidManifest.xml" in z.namelist():
                         data = _read_entry(z, z.getinfo("AndroidManifest.xml"), entry_cap_mb())
                         if data is None:
@@ -904,7 +905,7 @@ class ApkOpsHandler:
         elif apk_path and Path(apk_path).is_file():
             dex_files: list[Path] = []
             try:
-                with zipfile.ZipFile(apk_path) as z:
+                with open_apk(apk_path) as z:
                     scratch = Path(data_dir()) / "build-check"
                     scratch.mkdir(parents=True, exist_ok=True)
                     # previous runs' dexes live here too — start clean so a
@@ -1001,7 +1002,7 @@ class ApkOpsHandler:
         """Parse resources.arsc via androguard, with its logging silenced."""
         from androguard.core.axml import ARSCParser
 
-        with zipfile.ZipFile(apk_path) as z:
+        with open_apk(apk_path) as z:
             data = _read_entry(z, z.getinfo("resources.arsc"), entry_cap_mb())
             if data is None:
                 raise PayloadTooLarge(

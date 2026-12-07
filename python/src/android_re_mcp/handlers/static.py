@@ -17,7 +17,7 @@ import re as _re
 import subprocess
 from pathlib import Path
 
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
+from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, open_apk
 from android_re_mcp.handlers.caps import output_cap
 from android_re_mcp.paths import artifact_key, scratch_dir
 
@@ -833,7 +833,6 @@ class StaticHandler:
             apk_path:       path to APK
             include_assets: also scan APK assets for URLs (default true)
         """
-        import zipfile as _zf
 
         apk_path = args.get("apk_path", "")
         include_assets = bool(args.get("include_assets", True))
@@ -878,7 +877,7 @@ class StaticHandler:
         # Scan APK assets (JSON configs, XML, plain text)
         if include_assets:
             try:
-                with _zf.ZipFile(apk_path) as zfile:
+                with open_apk(apk_path) as zfile:
                     for name in zfile.namelist():
                         if name.startswith("assets/") and not name.endswith(".so"):
                             try:

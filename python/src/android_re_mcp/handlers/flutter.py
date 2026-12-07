@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import time
-import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -26,6 +25,7 @@ _TIMEOUT = 120
 _TIMEOUT_LONG = 600   # Blutter can be very slow on large apps
 from android_re_mcp.clitools import find_cli
 from android_re_mcp.handlers.apkscan import (
+    open_apk,
     _read_entry,
     entry_cap_mb,
     read_entry_ex,
@@ -184,7 +184,7 @@ class FlutterHandler:
 
     def _extract_libflutter(self, apk_path: str, abi: str) -> tuple[Optional[bytes], str]:
         try:
-            with zipfile.ZipFile(apk_path) as zf:
+            with open_apk(apk_path) as zf:
                 target = f"lib/{abi}/libflutter.so"
                 cap = entry_cap_mb()
                 if target in zf.namelist():
@@ -273,7 +273,7 @@ class FlutterHandler:
             data = read_file_capped(so_path)
         elif apk_path:
             try:
-                with zipfile.ZipFile(apk_path) as zf:
+                with open_apk(apk_path) as zf:
                     target = f"lib/{abi}/libapp.so"
                     if target in zf.namelist():
                         data, why = read_entry_ex(zf, zf.getinfo(target), entry_cap_mb())
@@ -397,7 +397,7 @@ class FlutterHandler:
 
         if apk_path and Path(apk_path).exists():
             try:
-                with zipfile.ZipFile(apk_path) as zf:
+                with open_apk(apk_path) as zf:
                     app_entry = f"lib/{abi}/libapp.so"
                     flutter_entry = f"lib/{abi}/libflutter.so"
                     if app_entry not in zf.namelist():
