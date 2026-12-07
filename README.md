@@ -45,7 +45,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 | Extra | What it adds | Which tools need it |
 | --- | --- | --- |
 | `[frida]` | frida, frida-tools | every `frida_*` tool, `ssl_kill_switch` |
-| `[static]` | androguard, apkid, apkleaks | `manifest_parse`, `analyze_code`, `find_crypto_usage`, `find_urls`, `apk_identify`, `apk_scan_secrets`, `apk_analyze_full` |
+| `[static]` | androguard, apkid, apkleaks | `manifest_parse`, `analyze_code`, `find_crypto_usage`, `apk_identify`, `apk_scan_secrets`, `apk_analyze_full` |
 | `[network]` | mitmproxy | `mitm_start/stop/read_flows/export_har` |
 | `[analysis]` | quark-engine | `quark_scan` (also a best-effort stage of `apk_analyze_full`) |
 | `[native]` | capstone, keystone-engine | `so_xrefs`, `rop_gadgets`, `native_patch_instructions` |

@@ -576,7 +576,7 @@ def _check_all_tools(read_only: bool) -> dict:
                       used_by=["apk_scan_secrets", "apk_analyze_full"]),
         _check_python_module("androguard", hint="Run android-re-mcp --setup, or install androguard yourself",
                              used_by=["manifest_parse", "analyze_code", "find_crypto_usage",
-                                      "find_urls", "apk_analyze_full", "jni_bindings"]),
+                                      "apk_analyze_full", "jni_bindings"]),
         _check_python_module("quark-engine", "quark", hint="Run android-re-mcp --setup, or install quark-engine yourself",
                              used_by=["quark_scan", "apk_analyze_full"]),
         _check_binary("rg", "--version", hint="Manual install required (ripgrep)",

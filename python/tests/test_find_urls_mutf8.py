@@ -38,3 +38,27 @@ def test_a_url_stops_at_a_control_character_in_an_asset(tmp_path):
     urls = StaticHandler().find_urls({"apk_path": str(apk)})["output"]["all_urls"]
     assert urls == ["https://cdn.example.com/a", "https://cdn.example.com/b"]
 
+
+# ── F-81: an entry find_urls could not read is named ─────────────────────────
+
+def test_a_dex_over_the_entry_cap_is_named_not_dropped(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_ENTRY_MB", "1")
+    apk = tmp_path / "app.apk"
+    big = _dex(b"https://big.example.com/v1/x", b"x" * (2 * 1024 * 1024))
+    with zipfile.ZipFile(apk, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("classes.dex", _dex(b"https://small.example.com/a"))
+        zf.writestr("classes2.dex", big)
+        zf.writestr("assets/huge.json", b"https://asset.example.com/" + b" " * (2 * 1024 * 1024))
+    out = StaticHandler().find_urls({"apk_path": str(apk)})["output"]
+    assert out["all_urls"] == ["https://small.example.com/a"]
+    assert [item["entry"] for item in out["skipped"]] == ["classes2.dex", "assets/huge.json"]
+    assert "1 MB per-entry cap" in out["skipped"][0]["reason"]
+    assert "2 entries were not read (1 dex)" in out["note"]
+
+
+def test_a_fully_read_apk_has_no_skipped_key(tmp_path):
+    apk = tmp_path / "app.apk"
+    with zipfile.ZipFile(apk, "w") as zf:
+        zf.writestr("classes.dex", _dex(b"https://small.example.com/a"))
+    out = StaticHandler().find_urls({"apk_path": str(apk)})["output"]
+    assert "skipped" not in out and "note" not in out
