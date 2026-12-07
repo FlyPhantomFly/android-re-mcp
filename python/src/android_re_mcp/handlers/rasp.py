@@ -7,6 +7,7 @@ Tools: rasp_identify, rasp_bypass
 from __future__ import annotations
 
 from android_re_mcp.clitools import find_cli
+from android_re_mcp.handlers.apkscan import open_apk
 
 import logging
 import re
@@ -299,7 +300,7 @@ class RaspHandler:
         import zipfile
 
         try:
-            with zipfile.ZipFile(apk_path) as zf:
+            with open_apk(apk_path) as zf:
                 for name in zf.namelist():
                     for vendor, patterns in _RASP_SIGNATURES.items():
                         if any(_signature_matches(name, p) for p in patterns):

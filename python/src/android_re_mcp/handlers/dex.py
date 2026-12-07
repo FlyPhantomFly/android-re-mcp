@@ -38,6 +38,7 @@ from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.handlers.apkops import ApkOpsHandler, _coerce_int
 from android_re_mcp import guard
 from android_re_mcp.handlers.apkscan import (
+    open_apk,
     _read_entry,
     entry_cap_mb,
     read_file_capped,
@@ -528,7 +529,7 @@ class DexHandler:
             scratch = Path(data_dir()) / "outline" / artifact_key(apk_path)
             scratch_resolved = scratch.resolve()
             try:
-                with zipfile.ZipFile(apk_path) as z:
+                with open_apk(apk_path) as z:
                     for name in sorted(n for n in z.namelist()
                                        if n.startswith("classes") and n.endswith(".dex")):
                         # C6: a hostile entry name ("classes/../../x.dex")
@@ -918,7 +919,7 @@ class DexHandler:
         dex_sha = sha256_file(dex_path)
         dex_size = Path(dex_path).stat().st_size
         base = Path(dex_path).name
-        with zipfile.ZipFile(apk_path) as z:
+        with open_apk(apk_path) as z:
             # only the dex entries are candidates — hashing every entry of a
             # 100 MB APK would be pure waste
             dexes = sorted(n for n in z.namelist()

@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
 from android_re_mcp.clitools import find_cli, resolve_il2cpp_dumper
-from android_re_mcp.handlers.apkscan import read_file_capped
+from android_re_mcp.handlers.apkscan import open_apk, read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers.caps import cap_items
@@ -67,7 +67,7 @@ def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
     extracted: list[Path] = []
     try:
         _clean_stale_native_lib_dirs()
-        with zipfile.ZipFile(apk_path) as zf:
+        with open_apk(apk_path) as zf:
             cap = entry_cap_mb()
             work_dir = Path(tempfile.mkdtemp(
                 prefix=f"native-{Path(apk_path).stem or 'apk'}-",
@@ -858,7 +858,7 @@ class NativeHandler:
         il2cpp_so_path = out_dir / f"libil2cpp_{abi}.so"
 
         try:
-            with zipfile.ZipFile(apk_path) as zf:
+            with open_apk(apk_path) as zf:
                 picked, ambiguity = _pick_il2cpp_entries(zf.namelist(), abi)
                 if ambiguity:
                     return {"status": "error", "tool": "il2cpp_dump",

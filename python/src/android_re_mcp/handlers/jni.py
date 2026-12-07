@@ -35,6 +35,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
+from android_re_mcp.handlers.apkscan import open_apk
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.paths import scratch_dir
 
@@ -180,7 +181,7 @@ def collect_declarations(apk_path: str) -> dict[str, Any]:
     examined_classes = 0
     examined_methods = 0
     cap_mb = _entry_cap_mb()
-    with zipfile.ZipFile(apk_path) as z:
+    with open_apk(apk_path) as z:
         infos = z.infolist()
         dex_names = [(idx, info) for idx, info in enumerate(infos)
                      if info.filename.startswith("classes") and info.filename.endswith(".dex")]
@@ -253,7 +254,7 @@ def collect_libraries(apk_path: str, abis: Optional[list[str]] = None,
     from android_re_mcp.handlers.apkscan import entry_cap_mb
 
     available: list[dict[str, Any]] = []
-    with zipfile.ZipFile(apk_path) as z:
+    with open_apk(apk_path) as z:
         for info in z.infolist():
             parts = info.filename.split("/")
             if len(parts) == 3 and parts[0] == "lib" and parts[2].endswith(".so"):
