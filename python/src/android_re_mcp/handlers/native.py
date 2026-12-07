@@ -25,7 +25,7 @@ _TIMEOUT_LONG = 300
 from android_re_mcp.clitools import find_cli, resolve_il2cpp_dumper
 from android_re_mcp.handlers.apkscan import open_apk, read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, read_entry_ex, skip_reason_text
+from android_re_mcp.handlers.apkscan import entry_cap_mb, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
 from android_re_mcp.paths import artifact_key, scratch_dir, tools_dir
@@ -57,7 +57,8 @@ class ApkExtractionError(RuntimeError):
     """The APK could not be opened or read, as opposed to holding no libraries (pass-4 F-75)."""
 
 
-def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
+def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a",
+                         skipped: list[dict] | None = None) -> list[Path]:
     """Extract .so files for the requested ABI from an APK into a per-call dir.
 
     Only entries that really begin with ``lib/<abi>/`` are used; a substring
@@ -68,6 +69,8 @@ def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
     Raises ApkExtractionError when the archive itself cannot be read; an
     empty list means the APK was read and simply has no ``lib/<abi>/*.so``.
     Swallowing the open error made every caller answer ok with zero libraries.
+    Entries that are present but unreadable (over the per-entry cap, corrupt)
+    are appended to *skipped* with the reason instead of vanishing silently.
     """
     import tempfile
 
@@ -90,8 +93,10 @@ def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
                 if len(parts) != 1 or ".." in parts or not parts[0] \
                         or relative.startswith("/"):
                     continue
-                data = _read_entry(zf, zf.getinfo(name), cap)
+                data, why = read_entry_ex(zf, zf.getinfo(name), cap)
                 if data is None:
+                    if skipped is not None:
+                        skipped.append({"entry": name, "reason": skip_reason_text(why, cap)})
                     continue
                 # Keep the logical relative path in the filename, sanitized,
                 # with an index prefix so duplicates cannot collide.
@@ -479,12 +484,13 @@ class NativeHandler:
             return {"status": "error", "tool": "native_strings",
                     "error": f"so_path '{so_path}' not found"}
         so_files: list[Path] = []
+        skipped: list[dict] = []
 
         if so_path:
             so_files = [Path(so_path)]
         elif apk_path:
             try:
-                so_files = _extract_native_libs(apk_path, abi)
+                so_files = _extract_native_libs(apk_path, abi, skipped=skipped)
             except ApkExtractionError as exc:
                 return {"status": "error", "tool": "native_strings",
                         "error": f"APK extraction failed: {exc}"}
@@ -513,15 +519,16 @@ class NativeHandler:
                 entry["hint"] = info["hint"]
             all_results[so.name] = entry
 
-        return {
-            "status": "ok",
-            "tool": "native_strings",
-            "output": {
-                "libs_analyzed": len(so_files),
-                "interesting_only": interesting_only,
-                "results": all_results,
-            },
+        out: dict = {
+            "libs_analyzed": len(so_files),
+            "interesting_only": interesting_only,
+            "results": all_results,
         }
+        if skipped:
+            out["skipped"] = skipped
+            out["note"] = (f"{len(skipped)} library entr{'y was' if len(skipped) == 1 else 'ies were'} "
+                           "not analysed (see skipped)")
+        return {"status": "ok", "tool": "native_strings", "output": out}
 
     def _extract_strings(self, so_path: Path, min_len: int) -> list[str]:
         """Run `strings` binary or fall back to pure-Python extraction."""
@@ -569,11 +576,12 @@ class NativeHandler:
             return {"status": "error", "tool": "native_exports",
                     "error": f"so_path '{so_path}' not found"}
         so_files: list[Path] = []
+        skipped: list[dict] = []
         if so_path:
             so_files = [Path(so_path)]
         elif apk_path:
             try:
-                so_files = _extract_native_libs(apk_path, abi)
+                so_files = _extract_native_libs(apk_path, abi, skipped=skipped)
             except ApkExtractionError as exc:
                 return {"status": "error", "tool": "native_exports",
                         "error": f"APK extraction failed: {exc}"}
@@ -588,15 +596,16 @@ class NativeHandler:
             all_results[so.name] = exports
 
         total = sum(len(v) for v in all_results.values())
-        return {
-            "status": "ok",
-            "tool": "native_exports",
-            "output": {
-                "libs_analyzed": len(so_files),
-                "total_exports": total,
-                "exports": all_results,
-            },
+        out: dict = {
+            "libs_analyzed": len(so_files),
+            "total_exports": total,
+            "exports": all_results,
         }
+        if skipped:
+            out["skipped"] = skipped
+            out["note"] = (f"{len(skipped)} library entr{'y was' if len(skipped) == 1 else 'ies were'} "
+                           "not analysed (see skipped)")
+        return {"status": "ok", "tool": "native_exports", "output": out}
 
     def _get_exports(self, so_path: Path) -> list[dict]:
         """Return exports via readelf → nm → pure ELF fallback."""
