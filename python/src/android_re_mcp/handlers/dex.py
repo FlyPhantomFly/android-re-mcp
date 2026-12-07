@@ -29,7 +29,7 @@ import subprocess
 import tempfile
 import time
 
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import find_cli, jvm_text, zip_flag_hint
 from android_re_mcp.handlers import mapping as mapping_mod
 import zipfile
 from pathlib import Path
@@ -207,7 +207,7 @@ class DexHandler:
         try:
             parsed = json.loads(stdout) if stdout else {}
         except json.JSONDecodeError:
-            parsed = {"error": (stdout or proc.stderr).strip()[:800]}
+            parsed = {"error": (stdout or jvm_text(proc.stderr))[:800]}
         if isinstance(parsed, list):  # parsed.get would raise on an array
             parsed = {"error": "unexpected JSON-array output from dexfile-cli",
                       "raw": json.dumps(parsed)[:400]}
@@ -218,7 +218,7 @@ class DexHandler:
         # Error. That is a tool-harness problem, not an unexpected CLI error:
         # report it missing_tool-style with the JDK 17+ hint. No extra
         # `java -version` call per invocation — the stderr pattern is enough.
-        stderr_text = (proc.stderr or "").strip()
+        stderr_text = jvm_text(proc.stderr)
         if _OLD_JVM_PATTERN.search(stderr_text):
             return {"status": "missing_tool", "tool": tool,
                     "error": "the java on PATH is too old for dexfile-cli: "
@@ -226,8 +226,12 @@ class DexHandler:
                     "hint": "Install JDK 17+ and make sure it is the java on PATH "
                             "(the jar's classes are Java 17 bytecode, class major 61)"}
         kind = parsed.get("kind", "unexpected")
-        message = str(parsed.get("error") or (proc.stderr or "jvm error").strip())[:800]
-        return {"status": "error", "tool": tool, "error": message, "kind": kind}
+        message = str(parsed.get("error") or stderr_text or "jvm error")[:800]
+        result = {"status": "error", "tool": tool, "error": message, "kind": kind}
+        hint = zip_flag_hint(message)
+        if hint:
+            result["hint"] = hint
+        return result
 
     def _default_dir(self, input_path: str, suffix: str) -> str:
         # stem+path/size/mtime key: two different base.apk files must not
@@ -653,7 +657,7 @@ class DexHandler:
             if source_file is None and not hits and proc.returncode != 0:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": f"jadx failed on '{class_name}': "
-                                 f"{(proc.stderr or proc.stdout).strip()[:400]}",
+                                 f"{(jvm_text(proc.stderr) or proc.stdout.strip())[:400]}",
                         "hint": "use dex_read_class_outline for the structure (smali-level)"}
             # A13: for an output layout this code does not know, a same-SimpleName rglob hit
             # is only the class's file when exactly one exists; several hits are ambiguous

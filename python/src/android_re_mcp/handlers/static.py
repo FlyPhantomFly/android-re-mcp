@@ -21,7 +21,7 @@ from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_e
 from android_re_mcp.handlers.caps import output_cap
 from android_re_mcp.paths import artifact_key, scratch_dir
 
-from android_re_mcp.clitools import find_cli as _find_cli
+from android_re_mcp.clitools import find_cli as _find_cli, jvm_text, zip_flag_hint
 
 logger = logging.getLogger(__name__)
 
@@ -109,12 +109,12 @@ class StaticHandler:
                     "output": {"out_dir": out_dir, "mode": mode},
                     "raw": proc.stdout,
                 }
-            return {
-                "status": "error",
-                "tool": "apktool",
-                "error": proc.stderr or proc.stdout,
-                "raw": proc.stdout,
-            }
+            error = jvm_text(proc.stderr) or proc.stdout
+            result = {"status": "error", "tool": "apktool", "error": error, "raw": proc.stdout}
+            hint = zip_flag_hint(error)
+            if hint:
+                result["hint"] = hint
+            return result
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "apktool", "error": "Timeout after 300s"}
         except Exception as exc:  # noqa: BLE001

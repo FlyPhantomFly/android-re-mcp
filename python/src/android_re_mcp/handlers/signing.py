@@ -10,6 +10,7 @@ import logging
 import subprocess
 from pathlib import Path
 
+from android_re_mcp.clitools import jvm_text
 from android_re_mcp.config import config_problem, load_config, signer_jar
 from android_re_mcp.paths import artifact_key, scratch_dir
 
@@ -202,7 +203,7 @@ class SigningHandler:
                        stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
-                return {"status": "error", "tool": "apktool", "error": proc.stderr or proc.stdout}
+                return {"status": "error", "tool": "apktool", "error": jvm_text(proc.stderr) or proc.stdout}
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "apktool", "error": "Rebuild timeout after 120s"}
         except Exception as exc:  # noqa: BLE001

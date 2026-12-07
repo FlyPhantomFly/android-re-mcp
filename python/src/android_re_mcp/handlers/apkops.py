@@ -30,7 +30,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import find_cli, jvm_text
 from android_re_mcp.handlers import zipstruct
 from android_re_mcp.handlers.apkscan import (
     open_apk,
@@ -107,7 +107,7 @@ class ApkOpsHandler:
                 # verifies from the absence of "DOES NOT VERIFY" in the text).
                 out["verifies"] = proc.returncode == 0
                 if proc.returncode != 0:
-                    out["verify_error"] = (proc.stderr or proc.stdout).strip()[:400]
+                    out["verify_error"] = (jvm_text(proc.stderr) or proc.stdout.strip())[:400]
                 out["schemes"] = self._parse_schemes(proc.stdout)
                 signers = self._parse_apksigner_certs(proc.stdout)
                 if signers:
@@ -416,7 +416,10 @@ class ApkOpsHandler:
         dest = Path(out_dir)
         cap_mb = entry_cap_mb()
         try:
-            with zipfile.ZipFile(zip_path) as z:
+            # Read as Android reads an APK: an entry that only carries the encryption flag
+            # extracts as the plain data it is (pass-5 F-85). A really encrypted entry fails
+            # its decompression or its CRC below and is reported per entry.
+            with open_apk(zip_path) as z:
                 for entry in entries:
                     entry = str(entry)
                     result = {"entry": entry}
@@ -467,16 +470,25 @@ class ApkOpsHandler:
                             result.update({"ok": False, "error": str(exc)})
                         results.append(result)
                         continue
+                    if info.flag_bits & 0x1:
+                        result["encryption_flag"] = True
+                    writing = False
                     try:
                         target.parent.mkdir(parents=True, exist_ok=True)
                         # stream: the entry is never held in memory
                         with z.open(info) as src, open(target, "wb") as fh:
+                            writing = True
                             shutil.copyfileobj(src, fh)
                         result.update({"ok": True, "path": str(target),
                                        "bytes": info.file_size})
-                    except (OSError, RuntimeError, zipfile.BadZipFile) as exc:
+                    except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
                         # one bad entry never aborts the batch or hides prior writes
-                        result.update({"ok": False, "error": str(exc)})
+                        if writing:
+                            target.unlink(missing_ok=True)  # no half-written file left behind
+                        message = str(exc)
+                        if info.flag_bits & 0x1:
+                            message += " (the entry carries the encryption flag and its data does not read as plain: really encrypted, or damaged)"
+                        result.update({"ok": False, "error": message})
                     results.append(result)
         except zipfile.BadZipFile as exc:
             return {"status": "error", "tool": "zip_extract", "error": f"bad zip: {exc}"}
