@@ -40,7 +40,21 @@ require_apkleaks_and_jadx = pytest.mark.skipif(
 
 # ── apk_identify honesty ──────────────────────────────────────────────────
 
-def test_apk_identify_missing_file_is_error():
+def _pretend_installed(monkeypatch, *names):
+    """Answer the handler's CLI lookup for *names* without needing the real tool.
+
+    The missing-file checks below must work on a CI host that installs only the
+    dev extras (no apkid/apkleaks): otherwise the handler answers ``missing_tool``
+    before it looks at the path and the test fails for the wrong reason. The
+    other names still resolve normally.
+    """
+    real = static_mod._find_cli
+    monkeypatch.setattr(static_mod, "_find_cli",
+                        lambda name: f"/fake/bin/{name}" if name in names else real(name))
+
+
+def test_apk_identify_missing_file_is_error(monkeypatch):
+    _pretend_installed(monkeypatch, "apkid")
     out = static_mod.StaticHandler().apk_identify({"apk_path": "/nonexistent/missing.apk"})
     assert out["status"] == "error"
     assert "missing.apk" in out["error"]
@@ -65,7 +79,8 @@ def test_apk_identify_real_apk_still_ok():
 
 # ── apk_scan_secrets honesty ──────────────────────────────────────────────
 
-def test_apk_scan_secrets_missing_file_is_error():
+def test_apk_scan_secrets_missing_file_is_error(monkeypatch):
+    _pretend_installed(monkeypatch, "apkleaks")
     out = static_mod.StaticHandler().apk_scan_secrets({"apk_path": "/nonexistent/missing.apk"})
     assert out["status"] == "error"
     assert "missing.apk" in out["error"]
