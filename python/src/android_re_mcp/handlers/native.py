@@ -53,6 +53,10 @@ def _missing(tool: str, hint: str = "") -> dict:
 # ---------------------------------------------------------------------------
 
 
+class ApkExtractionError(RuntimeError):
+    """The APK could not be opened or read, as opposed to holding no libraries (pass-4 F-75)."""
+
+
 def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
     """Extract .so files for the requested ABI from an APK into a per-call dir.
 
@@ -60,6 +64,10 @@ def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
     match once let ``assets/lib/<abi>/x.so`` overwrite the real payload with
     a decoy. Paths are unique per entry so two files with the same basename
     cannot clobber each other either. Hostile relative paths are skipped.
+
+    Raises ApkExtractionError when the archive itself cannot be read; an
+    empty list means the APK was read and simply has no ``lib/<abi>/*.so``.
+    Swallowing the open error made every caller answer ok with zero libraries.
     """
     import tempfile
 
@@ -93,6 +101,7 @@ def _extract_native_libs(apk_path: str, abi: str = "arm64-v8a") -> list[Path]:
                 extracted.append(tmp)
     except Exception as exc:  # noqa: BLE001
         logger.warning("APK extraction failed: %s", exc)
+        raise ApkExtractionError(f"{type(exc).__name__}: {exc}") from exc
     return extracted
 
 
@@ -474,7 +483,11 @@ class NativeHandler:
         if so_path:
             so_files = [Path(so_path)]
         elif apk_path:
-            so_files = _extract_native_libs(apk_path, abi)
+            try:
+                so_files = _extract_native_libs(apk_path, abi)
+            except ApkExtractionError as exc:
+                return {"status": "error", "tool": "native_strings",
+                        "error": f"APK extraction failed: {exc}"}
         else:
             return {"status": "error", "tool": "native_strings",
                     "error": "Provide so_path or apk_path"}
@@ -559,7 +572,11 @@ class NativeHandler:
         if so_path:
             so_files = [Path(so_path)]
         elif apk_path:
-            so_files = _extract_native_libs(apk_path, abi)
+            try:
+                so_files = _extract_native_libs(apk_path, abi)
+            except ApkExtractionError as exc:
+                return {"status": "error", "tool": "native_exports",
+                        "error": f"APK extraction failed: {exc}"}
         else:
             return {"status": "error", "tool": "native_exports",
                     "error": "Provide so_path or apk_path"}
