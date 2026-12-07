@@ -1445,7 +1445,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "analyze_code",
         "description": (
             "Cross-reference method calls across all classes using androguard.\n"
-            "Filter by class prefix and/or method name substring."
+            "Filter by class prefix and/or method name substring. Builds Androguard's "
+            "whole-APK analysis: a large multi-dex app takes minutes and several GB."
         ),
         "inputSchema": {
             "type": "object",
@@ -1463,7 +1464,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "find_crypto_usage",
         "description": (
             "Find all javax.crypto / java.security usages in the APK bytecode.\n"
-            "Returns caller class+method and the crypto API referenced."
+            "Returns caller class+method and the crypto API referenced. Builds Androguard's "
+            "whole-APK analysis: a large multi-dex app takes minutes and several GB."
         ),
         "inputSchema": {
             "type": "object",
