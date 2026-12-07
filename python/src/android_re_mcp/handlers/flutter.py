@@ -140,6 +140,19 @@ _SNAPSHOT_MAGIC: dict[bytes, str] = {
 # lib/<abi>/libflutter.so, exactly; "libflutter.so.bak" or "liblibflutter.so" are not it.
 _LIBFLUTTER_ENTRY = re.compile(r"^lib/[^/]+/libflutter\.so$")
 
+# A 40-hex run is not proof of Flutter: Unreal, Unity/il2cpp and LLVM libraries carry
+# build IDs, decimals and test patterns that fit the same shape. Only a file named
+# libflutter.so or one carrying a Dart/Flutter marker is treated as Flutter (pass-4 F-76).
+_FLUTTER_MARKERS = (
+    b"libflutter.so",
+    b"Dart VM version:",
+    b"Dart_",
+    b"dart:",
+    b"FlutterJNI",
+    b"io/flutter/",
+    b"flutter/",
+)
+
 
 class FlutterHandler:
     """Flutter/Dart reverse engineering handler."""
@@ -178,7 +191,7 @@ class FlutterHandler:
                 "hint": "Run apk_identify to confirm framework first.",
             }
 
-        result = self._analyze_libflutter(libflutter_data)
+        result = self._analyze_libflutter(libflutter_data, trusted_name=Path(source).name.lower() == "libflutter.so")
         result["source"] = source
         return {"status": "ok", "tool": "flutter_version", "output": result}
 
@@ -201,8 +214,14 @@ class FlutterHandler:
             logger.warning("APK extract failed: %s", exc)
         return None, ""
 
-    def _analyze_libflutter(self, data: bytes) -> dict:
-        """Extract version information from libflutter binary."""
+    def _analyze_libflutter(self, data: bytes, trusted_name: bool = False) -> dict:
+        """Extract version information from libflutter binary.
+
+        ``trusted_name`` is true when the input is named libflutter.so (the
+        documented input). Any other file needs a Dart/Flutter marker; a 40-hex
+        run alone is not evidence, and reporting an Unreal/il2cpp build ID as a
+        Flutter engine commit was the pass-4 F-76 false positive.
+        """
         result: dict = {
             "engine_commit": None,
             "flutter_sdk_version": None,
@@ -210,6 +229,14 @@ class FlutterHandler:
             "snapshot_hash": None,
             "is_flutter": False,
         }
+
+        is_flutter = trusted_name or any(marker in data for marker in _FLUTTER_MARKERS)
+        if not is_flutter:
+            result["note"] = (
+                "not a Flutter library: no Dart/Flutter marker and the file is not named "
+                "libflutter.so; no engine commit or SDK version reported"
+            )
+            return result
 
         # 1. Search for engine commit hash pattern: 40-char hex string
         #    Embedded as "engineVersion":<hash> or standalone in .rodata
@@ -221,7 +248,6 @@ class FlutterHandler:
             commit = next((c for c in commits if c in _ENGINE_TO_SDK), commits[0])
             result["engine_commit"] = commit
             result["flutter_sdk_version"] = _ENGINE_TO_SDK.get(commit, f"unknown (commit: {commit[:7]})")
-            result["is_flutter"] = True
             if commit not in _ENGINE_TO_SDK and len(commits) > 1:
                 # No candidate is a release in the table, and the first run is not necessarily the engine
                 # commit: since 3.29 a release build carries a content-hash stamp that is in no tag just
@@ -232,7 +258,11 @@ class FlutterHandler:
         dart_ver = re.search(rb"Dart VM version:\s*([\d.a-z\-]+)", data)
         if dart_ver:
             result["dart_version_string"] = dart_ver.group(1).decode("ascii", errors="ignore")
-            result["is_flutter"] = True
+
+        # These generic strings are only meaningful in a library already known
+        # to be Flutter; a "stable" NUL run or any version-like string in an
+        # arbitrary .so is not a Flutter channel or version.
+        result["is_flutter"] = True
 
         # 3. Engine release channel (stable/beta/dev/master)
         channel = re.search(rb"\x00(stable|beta|dev|master)\x00", data)
