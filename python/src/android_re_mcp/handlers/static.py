@@ -822,7 +822,7 @@ class StaticHandler:
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "find_crypto_usage", "error": str(exc)}
 
-    # ── find_urls — call-graph scan for crypto API call sites ─────────────
+    # ── find_urls — URLs and hosts from the DEX string table and assets ──
 
     def find_urls(self, args: dict) -> dict:
         """Extract all hardcoded URLs, hostnames, and API endpoints from APK bytecode.
@@ -907,9 +907,6 @@ class StaticHandler:
 # Helpers
 # ---------------------------------------------------------------------------
 
-# Scheme URLs stay greedy; bare hosts require the full dotted domain (so
-# `tracker.example.io` is not truncated to `example.io`) and an identifier
-# boundary. Bare candidates are filtered by :func:`_host_like` below.
 _DEX_ENTRY = _re.compile(r"^classes\d*\.dex$")
 
 
@@ -929,13 +926,29 @@ def _uleb128(data: bytes, pos: int) -> tuple[int, int]:
     raise ValueError("uleb128 is longer than five bytes")
 
 
+def _mutf8(raw: bytes) -> str:
+    """Decode a DEX string (MUTF-8), not as plain UTF-8 (pass-5 F-80).
+
+    MUTF-8 writes U+0000 as ``C0 80`` and a character outside the BMP as two 3-byte
+    surrogates. Plain UTF-8 with replacement turned both into U+FFFD, so XMP's
+    ``http://ns.adobe.com/xap/1.0/`` (a Java string that ends in a NUL) came back
+    with two replacement characters glued to it.
+    """
+    if raw.isascii():
+        return raw.decode("ascii")
+    try:
+        text = raw.replace(b"\xc0\x80", b"\x00").decode("utf-8", "surrogatepass")
+    except UnicodeDecodeError:
+        return raw.decode("utf-8", "replace")
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
+
+
 def _dex_strings(data: bytes) -> list[str]:
     """Every string in one DEX string table (class/method names and constants).
 
     A malformed header yields an empty list, never an exception: one bad dex in a
-    multi-dex APK must not lose the other dexes (or the asset scan). MUTF-8 is
-    decoded as UTF-8 with replacement; a URL is ASCII, so the difference is only
-    in non-URL strings.
+    multi-dex APK must not lose the other dexes (or the asset scan). Strings are
+    MUTF-8 (see :func:`_mutf8`).
     """
     if len(data) < 0x70 or data[:4] != b"dex\n":
         return []
@@ -954,19 +967,22 @@ def _dex_strings(data: bytes) -> list[str]:
             end = data.find(b"\x00", start)
             if end < 0:
                 continue
-            out.append(data[start:end].decode("utf-8", "replace"))
+            out.append(_mutf8(data[start:end]))
         except (ValueError, IndexError):
             continue
     return out
 
 
+# Scheme URLs stay greedy; bare hosts require the full dotted domain (so
+# `tracker.example.io` is not truncated to `example.io`) and an identifier
+# boundary. Bare candidates are filtered by :func:`_host_like` below.
 _URL_RE = _re.compile(
-    r"https?://[^\s\"'<>)\]]+|"
-    r"wss?://[^\s\"'<>)\]]+|"
+    r"https?://[^\s\"'<>)\]\x00-\x1f\x7f\ufffd]+|"
+    r"wss?://[^\s\"'<>)\]\x00-\x1f\x7f\ufffd]+|"
     r"(?<![\w.$-])"
     r"(?:[A-Za-z0-9](?:[\w-]*[A-Za-z0-9])?\.)+"
     r"(?:com|io|net|org|co|dev|app|api|cloud|online|info|biz)"
-    r"(?=[/?#\s\"'<>)\],;:]|$)",
+    r"(?=[/?#\s\"'<>)\],;:\x00-\x1f\x7f]|$)",
     _re.IGNORECASE,
 )
 
