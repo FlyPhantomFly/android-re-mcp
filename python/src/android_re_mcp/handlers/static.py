@@ -55,6 +55,21 @@ def _not_found(tool: str, apk_path: str) -> dict:
     }
 
 
+_APKID_SCAN_ERROR = _re.compile(r"^Exception scanning (?P<entry>.+?) in .+?, depth=(?P<depth>\d+): ", _re.M)
+
+
+def _apkid_scan_errors(stderr: str) -> list[dict]:
+    """The entries APKiD logged as unreadable, each with the exception line that ends its traceback."""
+    found = list(_APKID_SCAN_ERROR.finditer(stderr))
+    errors = []
+    for i, m in enumerate(found):
+        block = stderr[m.end():found[i + 1].start() if i + 1 < len(found) else len(stderr)]
+        reasons = [ln for ln in block.splitlines() if ln.strip() and not ln[0].isspace() and not ln.startswith("Traceback")]
+        errors.append({"entry": m.group("entry"), "depth": int(m.group("depth")),
+                       "reason": (reasons[-1] if reasons else "unknown")[:240]})
+    return errors
+
+
 class StaticHandler:
     """Stateless static analysis handler."""
 
@@ -220,6 +235,27 @@ class StaticHandler:
                     "stderr_tail": (proc.stderr or "")[-400:],
                 },
             }
+
+        # pass-4 F-73: APKiD exits 0 and leaves out every entry it could not open, logging each one on
+        # stderr. An APK with the zip encryption flag set on its entries (an anti-analysis trick Android
+        # ignores) came back as `files: []`, which reads exactly like "nothing detected".
+        errors = _apkid_scan_errors(proc.stderr or "")
+        if errors:
+            encrypted = any("is encrypted" in e["reason"] for e in errors)
+            hint = ("These entries set the zip encryption flag. If zip_test reports fake encryption, the flag "
+                    "is an anti-analysis trick that Android ignores and APKiD cannot read past."
+                    if encrypted else "Run zip_test on the APK to see what is wrong with these entries.")
+            if not parsed["files"]:
+                return {
+                    "status": "error",
+                    "tool": "apkid",
+                    "error": (f"APKiD could not read {len(errors)} entries of the APK and matched nothing, so the "
+                              f"empty result says nothing about packers: {errors[0]['entry']}: {errors[0]['reason']}"),
+                    "hint": hint,
+                    "scan_errors": errors[:20],
+                }
+            parsed["scan_errors"] = errors[:20]
+            parsed["notes"] = [f"APKiD could not read {len(errors)} entries; its matches cover only the rest. {hint}"]
 
         return {
             "status": "ok",
