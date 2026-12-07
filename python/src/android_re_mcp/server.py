@@ -1309,7 +1309,10 @@ TOOL_SCHEMAS: list[dict] = [
             "(a sample of stable releases, not all of them). A commit that is not in the table "
             "comes back as unknown, with every 40-hex run found listed as engine_commit_candidates: "
             "since Flutter 3.29 the binary also carries a build stamp that is in no tag, and "
-            "engine_commit may be that stamp rather than the engine commit."
+            "engine_commit may be that stamp rather than the engine commit. The Dart version, its "
+            "channel and build date come from the Dart VM's version line. library_kind says what "
+            "the file is: flutter_engine, dart_aot_snapshot (libapp.so) or dart_ffi_library (a plugin); "
+            "engine facts are only read from the engine."
         ),
         "inputSchema": {
             "type": "object",

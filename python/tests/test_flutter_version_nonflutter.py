@@ -46,12 +46,13 @@ def test_the_same_bytes_named_libflutter_so_keep_the_documented_answer(tmp_path)
     assert out["is_flutter"] is True
     assert out["engine_commit"] == HASH.decode()
     assert out["flutter_sdk_version"] == "unknown (commit: 8bef613)"
-    assert out["channel"] == "master"
-    assert out["version_string"] == "0.0.0.0"
+    # a NUL-framed "master" and a dotted number are not a channel or a version, even in the engine (pass-5 F-82)
+    assert "channel" not in out and "version_string" not in out
 
 
 def test_a_renamed_binary_with_a_dart_marker_is_still_recognised(tmp_path):
-    blob = _blob(b"Dart VM version: 3.9.2 (stable)", b"ab" * 20)
+    # the marker a real engine carries: the Dart VM's version line (pass-5 F-82)
+    blob = _blob(b'3.9.2 (stable) (Tue Aug 26 09:00:00 2025 +0000) on "android_arm64"', b"ab" * 20)
     out = _analyze(tmp_path, "renamed-but-flutter.so", blob)
     assert out["is_flutter"] is True
     assert out["dart_version_string"] == "3.9.2"
