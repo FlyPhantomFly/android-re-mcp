@@ -147,8 +147,8 @@ class ProxyPinHandler:
 
     def _app_uid(self, serial: Optional[str]) -> Optional[int]:
         proc = self._adb("shell", f"dumpsys package {_PROXY_PACKAGE}", serial=serial, timeout=60)
-        # The package record says `userId=10xxx` on older Androids and `appId=10xxx` on Android 16
-        # (pass-3 F-70). The `uid=10424 gids=[] type=0 prot=signature` line of pass-2 F-57 belongs to a
+        # The package record says `userId=10xxx` on Android 13 and older and `appId=10xxx` on Android 14
+        # and newer (pass-3 F-70, boundary measured on emulators). The `uid=10424 gids=[] type=0 prot=signature` line of pass-2 F-57 belongs to a
         # permission the package declares, so it exists only for an app that declares one, and it comes
         # first in the output: it is the fallback, not the first choice.
         text = proc.stdout or ""

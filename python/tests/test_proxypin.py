@@ -489,7 +489,7 @@ def _dumpsys_reply(monkeypatch, text):
 
 
 def test_app_uid_prefers_the_package_record_over_a_declared_permission_line(monkeypatch):
-    """F-70: Android 16 prints the package's id as `appId=`; a permission the package declares carries
+    """F-70: Android 14 and newer print the package's id as `appId=`; a permission the package declares carries
     `uid=` too and comes first in the output, so the package record must win when both are there."""
     text = ("Permissions:\n"
             "  Permission [com.network.proxy.SOME] (1a2b3c):\n"
