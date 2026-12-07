@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -252,6 +253,37 @@ def check_pem_path(value: Any, key: str, tool: str) -> None:
         raise GuardError(f"'{key}' points into a protected location ({label})")
 
 
+# Tools that read an archive as an archive, so a split bundle is a fair input for them.
+_BUNDLE_OK = frozenset({"zip_test", "zip_extract", "zip_update"})
+
+
+def refuse_bundle(value: str, key: str) -> None:
+    """Refuse a split-APK bundle or an app bundle where an APK is expected (pass-4 F-71).
+
+    An .xapk, .apks or .apkm is a zip of APKs, and an .aab keeps its manifest under base/. Neither has an
+    AndroidManifest.xml at its root, so most APK tools found nothing in one and answered ok: no URLs, no
+    native libraries, protection tier none. A file that is not a zip is left to the tool to report.
+    """
+    try:
+        with zipfile.ZipFile(Path(value).expanduser()) as archive:
+            names = archive.namelist()
+    except (OSError, zipfile.BadZipFile, ValueError):
+        return
+    if "AndroidManifest.xml" in names:
+        return
+    apks = [n for n in names if n.lower().endswith(".apk")]
+    if apks:
+        raise GuardError(
+            f"'{key}' is a split-APK bundle (.xapk/.apks/.apkm: {len(apks)} APK(s) inside, such as {apks[0]}, and no "
+            "AndroidManifest.xml at its root), not an APK: merge it with apk_merge_splits first, or extract the base APK"
+        )
+    if "base/manifest/AndroidManifest.xml" in names:
+        raise GuardError(
+            f"'{key}' is an Android App Bundle (.aab), not an APK: build one with bundletool "
+            "(build-apks --mode=universal) and pass the APK"
+        )
+
+
 def validate(tool: str, args: Any) -> dict:
     """Return the checked arguments or raise GuardError."""
     if tool in disabled_tools():
@@ -282,6 +314,8 @@ def validate(tool: str, args: Any) -> dict:
             for subkey in subkeys:
                 if subkey in operation:
                     check_path(operation[subkey], f"{key}[{index}].{subkey}", tool)
+    if isinstance(args.get("apk_path"), str) and tool not in _BUNDLE_OK:
+        refuse_bundle(args["apk_path"], "apk_path")
     _match(args, "serial", _SERIAL, "a device serial")
     _match(args, "package", _PACKAGE, "an Android package name")
     if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch"):
