@@ -145,9 +145,13 @@ def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str
         if not path.is_file():
             return {"status": "error", "tool": tool, "error": f"so_path '{so_path}' not found"}
     elif apk_path:
-        from android_re_mcp.handlers.native import _extract_native_libs
+        from android_re_mcp.handlers.native import ApkExtractionError, _extract_native_libs
 
-        files = _extract_native_libs(apk_path, abi)
+        try:
+            files = _extract_native_libs(apk_path, abi)
+        except ApkExtractionError as exc:
+            return {"status": "error", "tool": tool,
+                    "error": f"APK extraction failed: {exc}"}
         if not files:
             return {"status": "error", "tool": tool,
                     "error": f"no .so files under lib/{abi} in the APK", "hint": "Check abi (arm64-v8a, armeabi-v7a, x86_64)."}
