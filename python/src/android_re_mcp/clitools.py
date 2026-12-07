@@ -27,6 +27,29 @@ from typing import NamedTuple
 from android_re_mcp.paths import tools_dir
 
 
+def jvm_text(text: str | None) -> str:
+    """A JVM's stderr/stdout without the ``Picked up ...`` notices (pass-5 F-86).
+
+    A JVM prints ``Picked up JAVA_TOOL_OPTIONS: ...`` (or ``_JAVA_OPTIONS``,
+    ``JDK_JAVA_OPTIONS``) before anything else when one of those variables is set,
+    and proxy or IDE setups set them. An error built from the first few hundred
+    characters of stderr then showed only that notice and cut the real cause off.
+    """
+    return "\n".join(line for line in (text or "").splitlines()
+                     if not line.startswith("Picked up ")).strip()
+
+
+# Java's zip reader refuses an entry that carries the zip encryption flag; Android does not.
+ZIP_FLAG_HINT = ("The archive's entries carry the zip encryption flag, which Java's zip reader refuses "
+                 "(\"invalid CEN header (encrypted entry)\") and Android ignores. zip_test says whether "
+                 "the encryption is fake; zip_extract and apk_decompile_java (jadx) read such an APK.")
+
+
+def zip_flag_hint(text: str | None) -> str | None:
+    """ZIP_FLAG_HINT when a Java tool's output shows it refused a flagged entry (pass-5 F-85)."""
+    return ZIP_FLAG_HINT if "(encrypted entry)" in (text or "") else None
+
+
 def find_cli(name: str) -> str | None:
     """Absolute path of *name* as the handlers would invoke it, or None."""
     if not name or os.path.basename(name) != name:

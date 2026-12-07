@@ -29,6 +29,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from android_re_mcp.clitools import jvm_text, zip_flag_hint
+
 _TIMEOUT_LONG = 300
 
 _ANNOTATION = re.compile(
@@ -140,11 +142,12 @@ class ApiExtractorHandler:
                 import shutil
 
                 shutil.rmtree(tmpdir, ignore_errors=True)
-                return {
-                    "status": "error",
-                    "tool": "android_api_extractor",
-                    "error": f"apktool failed: {(proc.stderr or proc.stdout).strip()[:500]}",
-                }
+                error = f"apktool failed: {(jvm_text(proc.stderr) or proc.stdout.strip())[:500]}"
+                result = {"status": "error", "tool": "android_api_extractor", "error": error}
+                hint = zip_flag_hint(error)
+                if hint:
+                    result["hint"] = hint
+                return result
             smali_dir = tmpdir
 
         folder = Path(smali_dir)
