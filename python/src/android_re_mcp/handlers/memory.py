@@ -10,7 +10,9 @@ Notes are stored at <data dir>/targets/<package>/memory.md
 from __future__ import annotations
 
 import logging
+import os
 import re
+import tempfile
 from pathlib import Path
 
 from android_re_mcp.paths import data_dir
@@ -42,6 +44,19 @@ _Not yet established._
 """
 
 
+def _write_atomically(path: Path, content: str) -> None:
+    """Replace the notes file in one step, so a crash mid-write never leaves it truncated."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".memory-", suffix=".md", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 class MemoryHandler:
     """Session notes read/write handler."""
 
@@ -51,7 +66,9 @@ class MemoryHandler:
         if not isinstance(package, str) or len(package) > 200 or not _NAME.fullmatch(package):
             raise ValueError("package must be an Android package name such as com.example.app")
         base = (data_dir() / "targets").resolve()
-        path = (base / package.replace(":", "_") / "memory.md").resolve()
+        # '@' cannot occur in a package name, so com.app:svc and com.app_svc keep separate notes
+        # (pass-6 F-97: both used to map to com.app_svc/)
+        path = (base / package.replace(":", "@") / "memory.md").resolve()
         if base not in path.parents:
             raise ValueError("package resolves outside the notes folder")
         return path
@@ -63,9 +80,8 @@ class MemoryHandler:
         except ValueError as exc:
             return {"status": "error", "tool": "memory", "error": str(exc)}
         if not path.exists():
-            path.parent.mkdir(parents=True, exist_ok=True)
             content = _MEMORY_TEMPLATE.format(package=package)
-            path.write_text(content, encoding="utf-8")
+            _write_atomically(path, content)
         else:
             content = path.read_text(encoding="utf-8")
 
@@ -84,8 +100,7 @@ class MemoryHandler:
             path = self._memory_path(package)
         except ValueError as exc:
             return {"status": "error", "tool": "memory", "error": str(exc)}
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        _write_atomically(path, content)
         return {
             "status": "ok",
             "tool": "memory",
