@@ -111,8 +111,14 @@ def test_every_core_tool_has_a_real_checker_row():
 
 def test_check_tools_honors_config_jar_override(tmp_path, monkeypatch):
     """A working [apktool]/[apkeditor] jar_path must not read as missing."""
+    from android_re_mcp.setup import check_tools
     from android_re_mcp.setup.check_tools import check_all_tools
 
+    # A jar row also needs java on PATH; stand one in so the override is what this test measures on a
+    # host without a JDK (read-only mode runs nothing).
+    real_find_cli = check_tools.find_cli
+    monkeypatch.setattr(check_tools, "find_cli",
+                        lambda name: "/nonexistent/bin/java" if name == "java" else real_find_cli(name))
     jar = tmp_path / "custom-apktool.jar"
     jar.write_bytes(b"not the pinned bytes")
     editor = tmp_path / "custom-apkeditor.jar"
