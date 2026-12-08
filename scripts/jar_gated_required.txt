@@ -3,8 +3,8 @@
 # for the jar-gated suite: a reworded skip reason cannot defeat it, because
 # the match is on the test node, not the reason text.
 # Update this list deliberately when the gated tests change.
-# 11 in python/tests/test_dex_tools.py + 1 in python/tests/test_mt_adopt.py
-# + 1 in python/tests/test_apkeditor.py.
+# 17 tests: 11 in test_dex_tools.py, 2 in test_dex_flag_contract.py and one each in
+# test_mt_adopt.py, test_inject_gadget.py, test_apkeditor.py and test_dex_extract_not_a_dex.py.
 test_dex_tools::test_roundtrip_assemble_info_patch_convert
 test_dex_tools::test_roundtrip_swap_into_apk
 test_dex_tools::test_dex_validate_clean_dex
@@ -21,3 +21,4 @@ test_inject_gadget::test_patched_smali_assembles_with_the_jar
 test_dex_flag_contract::test_static_inventory_matches_the_handler
 test_dex_flag_contract::test_every_tool_path_accepts_its_optional_flags
 test_apkeditor::test_live_merge_of_the_committed_bundle
+test_dex_extract_not_a_dex::test_the_pinned_jar_on_a_file_that_is_not_a_dex
