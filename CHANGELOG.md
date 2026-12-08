@@ -14,6 +14,7 @@
 
 ### Tests
 - The two missing-file tests in `test_static_scans_honesty.py` stand in for apkid and apkleaks, so they pass on a host without them: GitHub CI installs only the dev extras, the handlers answered `missing_tool` before reaching the path check, and the first CI run of 1.13.0 failed on them.
+- `test_check_tools_honors_config_jar_override` stands in for Java, so it passes on a host without a JDK (GitHub's runners have one, which is why CI never showed it).
 
 ## [1.13.0] - 2026-12-07
 
