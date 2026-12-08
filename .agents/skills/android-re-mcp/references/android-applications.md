@@ -1,142 +1,49 @@
 # Android application artifacts
 
-Use the connected android-re-mcp server's advertised tools. A skill installation
-alone cannot add tools to an older server. Repository main and the current PyPI
-release ship this family; the schemas are the contract, and the server refuses
-what they do not allow.
+Use the connected android-re-mcp server's advertised tools. A skill installation alone cannot add tools to an older server. Repository main and the current PyPI release ship this family; the schemas are the contract, and the server refuses what they do not allow.
 
 ## Start from the package
 
-Start with `apk_identify` on the caller's APK path for packer, protector, and
-compiler fingerprints, then `apk_build_check` (manifest, resources, pending
-edits) and `manifest_parse` for manifest declarations, `apk_read_signature` for
-signing-block facts, and `zip_test` for archive integrity plus structure
-hostility (fake zip encryption, APKEditor marker paths, path aliases — these
-explain why naive parsers refuse a file). `android_api_extractor` lists API
-surfaces; `apk_diff` compares two builds.
+Start with `apk_identify` on the caller's APK path for packer, protector, and compiler fingerprints, then `apk_build_check` (manifest, resources, pending edits) and `manifest_parse` for manifest declarations, `apk_read_signature` for signing-block facts, and `zip_test` for archive integrity plus structure hostility (fake zip encryption, APKEditor marker paths, path aliases — these explain why naive parsers refuse a file). `android_api_extractor` lists API surfaces; `apk_diff` compares two builds.
 
-A split delivery (.apks/.xapk/.apkm or a directory of module APKs) must merge
-before code analysis: `apk_merge_splits` produces one standalone unsigned APK
-(always signature-stripped; `output_apk` must not exist), then sign with
-`apk_sign` if installation is the goal, or analyze directly. It refuses
-marker-protected bundles before running the jar and reports the split
-inventory, merged stats, and package/version verified through aapt2 badging
-when aapt2 is available.
+A split delivery (.apks/.xapk/.apkm or a directory of module APKs) must merge before code analysis: `apk_merge_splits` produces one standalone unsigned APK (always signature-stripped; `output_apk` must not exist), then sign with `apk_sign` if installation is the goal, or analyze directly. It refuses marker-protected bundles before running the jar and reports the split inventory, merged stats, and package/version verified through aapt2 badging when aapt2 is available.
 
 ## Code, classes, methods, references
 
-`apk_decompile` produces the apktool tree (resources and smali) and
-`apk_decompile_java` the jadx tree (Java) that other tools consume. `dex_read_class_outline` reads one class's member
-outline straight from DEX (smali-level, no decompiler) and is the ground truth
-when decompilers disagree; `dex_read_pseudocode` returns one class's Java via an
-incremental jadx cache (same-SimpleName hits in a large decompile are ambiguous —
-the tool says so instead of guessing). Text search runs through
-`search_strings` and `apk_scan_secrets`; cross-references through `analyze_code`
-(androguard method-call xrefs), `resource_xref` (resource ids across smali and
-res xml), and `so_xrefs` (native). There is no single incoming-reference
-oracle: say which tool produced a call graph, and treat grep results as
-unverified call sites.
+`apk_decompile` produces the apktool tree (resources and smali) and `apk_decompile_java` the jadx tree (Java) that other tools consume. `dex_read_class_outline` reads one class's member outline straight from DEX (smali-level, no decompiler) and is the ground truth when decompilers disagree; `dex_read_pseudocode` returns one class's Java via an incremental jadx cache (same-SimpleName hits in a large decompile are ambiguous — the tool says so instead of guessing). Text search runs through `search_strings` and `apk_scan_secrets`; cross-references through `analyze_code` (androguard method-call xrefs), `resource_xref` (resource ids across smali and res xml), and `so_xrefs` (native). There is no single incoming-reference oracle: say which tool produced a call graph, and treat grep results as unverified call sites.
 
-`dex_patch`, `dex_assemble`, `dex_extract`, `dex_merge`, `dex_split`,
-`dex_convert` and `dex_validate` run the pinned dexfile-cli jar; `dex_swap`
-(pure Python) puts a dex back into an APK copy, `smali_patch` edits a decompiled
-tree, and `inject_gadget` embeds a Frida gadget. In-place edits (`dex_patch`
-without `output_path`, `smali_patch`, `zip_update`) keep a `.bak` first, and
-the guard requires absolute paths, inside `ANDROID_RE_MCP_ALLOWED_DIRS` when it
-is set.
+`dex_patch`, `dex_assemble`, `dex_extract`, `dex_merge`, `dex_split`, `dex_convert` and `dex_validate` run the pinned dexfile-cli jar; `dex_swap` (pure Python) puts a dex back into an APK copy, `smali_patch` edits a decompiled tree, and `inject_gadget` embeds a Frida gadget. In-place edits (`dex_patch` without `output_path`, `smali_patch`, `zip_update`) keep a `.bak` first, and the guard requires absolute paths, inside `ANDROID_RE_MCP_ALLOWED_DIRS` when it is set.
 
 ## Obfuscated release builds: mapping.txt is the remedy
 
-A release build shrunk by R8 or ProGuard renames classes and members. Without
-the build's `mapping.txt`, pseudocode from such a build is a dead end: every
-class is `a.b.c`, every member `a`. The mapping file ships next to the release
-APK (R8 emits it with `--pg-map-output`; it is the app's own artifact, not
-something to synthesize).
+A release build shrunk by R8 or ProGuard renames classes and members. Without the build's `mapping.txt`, pseudocode from such a build is a dead end: every class is `a.b.c`, every member `a`. The mapping file ships next to the release APK (R8 emits it with `--pg-map-output`; it is the app's own artifact, not something to synthesize).
 
-`mapping_lookup` resolves observed (obfuscated) symbols against it: pass the
-raw DEX class name, then a method name with its DEX prototype
-(`descriptor`, e.g. `(Ljava/lang/String;)V`) — two overloads may share an
-obfuscated name, and only the descriptor may pick; a name match whose
-descriptor does not verify is never reported as mapped. Statuses are facts:
-`mapped`, `ambiguous` (with candidates and a reason — never a winner),
-`unmapped` (a fact about the mapping file, not a failure). The response
-always carries the mapping's identity (sha256, header facts including
-`pg_map_id`) and a bounded sample of malformed lines.
+`mapping_lookup` resolves observed (obfuscated) symbols against it: pass the raw DEX class name, then a method name with its DEX prototype (`descriptor`, e.g. `(Ljava/lang/String;)V`) — two overloads may share an obfuscated name, and only the descriptor may pick; a name match whose descriptor does not verify is never reported as mapped. Statuses are facts: `mapped`, `ambiguous` (with candidates and a reason — never a winner), `unmapped` (a fact about the mapping file, not a failure). The response always carries the mapping's identity (sha256, header facts including `pg_map_id`) and a bounded sample of malformed lines.
 
-For reading code, pass `mapping_path` to `dex_read_pseudocode` (plus
-`descriptor` when you asked for a `method` slice) or `dex_read_class_outline`:
-the result carries a clearly-marked `mapping` block with the deobfuscated
-identity, while the code text keeps the raw names — a reader can always tell
-the two apart. If the mapping cannot be read, the block reports why and the
-pseudocode stays unchanged.
+For reading code, pass `mapping_path` to `dex_read_pseudocode` (plus `descriptor` when you asked for a `method` slice) or `dex_read_class_outline`: the result carries a clearly-marked `mapping` block with the deobfuscated identity, while the code text keeps the raw names — a reader can always tell the two apart. If the mapping cannot be read, the block reports why and the pseudocode stays unchanged.
 
 ## JNI linking: native declarations and their candidates
 
-`jni_bindings` reads an APK's root `classes*.dex` statically (androguard) and
-lists every `ACC_NATIVE` method with its DEX indices, then links each
-declaration to two kinds of candidates in the bundled ELF libraries:
+`jni_bindings` reads an APK's root `classes*.dex` statically (androguard) and lists every `ACC_NATIVE` method with its DEX indices, then links each declaration to two kinds of candidates in the bundled ELF libraries:
 
-- exported symbols whose names follow the JNI derivation rules — the short
-  form (`Java_com_example_Foo_readTag`, with `_1`/`_2`/`_3`/`_0xxxx` escaping
-  of the fully-qualified name) and the long form for overloads
-  (`..._writeTag__Ljava_lang_String_2_3B`), and
-- static `JNINativeMethod`-shaped pointer rows (`{name*, sig*, fn*}`) found in
-  the libraries' data sections, resolved through their relocations.
+- exported symbols whose names follow the JNI derivation rules — the short form (`Java_com_example_Foo_readTag`, with `_1`/`_2`/`_3`/`_0xxxx` escaping of the fully-qualified name) and the long form for overloads (`..._writeTag__Ljava_lang_String_2_3B`), and
+- static `JNINativeMethod`-shaped pointer rows (`{name*, sig*, fn*}`) found in the libraries' data sections, resolved through their relocations.
 
 Read the statuses as facts, not conclusions:
 
-- `matched` means candidate presence was observed. It is never uniqueness,
-  never proof that `RegisterNatives` ran, never proof of invocation.
-- `ambiguous` means several candidates or several classes remain — including
-  the common case where a library exports both the short and the long form of
-  one method, and the table-row case where the `(name, descriptor)` pair is
-  declared in more than one class (a table row carries no class name).
-- `unmatched` (no candidate anywhere) is only claimed when the scan scope is
-  complete; a partial scan — an unexamined ABI, a library that failed to
-  parse, a dex above the entry cap — turns the same absence into `unknown`,
-  and the scan scope (`scan_scope.complete` plus the per-side counts and
-  unknowns) is part of every result. A binding with no exported candidate but
-  a unique table attribution is `matched` with its `table_attributions`; the
-  two halves of the result never contradict each other.
-- A unique `(name, descriptor)` pair in the complete inventory is what lets a
-  table row be attributed to one class — and even then the output says
-  "candidate presence, not proof of registration". A class filter on the
-  binding rows never narrows the inventory table attribution consults.
+- `matched` means candidate presence was observed. It is never uniqueness, never proof that `RegisterNatives` ran, never proof of invocation.
+- `ambiguous` means several candidates or several classes remain — including the common case where a library exports both the short and the long form of one method, and the table-row case where the `(name, descriptor)` pair is declared in more than one class (a table row carries no class name).
+- `unmatched` (no candidate anywhere) is only claimed when the scan scope is complete; a partial scan — an unexamined ABI, a library that failed to parse, a dex above the entry cap — turns the same absence into `unknown`, and the scan scope (`scan_scope.complete` plus the per-side counts and unknowns) is part of every result. A binding with no exported candidate but a unique table attribution is `matched` with its `table_attributions`; the two halves of the result never contradict each other.
+- A unique `(name, descriptor)` pair in the complete inventory is what lets a table row be attributed to one class — and even then the output says "candidate presence, not proof of registration". A class filter on the binding rows never narrows the inventory table attribution consults.
 
-Use it to plan the hook: a `matched` row gives you the export name to hook and
-the library to spawn against; an `unknown` row tells you a device-side trace
-(`frida_spawn` + module enumeration) is the next step. The APK is never
-executed by this tool.
+Use it to plan the hook: a `matched` row gives you the export name to hook and the library to spawn against; an `unknown` row tells you a device-side trace (`frida_spawn` + module enumeration) is the next step. The APK is never executed by this tool.
 
 ## Device, runtime, traffic
 
-Device work: `adb_devices`, then `adb_shell`, `adb_install`, `adb_pull`/
-`adb_push`, `adb_logcat_start/read/stop`, `adb_ui_dump`,
-`scrcpy_start`/`scrcpy_screenshot`. Frida: `frida_server_push` installs the
-stealth server; `frida_spawn`/`frida_attach`/`frida_inject` drive hooks;
-`frida_spawn_hluda` for targets that detect the stock server (StrongR-Frida
-has no published 17.x binaries; use the stealth server unless you have a
-locally built hluda server);
-`frida_memdump`/`frida_find_bytes` for memory; `rasp_identify` before any
-attach on protected targets, and `rasp_bypass` plus the knowledge-pack
-playbooks when the target wins the first round.
+Device work: `adb_devices`, then `adb_shell`, `adb_install`, `adb_pull`/ `adb_push`, `adb_logcat_start/read/stop`, `adb_ui_dump`, `scrcpy_start`/`scrcpy_screenshot`. Frida: `frida_server_push` installs the stealth server; `frida_spawn`/`frida_attach`/`frida_inject` drive hooks; `frida_spawn_hluda` for targets that detect the stock server (StrongR-Frida has no published 17.x binaries; use the stealth server unless you have a locally built hluda server); `frida_memdump`/`frida_find_bytes` for memory; `rasp_identify` before any attach on protected targets, and `rasp_bypass` plus the knowledge-pack playbooks when the target wins the first round.
 
-Traffic: `mitm_start` (loopback-only mitmdump, `adb reverse` + device proxy on
-you), `mitm_read_flows`, `mitm_export_har`, `mitm_stop`. HTTPS interception
-needs the mitmproxy CA in the device's system store — `mitm_install_ca` stages
-it into the KernelSU system-CA module (`reboot: true` reboots and verifies).
-The on-device ProxyPin bridge (`proxypin_connect`, `proxypin_status`,
-`proxypin_tools`, `proxypin_call`) drives ProxyPin's own MCP server over adb
-forward: body search, breakpoints, rewrite rules, replay — without the laptop
-in the traffic path. Certificate-pinned apps still need `ssl_kill_switch`.
+Traffic: `mitm_start` (loopback-only mitmdump, `adb reverse` + device proxy on you), `mitm_read_flows`, `mitm_export_har`, `mitm_stop`. HTTPS interception needs the mitmproxy CA in the device's system store — `mitm_install_ca` stages it into the KernelSU system-CA module (`reboot: true` reboots and verifies). The on-device ProxyPin bridge (`proxypin_connect`, `proxypin_status`, `proxypin_tools`, `proxypin_call`) drives ProxyPin's own MCP server over adb forward: body search, breakpoints, rewrite rules, replay — without the laptop in the traffic path. Certificate-pinned apps still need `ssl_kill_switch`.
 
 ## Static facts are not runtime facts
 
-Manifest entries and decompiled text are static observations, not execution or
-policy enforcement. A JNI export that matches a native-method name is observed
-candidate presence; runtime registration through `RegisterNatives`, reflection,
-and dynamically loaded code remain unknown until a device capture shows them.
-Incoming references are recovered static relationships; unresolved calls stay
-unknown. Preserve artifact digests, paths, diagnostics, and incomplete
-coverage in anything you report, and record device state (root grants,
-SELinux mode, Frida availability) with every dynamic capture.
+Manifest entries and decompiled text are static observations, not execution or policy enforcement. A JNI export that matches a native-method name is observed candidate presence; runtime registration through `RegisterNatives`, reflection, and dynamically loaded code remain unknown until a device capture shows them. Incoming references are recovered static relationships; unresolved calls stay unknown. Preserve artifact digests, paths, diagnostics, and incomplete coverage in anything you report, and record device state (root grants, SELinux mode, Frida availability) with every dynamic capture.
