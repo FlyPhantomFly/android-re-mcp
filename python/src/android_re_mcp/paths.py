@@ -37,6 +37,20 @@ def captures_dir() -> Path:
     return _private_dir(data_dir() / "captures")
 
 
+def logs_dir() -> Path:
+    """Where log files written on the server's behalf go: ANDROID_RE_MCP_LOG_DIR, else <data dir>/logs.
+
+    Libraries that open a log file relative to the working directory (quark-engine) are pointed here,
+    so no log lands in whatever directory the MCP client started the server from.
+    """
+    env = os.environ.get("ANDROID_RE_MCP_LOG_DIR")
+    if env:
+        path = Path(env).expanduser()
+        path.mkdir(parents=True, exist_ok=True)
+        return path
+    return _private_dir(data_dir() / "logs")
+
+
 def tools_dir() -> Path:
     """Where downloaded RE tools live. Override with ANDROID_RE_MCP_TOOLS_DIR."""
     env = os.environ.get("ANDROID_RE_MCP_TOOLS_DIR")
