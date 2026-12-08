@@ -76,7 +76,8 @@ you. A bare `python` without the extras turns a healthy tree into skips.
   the current server, but do not move it into `.opencode/skills/`.
 - `reports/` and `plans/` are ignored and local-only. Dated review/audit output
   goes in `reports/`, never in the tracked tree. Logs go under `logs/`
-  (ignored), never at the repo root.
+  (ignored), never at the repo root; set `ANDROID_RE_MCP_LOG_DIR` to that
+  folder when the server runs from this checkout (quark-engine's log follows it).
 
 ## Changing the tool catalog
 
@@ -104,8 +105,8 @@ The `android-re-mcp-catalog-edit` skill carries the detailed procedure.
 - Handlers run the pinned apktool jar with `java -jar`; a system `apktool` on
   PATH does not change what runs. `[apktool] jar_path` in the user config is
   the only override.
-- Release checklist: bump `python/pyproject.toml` and the CHANGELOG top entry,
-  update the suite count from a real run, run the release-check skill, then
+- Release checklist: bump `python/pyproject.toml`, the CHANGELOG top entry and
+  both supported rows in `SECURITY.md`, update the suite count from a real run, run the release-check skill, then
   tag. Do not push, tag or publish unless the user explicitly asks.
 
 ## Review and honesty rules

@@ -25,8 +25,8 @@ when aapt2 is available.
 
 ## Code, classes, methods, references
 
-`apk_decompile` produces the apktool (resources + smali) and jadx (Java) trees
-the other tools consume. `dex_read_class_outline` reads one class's member
+`apk_decompile` produces the apktool tree (resources and smali) and
+`apk_decompile_java` the jadx tree (Java) that other tools consume. `dex_read_class_outline` reads one class's member
 outline straight from DEX (smali-level, no decompiler) and is the ground truth
 when decompilers disagree; `dex_read_pseudocode` returns one class's Java via an
 incremental jadx cache (same-SimpleName hits in a large decompile are ambiguous —
@@ -37,11 +37,13 @@ res xml), and `so_xrefs` (native). There is no single incoming-reference
 oracle: say which tool produced a call graph, and treat grep results as
 unverified call sites.
 
-`dex_patch`, `dex_assemble`, `dex_swap`, `dex_extract`, `dex_merge`,
-`dex_split`, `dex_convert`, `dex_validate` and `smali_patch` form the DEX
-surgery family against the pinned dexfile-cli jar; `inject_gadget` embeds a
-Frida gadget. Every writer is output-only and the guard requires absolute
-paths inside the allowed directories.
+`dex_patch`, `dex_assemble`, `dex_extract`, `dex_merge`, `dex_split`,
+`dex_convert` and `dex_validate` run the pinned dexfile-cli jar; `dex_swap`
+(pure Python) puts a dex back into an APK copy, `smali_patch` edits a decompiled
+tree, and `inject_gadget` embeds a Frida gadget. In-place edits (`dex_patch`
+without `output_path`, `smali_patch`, `zip_update`) keep a `.bak` first, and
+the guard requires absolute paths, inside `ANDROID_RE_MCP_ALLOWED_DIRS` when it
+is set.
 
 ## Obfuscated release builds: mapping.txt is the remedy
 

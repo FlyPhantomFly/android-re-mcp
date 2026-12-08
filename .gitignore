@@ -47,13 +47,11 @@ Thumbs.db
 *.swp
 *.swo
 
-# Logs
-audit-Dec.2.log
+# Logs and local review output
+logs/
+*.log
 reports/
 docs/review/
-*.log
-audit-Nov.18.log
-npm-debug.log*
 
 # Local evaluation workspaces (generated; skills themselves are versioned under
 # .opencode/skills/)

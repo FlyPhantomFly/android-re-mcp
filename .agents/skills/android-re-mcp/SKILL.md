@@ -56,7 +56,8 @@ Choose the first tool from what the user supplied:
   paths, path aliases). Split deliveries (.apks/.xapk/.apkm) merge with
   `apk_merge_splits` first — the output is unsigned; sign with `apk_sign`.
 - **Code, classes, methods**:
-  `apk_decompile` (apktool resources/smali, jadx Java), then
+  `apk_decompile` (apktool: resources and smali) or `apk_decompile_java`
+  (jadx: Java), then
   `dex_read_class_outline` (smali-level member outline from the DEX) and
   `dex_read_pseudocode` (one class's Java via an incremental jadx cache).
   Incoming static references: `analyze_code` (androguard xrefs),
@@ -86,7 +87,7 @@ Choose the first tool from what the user supplied:
   `mitm_install_ca`), or the on-device ProxyPin bridge
   (`proxypin_connect`/`proxypin_status`/`proxypin_tools`/`proxypin_call`).
   Pinned apps still need `ssl_kill_switch`.
-- **A repo of a previous session**: `memory_read`/`memory_write` keep per-app
+- **A target from an earlier session**: `memory_read`/`memory_write` keep per-app
   notes so a later session resumes instead of redoing recon.
 
 The server also carries short playbooks as MCP prompts (`first-look`,
@@ -110,7 +111,7 @@ and addresses mean nothing without the build they came from.
   tool, do not improvise around it.
 - An output is capped (`total`/`shown`/`truncated` with a narrowing hint) —
   narrow the request instead of assuming the cap hid nothing important.
-- Guard refusals (`GuardError`) mean the request violated a path or value
-  rule: correct the request; do not work around the guard.
+- Guard refusals (an `error` that starts with `refused:`) mean the request
+  violated a path or value rule: correct the request; do not work around the guard.
 - Merged APKs are unsigned by design and protected bundles are refused —
   neither is a bug to work around.

@@ -5,9 +5,9 @@
 
 [![version](https://img.shields.io/pypi/v/android-re-mcp?style=flat-square&logo=pypi&logoColor=white&label=version&color=0e7490)](https://pypi.org/project/android-re-mcp/) [![tests](https://img.shields.io/github/actions/workflow/status/FlyPhantomFly/android-re-mcp/ci.yml?style=flat-square&label=tests&color=10b981)](https://github.com/FlyPhantomFly/android-re-mcp/actions) [![code style](https://img.shields.io/badge/code%20style-ruff-261230?style=flat-square&logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/) [![python](https://img.shields.io/badge/python-3.11%2B-0e7490?style=flat-square&logo=python&logoColor=white)](https://pypi.org/project/android-re-mcp/) [![dexfile-cli](https://img.shields.io/github/v/release/FlyPhantomFly/dexfile-cli?style=flat-square&label=dexfile-cli&color=0e7490)](https://github.com/FlyPhantomFly/dexfile-cli/releases) [![license](https://img.shields.io/badge/license-MIT-10b981?style=flat-square)](LICENSE)
 
-android-re-mcp is an MCP server for Android reverse engineering. 
+android-re-mcp is an MCP server for Android reverse engineering.
 
-You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?* 
+You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
 The assistant picks from 97 tools (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
@@ -19,17 +19,17 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **97 tools over one Android target at a time** (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`):
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **97 tools over one Android target at a time**:
 
-An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
-
-- **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs all of those in one call and scores the protection tier.
+- **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier.
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
 - **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, mirror the screen with scrcpy, and take screenshots.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
 - **Patching and signing** — edit smali in a decompiled folder, embed a Frida gadget so you can hook a non-rooted device, rebuild with apktool and sign with uber-apk-signer using your keystore or the debug one.
 - **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Il2CppDumper for Unity, Blutter and engine-version detection for Flutter, Hermes decoding for React Native.
-- **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and 12 knowledge packs served as MCP resources and prompts (assessments, bypass escalation ladders, common mistakes).
+- **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and five knowledge packs served as MCP resources, with seven guided prompts built on them (assessments, bypass escalation ladders, common mistakes).
+
+An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
 
 It is Android only. Several tools change the device (install, push, patch), which is why the guard layer described below checks every call before it runs.
 
@@ -44,8 +44,8 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 | Extra | What it adds | Which tools need it |
 | --- | --- | --- |
-| `[frida]` | frida, frida-tools | every `frida_*` tool, `ssl_kill_switch` |
-| `[static]` | androguard, apkid, apkleaks | `manifest_parse`, `analyze_code`, `find_crypto_usage`, `apk_identify`, `apk_scan_secrets`, `apk_analyze_full` |
+| `[frida]` | frida, frida-tools | the Frida session, script and memory tools, `frida_server_push`, `ssl_kill_switch` |
+| `[static]` | androguard, apkid, apkleaks | `manifest_parse`, `analyze_code`, `find_crypto_usage`, `jni_bindings`, `apk_identify`, `apk_scan_secrets`, `apk_analyze_full`; also `apk_diff`'s manifest section, `resource_xref`'s name lookups and `rasp_identify`'s apkid signal |
 | `[network]` | mitmproxy | `mitm_start/stop/read_flows/export_har` |
 | `[analysis]` | quark-engine | `quark_scan` (also a best-effort stage of `apk_analyze_full`) |
 | `[native]` | capstone, keystone-engine | `so_xrefs`, `rop_gadgets`, `native_patch_instructions` |
@@ -120,7 +120,7 @@ The server also carries seven guided prompts (`master-workflow`, `first-look`, `
 Every tool returns structured JSON with a `status` field (`ok`, `error`, `missing_tool`) — your assistant can chain calls. File arguments are absolute paths validated by the guard. `apk_decompile` and `apk_decompile_java` land next to the APK (`<name>_apktool/`, `<name>_jadx/`); dumps and captures go to the private data folder.
 Heavy list outputs are token-conserved: a search, a strings dump, logcat and Frida script output are capped per call (default 200 lines, `ANDROID_RE_MCP_MAX_OUTPUT_LINES`) with the honest total kept and an actionable narrowing hint, so one call can't flood the model's context.
 
-**Static analysis (11)**
+**Static analysis (12)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -135,6 +135,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `quark_scan` | quark-engine behaviour rules: scored matches like "send SMS" or "load dex from external source"; `keywords` filters, `min_score`/`max_results` bound the report, the rule set comes from `freshquark` or `rules_dir` | quark-engine |
 | `manifest_parse` | androguard: package, versions, SDK levels, exported components, permissions, debuggable/allowBackup flags; `categorize_permissions` adds a dangerous/normal split with per-permission reasons and a risk summary | androguard |
 | `search_strings` | ripgrep with JSON output over any folder (a decompile, a dump, a HAR); capped per call with the honest total kept | ripgrep |
+| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS | hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 
 **Bytecode deep-dive (3)**
 
@@ -164,7 +165,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `frida_get_script` | read the JS source of a named script (`name`; 11 ship with the package; yours override) | nothing |
 | `frida_run_script` | spawn + inject a named built-in `script_name` for `package`, with `config` sent as `{'type':'config', …}` after load | frida |
 
-The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the setup script's stealth endpoint (`127.0.0.1:31337`) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
+The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the stealth endpoint (`127.0.0.1:31337`, where the root start command `frida_server_push` returns runs the server) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
 
 **Anti-detection (2)**
 
@@ -180,7 +181,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write failed) and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
-**Device control (12)**
+**Device control (11)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -190,7 +191,6 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `adb_pull` / `adb_push` | copy files between host and device; optional `serial` selects the device | adb |
 | `adb_logcat_start` / `adb_logcat_read` / `adb_logcat_stop` | stream and buffer up to 50k log lines in the background; `serial` selects the device, `filter` is the logcat tag filter, reads are capped per call (`ANDROID_RE_MCP_MAX_OUTPUT_LINES`) | adb |
 | `adb_ui_dump` | the current UI as structured elements (class, text, resource-id, bounds, clickable) from `serial` | adb |
-| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS | hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 | `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
 | `scrcpy_screenshot` | capture a PNG of the current screen from `serial` | adb only |
 
@@ -205,10 +205,10 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` | frida |
 | `mitm_install_ca` | stage `pem_path` (default: the server HOME's `~/.mitmproxy/mitmproxy-ca-cert.pem`) into the KernelSU system-CA module at `module_dir` (default `/data/adb/modules/mitm-ca-system`) under its openssl `subject_hash_old` name, sha256-verified, scratch copy removed; refuses a missing module, an unparseable PEM and private-key paths; `reboot: true` reboots, waits for boot and verifies the merged apex store, otherwise it reports `reboot_required`; `serial` selects the device | adb, openssl, root |
 
-**HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, root required (the device has KernelSU):
+**HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, and it needs root with KernelSU:
 
 1. Run `mitm_start` once: mitmdump creates its CA in `~/.mitmproxy/mitmproxy-ca-cert.pem` of the server's HOME (that HOME must stay stable — the CA on the device must keep matching it).
-2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT, every script read line by line before install): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+. Or let `mitm_install_ca` do this step: it stages and sha-verifies the PEM into the module's `certs/` dir, and with `reboot: true` reboots and verifies the merged store.
+2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT; read its scripts before you install it): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+. Or let `mitm_install_ca` do this step: it stages and sha-verifies the PEM into the module's `certs/` dir, and with `reboot: true` reboots and verifies the merged store.
 
 After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still need `ssl_kill_switch`.
 
@@ -241,7 +241,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_disasm` | radare2 disassembly of `target` (asm, `mode` graph/pseudocode), bounded by `n_instructions`; `target` takes a symbol, an `0x` offset, or a symbol with a trailing `@plt` — bare `@`/`@@` are radare2 operators and are refused | radare2 |
 | `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper |
 
-**Native ELF security & code search (5)** — added in the capstone integration review
+**Native ELF security & code search (5)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -251,7 +251,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_crypto_constants` | AES s-box, SHA-1/MD5/SHA-256/SHA-512 IVs (big- and little-endian), MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
 
-**DEX surgery (11)** — added in the DexFile integration review (the [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) repo; the pinned release has moved on since)
+**DEX surgery (11)** — through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.4.0)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -274,7 +274,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `mapping_lookup` | resolve observed (obfuscated) R8/ProGuard symbols against `mapping_path` (absolute mapping.txt): `class_name` (the raw DEX name), `method_name` + `descriptor` (DEX prototype — required to disambiguate overloads; a name match whose descriptor does not verify is never `mapped`), `field_name` + `field_type`, `max_candidates`; statuses are facts (mapped / ambiguous with candidates + reason / unmapped), the mapping identity (sha256, header facts incl. `pg_map_id`) and a bounded malformed-line sample always come back; files without class records are refused. `dex_read_class_outline` and `dex_read_pseudocode` accept `mapping_path` (pseudocode also `descriptor`) to attach the clearly-marked `mapping` block — the code text keeps the raw names | nothing |
 | `jni_bindings` | link `apk_path`'s ACC_NATIVE declarations (root classes*.dex, with dex indices) to JNI candidates in the bundled ELF libraries: exports matching the JNI derivation rules (short form; `__`-suffixed long form with `Ljava_lang_String_2`/`_3B`-style escapes for overloads) plus static JNINativeMethod-shaped pointer rows from the libraries' data sections. `abis`/`library_paths` scope the scan, `class_name`/`method_names`/`descriptors` filter rows (class filters never narrow table attribution). matched = candidate presence observed, never uniqueness/registration/invocation; partial scans turn absence into `unknown`; table rows attribute uniquely only for a (name, descriptor) pair unique in the complete inventory — ambiguous across classes, unknown pointers stay unknown | androguard, pyelftools |
 
-**APK/zip surgery & checks (9)** — the MT-MCP adoption batch
+**APK/zip surgery & checks (9)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -288,7 +288,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `resource_read` | resolve concrete variants: ids (`0x7f13010b`) or type/name refs (`string/app_name`) → per-config values, `@ref` chains followed to `resolve_depth` | nothing |
 | `resource_xref` | find where `resource_id` is used: hex grep across an apktool decompile (smali + res xml) | androguard (name-form ids), an apktool decompile |
 
-**Native ELF patching (3)** — the MT-MCP adoption batch
+**Native ELF patching (3)**
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -300,7 +300,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `flutter_version` | engine commit hash + SDK/Dart version fingerprints from libflutter.so for `abi` | nothing |
+| `flutter_version` | what a Flutter library is (`library_kind`: engine, AOT snapshot `libapp.so` or FFI plugin) and, for the engine, its commit, Flutter SDK version and Dart version line; `abi` picks the APK's libraries | nothing |
 | `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
 | `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols as per-library asm, object-pool dumps, an IDA names script and a Frida template; `output_dir` selects the target | blutter clone |
 
@@ -343,7 +343,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 - `ANDROID_RE_MCP_MAX_FILE_MB` — refuse to open an APK heavier than this many megabytes (default 2048; `0` disables the cap) — used by the zip/apk-diff/scan tools
 - `ANDROID_RE_MCP_MAX_ENTRY_MB` — refuse to read a single zip entry heavier than this many megabytes (default 256; `0` disables the cap) — used by every tool that reads archive entries; entries above it are refused, never loaded
 - `ANDROID_RE_MCP_ALLOW_INSTALL=1` — the only way `install_tool` becomes callable over MCP (`--setup` always works)
-- `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` — force every `frida_*` tool to a remote frida-server and skip USB discovery. Without it the tools are stealth-first: they probe `127.0.0.1:31337` (the `~/tools/setup_device.sh` stealth server) and fall back to normal USB/27042 only when it is not answering. Use `[frida] endpoint` in the user config for a persistent override.
+- `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` — force every `frida_*` tool to a remote frida-server and skip USB discovery. Without it the tools are stealth-first: they probe `127.0.0.1:31337` (where the root start command from `frida_server_push` runs the server) and fall back to normal USB/27042 only when it is not answering. Use `[frida] endpoint` in the user config for a persistent override.
 
 ### Staying safe
 
@@ -380,13 +380,13 @@ claude mcp add smali-lsp -- java -jar /path/to/smali-lsp.jar mcp
 { "smali-lsp": { "type": "local", "command": ["java", "-jar", "/path/to/smali-lsp.jar", "mcp"], "enabled": true } }
 ```
 
-Its 14 tools add roughly 0.7k tokens of catalog when enabled — leave it off for sessions that never touch smali. The other integrations came from the same consolidation reviews: the native-ELF suite and the dex surgery are pinned-jar or in-package tools here (the full capstone server was rejected — 25 tools for mostly duplicative capability), all documented in `docs/code-review-and-extensions.md`.
+Its 14 tools add roughly 0.7k tokens of catalog when enabled — leave it off for sessions that never touch smali. The native-ELF tools and the dex surgery live in this package instead of companion servers (the full capstone MCP server was turned down: 25 tools of mostly duplicate capability); `docs/code-review-and-extensions.md` records that review.
 
 ---
 
 ## Working on it
 
-The Python server lives in [`python/`](python) with its own README, config and tests. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add a tool or a detection pattern, [SECURITY.md](SECURITY.md) is for reporting vulnerabilities, and [CHANGELOG.md](CHANGELOG.md) lists what changed. [docs/code-review-and-extensions.md](docs/code-review-and-extensions.md) documents the current function of the server, findings from a full review, and the proposed extensions.
+The Python server lives in [`python/`](python) with its own README, config and tests. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add a tool or a detection pattern, [SECURITY.md](SECURITY.md) is for reporting vulnerabilities, and [CHANGELOG.md](CHANGELOG.md) lists what changed. [docs/code-review-and-extensions.md](docs/code-review-and-extensions.md) is the 2026-11-10 review with its extension proposals, kept as a snapshot; this README and the changelog describe the server as it is now.
 
 ## License
 

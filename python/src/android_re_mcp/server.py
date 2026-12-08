@@ -433,8 +433,8 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Find a local frida-server binary matching the installed frida-tools version\n"
             "and push it to the device via adb. Defaults to the stealth name/port\n"
-            "(`msgsvc` on 31337, matching ~/tools/setup_device.sh); pass remote_path\n"
-            "for a stock install. Supports the hluda variant."
+            "(`msgsvc` on 31337, which the returned root start command uses); pass\n"
+            "remote_path for a stock install. Supports the hluda variant."
         ),
         "inputSchema": {
             "type": "object",

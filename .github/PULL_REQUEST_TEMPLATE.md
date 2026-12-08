@@ -7,7 +7,7 @@
 - [ ] Bug fix
 - [ ] New tool
 - [ ] New detection pattern
-- [ ] Known-library addition (`native-libraries.ts` KNOWN_ANDROID_LIBS)
+- [ ] Known-library addition (`_KNOWN_ANDROID_LIBS` in `handlers/native.py`)
 - [ ] Documentation
 - [ ] Refactor / cleanup
 
@@ -20,7 +20,8 @@
 
 ## Checklist
 
-- [ ] Tool registered in `src/index.ts` (if new tool)
-- [ ] Tool added to README.md tools table (if new tool)
-- [ ] Pattern added to `src/tools/shared/patterns.ts` (if new pattern)
+- [ ] Tool registered in `server.py` (`TOOL_SCHEMAS` and `_dispatch`) (if new tool)
+- [ ] Tool added to the README tools table and to `check_tools` `used_by` (if new tool)
+- [ ] Pattern added beside its scanner (`_SECRET_PATTERNS` in `handlers/apkdiff.py`, `_GOOGLE_PATTERNS` in `handlers/googleservices.py`) (if new pattern)
+- [ ] `scripts/check_schema_structure.py` and `scripts/check_docs_sync.py` are clean
 - [ ] CHANGELOG.md updated
