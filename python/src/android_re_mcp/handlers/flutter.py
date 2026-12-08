@@ -50,6 +50,15 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[int, int]]:
     return snap
 
 
+def blutter_candidates() -> list[Path]:
+    """Where blutter_extract looks for a Blutter clone's blutter.py, in order (check_tools reports the same list)."""
+    return [
+        _tools_dir() / "blutter" / "blutter.py",
+        Path("/opt/blutter/blutter.py"),
+        Path.home() / "blutter" / "blutter.py",
+    ]
+
+
 def _sweep_stale_staged_inputs(max_age_s: int = 3600) -> int:
     """Remove per-call blutter staging dirs older than *max_age_s*.
 
@@ -405,13 +414,8 @@ class FlutterHandler:
         dart_version = args.get("dart_version", "")  # Blutter's tag, e.g. "3.4.2_android_arm64" — bypass auto-detect
 
         # Locate blutter
-        blutter_paths = [
-            _tools_dir() / "blutter" / "blutter.py",
-            Path("/opt/blutter/blutter.py"),
-            Path.home() / "blutter" / "blutter.py",
-        ]
         blutter_script: Optional[Path] = None
-        for p in blutter_paths:
+        for p in blutter_candidates():
             if p.exists():
                 blutter_script = p
                 break

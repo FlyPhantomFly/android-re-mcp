@@ -4,6 +4,7 @@
 
 ### Fixed
 - `quark_scan` no longer writes `<date>.quark.log` into the directory the server was started from (pass-6 F-91). quark-engine opens that file relative to the working directory the moment its logger module is imported, so every scan left a log in a repo checkout or the user's home, truncated by each new process. The log now goes to `<data dir>/logs` (or `ANDROID_RE_MCP_LOG_DIR`), appended to across runs.
+- `check_tools` lists every dependency a tool runs (pass-6 F-92). keystone-engine (`native_patch_instructions`), aapt2 (`resource_table_list`, `apk_build_check`, `apk_merge_splits`; found on PATH or under an SDK's `build-tools/`, as the handlers find it), apksigner (`apk_read_signature`), openssl (`apk_read_signature`, `mitm_install_ca`), the Hermes decoders (`hermes_decode`) and Blutter (`blutter_extract`, searched where the handler searches) had no row, so a host could read healthy while those tools could not run. androguard now names `apk_diff` and `resource_xref`, the Frida module names `frida_run_script` and `frida_spawn_hluda`, adb names `mitm_install_ca` and the four `proxypin_*` tools, and the hints no longer point at a `setup.sh` that does not exist.
 
 ### Docs
 

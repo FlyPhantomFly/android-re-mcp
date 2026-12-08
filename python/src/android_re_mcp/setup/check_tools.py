@@ -250,6 +250,42 @@ def _check_python_module(
         )
 
 
+def _blutter_candidates() -> list[Path]:
+    from android_re_mcp.handlers.flutter import blutter_candidates
+
+    return blutter_candidates()
+
+
+def _check_aapt2() -> ToolStatus:
+    """aapt2 as the handlers find it: PATH first, then an SDK's build-tools/<ver>/aapt2."""
+    from android_re_mcp.handlers.apkops import ApkOpsHandler
+
+    used_by = ["resource_table_list", "apk_build_check", "apk_merge_splits"]
+    found = ApkOpsHandler._find_aapt2()
+    if found:
+        return ToolStatus(name="aapt2", kind="binary", available=True, path=found, used_by=used_by)
+    return ToolStatus(
+        name="aapt2", kind="binary", available=False, used_by=used_by,
+        error="aapt2 not on PATH and no build-tools/<ver>/aapt2 under ANDROID_HOME, ANDROID_SDK_ROOT or ~/Android/Sdk",
+        install_hint="Install Android build-tools (resource_table_list needs it; apk_build_check and "
+                     "apk_merge_splits use it when present)",
+    )
+
+
+def _check_hermes_decoder() -> ToolStatus:
+    """hermes_decode tries hbc-decompiler (the hermes-dec pip package) first, then hbctool."""
+    used_by = ["hermes_decode"]
+    for name in ("hbc-decompiler", "hbctool"):
+        found = find_cli(name)
+        if found:
+            return ToolStatus(name="hermes decoder", kind="python", available=True, path=found, used_by=used_by)
+    return ToolStatus(
+        name="hermes decoder", kind="python", available=False, used_by=used_by,
+        error="neither hbc-decompiler nor hbctool is on PATH",
+        install_hint="pip install hermes-dec (installs hbc-decompiler) into the server's environment",
+    )
+
+
 def _check_medusa(used_by: Optional[list[str]] = None, probe: bool = True) -> ToolStatus:
     """Check for the Medusa RE framework, refusing the SSH-cracker namesake.
 
@@ -417,7 +453,7 @@ def _check_java_jar(
         error=f"JAR not found at '{jar_path_str}'",
         install_hint=hint or (
             "Download from https://github.com/patrickfav/uber-apk-signer/releases "
-            "and update [signing].jar_path in config.toml  OR  run setup.sh"
+            "and update [signing].jar_path in config.toml, or run android-re-mcp --setup"
         ),
     )
 
@@ -576,20 +612,34 @@ def _check_all_tools(read_only: bool) -> dict:
                       used_by=["apk_scan_secrets", "apk_analyze_full"]),
         _check_python_module("androguard", hint="Run android-re-mcp --setup, or install androguard yourself",
                              used_by=["manifest_parse", "analyze_code", "find_crypto_usage",
-                                      "apk_analyze_full", "jni_bindings"]),
+                                      "apk_analyze_full", "jni_bindings", "apk_diff", "resource_xref"]),
         _check_python_module("quark-engine", "quark", hint="Run android-re-mcp --setup, or install quark-engine yourself",
                              used_by=["quark_scan", "apk_analyze_full"]),
         _check_binary("rg", "--version", hint="Manual install required (ripgrep)",
                       used_by=["search_strings"]),
         _check_python_module("capstone", hint="pip install capstone (the android-re-mcp[native] extra)",
                              used_by=["so_xrefs", "rop_gadgets"]),
+        _check_python_module("keystone-engine", "keystone",
+                             hint="pip install keystone-engine (the android-re-mcp[native] extra)",
+                             used_by=["native_patch_instructions"]),
+        _check_aapt2(),
+        _check_binary("apksigner", "--version",
+                      hint="Install Android build-tools and put apksigner on PATH (optional: without it the "
+                           "signature read has no scheme matrix and cannot verify v2+ signatures)",
+                      used_by=["apk_read_signature"]),
+        _check_binary("openssl", "version", hint="Install openssl from your package manager",
+                      used_by=["apk_read_signature", "mitm_install_ca"]),
+        _check_hermes_decoder(),
+        _check_file("blutter", [str(p) for p in _blutter_candidates()],
+                    hint="git clone https://github.com/worawit/blutter into ~/tools/blutter and run its setup",
+                    used_by=["blutter_extract"]),
 
         # ── Dynamic instrumentation ────────────────────────────────────────
         _check_python_module("frida (python module)", import_name="frida",
                              hint="Run android-re-mcp --setup, or install frida yourself",
                              used_by=["frida_spawn", "frida_attach", "frida_inject", "frida_detach",
                                       "frida_status", "frida_memdump", "frida_find_bytes",
-                                      "ssl_kill_switch"]),
+                                      "ssl_kill_switch", "frida_run_script", "frida_spawn_hluda"]),
         _check_binary("frida (CLI)", "--version", binary_name="frida",
                       hint="Run android-re-mcp --setup, or install frida-tools yourself",
                       used_by=["frida_server_push", "frida_spawn_hluda"]),
@@ -618,7 +668,8 @@ def _check_all_tools(read_only: bool) -> dict:
                       used_by=["adb_devices", "adb_shell", "adb_install", "adb_pull", "adb_push",
                                "adb_logcat_start", "adb_logcat_read", "adb_logcat_stop",
                                "adb_ui_dump", "scrcpy_screenshot", "frida_server_push",
-                               "frida_spawn_hluda"]),
+                               "frida_spawn_hluda", "mitm_install_ca", "proxypin_connect",
+                               "proxypin_status", "proxypin_tools", "proxypin_call"]),
         _check_binary("scrcpy", "--version", hint="Install scrcpy from your package manager",
                       used_by=["scrcpy_start"]),
 
@@ -749,4 +800,4 @@ if __name__ == "__main__":
     if result["status"] != "ok":
         missing_tools = [name for name, info in result["tools"].items() if not info["available"]]
         print(f"[check_tools] Missing: {', '.join(missing_tools)}", file=sys.stderr)
-        print("[check_tools] Run setup.sh to install all tools in one step.", file=sys.stderr)
+        print("[check_tools] Run android-re-mcp --setup to install the pinned set in one step.", file=sys.stderr)
