@@ -134,8 +134,9 @@ def test_check_tools_drops_unused_entries(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))
     (tmp_path / "empty").mkdir(exist_ok=True)
     tools = ct.check_all_tools()["tools"]
-    for gone in ("fridump", "keystone-engine"):
-        assert gone not in tools
+    # keystone-engine left this list in pass 6 (F-92): native_patch_instructions has used it since the
+    # MT-MCP adoption batch, so it is a dependency again, not an unused entry.
+    assert "fridump" not in tools
 
 
 def test_handler_and_check_tools_resolve_the_same_apkleaks(tmp_path, monkeypatch):
