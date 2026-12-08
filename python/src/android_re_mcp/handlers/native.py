@@ -464,6 +464,14 @@ def _il2cpp_dumper_command(windows: bool | None = None) -> tuple[list[str] | Non
     }
 
 
+def _is_elf(path: Path) -> bool:
+    try:
+        with open(path, "rb") as fh:
+            return fh.read(4) == b"\x7fELF"
+    except OSError:
+        return False
+
+
 class NativeHandler:
     """Native library analysis handler."""
 
@@ -483,9 +491,9 @@ class NativeHandler:
         min_len = int(args.get("min_len", 8))
         interesting_only = bool(args.get("interesting_only", True))
 
-        if so_path and not Path(so_path).exists():
+        if so_path and not Path(so_path).is_file():
             return {"status": "error", "tool": "native_strings",
-                    "error": f"so_path '{so_path}' not found"}
+                    "error": f"so_path '{so_path}' not found or not a file"}
         so_files: list[Path] = []
         skipped: list[dict] = []
 
@@ -575,9 +583,13 @@ class NativeHandler:
         apk_path = args.get("apk_path", "")
         abi = args.get("abi", "arm64-v8a")
 
-        if so_path and not Path(so_path).exists():
+        if so_path and not Path(so_path).is_file():
             return {"status": "error", "tool": "native_exports",
-                    "error": f"so_path '{so_path}' not found"}
+                    "error": f"so_path '{so_path}' not found or not a file"}
+        if so_path and not _is_elf(Path(so_path)):
+            # pass-6 F-96: a file that is not an ELF answered ok with 0 exports
+            return {"status": "error", "tool": "native_exports",
+                    "error": f"so_path '{so_path}' is not an ELF file (no \\x7fELF magic)"}
         so_files: list[Path] = []
         skipped: list[dict] = []
         if so_path:
@@ -593,17 +605,25 @@ class NativeHandler:
                     "error": "Provide so_path or apk_path"}
 
         all_results: dict[str, list[dict]] = {}
+        not_elf: list[str] = []
 
         for so in so_files:
+            if not _is_elf(so):
+                # an APK's lib/ entry can be anything (pass 5 met a zip named libbs.so); "0 exports"
+                # would claim an ELF without a dynamic symbol table
+                not_elf.append(so.name)
+                continue
             exports = self._get_exports(so)
             all_results[so.name] = exports
 
         total = sum(len(v) for v in all_results.values())
         out: dict = {
-            "libs_analyzed": len(so_files),
+            "libs_analyzed": len(so_files) - len(not_elf),
             "total_exports": total,
             "exports": all_results,
         }
+        if not_elf:
+            out["not_elf"] = not_elf
         if skipped:
             out["skipped"] = skipped
             out["note"] = (f"{len(skipped)} library entr{'y was' if len(skipped) == 1 else 'ies were'} "
@@ -798,9 +818,9 @@ class NativeHandler:
         n_instructions = max(1, min(int(args.get("n_instructions", 32)), 2000))
         mode = args.get("mode", "asm")         # asm | graph | pseudocode
 
-        if not so_path or not Path(so_path).exists():
+        if not so_path or not Path(so_path).is_file():
             return {"status": "error", "tool": "native_disasm",
-                    "error": f"so_path '{so_path}' not found"}
+                    "error": f"so_path '{so_path}' not found or not a file"}
 
         # radare2 treats ';' and '!' as command syntax, so only plain symbols and offsets get through.
         # The pattern is the guard's SYMBOL_PATTERN (kept in step by construction):

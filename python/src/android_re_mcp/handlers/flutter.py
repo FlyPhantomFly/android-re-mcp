@@ -50,6 +50,14 @@ def _tree_snapshot(root: Path) -> dict[str, tuple[int, int]]:
     return snap
 
 
+def _so_path_error(tool: str, so_path: str) -> Optional[dict]:
+    """pass-6 F-96: a so_path that is a directory raised IsADirectoryError, and a missing one was
+    silently replaced by apk_path; an explicit so_path that is not a file is an error."""
+    if so_path and not Path(so_path).is_file():
+        return {"status": "error", "tool": tool, "error": f"so_path '{so_path}' not found or not a file"}
+    return None
+
+
 def blutter_candidates() -> list[Path]:
     """Where blutter_extract looks for a Blutter clone's blutter.py, in order (check_tools reports the same list)."""
     return [
@@ -190,8 +198,11 @@ class FlutterHandler:
 
         libflutter_data: Optional[bytes] = None
         source = ""
+        problem = _so_path_error("flutter_version", so_path)
+        if problem:
+            return problem
 
-        if so_path and Path(so_path).exists():
+        if so_path:
             libflutter_data = read_file_capped(so_path)
             source = so_path
         elif apk_path and Path(apk_path).exists():
@@ -319,8 +330,11 @@ class FlutterHandler:
         abi = args.get("abi", "arm64-v8a")
 
         data: Optional[bytes] = None
+        problem = _so_path_error("dart_snapshot_info", so_path)
+        if problem:
+            return problem
 
-        if so_path and Path(so_path).exists():
+        if so_path:
             data = read_file_capped(so_path)
         elif apk_path:
             try:
@@ -412,6 +426,9 @@ class FlutterHandler:
         abi = args.get("abi", "arm64-v8a")
         output_dir = args.get("output_dir", "")
         dart_version = args.get("dart_version", "")  # Blutter's tag, e.g. "3.4.2_android_arm64" — bypass auto-detect
+        problem = _so_path_error("blutter", so_path)
+        if problem:
+            return problem
 
         # Locate blutter
         blutter_script: Optional[Path] = None
@@ -468,7 +485,7 @@ class FlutterHandler:
             libapp_path.write_bytes(app)
             if flutter is not None:
                 (prepared_dir / "libflutter.so").write_bytes(flutter)
-        elif so_path and Path(so_path).exists():
+        elif so_path:
             libapp_path = Path(so_path)
             if not dart_version:
                 sibling = libapp_path.parent / "libflutter.so"
