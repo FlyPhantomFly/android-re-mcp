@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- `quark_scan` no longer writes `<date>.quark.log` into the directory the server was started from (pass-6 F-91). quark-engine opens that file relative to the working directory the moment its logger module is imported, so every scan left a log in a repo checkout or the user's home, truncated by each new process. The log now goes to `<data dir>/logs` (or `ANDROID_RE_MCP_LOG_DIR`), appended to across runs.
 
 ### Docs
 

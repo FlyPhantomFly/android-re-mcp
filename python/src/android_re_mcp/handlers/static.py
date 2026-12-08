@@ -19,7 +19,7 @@ from pathlib import Path
 
 from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers.caps import output_cap
-from android_re_mcp.paths import artifact_key, scratch_dir
+from android_re_mcp.paths import artifact_key, logs_dir, scratch_dir
 
 from android_re_mcp.clitools import find_cli as _find_cli, jvm_text, zip_flag_hint
 
@@ -1374,6 +1374,51 @@ def _quark_rules_dir(explicit: object) -> Path | None:
     return None
 
 
+def _quark_log_into_logs_dir() -> None:
+    """Keep quark-engine's log file out of the server's working directory.
+
+    quark/utils/logger.py builds ``logging.FileHandler(f"{date}.quark.log", mode="w")`` the moment it is
+    imported, so the file landed in whatever directory the MCP client started the server from (a repo
+    checkout, the user's home), truncated by every new process. Import that module first with
+    ``logging.FileHandler`` swapped for a subclass that opens a relative ``*.quark.log`` under logs_dir()
+    in append mode. If quark was imported before this ran, the handler it built is re-pointed instead (the
+    file it already opened stays where it is). Best effort: a quark layout change never blocks a scan.
+    """
+    import importlib
+    import os
+    import sys
+
+    try:
+        target = logs_dir()
+        module = sys.modules.get("quark.utils.logger")
+        if module is None:
+            real = logging.FileHandler
+
+            class _InLogsDir(real):  # type: ignore[valid-type, misc]
+                def __init__(self, filename, mode="a", encoding=None, delay=False, errors=None):
+                    name = os.fspath(filename)
+                    if name.endswith(".quark.log") and not os.path.isabs(name):
+                        filename, mode = target / os.path.basename(name), "a"
+                    super().__init__(filename, mode, encoding, delay, errors)
+
+            logging.FileHandler = _InLogsDir  # type: ignore[misc]
+            try:
+                module = importlib.import_module("quark.utils.logger")
+            finally:
+                logging.FileHandler = real  # type: ignore[misc]
+        handler = getattr(module, "defaultHandler", None)
+        if isinstance(handler, logging.FileHandler) and Path(handler.baseFilename).parent != target:
+            handler.acquire()
+            try:
+                handler.close()
+                handler.baseFilename = str(target / Path(handler.baseFilename).name)
+                handler.mode = "a"
+            finally:
+                handler.release()
+    except Exception:  # noqa: BLE001 — never block the scan over where quark logs
+        logger.debug("could not move quark's log into the logs directory", exc_info=True)
+
+
 def _quark_run_scan(
     apk_path: str,
     rules_dir: Path,
@@ -1393,6 +1438,7 @@ def _quark_run_scan(
             _quark_logger.remove()
         except Exception:  # noqa: BLE001 — loguru may be absent or already detached
             pass
+        _quark_log_into_logs_dir()
         from quark.script import Rule, runQuarkAnalysis
 
         rule_files = sorted(rules_dir.glob("*.json"))

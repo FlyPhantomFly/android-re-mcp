@@ -17,7 +17,7 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     for var in ("ANDROID_RE_MCP_HOME", "ANDROID_RE_MCP_ALLOWED_DIRS", "ANDROID_RE_MCP_DISABLE_TOOLS",
                 "ANDROID_RE_MCP_ALLOW_INSTALL", "ANDROID_RE_MCP_TOOLS_DIR", "ANDROID_RE_MCP_CONFIG",
-                "ANDROID_RE_MCP_TOKEN"):
+                "ANDROID_RE_MCP_TOKEN", "ANDROID_RE_MCP_LOG_DIR"):
         monkeypatch.delenv(var, raising=False)
     return home
 

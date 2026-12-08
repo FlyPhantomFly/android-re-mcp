@@ -335,6 +335,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 - Notes, captures and scratch files: `~/.local/share/android-re-mcp` (`ANDROID_RE_MCP_HOME` to move; created `0700`)
 - Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — `[signing]` keystore paths and passwords, `[frida]` endpoint and `[proxypin]` port/token. Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
 - Downloaded tools: `~/tools` (`ANDROID_RE_MCP_TOOLS_DIR`); subfolders (jadx, platform-tools, il2cppdumper, scrcpy) are appended to the server's PATH if present
+- Logs that tools write on the server's behalf (quark-engine's `<date>.quark.log`): `~/.local/share/android-re-mcp/logs` (`ANDROID_RE_MCP_LOG_DIR` to move them, for example to a checkout's ignored `logs/` folder); nothing is written to the directory the server was started from
 - `ANDROID_RE_MCP_ALLOWED_DIRS` — folders (separated by `:`) that all file arguments must stay inside. **Empty by default**: without it, the denylist of sensitive locations below is the only confinement, so set it to the folders you actually analyze
 - `HOME` must resolve on the host running the server — the guard refuses path arguments when it cannot (arbitrary-UID containers with `HOME` unset fail here)
 - `ANDROID_RE_MCP_DISABLE_TOOLS` — comma-separated tools to switch off, e.g. `adb_shell,adb_push,adb_pull`
