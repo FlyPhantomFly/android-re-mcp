@@ -83,6 +83,32 @@ def test_analyze_full_never_errors_from_an_optional_missing_stage(tmp_path, monk
     assert statuses.get("apkid") in {"ok", "missing_tool"}
 
 
+def test_quark_scan_refuses_a_non_apk_before_running_rules(tmp_path, monkeypatch):
+    """A non-zip path is an error even when quark is installed (pass-6 F-102).
+
+    quark-engine reports every rule as "analysis failed: File is not a zip file"
+    and the old handler wrapped that up as ok with 0 matches. The handler now
+    refuses the input before any rule runs; the engine probe is faked so this
+    test also runs on CI without quark-engine.
+    """
+    bad = tmp_path / "not-an-apk.apk"
+    bad.write_text("not a zip")
+    rules = tmp_path / "rules"
+    rules.mkdir()
+    (rules / "00001.json").write_text("{}")
+    monkeypatch.setattr("importlib.util.find_spec", lambda name: object())
+
+    def boom(*args, **kwargs):
+        raise AssertionError("quark rules ran on a non-APK")
+
+    monkeypatch.setattr(static_mod, "_quark_run_scan", boom)
+    result = static_mod.StaticHandler().quark_scan(
+        {"apk_path": str(bad), "rules_dir": str(rules)}
+    )
+    assert result["status"] == "error"
+    assert "not a zip archive" in result["error"]
+
+
 @pytest.mark.skipif(not HAS_QUARK, reason="quark-engine not installed")
 def test_quark_rules_dir_discovery(tmp_path):
     """Explicit dir with JSONs wins; empty/nonexistent candidates → None."""

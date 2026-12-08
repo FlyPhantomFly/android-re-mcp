@@ -15,6 +15,7 @@ import json
 import logging
 import re as _re
 import subprocess
+import zipfile
 from pathlib import Path
 
 from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex, skip_reason_text
@@ -433,6 +434,18 @@ class StaticHandler:
         apk_path = args.get("apk_path", "")
         if not apk_path or not Path(apk_path).exists():
             return _not_found("quark_scan", apk_path)
+        if not Path(apk_path).is_file():
+            return {
+                "status": "error",
+                "tool": "quark_scan",
+                "error": f"apk_path '{apk_path}' is not a file",
+            }
+        if not zipfile.is_zipfile(apk_path):
+            return {
+                "status": "error",
+                "tool": "quark_scan",
+                "error": f"apk_path '{apk_path}' is not a zip archive, so it is not an APK",
+            }
 
         rules_dir = _quark_rules_dir(args.get("rules_dir"))
         if rules_dir is None:
