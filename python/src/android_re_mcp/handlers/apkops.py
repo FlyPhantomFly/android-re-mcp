@@ -85,6 +85,7 @@ class ApkOpsHandler:
         # Android ignores the "version needed to extract" field, so apksigner
         # below may still verify the archive even when CPython's zipfile
         # refuses to open it. Note the tamper honestly instead of crashing.
+        not_a_zip: str | None = None
         try:
             with zipfile.ZipFile(apk_path) as z:
                 z.namelist()
@@ -92,8 +93,11 @@ class ApkOpsHandler:
             out.setdefault("warnings", []).append(
                 f"stdlib zipfile cannot read this archive: {exc} (Android ignores "
                 "the field; apksigner may still verify it)")
-        except zipfile.BadZipFile:
-            pass
+        except zipfile.BadZipFile as exc:
+            # pass-6 F-93: a file that is not a zip at all answered ok with "ok": true.
+            # apksigner keeps the last word (it has its own zip reader), but unless it
+            # verifies the file this is an error, not a signature report.
+            not_a_zip = str(exc)
         apksigner = find_cli("apksigner")
         if apksigner:
             try:
@@ -154,6 +158,12 @@ class ApkOpsHandler:
             out["verifies"] = False
             out["note"] = "no v1 META-INF certificate and no apksigner — cannot verify; " \
                           "the APK may be v2/v3-only (install build-tools for that)"
+        if not_a_zip is not None and not out.get("verifies"):
+            error = {"status": "error", "tool": "apk_read_signature",
+                     "error": f"'{apk_path}' is not a zip archive, so it is not an APK ({not_a_zip})"}
+            if out.get("verify_error"):
+                error["verify_error"] = out["verify_error"]
+            return error
         return {"status": "ok", "tool": "apk_read_signature", "output": out}
 
     @staticmethod
@@ -776,6 +786,14 @@ class ApkOpsHandler:
         if not smali_dir and not apk_path:
             return {"status": "error", "tool": "apk_build_check",
                     "error": "provide smali_dir (an apktool decompile) or apk_path"}
+        # pass-6 F-94: a missing APK or a directory passed as apk_path checked nothing and
+        # answered ok: true; a smali_dir that is not a directory only said "manifest missing".
+        if smali_dir and not Path(smali_dir).is_dir():
+            return {"status": "error", "tool": "apk_build_check",
+                    "error": f"smali_dir '{smali_dir}' is not a directory (pass an apktool decompile)"}
+        if not smali_dir and not Path(apk_path).is_file():
+            return {"status": "error", "tool": "apk_build_check",
+                    "error": f"apk_path '{apk_path}' not found or not a file"}
         blockers: list[dict] = []
         warnings: list[dict] = []
         stats: dict = {"manifest_ok": None, "resources_ok": None, "dex_ok": None,
@@ -809,7 +827,11 @@ class ApkOpsHandler:
         elif apk_path and Path(apk_path).is_file():
             try:
                 with open_apk(apk_path) as z:
-                    if "AndroidManifest.xml" in z.namelist():
+                    if "AndroidManifest.xml" not in z.namelist():
+                        blockers.append({"code": "MANIFEST_MISSING",
+                                         "message": "AndroidManifest.xml is not in the APK",
+                                         "fix_hint": "rebuild it; a split bundle needs apk_merge_splits"})
+                    else:
                         data = _read_entry(z, z.getinfo("AndroidManifest.xml"), entry_cap_mb())
                         if data is None:
                             blockers.append({
