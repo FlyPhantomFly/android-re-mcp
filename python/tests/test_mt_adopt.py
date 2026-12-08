@@ -130,6 +130,8 @@ def test_read_signature_end_to_end_on_real_signed_apk():
     signed = Path(__file__).parent / "fixtures" / "notesdemo_debugSigned.apk"
     if not shutil.which("apksigner"):
         pytest.skip("apksigner (Android build-tools) not on PATH")
+    if not shutil.which("java"):
+        pytest.skip("apksigner is a Java launcher and java is not on PATH")
     out = ApkOpsHandler().apk_read_signature({"apk_path": str(signed)})["output"]
     assert out["verifies"] is True
     schemes = out["schemes"]
@@ -631,7 +633,7 @@ def test_dex_read_class_outline_real(monkeypatch, tmp_path):
     assert out["methods"][0]["registers"] == 1
 
 
-JADX_OK = shutil.which("jadx") is not None
+JADX_OK = shutil.which("jadx") is not None and shutil.which("java") is not None
 PSEUDO = pytest.mark.skipif(not JADX_OK, reason="jadx not on PATH")
 
 
