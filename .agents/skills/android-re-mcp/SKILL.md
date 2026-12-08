@@ -7,111 +7,40 @@ metadata:
 
 # android-re-mcp
 
-Use android-re-mcp when a claim depends on a shipped APK, DEX artifact, native
-library, device state, or captured traffic. For ordinary analysis of a complete
-source repository, use normal repository tools and do not run setup or tool
-checks first.
+Use android-re-mcp when a claim depends on a shipped APK, DEX artifact, native library, device state, or captured traffic. For ordinary analysis of a complete source repository, use normal repository tools and do not run setup or tool checks first.
 
 ## Connect only when needed
 
-Installing this skill supplies instructions; it does not install the server, its
-tools, or a device stack. The server installs as
-`pip install "android-re-mcp[all]"` and starts as `android-re-mcp` (stdio, or
-SSE on 127.0.0.1 with a bearer token).
+Installing this skill supplies instructions; it does not install the server, its tools, or a device stack. The server installs as `pip install "android-re-mcp[all]"` and starts as `android-re-mcp` (stdio, or SSE on 127.0.0.1 with a bearer token).
 
-If the server's tools are available and registration is not known to be stale,
-proceed directly to the target. Do not run `check_tools` before every
-investigation. Use the connected server's actual tool list and input schemas; a
-skill from repository main may describe capabilities absent from an older PyPI
-release.
+If the server's tools are available and registration is not known to be stale, proceed directly to the target. Do not run `check_tools` before every investigation. Use the connected server's actual tool list and input schemas; a skill from repository main may describe capabilities absent from an older PyPI release.
 
-If tools are absent, a call is blocked, or a device is unreachable, read
-[connection and recovery](references/connection-and-recovery.md). Diagnose the
-observed blocker, continue useful supported work, and resume the original task
-after repair. Client approval, PATH, tool installation, and device state have
-different remedies; do not repeat setup for all of them. If the host times out
-without a result, do not repeat the unchanged call and do not assume the server
-stopped; the deadline distinction in the recovery reference explains which side
-timed out.
+If tools are absent, a call is blocked, or a device is unreachable, read [connection and recovery](references/connection-and-recovery.md). Diagnose the observed blocker, continue useful supported work, and resume the original task after repair. Client approval, PATH, tool installation, and device state have different remedies; do not repeat setup for all of them. If the host times out without a result, do not repeat the unchanged call and do not assume the server stopped; the deadline distinction in the recovery reference explains which side timed out.
 
-`android-re-mcp --setup --plan` previews the whole setup — pinned downloads with their
-hashes, target paths, pip installs — without touching anything; run it before a real
-`--setup` on a machine you do not manage. The real `--setup` installs the pinned tool set
-into the operator's tools
-directory (never into a project); `check_tools` reports every tool with its
-`used_by` list and an install hint per missing entry; `install_tool` installs
-one tool from a pinned, SHA-verified download. Setup never installs Node, Java,
-an SDK, or an emulator: Java (17+ for dexfile-cli, 8+ for APKEditor), adb, an
-Android SDK, and a rooted device with a Frida server are operator-supplied.
+`android-re-mcp --setup --plan` previews the whole setup — pinned downloads with their hashes, target paths, pip installs — without touching anything; run it before a real `--setup` on a machine you do not manage. The real `--setup` installs the pinned tool set into the operator's tools directory (never into a project); `check_tools` reports every tool with its `used_by` list and an install hint per missing entry; `install_tool` installs one tool from a pinned, SHA-verified download. Setup never installs Node, Java, an SDK, or an emulator: Java (17+ for dexfile-cli, 8+ for APKEditor), adb, an Android SDK, and a rooted device with a Frida server are operator-supplied.
 
 ## Route the target first
 
 Choose the first tool from what the user supplied:
 
-- **An APK, DEX, or native library on disk (no device needed)**:
-  `apk_identify` (packer/protector/compiler fingerprints), `apk_analyze_full`
-  or `apk_build_check` (manifest, resources, pending edits), `manifest_parse`,
-  `apk_read_signature` (signing facts, not a trust verdict),
-  `zip_test` (integrity plus structure hostility: fake encryption, marker
-  paths, path aliases). Split deliveries (.apks/.xapk/.apkm) merge with
-  `apk_merge_splits` first — the output is unsigned; sign with `apk_sign`.
-- **Code, classes, methods**:
-  `apk_decompile` (apktool: resources and smali) or `apk_decompile_java`
-  (jadx: Java), then
-  `dex_read_class_outline` (smali-level member outline from the DEX) and
-  `dex_read_pseudocode` (one class's Java via an incremental jadx cache).
-  Incoming static references: `analyze_code` (androguard xrefs),
-  `resource_xref` (resource ids), `so_xrefs` (native), or grep over the
-  decompile directory — no single tool answers every incoming-reference
-  question; say which one you used.
-- **Obfuscated DEX surgery**: `dex_read_class_outline` is the ground truth
-  when decompilers disagree; patch with `dex_patch`/`smali_patch`, rebuild
-  with `dex_assemble`, verify with `dex_validate`, and swap the result back
-  with `dex_swap`.
-- **Native libraries**: `native_strings`, `native_exports`, `elf_checksec`,
-  `native_disasm` (radare2), `rop_gadgets`, `native_crypto_constants`,
-  `syscall_lookup`, `native_map_address`. Cross-check anything load-bearing
-  with a second tool before claiming it.
-- **Flutter**: `flutter_version`, `dart_snapshot_info`, `blutter_extract`
-  before hooking Dart. **React Native/Hermes**: `hermes_decode`.
-  **Unity IL2CPP**: `il2cpp_dump`. **Packed/protected DEX**: the framework
-  fingerprint comes from `apk_identify`; runtime recovery is device work.
-- **A connected device**: `adb_devices` first; state-changing tools
-  (`frida_spawn`, `adb_install`, `mitm_*`, signing) deserve client approval.
-  RASP-protected targets: `rasp_identify` before attaching anything —
-  `frida_spawn_hluda` exists for them, but StrongR-Frida has no published 17.x
-  server binaries; use the stealth server unless you have a locally built
-  hluda server.
-- **Traffic**: `mitm_start`/`mitm_read_flows`/`mitm_stop` (laptop-side, needs
-  `adb reverse` + device proxy; HTTPS needs the mitmproxy CA staged with
-  `mitm_install_ca`), or the on-device ProxyPin bridge
-  (`proxypin_connect`/`proxypin_status`/`proxypin_tools`/`proxypin_call`).
-  Pinned apps still need `ssl_kill_switch`.
-- **A target from an earlier session**: `memory_read`/`memory_write` keep per-app
-  notes so a later session resumes instead of redoing recon.
+- **An APK, DEX, or native library on disk (no device needed)**: `apk_identify` (packer/protector/compiler fingerprints), `apk_analyze_full` or `apk_build_check` (manifest, resources, pending edits), `manifest_parse`, `apk_read_signature` (signing facts, not a trust verdict), `zip_test` (integrity plus structure hostility: fake encryption, marker paths, path aliases). Split deliveries (.apks/.xapk/.apkm) merge with `apk_merge_splits` first — the output is unsigned; sign with `apk_sign`.
+- **Code, classes, methods**: `apk_decompile` (apktool: resources and smali) or `apk_decompile_java` (jadx: Java), then `dex_read_class_outline` (smali-level member outline from the DEX) and `dex_read_pseudocode` (one class's Java via an incremental jadx cache). Incoming static references: `analyze_code` (androguard xrefs), `resource_xref` (resource ids), `so_xrefs` (native), or grep over the decompile directory — no single tool answers every incoming-reference question; say which one you used.
+- **Obfuscated DEX surgery**: `dex_read_class_outline` is the ground truth when decompilers disagree; patch with `dex_patch`/`smali_patch`, rebuild with `dex_assemble`, verify with `dex_validate`, and swap the result back with `dex_swap`.
+- **Native libraries**: `native_strings`, `native_exports`, `elf_checksec`, `native_disasm` (radare2), `rop_gadgets`, `native_crypto_constants`, `syscall_lookup`, `native_map_address`. Cross-check anything load-bearing with a second tool before claiming it.
+- **Flutter**: `flutter_version`, `dart_snapshot_info`, `blutter_extract` before hooking Dart. **React Native/Hermes**: `hermes_decode`. **Unity IL2CPP**: `il2cpp_dump`. **Packed/protected DEX**: the framework fingerprint comes from `apk_identify`; runtime recovery is device work.
+- **A connected device**: `adb_devices` first; state-changing tools (`frida_spawn`, `adb_install`, `mitm_*`, signing) deserve client approval. RASP-protected targets: `rasp_identify` before attaching anything — `frida_spawn_hluda` exists for them, but StrongR-Frida has no published 17.x server binaries; use the stealth server unless you have a locally built hluda server.
+- **Traffic**: `mitm_start`/`mitm_read_flows`/`mitm_stop` (laptop-side, needs `adb reverse` + device proxy; HTTPS needs the mitmproxy CA staged with `mitm_install_ca`), or the on-device ProxyPin bridge (`proxypin_connect`/`proxypin_status`/`proxypin_tools`/`proxypin_call`). Pinned apps still need `ssl_kill_switch`.
+- **A target from an earlier session**: `memory_read`/`memory_write` keep per-app notes so a later session resumes instead of redoing recon.
 
-The server also carries short playbooks as MCP prompts (`first-look`,
-`bypass-ssl`, `rasp-assess`, `stuck`, …) and a master workflow prompt; ask for
-them when a session starts on an unfamiliar target.
+The server also carries short playbooks as MCP prompts (`first-look`, `bypass-ssl`, `rasp-assess`, `stuck`, …) and a master workflow prompt; ask for them when a session starts on an unfamiliar target.
 
 ## State what the evidence does not show
 
-Static observations are not execution: a manifest permission is a declaration,
-not an enforcement; a decompiled body is what the compiler accepted, not what
-the runtime loaded; a JNI export match is candidate presence, not proof of
-registration. Runtime registration, reflection, dynamic loading, and unpacked
-DEX remain unknown until a device run shows them. Record device state with
-every dynamic capture: root grants, SELinux mode, Frida availability, spawn
-versus attach. Preserve artifact digests and file paths in reports — offsets
-and addresses mean nothing without the build they came from.
+Static observations are not execution: a manifest permission is a declaration, not an enforcement; a decompiled body is what the compiler accepted, not what the runtime loaded; a JNI export match is candidate presence, not proof of registration. Runtime registration, reflection, dynamic loading, and unpacked DEX remain unknown until a device run shows them. Record device state with every dynamic capture: root grants, SELinux mode, Frida availability, spawn versus attach. Preserve artifact digests and file paths in reports — offsets and addresses mean nothing without the build they came from.
 
 ## Honesty boundaries
 
-- A missing tool returns `missing_tool` with an install hint — fix the named
-  tool, do not improvise around it.
-- An output is capped (`total`/`shown`/`truncated` with a narrowing hint) —
-  narrow the request instead of assuming the cap hid nothing important.
-- Guard refusals (an `error` that starts with `refused:`) mean the request
-  violated a path or value rule: correct the request; do not work around the guard.
-- Merged APKs are unsigned by design and protected bundles are refused —
-  neither is a bug to work around.
+- A missing tool returns `missing_tool` with an install hint — fix the named tool, do not improvise around it.
+- An output is capped (`total`/`shown`/`truncated` with a narrowing hint) — narrow the request instead of assuming the cap hid nothing important.
+- Guard refusals (an `error` that starts with `refused:`) mean the request violated a path or value rule: correct the request; do not work around the guard.
+- Merged APKs are unsigned by design and protected bundles are refused — neither is a bug to work around.
