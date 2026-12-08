@@ -7,9 +7,9 @@ different remedies; do not repeat setup for all of them.
 ## Distinguish client and server deadlines
 
 When the MCP client times out without a result, do not assume the server
-stopped: the tool may still be running (a jadx decompile gets 600 s, a merge
-900 s, a mitm bind wait up to 60 s, a `reboot: true` CA staging polls boot for
-150 s). Do not repeat the unchanged call on top of the still-running one —
+stopped: the tool may still be running (a full jadx decompile gets 300 s, a
+single-class jadx run 600 s, dex surgery 600 s, an APKEditor merge 900 s, and a
+`reboot: true` CA staging polls boot for about 150 s). Do not repeat the unchanged call on top of the still-running one —
 check the observable state first (the capture file for `mitm_start`, the
 output APK for `apk_merge_splits`, `mitm_stop` to reap a running proxy).
 Raise the client's per-call timeout instead of re-issuing long work.
@@ -23,7 +23,7 @@ Raise the client's per-call timeout instead of re-issuing long work.
   but hashes differently is reported stale — replace it with the same install
   command; do not edit around the pin (apktool included: the handlers run the pinned
   jar directly, so a system apktool on PATH changes nothing).
-- **A guard refusal (`GuardError`)** — a path outside
+- **A guard refusal** (an `error` that starts with `refused:`) — a path outside
   `ANDROID_RE_MCP_ALLOWED_DIRS`, a protected home location, a bad symbol or
   package shape: correct the request. The guard is a server-side rule; working
   around it with raw `adb_shell` is possible and usually wrong — say so when
@@ -36,12 +36,13 @@ Raise the client's per-call timeout instead of re-issuing long work.
   `frida_spawn_hluda` is the documented alternative, but StrongR-Frida has no
   published 17.x binaries (built releases stop at 16.1.11; 17.x tags are
   source-only), so a Frida 17 client needs a locally built hluda server.
-  RASP-protected targets need `rasp_identify` first and may need
-  `s15_stopread`-style late attach.
+  RASP-protected targets need `rasp_identify` first and may need a late
+  attach (attach after the app's own startup checks have run).
   A spawn failure right after app updates is usually the wrong ABI server:
   `frida_server_push` re-derives it. Pushing does not start it — run the
   returned `start_command` as root. The tools are stealth-first: they probe
-  `127.0.0.1:31337` (the `setup_device.sh` stealth server) and fall back to
+  `127.0.0.1:31337` (where the root start command from `frida_server_push`
+  runs the server) and fall back to
   normal USB/27042 only when it is not answering. "need Gadget to attach on
   jailed Android" means no root server is reachable through either path, not
   that the device lacks root.
@@ -54,8 +55,8 @@ Raise the client's per-call timeout instead of re-issuing long work.
 ## Recovery ladder
 
 Follow the returned remediation. Change an environment setting only when the
-output explicitly recommends it; do not invent settings. Host memory and
-`NODE_OPTIONS` do not raise any server limit.
+output explicitly recommends it; do not invent settings. Host memory does not
+raise any server limit; the size caps are the `ANDROID_RE_MCP_MAX_*` settings.
 
 - A call failed before any effect (refusals, missing input, missing tool):
   correct the request and retry — nothing happened.
@@ -72,6 +73,6 @@ output explicitly recommends it; do not invent settings. Host memory and
 ## Deeper diagnostics
 
 `check_tools` names every tool's `used_by` list — a capability that keeps
-failing usually names its missing dependency. The knowledge pack (MCP prompts:
-`stuck`, `common-mistakes`) covers the recurring traps: obfuscated split
+failing usually names its missing dependency. The knowledge packs (the `stuck`
+prompt and the `knowledge://common-mistakes` resource) cover the recurring traps: obfuscated split
 deliveries, RASP first-contact behavior, and decompiler disagreements.

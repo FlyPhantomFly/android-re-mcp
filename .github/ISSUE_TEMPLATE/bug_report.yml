@@ -7,29 +7,20 @@ body:
       value: |
         Thanks for taking the time to report a bug. Please fill in as much detail as possible.
 
-  - type: dropdown
+  - type: input
     id: tool
     attributes:
       label: Which tool is affected?
-      options:
-        - manifest_parse
-        - apk_scan_secrets
-        - apk_diff
-        - android_api_extractor
-        - android_google_services
-        - Other / multiple tools
+      description: The MCP tool name, or several separated by commas.
+      placeholder: "e.g. apk_identify"
     validations:
       required: true
 
-  - type: dropdown
-    id: platform
+  - type: input
+    id: device
     attributes:
-      label: Platform
-      options:
-        - Android (APK)
-        - N/A
-    validations:
-      required: true
+      label: Device (if the tool touches one)
+      placeholder: "e.g. Pixel 8, Android 16, KernelSU root, frida-server 17.x"
 
   - type: textarea
     id: description
@@ -62,7 +53,7 @@ body:
     id: version
     attributes:
       label: Package version
-      placeholder: "e.g. 1.4.0 — run: pip show android-re-mcp"
+      placeholder: "e.g. 1.13.0 — run: pip show android-re-mcp"
     validations:
       required: true
 

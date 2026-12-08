@@ -74,7 +74,7 @@ def frida_endpoint() -> str | None:
     ``[frida] endpoint``. Empty means "auto": ``_get_frida_device`` probes
     the stealth endpoint (127.0.0.1:31337) and falls back to USB discovery.
     A stealth server is a renamed frida-server on a non-default port, reached
-    through the setup script's ``adb forward tcp:31337 tcp:31337``.
+    through ``adb forward tcp:31337 tcp:31337`` (frida_server_push returns that line).
     """
     env = os.environ.get("ANDROID_RE_MCP_FRIDA_ENDPOINT", "").strip()
     if env:
@@ -705,8 +705,8 @@ class DynamicHandler:
 
         abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86 | arm64-v8a | armeabi-v7a
         use_hluda = bool(args.get("hluda", False))
-        # Same naming/port policy as ~/tools/setup_device.sh: a stealth name
-        # and a non-default port, so process/port scans do not see "frida".
+        # A stealth name and a non-default port, so process/port scans on the
+        # device do not see "frida".
         stealth_remote = "/data/local/tmp/hluda-server" if use_hluda else "/data/local/tmp/msgsvc"
         remote_path = args.get("remote_path") or stealth_remote
         serial = args.get("serial")
@@ -776,7 +776,7 @@ class DynamicHandler:
                     "hint": (
                         "StrongR-Frida/hluda publishes built server binaries only through "
                         "16.1.11; its 17.x tags are source-only (the hluwa repository is "
-                        "gone). Use the stealth msgsvc server (setup_device.sh), or provide "
+                        "gone). Use the stealth msgsvc server (frida_server_push), or provide "
                         "a locally built hluda-server matching your Frida client.\n"
                         "Releases: https://github.com/hzzheyang/strongR-frida-android/releases"
                     ),

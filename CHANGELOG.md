@@ -11,6 +11,7 @@
 - Per-target notes for a process-qualified name (`com.app:svc`) are kept apart from the package `com.app_svc` (pass-6 F-97): both were stored in `targets/com.app_svc/`, so one overwrote the other. The process form now lives in `targets/com.app@svc/` (move an old folder by hand if you kept notes under that form), and notes are written to a temporary file and moved into place, so a failed write never truncates them.
 
 ### Docs
+- Docs now match the code (pass-6 F-99). The README corrects the `apk_analyze_full` description, the resource and prompt counts, the `[static]` ownership, `hermes_decode`'s group, `flutter_version`'s `library_kind`, and the section headings. It no longer points at a private `~/tools/setup_device.sh`. `python/README.md` drops "the live-device half" and lists the `native` extra; CONTRIBUTING uses `find_cli`, drops the formatter claim, and adds `check_tools` and the docs checks; the issue and PR templates no longer name the retired npm sources or tools; the routing skill corrects `apk_decompile`, the timeouts, the `refused:` error, and drops `NODE_OPTIONS` and `s15_stopread`.
 
 ### Tests
 - The two missing-file tests in `test_static_scans_honesty.py` stand in for apkid and apkleaks, so they pass on a host without them: GitHub CI installs only the dev extras, the handlers answered `missing_tool` before reaching the path check, and the first CI run of 1.13.0 failed on them.

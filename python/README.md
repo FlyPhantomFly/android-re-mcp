@@ -1,13 +1,13 @@
 # android-re-mcp (Python)
-The live-device half of [android-re-mcp](https://github.com/FlyPhantomFly/android-re-mcp). It is an MCP server that lets an AI assistant drive adb, Frida, mitmproxy, apktool and jadx against a test phone: decompile an app, hook it, read its traffic, patch it, sign it and install it again.
-The npm predecessor (`android-re-mcp`) is retired — its static Android tools moved into this package and its iOS tools were dropped (1.4.0). This package is the sole survivor.
+The PyPI package of [android-re-mcp](https://github.com/FlyPhantomFly/android-re-mcp), an MCP server that lets an AI assistant drive adb, Frida, mitmproxy, apktool and jadx against a test phone: decompile an app, hook it, read its traffic, patch it, sign it and install it again.
+The npm package of the same name is retired: its static Android tools moved here in 1.4.0 and its iOS tools were dropped.
 
 ## Install
 ```bash
 pip install "android-re-mcp[all]"
 android-re-mcp --setup
 ```
-It needs Python 3.11 or newer. The base install is just the MCP server. The `[all]` extra adds Frida, androguard, apkid, apkleaks, mitmproxy and quark-engine, and you can pick parts instead: `frida`, `static`, `network`, `analysis`. If Frida is already pinned in your environment, install without extras and the server will not touch it.
+It needs Python 3.11 or newer. The base install is just the MCP server. The `[all]` extra adds Frida, androguard, apkid, apkleaks, mitmproxy, quark-engine, capstone and keystone, and you can pick parts instead: `frida`, `static`, `network`, `analysis`, `native`. If Frida is already pinned in your environment, install without extras and the server will not touch it.
 `--setup` downloads pinned, checksum-verified copies of apktool, jadx, uber-apk-signer, Il2CppDumper, dexfile-cli 0.4.0 and APKEditor 1.4.9 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too.
 
 ## Connect it
@@ -48,10 +48,10 @@ The main groups:
 
 | Group | Highlights | Needs |
 | --- | --- | --- |
-| Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine |
+| Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan`, `hermes_decode` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine, hermes-dec |
 | Bytecode deep-dive | `analyze_code`, `dex_read_pseudocode`, `dex_read_class_outline` | androguard, jadx, dexfile-cli |
 | Frida | `frida_spawn`, `frida_attach`, `frida_inject`, `frida_run_script`, `frida_memdump`, `objection_run` | Frida, a rooted phone or a gadget |
-| Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_logcat_*`, `scrcpy_*`, `hermes_decode` | adb, scrcpy |
+| Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_logcat_*`, `scrcpy_*` | adb, scrcpy |
 | Network | `mitm_start`, `mitm_read_flows`, `mitm_export_har`, `ssl_kill_switch` | mitmproxy |
 | Patching and signing | `smali_patch`, `inject_gadget`, `apk_sign`, `apk_rebuild_sign` | apktool, uber-apk-signer, Java |
 | DEX surgery | `dex_info`, `dex_convert`, `dex_patch`, `dex_assemble`, `dex_split`, `dex_merge`, `dex_validate`, `dex_swap` | dexfile-cli |
@@ -72,7 +72,7 @@ This server can run commands on your phone and your computer, so treat its tools
 - A sample you analyze can try to steer the assistant through its own strings and symbol names. Use a VM, and do not auto-approve tools that touch the device.
 
 ## Files
-Notes, captures and scratch files live in `~/.local/share/android-re-mcp` (set `ANDROID_RE_MCP_HOME` to move them). Settings such as your signing keystore go in `~/.config/android-re-mcp/config.toml`. Downloaded tools go in `~/tools`.
+Notes, captures and scratch files live in `~/.local/share/android-re-mcp` (set `ANDROID_RE_MCP_HOME` to move them). Settings such as your signing keystore go in `~/.config/android-re-mcp/config.toml`. Downloaded tools go in `~/tools`. Logs that tools write for the server (quark-engine's) go in `~/.local/share/android-re-mcp/logs` (`ANDROID_RE_MCP_LOG_DIR` to move them).
 
 ## Credits
 Derived from `mobile-security-mcp` 0.1.4 on PyPI (MIT), whose authors are not named. See [NOTICE.md](NOTICE.md). MIT licensed.
