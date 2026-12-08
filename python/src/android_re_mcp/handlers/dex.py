@@ -281,7 +281,37 @@ class DexHandler:
         # copy is written under its own `.dupN` name with a
         # `duplicate_entry` warning, which passes through in the result.
         # The old wrapper-side refusal contradicted the pinned CLI.
-        return self._run("dex_extract", cli_args)
+        return self._refuse_when_nothing_is_dex(self._run("dex_extract", cli_args), input_path)
+
+    @staticmethod
+    def _refuse_when_nothing_is_dex(result: dict, input_path: str) -> dict:
+        """pass-6 F-95: an extract in which no written file is a readable dex is an error.
+
+        The pinned dexfile-cli 0.4.0 copies a bare input that is not a dex to `<name>.dex` and answers
+        ok, with only `info.version: unreadable` on the entry (0.5.0 refuses it with `not_a_dex`, rc 3).
+        The copies are removed, never the input itself.
+        """
+        if result.get("status") != "ok":
+            return result
+        files = (result.get("result") or {}).get("dex_files") or []
+        if not files or not all(
+            isinstance(f, dict) and (f.get("info") or {}).get("version") == "unreadable" for f in files
+        ):
+            return result
+        try:
+            source = Path(input_path).resolve()
+        except OSError:
+            source = None
+        for entry in files:
+            written = Path(str(entry.get("path") or ""))
+            try:
+                if entry.get("path") and written.is_file() and written.resolve() != source:
+                    written.unlink()
+            except OSError:
+                pass
+        reason = (files[0].get("info") or {}).get("error") or "no readable dex magic"
+        return {"status": "error", "tool": "dex_extract", "kind": "not_a_dex",
+                "error": f"nothing in '{input_path}' reads as a dex: {reason}"}
 
     # ── dex_convert ───────────────────────────────────────────────────────
 
