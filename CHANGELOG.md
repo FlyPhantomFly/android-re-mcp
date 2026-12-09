@@ -5,6 +5,7 @@
 ### Fixed
 - `apk_decompile_java` no longer answers ok when jadx wrote nothing (pass-6 F-103). jadx exits 0 on input it cannot read, so a file that is not an APK came back ok with an empty or missing `<name>_jadx` folder. A missing `apk_path` is refused before jadx runs, a run that wrote no file is an error carrying jadx's ERROR lines, and a run that logged errors but wrote output reports `jadx_errors`.
 - `dart_snapshot_info` refuses a file with no ELF header, no snapshot magic and no `_kDart*` names (pass-6 F-104), which used to come back ok as snapshot kind `unknown`. An ELF without markers still answers `unknown`, and a zeroed header keeps its zShield warning.
+- `apk_decompile_java` reports a partial jadx run as ok with `jadx_errors` even when jadx exits nonzero (pass-6 F-105). jadx 1.5.6 and the distro build exit 3 after writing the full tree and logging `finished with errors, count: N` (DJI Fly: 2 errors, 2 GB of output); F-103 only handled the exit-0 form, so that case still returned a hard error. A nonzero exit without the count line stays an error.
 
 ## [1.14.0] - 2026-12-08
 
