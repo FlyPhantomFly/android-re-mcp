@@ -24,20 +24,26 @@ def _check(name: str, jadx: bool, apktool: bool):
     return fake
 
 
-def test_jadx_available_uses_jadx(monkeypatch):
+def test_jadx_available_uses_jadx(monkeypatch, tmp_path):
     seen = {}
+    apk = tmp_path / "notes.apk"
+    apk.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
 
     def fake_run(cmd, **_k):
         seen["cmd"] = cmd
+        # a real jadx writes sources; pass-6 F-103 refuses a run that wrote nothing
+        source = Path(cmd[2]) / "sources" / "a" / "A.java"
+        source.parent.mkdir(parents=True)
+        source.write_text("class A {}")
         return _Proc(0, stdout="jadx ok")
 
     monkeypatch.setattr(static_mod, "_check_tool", _check(None, jadx=True, apktool=True))
     monkeypatch.setattr(static_mod.subprocess, "run", fake_run)
-    result = StaticHandler().apk_decompile_java({"apk_path": "/x/notes.apk"})
+    result = StaticHandler().apk_decompile_java({"apk_path": str(apk)})
     assert result["status"] == "ok"
     assert result["tool"] == "jadx"
     assert result["output"]["engine"] == "jadx"
-    assert result["output"]["out_dir"] == "/x/notes_jadx"
+    assert result["output"]["out_dir"] == str(tmp_path / "notes_jadx")
     assert Path(seen["cmd"][0]).name == "jadx"  # resolved through find_cli (F-06)
 
 
@@ -87,11 +93,13 @@ def test_apktool_failure_passes_through(monkeypatch):
     assert "apktool boom" in result["error"]
 
 
-def test_jadx_failure_does_not_fall_back(monkeypatch):
+def test_jadx_failure_does_not_fall_back(monkeypatch, tmp_path):
     # jadx present but broken is a jadx problem — honest error, no silent engine swap
+    apk = tmp_path / "notes.apk"
+    apk.write_bytes(b"x")  # an existing input, so jadx runs (pass-6 F-103 refuses a missing one first)
     monkeypatch.setattr(static_mod, "_check_tool", _check(None, jadx=True, apktool=True))
     monkeypatch.setattr(static_mod.subprocess, "run", lambda *a, **k: _Proc(1, stderr="jadx boom"))
-    result = StaticHandler().apk_decompile_java({"apk_path": "/x/notes.apk"})
+    result = StaticHandler().apk_decompile_java({"apk_path": str(apk)})
     assert result["status"] == "error"
     assert result["tool"] == "jadx"
     assert "jadx boom" in result["error"]

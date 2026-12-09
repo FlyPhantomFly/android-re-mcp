@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `apk_decompile_java` no longer answers ok when jadx wrote nothing (pass-6 F-103). jadx exits 0 on input it cannot read, so a file that is not an APK came back ok with an empty or missing `<name>_jadx` folder. A missing `apk_path` is refused before jadx runs, a run that wrote no file is an error carrying jadx's ERROR lines, and a run that logged errors but wrote output reports `jadx_errors`.
+
 ## [1.14.0] - 2026-12-08
 
 ### Fixed

@@ -15,6 +15,7 @@ import json
 import logging
 import re as _re
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -46,6 +47,19 @@ def _missing(tool: str) -> dict:
         "error": f"'{tool}' not found on PATH.",
         "hint": f"Run android-re-mcp --setup, or install '{tool}' yourself.",
     }
+
+
+def _wrote_since(out_dir: Path, started: float) -> bool:
+    """True when out_dir holds at least one file written during this run (stops at the first)."""
+    if not out_dir.is_dir():
+        return False
+    for path in out_dir.rglob("*"):
+        try:
+            if path.is_file() and path.stat().st_mtime >= started - 2:
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def _not_found(tool: str, apk_path: str) -> dict:
@@ -134,9 +148,12 @@ class StaticHandler:
         apk_path = args.get("apk_path", "")
         jadx_cli = _check_tool("jadx") and (_find_cli("jadx") or "jadx")
         if jadx_cli:
+            if not Path(apk_path).is_file():
+                return _not_found("apk_decompile_java", apk_path)
             out_dir = str(Path(apk_path).with_suffix("")) + "_jadx"
 
             try:
+                started = time.time()
                 proc = subprocess.run(
                     [jadx_cli, "-d", out_dir, apk_path],
                     capture_output=True,
@@ -145,10 +162,25 @@ class StaticHandler:
                            stdin=subprocess.DEVNULL,
                 )
                 if proc.returncode == 0:
+                    # pass-6 F-103: jadx exits 0 on input it cannot read and writes nothing, so
+                    # rc 0 alone answered ok for a file that is not an APK, dex, jar or aar.
+                    if not _wrote_since(Path(out_dir), started):
+                        errors = [ln.strip() for ln in (proc.stdout + "\n" + proc.stderr).splitlines()
+                                  if "ERROR" in ln][:5]
+                        return {
+                            "status": "error",
+                            "tool": "jadx",
+                            "error": "jadx exited 0 but wrote no output for "
+                                     f"'{apk_path}': " + ("; ".join(errors) or "it did not recognise the input"),
+                        }
+                    output = {"out_dir": out_dir, "engine": "jadx"}
+                    counted = _re.search(r"finished with errors, count: (\d+)", proc.stdout + proc.stderr)
+                    if counted:
+                        output["jadx_errors"] = int(counted.group(1))
                     return {
                         "status": "ok",
                         "tool": "jadx",
-                        "output": {"out_dir": out_dir, "engine": "jadx"},
+                        "output": output,
                         "raw": proc.stdout,
                     }
                 return {
