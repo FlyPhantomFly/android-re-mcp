@@ -7,6 +7,9 @@
 - `dart_snapshot_info` refuses a file with no ELF header, no snapshot magic and no `_kDart*` names (pass-6 F-104), which used to come back ok as snapshot kind `unknown`. An ELF without markers still answers `unknown`, and a zeroed header keeps its zShield warning.
 - `apk_decompile_java` reports a partial jadx run as ok with `jadx_errors` even when jadx exits nonzero (pass-6 F-105). jadx 1.5.6 and the distro build exit 3 after writing the full tree and logging `finished with errors, count: N` (DJI Fly: 2 errors, 2 GB of output); F-103 only handled the exit-0 form, so that case still returned a hard error. A nonzero exit without the count line stays an error.
 
+### Verification
+- 2026-12-08 1.14.1 round: the two-commit follow-up applied on `6c5c79e` and its tree matched `85a6eed…`; the live DJI Fly check exposed F-103's exit-0-only handling (jadx 1.5.6 and the distro build exit 3 after a partial run with output), so F-105 makes that case ok with `jadx_errors`; suite 1593 passed + 5 skipped (1.14.0: 1584 + 5), CI-shaped 1557 + 41, jar shape 1576 + 22 with all 17 required jar-gated nodes executed; `verify_pass6` on `v1.14.0` found 7 FIXED + 2 BUG-PRESENT (F-103/F-104) and the branch reports 9 FIXED; `revert_check` 3 RED (F-103, F-104, F-105); live, `apk_decompile_java` errored on a text file (jadx's message) and a missing path (no folder), returned the same result as 1.14.0 on a normal APK twice, and DJI Fly answered ok with `jadx_errors: 2` after F-105; `dart_snapshot_info` errored on a renamed zip, matched 1.14.0 on a real libapp.so, and kept the zShield warning on a zeroed header; `bad_input_sweep` reported 0 escaped in 851 calls and neither tool answered ok for garbage, empty, directory or missing input.
+
 ## [1.14.0] - 2026-12-08
 
 ### Fixed
