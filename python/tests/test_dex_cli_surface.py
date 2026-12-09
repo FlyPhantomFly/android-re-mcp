@@ -72,11 +72,12 @@ def test_dex_extract_surfaces_the_cli_skipped_array(fake_cli):
 
 
 def test_dex_extract_surfaces_the_cli_dupN_warning(fake_cli, tmp_path, monkeypatch):
-    """F-13/F-22 alignment: the pinned CLI 0.4.0 no longer overwrites
+    """F-13/F-22 alignment: dexfile-cli 0.4.0+ no longer overwrites
     duplicate entry names — it writes each copy under its own `.dupN`
     name and reports a `duplicate_entry` warning. The wrapper must not
     pre-flight-refuse what the CLI handles; it passes the CLI's warning
-    through (captured from a real 0.4.0 run on a two-entry archive)."""
+    through (captured from a real 0.4.0 run on a two-entry archive; 0.5.x
+    prints the same shape)."""
     import zipfile
 
     apk = tmp_path / "dup.apk"

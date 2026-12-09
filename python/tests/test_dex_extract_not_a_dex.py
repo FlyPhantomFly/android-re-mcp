@@ -1,7 +1,8 @@
 """dex_extract does not answer ok when nothing it wrote is a dex (pass-6 F-95).
 
-The pinned dexfile-cli 0.4.0 copies a bare input that is not a dex to `<name>.dex` and exits 0, so a
-garbage or empty file came back as one extracted dex with `info.version: unreadable`.
+dexfile-cli 0.4.0 copies a bare input that is not a dex to `<name>.dex` and exits 0, so a
+garbage or empty file came back as one extracted dex with `info.version: unreadable`; 0.5.0+
+refuses it with `not_a_dex` (rc 3), and the guard stays harmless for older installs.
 """
 
 from __future__ import annotations

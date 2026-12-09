@@ -759,7 +759,7 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "dex_extract",
         "description": (
-            "Pull every classes*.dex out of an APK (or copy/scan a dex/vdex) "
+            "Pull every .dex entry out of an APK (or copy/scan a dex/vdex) "
             "into an output dir; dex 041 containers are split per part. "
             "Needs dexfile-cli.jar."
         ),
