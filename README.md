@@ -53,7 +53,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.4.0 and APKEditor 1.4.9 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.5.1 and APKEditor 1.4.9 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
 
 Handlers invoke the pinned apktool jar directly (`java -jar ~/tools/apktool.jar`), so the 2.12.1 pin governs what actually runs — a system `apktool` on PATH does not. To use a different jar set `[apktool] jar_path` in the user config.toml. Standalone smali/baksmali jars are deliberately not installed: apktool bundles both internally (the smali trees `apk_decompile` produces and `apk_rebuild_sign` consumes are smali/baksmali output), the pinned dexfile-cli covers smali-level dex surgery (`dex_assemble`, `dex_read_class_outline`, `dex_patch`), and `install_tool smali` / `install_tool baksmali` point at the Maven Central jars for anyone who wants them outside this server.
 
@@ -248,7 +248,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_crypto_constants` | AES s-box, SHA-1/MD5/SHA-256/SHA-512 IVs (big- and little-endian), MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
 
-**DEX surgery (11)** — through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.4.0)
+**DEX surgery (11)** — through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.5.1)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |

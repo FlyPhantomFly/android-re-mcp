@@ -269,7 +269,7 @@ class DexHandler:
     # ── dex_extract ───────────────────────────────────────────────────────
 
     def dex_extract(self, args: dict) -> dict:
-        """[TOOL] Pull every classes*.dex out of an APK (041 containers split)."""
+        """[TOOL] Pull every .dex entry out of an APK (041 containers split)."""
         input_path = args.get("apk_path") or args.get("dex_path") or ""
         out_dir = args.get("output_dir") or self._default_dir(input_path, "_extract")
         cli_args = ["extract", input_path, "--out", out_dir]
@@ -287,9 +287,9 @@ class DexHandler:
     def _refuse_when_nothing_is_dex(result: dict, input_path: str) -> dict:
         """pass-6 F-95: an extract in which no written file is a readable dex is an error.
 
-        The pinned dexfile-cli 0.4.0 copies a bare input that is not a dex to `<name>.dex` and answers
-        ok, with only `info.version: unreadable` on the entry (0.5.0 refuses it with `not_a_dex`, rc 3).
-        The copies are removed, never the input itself.
+        dexfile-cli 0.4.0 and older copy a bare input that is not a dex to `<name>.dex` and answer
+        ok, with only `info.version: unreadable` on the entry (0.5.0+ refuses it with `not_a_dex`, rc 3).
+        The copies are removed, never the input itself; the guard stays for older installs.
         """
         if result.get("status") != "ok":
             return result
