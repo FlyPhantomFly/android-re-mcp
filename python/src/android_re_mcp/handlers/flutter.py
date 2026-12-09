@@ -383,6 +383,20 @@ class FlutterHandler:
                        b"_kDartSnapshotData", b"_kDartSnapshotText"]
         aot_sections = [m.decode("ascii") for m in aot_markers if m in data]
 
+        if not is_elf and not header_wiped and magic_found is None and not aot_sections:
+            # pass-6 F-104: a file with no ELF header, no snapshot magic and no _kDart* name came back ok
+            # with snapshot_kind "unknown", which reads as "a Dart snapshot of some kind". An ELF with no
+            # markers keeps the "unknown" answer, and a zeroed header keeps its zShield warning.
+            return {
+                "status": "error",
+                "tool": "dart_snapshot_info",
+                "error": "nothing in this file looks like a Dart snapshot (no ELF header, no snapshot magic, "
+                         "no _kDart* symbol names); an encrypted libapp.so also looks like this, so dump it "
+                         "at runtime if the app is Flutter",
+                "is_elf": is_elf,
+                "size_bytes": len(data),
+            }
+
         return {
             "status": "ok",
             "tool": "dart_snapshot_info",
