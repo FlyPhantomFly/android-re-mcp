@@ -161,10 +161,12 @@ class StaticHandler:
                     timeout=_TIMEOUT_LONG,
                            stdin=subprocess.DEVNULL,
                 )
+                wrote = _wrote_since(Path(out_dir), started)
+                counted = _re.search(r"finished with errors, count: (\d+)", proc.stdout + proc.stderr)
                 if proc.returncode == 0:
                     # pass-6 F-103: jadx exits 0 on input it cannot read and writes nothing, so
                     # rc 0 alone answered ok for a file that is not an APK, dex, jar or aar.
-                    if not _wrote_since(Path(out_dir), started):
+                    if not wrote:
                         errors = [ln.strip() for ln in (proc.stdout + "\n" + proc.stderr).splitlines()
                                   if "ERROR" in ln][:5]
                         return {
@@ -174,13 +176,23 @@ class StaticHandler:
                                      f"'{apk_path}': " + ("; ".join(errors) or "it did not recognise the input"),
                         }
                     output = {"out_dir": out_dir, "engine": "jadx"}
-                    counted = _re.search(r"finished with errors, count: (\d+)", proc.stdout + proc.stderr)
                     if counted:
                         output["jadx_errors"] = int(counted.group(1))
                     return {
                         "status": "ok",
                         "tool": "jadx",
                         "output": output,
+                        "raw": proc.stdout,
+                    }
+                # pass-6 F-105: jadx exits 3 (not 0) when a run finished with errors, even
+                # though it wrote the whole tree. A run with output and the count line is a
+                # partial success and reports jadx_errors; a crash without that line stays an error.
+                if wrote and counted:
+                    return {
+                        "status": "ok",
+                        "tool": "jadx",
+                        "output": {"out_dir": out_dir, "engine": "jadx",
+                                   "jadx_errors": int(counted.group(1))},
                         "raw": proc.stdout,
                     }
                 return {

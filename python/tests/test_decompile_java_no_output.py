@@ -20,7 +20,7 @@ class _Proc:
         self.returncode, self.stdout, self.stderr = rc, stdout, stderr
 
 
-def _jadx(monkeypatch, write: bool, log: str = ""):
+def _jadx(monkeypatch, write: bool, log: str = "", rc: int = 0):
     monkeypatch.setattr(static_mod, "_check_tool", lambda name: name == "jadx")
     monkeypatch.setattr(static_mod, "_find_cli", lambda name: "/fake/jadx" if name == "jadx" else None)
 
@@ -29,7 +29,7 @@ def _jadx(monkeypatch, write: bool, log: str = ""):
             out = Path(cmd[2]) / "sources" / "A.java"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text("class A {}")
-        return _Proc(0, stdout=log)
+        return _Proc(rc, stdout=log)
 
     monkeypatch.setattr(static_mod.subprocess, "run", run)
 
@@ -69,6 +69,23 @@ def test_a_run_with_jadx_errors_stays_ok_and_reports_the_count(tmp_path, monkeyp
     _jadx(monkeypatch, write=True, log="ERROR - finished with errors, count: 12\n")
     out = StaticHandler().apk_decompile_java({"apk_path": str(apk)})
     assert out["status"] == "ok" and out["output"]["jadx_errors"] == 12
+
+
+def test_a_nonzero_jadx_exit_with_output_stays_ok_and_reports_the_count(tmp_path, monkeypatch):
+    """pass-6 F-105: jadx exits 3 on a partial run that wrote the tree, not 0."""
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(b"x")
+    _jadx(monkeypatch, write=True, log="ERROR - finished with errors, count: 2\n", rc=3)
+    out = StaticHandler().apk_decompile_java({"apk_path": str(apk)})
+    assert out["status"] == "ok" and out["output"]["jadx_errors"] == 2
+
+
+def test_a_nonzero_jadx_exit_without_the_count_line_stays_an_error(tmp_path, monkeypatch):
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(b"x")
+    _jadx(monkeypatch, write=True, log="ERROR - unexpected crash\n", rc=1)
+    out = StaticHandler().apk_decompile_java({"apk_path": str(apk)})
+    assert out["status"] == "error"
 
 
 @pytest.mark.skipif(shutil.which("jadx") is None, reason="jadx not installed")
