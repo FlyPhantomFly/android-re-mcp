@@ -145,7 +145,9 @@ def test_dart_snapshot_info_knows_only_the_real_magic(tmp_path):
     for invented in ("dcdcdcdc", "dcadbeef"):
         fake = tmp_path / f"fake_{invented}"
         fake.write_bytes(bytes.fromhex(invented) + b"\x00" * 64)
-        assert handler.dart_snapshot_info({"so_path": str(fake)})["output"]["snapshot_magic"] is None
+        # not recognised as Dart: with no ELF header and no _kDart* name either, that is an error (pass-6 F-104)
+        out = handler.dart_snapshot_info({"so_path": str(fake)})
+        assert out["status"] == "error" and "Dart snapshot" in out["error"]
 
 
 def test_dart_snapshot_info_finds_a_merged_dart_3_13_libapp(tmp_path):
@@ -177,6 +179,23 @@ def test_dart_snapshot_info_no_magic_still_honest(tmp_path):
     assert out["snapshot_magic"] is None
     assert out["snapshot_offset"] is None
     assert out["snapshot_kind"] == "unknown"
+
+
+def test_dart_snapshot_info_refuses_a_file_with_no_dart_markers(tmp_path):
+    """pass-6 F-104: no ELF header, no magic, no _kDart* name: not a Dart snapshot, so not ok."""
+    f = tmp_path / "libapp.so"
+    f.write_bytes(b"PK\x03\x04" + b"\x11" * 2000)
+    out = FlutterHandler().dart_snapshot_info({"so_path": str(f)})
+    assert out["status"] == "error"
+    assert out["is_elf"] is False and out["size_bytes"] == 2004
+
+
+def test_dart_snapshot_info_keeps_the_zeroed_header_warning(tmp_path):
+    f = tmp_path / "libapp.so"
+    f.write_bytes(b"\x00" * 2000)
+    out = FlutterHandler().dart_snapshot_info({"so_path": str(f)})
+    assert out["status"] == "ok" and out["output"]["header_wiped"] is True
+    assert "zShield" in out["output"]["warnings"][0]
 
 
 # ── F-65: a release outside the table lists its candidates ───────────────────
