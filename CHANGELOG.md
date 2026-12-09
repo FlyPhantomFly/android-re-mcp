@@ -1,9 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [1.14.2] - 2026-12-09
 
 ### Changed
 - Pinned dexfile-cli 0.5.1 (`99ce4c09…`); its jar is byte-identical to 0.5.0. The CLI fixes the wrapper already documented are now in the pin: `extract` pulls every `.dex` entry, refuses a bare non-dex input with `not_a_dex` (rc 3), reports skip reasons, and `replace-method-body` uses the full `.method` header instead of every method with the same name. The old F-95 guard stays for older installs; the `dex_extract` descriptions now match the CLI.
+
+### Verification
+- 2026-12-09 1.14.2 round: the v0.5.1 release asset downloaded and hash-verified in a scratch tools dir, and the installed `~/tools/dexfile-cli.jar` matches the pin; `check_tools` reports 0.5.1; suite 1593 passed + 5 skipped with that jar; ruff clean; docs-sync 0 failures in all three modes; schema structure 97 tools / 0 structural / 0 drift; registry and release checks green (0 issues).
 
 ## [1.14.1] - 2026-12-08
 
