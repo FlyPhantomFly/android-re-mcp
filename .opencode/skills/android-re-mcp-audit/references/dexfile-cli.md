@@ -82,7 +82,7 @@ Cross-check the CHANGELOG's dexfile-cli bullets against code and tests:
 - default convert target: vdex/cdex → 037, flat dex → 035, explicit override wins;
 - odex instructions counted and noted;
 - dex 041 containers split by `dex_extract`;
-- dexfile-cli 0.6.0+ reads milestone `dex007`/`009`/`012`/`013` through `info`, `extract`, `validate` and `outline`; `convert --to` on a milestone target is a same-version round-trip only (cross-version rewrites go to 035+), and from 0.6.1 `patch` on milestone input writes DEX035 (0.6.0 failed with `invalid_dex` on any method that calls another);
+- dexfile-cli 0.6.1+ reads milestone `dex007`/`009`/`012`/`013` through `info`, `extract`, `validate` and `outline`; `convert --to` on a milestone target is a same-version round-trip only (cross-version rewrites go to 035+), and `patch` on milestone input writes DEX035 (older jars failed with `invalid_dex` on any method that calls another);
 - `outline` subcommand supports `dex_read_class_outline`;
 - patch/convert report `odex_instructions` when relevant;
 - `validate` reports unresolved references, per-method analysis failures, `issues_total` truncation, and `references_unknown` without treating inherited framework refs as errors;
