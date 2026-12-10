@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.15.0] - 2026-12-09
 
 ### Changed
 - Pinned dexfile-cli 0.6.1 (`d215c164…`). `patch` now writes DEX035 for milestone dex input instead of failing with `invalid_dex`, and debug locals with no type, name or signature no longer stop the rewrite. Release jars build with JDK 17. The 035–041/cdex paths still pass; AndroidMisc 1.0.1 and ANTLR 4.13.2 are unchanged.
@@ -9,7 +9,7 @@
 - Added `test_dex_patch_milestone.py` and its dex009/dex013 fixtures. `patch` must write DEX035 and apply the string edit; the test fails on 0.6.0, so the new pin is required.
 
 ### Verification
-- 2026-12-09 0.6.0 pin round: the v0.6.0 release asset downloaded and hash-verified in a scratch tools dir, and the installed `~/tools/dexfile-cli.jar` matches the pin; `check_tools` reports 0.6.0; suite 1593 passed + 5 skipped with that jar; ruff clean; docs-sync 0 failures in all three modes; schema structure 97 tools / 0 structural / 0 drift; registry and release checks green (0 issues; the only review item is the expected unreleased-pending note). Live jar checks on the 0.6.0 asset: duplicate-entry `extract` writes `.dup1` plus the `duplicate_entry` warning, milestone `dex009` `info`/`extract`/`validate`/`outline` work, `convert --to 009` round-trips and `--to 035` rewrites 2,259 classes, `--to 013` refuses with rc 2.
+- 2026-12-09 1.15.0 round: v0.6.1 asset downloaded and hash-verified; installed jar matches; `check_tools` reports 0.6.1; suite 1595 passed + 5 skipped; CI-shaped 1557 + 43 and jar shape 1578 + 22 with all 18 required nodes; ruff, schema, docs-sync, registry and release checks clean; `verify_pass6` 9 FIXED; `bad_input_sweep` 0 escaped in 753 calls; live `dex_patch` on HTC dex009 writes DEX035 and `dex_info` reads it.
 
 ## [1.14.2] - 2026-12-09
 
