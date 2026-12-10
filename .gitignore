@@ -59,6 +59,7 @@ docs/review/
 
 # Claude memory (local only)
 .claude/
+CLAUDE.md
 
 # Python
 __pycache__/
