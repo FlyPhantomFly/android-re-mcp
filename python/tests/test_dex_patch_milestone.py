@@ -1,8 +1,8 @@
 """dex_patch on a milestone dex (dex009/dex013) writes DEX035 with the edit applied.
 
-dexfile-cli 0.6.0 converts milestone code to the modern instruction set before patching and then tried to
+dexfile-cli before 0.6.1 converted milestone code to the modern instruction set before patching and then tried to
 write it back as the milestone version, which the writer refuses for any method that calls another
-(invalid_dex, "cannot write opcode INVOKE_STATIC"). dexfile-cli 0.6.1 writes such input as DEX035. The
+(invalid_dex, "cannot write opcode INVOKE_STATIC"). 0.6.1 writes such input as DEX035. The
 fixtures and how they were built are described in fixtures/milestone/PROVENANCE.md.
 """
 

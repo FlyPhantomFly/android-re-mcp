@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Changed
-- The dexfile-cli pin moves 0.5.1 → 0.6.0 (sha256 `399fb9fc…`): 0.6.0 adds milestone dex support upstream (`dex007`/`009`/`012`/`013` reads; `convert --to` on a milestone target is a same-version round-trip only) and vendors upstream dev `5f12c35`; the existing `035`–`041`/cdex tool paths pass the suite with the new jar, and AndroidMisc 1.0.1 / ANTLR 4.13.2 are unchanged. `dex_convert` keeps its modern target list (035–041/cdex), so milestone targets are not requestable through it; a milestone input is still read and converted up to 035+ (the CLI's `LegacyRewriter` path). The handler's vendor note now names `5f12c35`. README, python README, NOTICE and AGENTS.md updated.
+- Pinned dexfile-cli 0.6.1 (`d215c164…`). `patch` now writes DEX035 for milestone dex input instead of failing with `invalid_dex`, and debug locals with no type, name or signature no longer stop the rewrite. Release jars build with JDK 17. The 035–041/cdex paths still pass; AndroidMisc 1.0.1 and ANTLR 4.13.2 are unchanged.
 
 ### Tests
 - Added `test_dex_patch_milestone.py` and its dex009/dex013 fixtures. `patch` must write DEX035 and apply the string edit; the test fails on 0.6.0, so the new pin is required.
