@@ -77,7 +77,7 @@ def test_dex_extract_surfaces_the_cli_dupN_warning(fake_cli, tmp_path, monkeypat
     name and reports a `duplicate_entry` warning. The wrapper must not
     pre-flight-refuse what the CLI handles; it passes the CLI's warning
     through (captured from a real 0.4.0 run on a two-entry archive; 0.5.x
-    prints the same shape)."""
+    and 0.6.0 print the same shape)."""
     import zipfile
 
     apk = tmp_path / "dup.apk"
