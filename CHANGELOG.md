@@ -5,6 +5,9 @@
 ### Changed
 - The dexfile-cli pin moves 0.5.1 → 0.6.0 (sha256 `399fb9fc…`): 0.6.0 adds milestone dex support upstream (`dex007`/`009`/`012`/`013` reads; `convert --to` on a milestone target is a same-version round-trip only) and vendors upstream dev `5f12c35`; the existing `035`–`041`/cdex tool paths pass the suite with the new jar, and AndroidMisc 1.0.1 / ANTLR 4.13.2 are unchanged. `dex_convert` keeps its modern target list (035–041/cdex), so milestone targets are not requestable through it; a milestone input is still read and converted up to 035+ (the CLI's `LegacyRewriter` path). The handler's vendor note now names `5f12c35`. README, python README, NOTICE and AGENTS.md updated.
 
+### Tests
+- `test_dex_patch_milestone.py` patches committed dex009 and dex013 fixtures whose method calls another through the legacy `m-invoke-static` (built by `fixtures/milestone/src/MilestoneFixture.java`) and expects DEX035 output with the edit applied. dexfile-cli 0.6.0 fails it with `invalid_dex`, so it needs the 0.6.1 pin; it is one of the jar-gated tests the CI jar job must run.
+
 ### Verification
 - 2026-12-09 0.6.0 pin round: the v0.6.0 release asset downloaded and hash-verified in a scratch tools dir, and the installed `~/tools/dexfile-cli.jar` matches the pin; `check_tools` reports 0.6.0; suite 1593 passed + 5 skipped with that jar; ruff clean; docs-sync 0 failures in all three modes; schema structure 97 tools / 0 structural / 0 drift; registry and release checks green (0 issues; the only review item is the expected unreleased-pending note). Live jar checks on the 0.6.0 asset: duplicate-entry `extract` writes `.dup1` plus the `duplicate_entry` warning, milestone `dex009` `info`/`extract`/`validate`/`outline` work, `convert --to 009` round-trips and `--to 035` rewrites 2,259 classes, `--to 013` refuses with rc 2.
 
