@@ -2,8 +2,8 @@
 handlers/dex.py — DEX surgery via the pinned dexfile-cli jar (E-PY-17).
 
 dexfile-cli (https://github.com/FlyPhantomFly/dexfile-cli, MIT) wraps
-com.v7878.dex (DexFile; the vendored build is the b0a4837 snapshot —
-see dexfile-cli vendor/README.md) — read, convert, patch, assemble and
+com.v7878.dex (DexFile; the vendored build is the 5f12c35 snapshot —
+see dexfile-cli vendor/README.md, which adds milestone dex007–013) — read, convert, patch, assemble and
 split dex files, including dex 041 containers, odex variants, hidden-API
 flags and (read-side) cdex inside packer-shuffled blobs. The jar is a
 pinned SHA-256 ``--setup`` download into ~/tools, invoked exactly like
