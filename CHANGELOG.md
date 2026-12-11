@@ -1,10 +1,17 @@
 # Changelog
 
-## [Unreleased]
+## [1.15.1] - 2026-12-10
 
 ### Changed
+- Pinned dexfile-cli 0.6.2 (`f9101863…`). `extract` skips a 041 container entry that does not read (reason `invalid_dex`) instead of failing the whole run after earlier entries were written, and never overwrites a file it wrote: an entry spelled `sub/../classes.dex` or named like a container part (`classes.dex.part0.dex`) gets its own `.dupN` name in `duplicate_entry`, and a colliding part carries `renamed_from`. On 0.6.1 the part-named entry silently replaced the part and the aliased one failed the extract.
 - The README opens with a table of contents, and each tool group is now a heading, so every section and tool table can be linked directly.
-- Docs now match the code. The README lists every `status` value (`warning`, `degraded` and `manual_required` were missing), and the `dex_extract` row no longer promises that nothing is overwritten: the pinned dexfile-cli 0.6.1 still overwrites on aliased or part-named entries and fails the whole extract on a corrupt 041 container. `AGENTS.md` drops the private `setup_device.sh` and lists the full set of checks; CONTRIBUTING places `apkscan.py` in `handlers/`; the jar-gated skill explains the three places a new gated test is registered and describes the CI job that already exists; the routing skill no longer says `dex_assemble` rebuilds; `python/NOTICE.md` is unwrapped; the bug template's example version is 1.15.0.
+- Docs now match the code. The README lists every `status` value (`warning`, `degraded` and `manual_required` were missing) and the `dex_extract` row describes the 0.6.2 collision and `invalid_dex` handling. `AGENTS.md` drops the private `setup_device.sh` and lists the full set of checks; CONTRIBUTING places `apkscan.py` in `handlers/`; the jar-gated skill explains the three places a new gated test is registered and describes the CI job that already exists; the routing skill no longer says `dex_assemble` rebuilds; `python/NOTICE.md` is unwrapped; the bug template's example version is 1.15.0.
+
+### Tests
+- Added `test_dex_extract_collisions.py` (two jar-gated tests, now 20 required in the CI jar job). The corrupt-container case and the collision case both fail on 0.6.1, so the new pin is required.
+
+### Verification
+- 2026-12-10 1.15.1 round: dexfile-cli v0.6.2 rebuilt from two clean clones (JDK 17 and a JDK 21 launcher) with identical sha256, 100 JUnit tests passing, and the published asset downloaded and hash-verified; `install_tool` installed it against the new pin; the two new tests fail on 0.6.1 and pass on 0.6.2; suite 1597 passed + 5 skipped; CI-shaped 1557 + 45 and jar shape 1580 + 22 with all 20 required nodes; ruff, schema, docs-sync (three modes), registry and release checks clean.
 
 ## [1.15.0] - 2026-12-09
 

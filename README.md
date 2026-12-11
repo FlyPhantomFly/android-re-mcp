@@ -74,7 +74,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.6.1 and APKEditor 1.4.9 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.6.2 and APKEditor 1.4.9 into `~/tools`. adb comes from your package manager (`sudo apt install adb`); scrcpy and radare2 too. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
 
 Handlers invoke the pinned apktool jar directly (`java -jar ~/tools/apktool.jar`), so the 2.12.1 pin governs what actually runs — a system `apktool` on PATH does not. To use a different jar set `[apktool] jar_path` in the user config.toml. Standalone smali/baksmali jars are deliberately not installed: apktool bundles both internally (the smali trees `apk_decompile` produces and `apk_rebuild_sign` consumes are smali/baksmali output), the pinned dexfile-cli covers smali-level dex surgery (`dex_assemble`, `dex_read_class_outline`, `dex_patch`), and `install_tool smali` / `install_tool baksmali` point at the Maven Central jars for anyone who wants them outside this server.
 
@@ -273,12 +273,12 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 
 #### DEX surgery (11)
 
-Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.6.1; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035)
+Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.6.2; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `dex_info` | version, target API, class/method/string counts, class list; magic-scans flat dex, 041 containers, wrapped cdex/dex (vdex parts incl. modern-era vdex, packer blobs, dey odex wrappers); optional `scan` walks instruction bodies (odex/era-ambiguity counts); optional `api`/`era` pin the read interpretation | dexfile-cli.jar, java 17+ |
-| `dex_extract` | pull every `.dex` entry out of an APK (041 containers split per part); duplicate entry names are each written under their own `.dupN` name (the CLI's `duplicate_entry` warning is surfaced); the pinned 0.6.1 still lets an entry spelled `sub/../classes.dex`, or one named like a container part (`classes.dex.part0.dex`), overwrite the file it lands on, and a corrupt 041 container entry fails the whole extract; optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
+| `dex_extract` | pull every `.dex` entry out of an APK (041 containers split per part); entries that would land on the same file (duplicate names, aliases like `sub/../classes.dex`, or a container part's name) are each written under their own `.dupN` name, so nothing is overwritten (the CLI's `duplicate_entry` warning is surfaced, and a renamed part carries `renamed_from`); a 041 container entry that does not read is listed in `skipped` with reason `invalid_dex` while the rest is extracted; optional `api`/`era` pin the interpretation on read and write (container parts included) | dexfile-cli.jar |
 | `dex_convert` | read any version → write the target (vdex/cdex → 037 by default — dex037 was introduced in API 24 and covers the cdex era; flat dex → 035 for jadx; 035 → 041 container); odex instructions written verbatim **except era-ambiguous ones** (refused with kind `ambiguous_odex` when the write api/era differs from the read; optional `api`/`era` pin the interpretation on read and write, `allow_ambiguous` proceeds with a warning); cdex001 write requires `allow_unloadable=true` (standalone/analysis artifact) | dexfile-cli.jar |
 | `dex_patch` | surgical dex-model edits: `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, `replace-method-body` (smali text); `.bak` on first in-place modify; per-op matched counts with `unmatched_ops` listed (every op at 0 is a `warning` without next_step); optional `api`/`era`/`allow_ambiguous` pin or override the interpretation. | dexfile-cli.jar |
 | `dex_assemble` | one smali class → dex (`SmaliIO`; the text must carry `.locals` and `.end method`); optional `api`/`era` for era-pinned instructions. | dexfile-cli.jar |

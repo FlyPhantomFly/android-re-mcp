@@ -83,6 +83,7 @@ Cross-check the CHANGELOG's dexfile-cli bullets against code and tests:
 - odex instructions counted and noted;
 - dex 041 containers split by `dex_extract`;
 - dexfile-cli 0.6.1+ reads milestone `dex007`/`009`/`012`/`013` through `info`, `extract`, `validate` and `outline`; `convert --to` on a milestone target is a same-version round-trip only (cross-version rewrites go to 035+), and `patch` on milestone input writes DEX035 (older jars failed with `invalid_dex` on any method that calls another);
+- dexfile-cli 0.6.2+ `extract` skips a 041 container entry that does not read (reason `invalid_dex`) and never overwrites a file it wrote: duplicate names, `sub/../` aliases and container-part names get `.dupN` names (`duplicate_entry`, or `renamed_from` on a part);
 - `outline` subcommand supports `dex_read_class_outline`;
 - patch/convert report `odex_instructions` when relevant;
 - `validate` reports unresolved references, per-method analysis failures, `issues_total` truncation, and `references_unknown` without treating inherited framework refs as errors;

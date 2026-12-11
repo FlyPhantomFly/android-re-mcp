@@ -3,9 +3,10 @@
 # for the jar-gated suite: a reworded skip reason cannot defeat it, because
 # the match is on the test node, not the reason text.
 # Update this list deliberately when the gated tests change.
-# 18 tests: 11 in test_dex_tools.py, 2 in test_dex_flag_contract.py and one each in
-# test_mt_adopt.py, test_inject_gadget.py, test_apkeditor.py, test_dex_extract_not_a_dex.py
-# and test_dex_patch_milestone.py (parametrized over dex009 and dex013).
+# 20 tests: 11 in test_dex_tools.py, 2 in test_dex_flag_contract.py, 2 in
+# test_dex_extract_collisions.py and one each in test_mt_adopt.py, test_inject_gadget.py,
+# test_apkeditor.py, test_dex_extract_not_a_dex.py and test_dex_patch_milestone.py
+# (parametrized over dex009 and dex013).
 test_dex_tools::test_roundtrip_assemble_info_patch_convert
 test_dex_tools::test_roundtrip_swap_into_apk
 test_dex_tools::test_dex_validate_clean_dex
@@ -24,3 +25,5 @@ test_dex_flag_contract::test_every_tool_path_accepts_its_optional_flags
 test_apkeditor::test_live_merge_of_the_committed_bundle
 test_dex_extract_not_a_dex::test_the_pinned_jar_on_a_file_that_is_not_a_dex
 test_dex_patch_milestone::test_patching_a_milestone_dex_writes_dex035
+test_dex_extract_collisions::test_a_corrupt_container_entry_is_skipped_and_the_rest_extracted
+test_dex_extract_collisions::test_colliding_entries_never_overwrite_a_written_dex
