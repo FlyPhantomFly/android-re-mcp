@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The README opens with a table of contents, and each tool group is now a heading, so every section and tool table can be linked directly.
+
 ## [1.15.0] - 2026-12-09
 
 ### Changed

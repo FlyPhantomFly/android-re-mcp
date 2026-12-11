@@ -13,6 +13,27 @@ The assistant picks from 97 tools (96 on a default install; `install_tool` is of
 
 One package, on PyPI as `android-re-mcp`.
 
+## Contents
+
+- [The Python server](#the-python-server-the-pypi-package)
+  - [What it does](#what-it-does-exactly)
+  - [Install](#install)
+  - [Connect it](#connect-it)
+  - [A first session](#a-first-session)
+  - [The tool set](#the-tool-set)
+    - Static: [Static analysis](#static-analysis-12) · [Bytecode deep-dive](#bytecode-deep-dive-3) · [Deobfuscation & JNI binding](#deobfuscation--jni-binding-2)
+    - Frida: [Frida sessions](#frida-sessions-7) · [Frida script library](#frida-script-library-3) · [Anti-detection](#anti-detection-2) · [Process memory](#process-memory-2)
+    - Device and traffic: [Device control](#device-control-11) · [Network](#network-6) · [ProxyPin](#proxypin-4)
+    - Patching: [Patching and signing](#patching-and-signing-4) · [DEX surgery](#dex-surgery-11) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
+    - Native: [Native libraries](#native-libraries-4) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Flutter / Dart](#flutter--dart-3)
+    - Workflow: [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-2)
+  - [Knowledge packs and prompts](#knowledge-packs-and-prompts)
+  - [Files and settings](#files-and-settings)
+  - [Staying safe](#staying-safe)
+- [Companion servers](#companion-servers)
+- [Working on it](#working-on-it)
+- [License](#license)
+
 ---
 
 ## The Python server (the PyPI package)
@@ -117,7 +138,7 @@ Every tool returns structured JSON with a `status` field (`ok`, `error`, `missin
 
 Heavy list outputs are token-conserved: a search, a strings dump, logcat and Frida script output are capped per call (default 200 lines, `ANDROID_RE_MCP_MAX_OUTPUT_LINES`) with the honest total kept and an actionable narrowing hint, so one call can't flood the model's context.
 
-**Static analysis (12)**
+#### Static analysis (12)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -134,7 +155,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `search_strings` | ripgrep with JSON output over any folder (a decompile, a dump, a HAR); capped per call with the honest total kept | ripgrep |
 | `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS | hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 
-**Bytecode deep-dive (3)**
+#### Bytecode deep-dive (3)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -142,7 +163,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `find_crypto_usage` | list every javax.crypto / java.security call site and which API it uses; same whole-APK analysis and cost as `analyze_code` | androguard |
 | `find_urls` | all URLs and hostnames from the DEX string table and assets (`include_assets`), sorted into api/auth endpoints | zip + DEX string table (no whole-APK analysis) |
 
-**Frida sessions (7)**
+#### Frida sessions (7)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -154,7 +175,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `frida_status` | frida version, devices, server responsiveness, current session state — the "am I attached?" no-op read | frida |
 | `objection_run` | run any objection command against a package; on a stealth-only device set `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337`, otherwise objection's USB discovery fails and the result names that remedy | objection |
 
-**Frida script library (3)**
+#### Frida script library (3)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -164,21 +185,21 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 
 The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the stealth endpoint (`127.0.0.1:31337`, where the root start command `frida_server_push` returns runs the server) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
 
-**Anti-detection (2)**
+#### Anti-detection (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (all six guard spellings accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command binds 127.0.0.1 on the device with an `adb forward` line for the host (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
 | `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 (`port`) when one is running, optionally loading a `script` (with `config` posted to it); if the server is not running, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
 
-**Process memory (2)**
+#### Process memory (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write failed) and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
-**Device control (11)**
+#### Device control (11)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -191,7 +212,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
 | `scrcpy_screenshot` | capture a PNG of the current screen from `serial` | adb only |
 
-**Network (6)**
+#### Network (6)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -209,7 +230,9 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 
 After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still need `ssl_kill_switch`.
 
-**ProxyPin — on-device capture via its built-in MCP (4 tools).** ProxyPin (installed app, `com.network.proxy`) runs its own MCP server on the phone (`127.0.0.1:9127/mcp`, bearer token, 43 tools: flows, full-text body search, WebSocket frames, breakpoints, rewrite rules, JS rules, replay). This server bridges it — no second MCP client needed:
+#### ProxyPin (4)
+
+On-device capture through ProxyPin's built-in MCP. ProxyPin (installed app, `com.network.proxy`) runs its own MCP server on the phone (`127.0.0.1:9127/mcp`, bearer token, 43 tools: flows, full-text body search, WebSocket frames, breakpoints, rewrite rules, JS rules, replay). This server bridges it — no second MCP client needed:
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -220,7 +243,7 @@ After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still n
 
 Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d15072e967898d36f4bafae3389b64c58da4335fbe571166`); other running builds are reported as a pin mismatch, not refused. Its CA (`CN=ProxyPin CA`, staged as `243f0bfb.0` in the same `mitm-ca-system` module as the mitmproxy CA) makes ProxyPin's MITM system-trusted — a freshly pulled `ca.crt` can be staged the same way with `mitm_install_ca`. The token lives durably in `~/.config/android-re-mcp/config.toml` under `[proxypin]` (keep that file chmod 600 — the server warns when it holds secrets and is group/world-readable).
 
-**Patching and signing (4)**
+#### Patching and signing (4)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -229,7 +252,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `apk_sign` | sign with uber-apk-signer (debug keystore or your `[signing]` config) | java, signer jar |
 | `apk_rebuild_sign` | apktool build + sign in one step | apktool, java, signer jar |
 
-**Native libraries (4)**
+#### Native libraries (4)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -238,7 +261,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_disasm` | radare2 disassembly of `target` (asm, `mode` graph/pseudocode), bounded by `n_instructions`; `target` takes a symbol, an `0x` offset, or a symbol with a trailing `@plt` — bare `@`/`@@` are radare2 operators and are refused | radare2 |
 | `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper |
 
-**Native ELF security & code search (5)**
+#### Native ELF security & code search (5)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -248,7 +271,9 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_crypto_constants` | AES s-box, SHA-1/MD5/SHA-256/SHA-512 IVs (big- and little-endian), MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
 
-**DEX surgery (11)** — through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.6.1; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035)
+#### DEX surgery (11)
+
+Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.6.1; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -264,14 +289,14 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `dex_validate` | dex-level diagnostics — the analog of smali_diagnostics, from DexFile's ClassPath/analysis package: duplicate classes, super-is-interface, member-reference resolution errors, per-method analysis failures; references whose hierarchy leaves the dex are counted `references_unknown`, never flagged; `issues_total`/`truncated` keep caps honest; optional `api`/`era` pin the read ladder. | dexfile-cli.jar |
 | `dex_merge` | merge multiple dex files into one (reverse of `dex_split`): class-collision detection, era-consistent target, `allow_cdex` opt-in for standalone cdex output; 64K failures name the section and suggest sharding the inputs; optional `api`/`era`/`allow_ambiguous`. | dexfile-cli.jar |
 
-**Deobfuscation & JNI binding (2)**
+#### Deobfuscation & JNI binding (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `mapping_lookup` | resolve observed (obfuscated) R8/ProGuard symbols against `mapping_path` (absolute mapping.txt): `class_name` (the raw DEX name), `method_name` + `descriptor` (DEX prototype — required to disambiguate overloads; a name match whose descriptor does not verify is never `mapped`), `field_name` + `field_type`, `max_candidates`; statuses are facts (mapped / ambiguous with candidates + reason / unmapped), the mapping identity (sha256, header facts incl. `pg_map_id`) and a bounded malformed-line sample always come back; files without class records are refused. `dex_read_class_outline` and `dex_read_pseudocode` accept `mapping_path` (pseudocode also `descriptor`) to attach the clearly-marked `mapping` block — the code text keeps the raw names | nothing |
 | `jni_bindings` | link `apk_path`'s ACC_NATIVE declarations (root classes*.dex, with dex indices) to JNI candidates in the bundled ELF libraries: exports matching the JNI derivation rules (short form; `__`-suffixed long form with `Ljava_lang_String_2`/`_3B`-style escapes for overloads) plus static JNINativeMethod-shaped pointer rows from the libraries' data sections. `abis`/`library_paths` scope the scan, `class_name`/`method_names`/`descriptors` filter rows (class filters never narrow table attribution). matched = candidate presence observed, never uniqueness/registration/invocation; partial scans turn absence into `unknown`; table rows attribute uniquely only for a (name, descriptor) pair unique in the complete inventory — ambiguous across classes, unknown pointers stay unknown | androguard, pyelftools |
 
-**APK/zip surgery & checks (9)**
+#### APK/zip surgery & checks (9)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -285,7 +310,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `resource_read` | resolve concrete variants: ids (`0x7f13010b`) or type/name refs (`string/app_name`) → per-config values, `@ref` chains followed to `resolve_depth` | nothing |
 | `resource_xref` | find where `resource_id` is used: hex grep across an apktool decompile (smali + res xml) | androguard (name-form ids), an apktool decompile |
 
-**Native ELF patching (3)**
+#### Native ELF patching (3)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -293,7 +318,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_patch_string` | patch a UTF-8 string inside a .so: zero-padded to the original length, `expected_text` guarded; an `so_path` source patches in place (`.bak` first), an APK source refuses in-place and requires `output_path`; `abi` selects the APK entry and `padding_mode` controls padding | nothing |
 | `native_patch_instructions` | keystone-assembled replacement instructions at a virtual address: `expected_hex` guarded, arch-correct NOP padding (Thumb at odd ARM addresses), BSS/zero-fill addresses refused; an `so_path` source patches in place (`.bak` first), an APK source requires `output_path`; `abi` selects the APK entry and `padding_mode` controls padding | keystone-engine (`[native]` extra) |
 
-**Flutter / Dart (3)**
+#### Flutter / Dart (3)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -301,20 +326,20 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
 | `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols as per-library asm, object-pool dumps, an IDA names script and a Frida template; `output_dir` selects the target | blutter clone |
 
-**RASP assessment (2)**
+#### RASP assessment (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `rasp_identify` | vendor fingerprinting (Guardsquare, Arxan, Promon, Zimperium, custom) from APK entry names and apkid, plus a full native-library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime identification, stripped/packed section-table signals | optional apkid |
 | `rasp_bypass` | returns a ready Frida script for a vendor (`rasp_type`: guardsquare/arxan/promon/zimperium/custom) and a protection (`protection`: root_detection, ssl_pinning, frida_detection, integrity, emulator) | nothing |
 
-**Per-target notes (2)**
+#### Per-target notes (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `memory_read` / `memory_write` | session notes per package, pre-seeded with a findings template so follow-up sessions can resume | nothing |
 
-**Setup (2)**
+#### Setup (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
