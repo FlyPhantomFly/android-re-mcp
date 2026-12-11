@@ -12,7 +12,7 @@ ruff check python && pytest python/tests
 The server needs Python 3.11 or newer. There is no formatter run over the code, so match the style around your change; `ruff check python` must pass. CI runs ruff, the schema and docs-sync checks and pytest on Python 3.11 and 3.13, plus a job that runs the jar-gated tests against the pinned dexfile-cli and APKEditor jars.
 
 ## How the Python server is laid out
-`python/src/android_re_mcp/server.py` owns the tool list: every tool has a schema entry and a dispatch entry. The work happens in `python/src/android_re_mcp/handlers/` — one module per area (`static.py` for apktool/androguard/apkleaks/quark, `dynamic.py` for Frida, `network.py` for mitmproxy, `device.py` for adb, and so on). Shared helpers live beside them: `paths.py` (scratch/data folders), `guard.py` (path validation), and `apkscan.py` (the zero-dependency APK byte-scanning machinery: size caps, printable strings, the pattern scanner).
+`python/src/android_re_mcp/server.py` owns the tool list: every tool has a schema entry and a dispatch entry. The work happens in `python/src/android_re_mcp/handlers/` — one module per area (`static.py` for apktool/androguard/apkleaks/quark, `dynamic.py` for Frida, `network.py` for mitmproxy, `device.py` for adb, and so on). Shared helpers: `paths.py` (scratch/data folders) and `guard.py` (path validation) sit in the package root, and `handlers/apkscan.py` holds the zero-dependency APK byte-scanning machinery (size caps, printable strings, the pattern scanner).
 
 ## Adding a tool
 1. Create or extend a handler module and add a method that takes `args: dict` and returns `{"status": ..., "tool": ..., "output": ...}` (`ok` / `error` / `missing_tool`).

@@ -56,7 +56,7 @@ tests; any quoted number is environment-specific.
 ### 3. Pair each gated test
 
 For each `ROUNDTRIP` test, find the jar-free test that covers the same handler
-path. The new `python/tests/test_dex_passthrough.py` covers the argv surface of the
+path. `python/tests/test_dex_passthrough.py` covers the argv surface of the
 seven flag-bearing CLI dex tools, so `dex_patch`/`dex_assemble`/`dex_split`/
 `dex_merge`/`dex_validate` now have jar-free siblings; `dex_extract` and
 `dex_read_class_outline` keep their path arguments in the round-trip tests. If a new gated test has no sibling, list it as a
@@ -77,14 +77,17 @@ Give a table of markers, test counts, and results with and without the jar,
 followed by gaps and weak assertions. Do not present a no-jar run as proof of
 jar behavior.
 
-## CI suggestion
+## Adding a jar-gated test
 
-Run two jobs:
+A new gated test needs three things, or CI and `test_jar_skip_guard.py` fail:
 
-- without the jar: only jar-free tests run; print the skip count with `-rs`;
-- with the jar built/downloaded from the pinned release: require every
-  `ROUNDTRIP` test to run; fail if any skips, so a broken download cannot pass
-  silently.
+- a module-level alias built with `jar_gated(...)` from `python/tests/jar_gate.py` (as `ROUNDTRIP` in `test_dex_tools.py`), used as the test's marker;
+- its node id on a line of `scripts/jar_gated_required.txt`;
+- the `jar-gated: N` count bumped in `python/tests/test_skill_scripts.py`.
+
+## In CI
+
+`ci.yml` runs the matrix job without the jar (every gated test skips) and a `jar-gated` job that installs the SHA-verified pinned jars and runs `scripts/check_jar_skips.py --require-run scripts/jar_gated_required.txt`, so a listed test that skips fails the build.
 
 ## References
 

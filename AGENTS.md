@@ -25,8 +25,11 @@ cd python && PYTHONPATH=src python -m pytest tests -q
 Other standing checks (run from the repo root with that interpreter):
 
 ```bash
+ruff check python
+python scripts/check_schema_structure.py --repo . --strict-drift
 python scripts/check_docs_sync.py --repo .
-python scripts/check_schema_structure.py --repo .
+python scripts/check_docs_sync.py --repo . --strict-review
+python scripts/check_docs_sync.py --repo . --all-properties --ratchet scripts/docs_sync_ratchet.json
 python .opencode/skills/android-re-mcp-audit/scripts/check_tool_registry.py --repo .
 python .opencode/skills/android-re-mcp-audit/scripts/check_test_hygiene.py --repo .
 python .opencode/skills/android-re-mcp-release-check/scripts/release_check.py --repo .
@@ -37,7 +40,7 @@ python .opencode/skills/android-re-mcp-release-check/scripts/release_check.py --
 ## Device work
 
 - adb serial `f982678d` (Android 16, API 36, arm64-v8a, KernelSU root, SELinux Enforcing). Always pass `-s f982678d` or the tool's `serial`.
-- Frida: one server, the stealth `msgsvc` started by `~/tools/setup_device.sh` on port 31337 (root, `adb forward tcp:31337 tcp:31337`). The MCP tools are stealth-first — they probe `127.0.0.1:31337` and only fall back to USB/27042 when it is not answering. Do not run a second stock server. Pushing a server does not start it; keep the returned root start command alive. `frida_status` is the cheap liveness probe.
+- Frida: one server, the stealth `msgsvc` started as root with the start command `frida_server_push` returns, on port 31337 (root, `adb forward tcp:31337 tcp:31337`). The MCP tools are stealth-first — they probe `127.0.0.1:31337` and only fall back to USB/27042 when it is not answering. Do not run a second stock server. Pushing a server does not start it; keep the returned root start command alive. `frida_status` is the cheap liveness probe.
 - Read-only first: `adb_devices`, `check_tools`, `frida_status`. Tools that install, push, patch, reboot or stage a CA change the device — say what you are about to do and verify the effect afterward.
 - Record device state with every dynamic capture: root, SELinux, Frida version, spawn vs attach, app build.
 - The system-CA module is `/data/adb/modules/mitm-ca-system`; staging is additive. `reboot: true` only when the user asked for it.

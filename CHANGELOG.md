@@ -4,6 +4,7 @@
 
 ### Changed
 - The README opens with a table of contents, and each tool group is now a heading, so every section and tool table can be linked directly.
+- Docs now match the code. The README lists every `status` value (`warning`, `degraded` and `manual_required` were missing), and the `dex_extract` row no longer promises that nothing is overwritten: the pinned dexfile-cli 0.6.1 still overwrites on aliased or part-named entries and fails the whole extract on a corrupt 041 container. `AGENTS.md` drops the private `setup_device.sh` and lists the full set of checks; CONTRIBUTING places `apkscan.py` in `handlers/`; the jar-gated skill explains the three places a new gated test is registered and describes the CI job that already exists; the routing skill no longer says `dex_assemble` rebuilds; `python/NOTICE.md` is unwrapped; the bug template's example version is 1.15.0.
 
 ## [1.15.0] - 2026-12-09
 
