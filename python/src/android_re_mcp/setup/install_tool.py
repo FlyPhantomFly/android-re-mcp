@@ -42,8 +42,9 @@ _DEXFILE_CLI_VERSION = "0.6.2"
 # check_tools rows so a bump cannot leave a stale version in one place.
 _UBER_APK_SIGNER_VERSION = "1.3.0"
 _APKEDITOR_VERSION = "1.4.9"
+_SCRCPY_VERSION = "5.1"
 
-# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.6.2 hash on 2026-12-10 — built from the tagged commit, reproducible with JDK 17 on Linux; the rest on 2026-11-02).
+# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.6.2 hash on 2026-12-10 — built from the tagged commit, reproducible with JDK 17 on Linux; the scrcpy 5.1 hash on 2026-12-11; the rest on 2026-11-02).
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
         f"https://github.com/iBotPeaches/Apktool/releases/download/v{_APKTOOL}/apktool_{_APKTOOL}.jar",
@@ -71,8 +72,9 @@ _PINNED: dict[str, tuple[str, str]] = {
         "db9bbbc538e33abfb057c7757ae5d6c1f16a05fdc0d13af8a5a67ea31faaba0c",
     ),
     "scrcpy-win.zip": (
-        "https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-win64-v5.0.1.zip",
-        "b12a2c4ee8be317422451fc7dcf8ee20a71b5ea7ef9ad73ddd825a25316227a5",
+        f"https://github.com/Genymobile/scrcpy/releases/download/"
+        f"v{_SCRCPY_VERSION}/scrcpy-win64-v{_SCRCPY_VERSION}.zip",
+        "c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4",
     ),
     "dexfile-cli.jar": (
         f"https://github.com/FlyPhantomFly/dexfile-cli/releases/download/"
@@ -284,7 +286,7 @@ def _install_scrcpy() -> dict:
 
     def run() -> dict:
         _download_zip("scrcpy-win.zip", tools_dir() / "scrcpy")
-        return {"status": "ok", "message": "scrcpy 5.0.1 installed and verified"}
+        return {"status": "ok", "message": f"scrcpy {_SCRCPY_VERSION} installed and verified"}
 
     return _result(run)
 

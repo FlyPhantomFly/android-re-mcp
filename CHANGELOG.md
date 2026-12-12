@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Pinned scrcpy 5.1 for Windows (`c605b06a…`), up from 5.0.1; the setup plan now carries the new URL and hash.
+
 ## [1.15.1] - 2026-12-10
 
 ### Changed

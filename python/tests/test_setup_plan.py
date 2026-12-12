@@ -87,6 +87,14 @@ def test_plan_jar_steps_carry_the_pin(empty_tools, clean_check):
         installer.build_setup_plan())
 
 
+def test_scrcpy_pin_uses_the_shared_version():
+    url, digest = installer._PINNED["scrcpy-win.zip"]
+    version = installer._SCRCPY_VERSION
+    assert url == ("https://github.com/Genymobile/scrcpy/releases/download/"
+                   f"v{version}/scrcpy-win64-v{version}.zip")
+    assert len(digest) == 64
+
+
 def test_plan_performs_no_filesystem_or_network_mutation(empty_tools, clean_check, monkeypatch):
     tools_dir = empty_tools
     tools_dir.mkdir(parents=True, exist_ok=True)
