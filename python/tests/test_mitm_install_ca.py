@@ -173,7 +173,7 @@ def test_missing_module_is_an_honest_error(env, fake_device, fake_openssl):
     dev = fake_device(module_present=False)
     out = NetworkHandler().mitm_install_ca({"pem_path": str(env)})
     assert out["status"] == "error"
-    assert "bapirex/mitm-ca-system" in out["error"]
+    assert "FlyPhantomFly/mitm-ca-system" in out["error"]
     assert not any(c[0] == "push" for c in dev.calls)
 
 

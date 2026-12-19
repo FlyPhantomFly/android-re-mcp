@@ -31,6 +31,7 @@ One package, on PyPI as `android-re-mcp`.
   - [Files and settings](#files-and-settings)
   - [Staying safe](#staying-safe)
 - [Companion servers](#companion-servers)
+  - [MCP server suite](#mcp-server-suite)
 - [Working on it](#working-on-it)
 - [License](#license)
 
@@ -42,7 +43,7 @@ One package, on PyPI as `android-re-mcp`.
 
 `pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **97 tools over one Android target at a time**:
 
-- **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier.
+- **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
 - **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, mirror the screen with scrcpy, and take screenshots.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
@@ -144,7 +145,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | --- | --- | --- |
 | `apk_decompile` | apktool decompile (smali + resources), or resources/smali only via `mode` | apktool |
 | `apk_decompile_java` | jadx decompile to Java source; falls back to apktool (smali) when jadx is unavailable, flagged with `engine` + note | jadx (apktool fallback) |
-| `apk_identify` | apkid: packers, obfuscators, compilers, anti-tamper | apkid |
+| `apk_identify` | apkid: packers, obfuscators, compilers, anti-tamper (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray)) | apkid |
 | `apk_scan_secrets` | apkleaks: hardcoded keys and credentials, report saved as JSON | apkleaks |
 | `apk_analyze_full` | runs apkid + apkleaks + manifest + quark in one call, adds framework guess and protection tier | apkid, apkleaks, androguard, (quark-engine) |
 | `apk_diff` | two builds side by side: identity/SDK levels, security flags, permission and exported-component deltas, native-library sha256 changes, optional `skip_secrets` secret deltas, archive inventory | androguard (manifest section); everything else stdlib |
@@ -226,11 +227,11 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 **HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, and it needs root with KernelSU:
 
 1. Run `mitm_start` once: mitmdump creates its CA in `~/.mitmproxy/mitmproxy-ca-cert.pem` of the server's HOME (that HOME must stay stable — the CA on the device must keep matching it).
-2. Install it as a system CA with [bapirex/mitm-ca-system](https://github.com/bapirex/mitm-ca-system), a KernelSU module (MIT; read its scripts before you install it): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+. Or let `mitm_install_ca` do this step: it stages and sha-verifies the PEM into the module's `certs/` dir, and with `reboot: true` reboots and verifies the merged store.
+2. Install it as a system CA with [FlyPhantomFly/mitm-ca-system](https://github.com/FlyPhantomFly/mitm-ca-system), a KernelSU module (MIT; read its scripts before you install it): at boot it copies the stock store, adds the staged CA, and bind-mounts the merged store over `/apex/com.android.conscrypt/cacerts` and `/system/etc/security/cacerts` — Android 14+ consults the APEX path, which older guides miss. Additive only; uninstall + reboot restores stock trust. Background: [mitmproxy's how-to](https://docs.mitmproxy.org/stable/howto/install-system-trusted-ca-android/) covers the emulator route; the APEX store is why the module approach is needed on Android 14+. Or let `mitm_install_ca` do this step: it stages and sha-verifies the PEM into the module's `certs/` dir, and with `reboot: true` reboots and verifies the merged store.
 
 After that, `mitm_read_flows` shows HTTPS flows. Certificate-pinned apps still need `ssl_kill_switch`.
 
-#### ProxyPin (4)
+#### [ProxyPin](https://github.com/wanghongenpin/proxypin) (4)
 
 On-device capture through ProxyPin's built-in MCP. ProxyPin (installed app, `com.network.proxy`) runs its own MCP server on the phone (`127.0.0.1:9127/mcp`, bearer token, 43 tools: flows, full-text body search, WebSocket frames, breakpoints, rewrite rules, JS rules, replay). This server bridges it — no second MCP client needed:
 
@@ -385,7 +386,25 @@ This server runs commands on your phone and your computer, so treat its tools wi
 
 Some capabilities are deliberately kept out of this package and paired with it as separate MCP servers — the token cost stays opt-in per project, and each tool keeps its own release cycle.
 
-**smali-lsp** ([github.com/surendrajat/smali-lsp](https://github.com/surendrajat/smali-lsp)) — a Language-Server-grade smali engine (224 Dalvik opcodes, inheritance-aware indexing) with a built-in MCP mode. It is the semantic layer this package deliberately does not reimplement: references, call graphs, workspace symbol search and — most valuably — `smali_diagnostics`, which reports *what the assembler or verifier would reject after a hand edit*. Wire it into the patching loop so a bad edit fails before `apk_rebuild_sign` burns a rebuild:
+### MCP server suite
+
+These companion MCP servers mirror the full reverse-engineering setup around `android-re-mcp`; each is a separate repository with its own tool schemas, so enable only the ones a session needs.
+
+| Server | Repository | What it adds |
+| --- | --- | --- |
+| `edbg` | [FlyPhantomFly/android-edbg-mcp](https://github.com/FlyPhantomFly/android-edbg-mcp) | On-device eDBG eBPF debugger over its MCP endpoint: attach by package/library, virtual-offset breakpoints, backtraces, memory dumps |
+| `unidbg` | [FlyPhantomFly/android-unidbg-mcp](https://github.com/FlyPhantomFly/android-unidbg-mcp) | unidbg Android native-library emulator: module/symbol lookup, breakpoints, `call_function`/`call_symbol`, tracing, memory edits |
+| `renef` | [FlyPhantomFly/android-renef-mcp](https://github.com/FlyPhantomFly/android-renef-mcp) | Renef Frida-like Lua instrumentation: attach/spawn, `renef_exec`, Java/native hooks, bundled scripts, backtrace, memory scan |
+| `hermes-mcp` | [SymbioticSec/hermes-decomp](https://github.com/SymbioticSec/hermes-decomp) (ships `hermes-decomp` and `hermes-mcp`; HBC v99 fix in [FlyPhantomFly/hermes-decomp](https://github.com/FlyPhantomFly/hermes-decomp)) | Hermes bytecode MCP/CLI: HBC 40-99 decompilation, disassembly, xrefs, callgraph, module views, secrets, patching |
+| `jadx` | [zinja-coder/jadx-mcp-server](https://github.com/zinja-coder/jadx-mcp-server) (headless-fallback fork: [FlyPhantomFly/jadx-mcp-server](https://github.com/FlyPhantomFly/jadx-mcp-server)) | JADX MCP: class/source/resource search, project comments, debug bridge (threads, stack frames, variables) |
+| `zword` | [sai2fast/zword](https://github.com/sai2fast/zword) | Whole-binary decompiler for agents (Rust): functions, callers, xrefs, strings, emulation, multi-format sweeps |
+| `rdx` | [FlyPhantomFly/rdx](https://github.com/FlyPhantomFly/rdx) | Native Rust APK/DEX decompiler with its own MCP server: reconstructed Java, manifest/resources, search, call navigation |
+| `rea` | [morluto/rea](https://github.com/morluto/rea) | Reverse-engineering toolkit and MCP server: local artifacts, native binaries, managed code, runtimes, persistent target sessions |
+| `ghidra-mcp` | [clearbluejar/pyghidra-mcp](https://github.com/clearbluejar/pyghidra-mcp) | Headless Ghidra through PyGhidra: import, decompile, disassemble, xrefs, symbols, strings, callgraphs, edits |
+| `ida-mcp` | [HexRaysSA/ida-mcp](https://github.com/HexRaysSA/ida-mcp) | Official Hex-Rays IDA MCP server: IDA database, function, xref, type and decompilation operations |
+| `smali-lsp` | [surendrajat/smali-lsp](https://github.com/surendrajat/smali-lsp) | Language-Server-grade smali engine with MCP mode: indexing, references, call graphs, workspace symbols, `smali_diagnostics` |
+
+**smali-lsp** — a Language-Server-grade smali engine (224 Dalvik opcodes, inheritance-aware indexing) with a built-in MCP mode. It is the semantic layer this package deliberately does not reimplement: references, call graphs, workspace symbol search and — most valuably — `smali_diagnostics`, which reports *what the assembler or verifier would reject after a hand edit*. Wire it into the patching loop so a bad edit fails before `apk_rebuild_sign` burns a rebuild:
 
 ```
 apk_decompile -> smali_index -> smali_patch edits -> smali_diagnostics -> apk_rebuild_sign

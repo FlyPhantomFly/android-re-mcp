@@ -339,7 +339,7 @@ class NetworkHandler:
                 "status": "error",
                 "tool": "mitm_install_ca",
                 "error": f"no KernelSU system-CA module at {module_dir} ({detail or 'ls failed'}). "
-                         "Install bapirex/mitm-ca-system first (README: HTTPS interception setup).",
+                         "Install FlyPhantomFly/mitm-ca-system first (README: HTTPS interception setup).",
             }
 
         already = _su(f"sha256sum {shlex.quote(module_dir + '/certs/' + cert_file)}")

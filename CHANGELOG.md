@@ -5,6 +5,7 @@
 ### Changed
 - Il2CppDumper pin moved from Perfare 6.7.46 to the c01ns fork's v108.0 net8 release (`4c47399a…`), which reads metadata v31, v39 and v108; `il2cpp_dump` and `check_tools` now need a .NET 8 runtime.
 - Pinned scrcpy 5.1 for Windows (`c605b06a…`), up from 5.0.1; the setup plan now carries the new URL and hash.
+- README: an MCP server suite table under Companion servers, links to FlyPhantomFly/mitm-ca-system (also in `mitm_install_ca`'s hint) and wanghongenpin/proxypin, and a note on the upcoming apk-xray analyzer.
 
 ## [1.15.1] - 2026-12-10
 
