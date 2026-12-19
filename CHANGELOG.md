@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `vuln-sweep` MCP prompt and `knowledge://vuln-sweep` resource: an OWASP Mobile Application Security (MAS) sweep anchored to the current MASVS v2.1.0 controls, MASWE v1.0.0 stable weakness IDs (78) and MASTG v2.0.0 atomic tests (master 2026-12-18; placeholder tests flagged), mapped per MASVS category to the existing tools (`apk_analyze_full`, `manifest_parse`, `apk_scan_secrets`, `android_google_services`, `find_urls`, `android_api_extractor`, `search_strings`, `dex_read_pseudocode`, `analyze_code`, `find_crypto_usage`, `resource_*`, `elf_checksec`, `native_crypto_constants`, `apk_read_signature`, `zip_test`, `apk_diff`, `quark_scan`, the `frida_run_script` monitors, `mitm_*`, `adb_*`), with evidence/provenance reporting rules and explicit limits (no backend authz testing, no dependency SBOM/CVE lookup, Java-only `find_crypto_usage` reach, partial-scan and `missing_tool` honesty). README now lists six resources and eight prompts.
+
 ## [1.16.1] - 2026-12-19
 
 ### Changed

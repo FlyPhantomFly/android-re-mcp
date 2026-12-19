@@ -67,6 +67,48 @@ def test_resources_and_prompts(tmp_path):
     assert resources and prompts
 
 
+def test_knowledge_files_and_vuln_sweep_surface(tmp_path):
+    from android_re_mcp.server import KNOWLEDGE_DIR, PROMPT_DEFS, RESOURCE_DEFS
+
+    for _uri, filename, _desc in RESOURCE_DEFS:
+        path = KNOWLEDGE_DIR / filename
+        assert path.is_file() and path.read_text(encoding="utf-8").strip()
+    for _name, _desc, filename in PROMPT_DEFS:
+        path = KNOWLEDGE_DIR / filename
+        assert path.is_file() and path.read_text(encoding="utf-8").strip()
+
+    async def go(s):
+        resources = [(str(r.uri), r.description or "") for r in (await s.list_resources()).resources]
+        prompts = {p.name for p in (await s.list_prompts()).prompts}
+        resource = await s.read_resource("knowledge://vuln-sweep")
+        prompt = await s.get_prompt("vuln-sweep")
+        return resources, prompts, resource, prompt
+
+    resources, prompts, resource, prompt = asyncio.run(_session_run(_env(tmp_path), go))
+    assert any(
+        uri == "knowledge://vuln-sweep" and "OWASP MAS" in desc
+        for uri, desc in resources
+    )
+    assert "vuln-sweep" in prompts
+    text = resource.contents[0].text
+    assert prompt.messages[0].content.text == text
+    assert "MASVS v2.1.0" in text and "MASWE v1.0.0" in text and "MASTG v2.0.0" in text
+    assert "2024" not in text and "Mobile Top 10" not in text
+    for category in (
+        "### MASVS-STORAGE",
+        "### MASVS-CRYPTO",
+        "### MASVS-AUTH",
+        "### MASVS-NETWORK",
+        "### MASVS-PLATFORM",
+        "### MASVS-CODE",
+        "### MASVS-RESILIENCE",
+        "### MASVS-PRIVACY",
+    ):
+        assert category in text
+    assert "MASWE-0004" in text and "MASTG-TEST-0364" in text
+    assert "find_crypto_usage" in text and "elf_checksec" in text and "storage_monitor" in text
+
+
 def test_stdio_stdout_is_protocol_only_and_logs_go_to_stderr(tmp_path):
     import subprocess
 

@@ -49,7 +49,7 @@ One package, on PyPI as `android-re-mcp`.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
 - **Patching and signing** — edit smali in a decompiled folder, embed a Frida gadget so you can hook a non-rooted device, rebuild with apktool and sign with uber-apk-signer using your keystore or the debug one.
 - **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Blutter and engine-version detection for Flutter, Hermes bytecode decoding (hermes-decomp) for React Native, Il2CppDumper for Unity.
-- **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and five knowledge packs served as MCP resources, with seven guided prompts built on them (assessments, bypass escalation ladders, common mistakes).
+- **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and six knowledge packs served as MCP resources, with eight guided prompts built on them (assessments, vulnerability sweeps, bypass escalation ladders, common mistakes).
 
 An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
 
@@ -133,7 +133,7 @@ Ask in plain language, and the assistant picks the tools. Some prompts and what 
 - "Decode this React Native app's Hermes bundle and find the login request." (`apk_identify`, `hermes_decode`, `search_strings`)
 - "Open the app, sign in with the test account and wait for the home screen." (`adb_ui_dump`, `ui_tap_text`, `ui_text`, `ui_wait_for`)
 
-The server also carries seven guided prompts (`master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`) and keeps per-app notes so a later session can pick up where the last one stopped (`memory_read`, `memory_write`).
+The server also carries eight guided prompts (`master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`) and keeps per-app notes so a later session can pick up where the last one stopped (`memory_read`, `memory_write`).
 
 ### The tool set
 
@@ -360,7 +360,7 @@ Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_
 
 ### Knowledge packs and prompts
 
-Five MCP **resources**: `knowledge://detection-patterns` (root/Frida/emulator/integrity checks and their counters), `knowledge://bypass-playbooks` (escalation ladders), `knowledge://framework-fingerprints` (React Native, Flutter, Unity, Xamarin from artefacts), `knowledge://crypto-patterns` (hardcoded keys, weak IVs, insecure ciphers) and `knowledge://common-mistakes`. Seven MCP **prompts** wrap the same packs: `master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`. Your client's prompt picker lists them; they cost nothing to call.
+Six MCP **resources**: `knowledge://detection-patterns` (root/Frida/emulator/integrity checks and their counters), `knowledge://bypass-playbooks` (escalation ladders), `knowledge://framework-fingerprints` (React Native, Flutter, Unity, Xamarin from artefacts), `knowledge://crypto-patterns` (hardcoded keys, weak IVs, insecure ciphers), `knowledge://common-mistakes` and `knowledge://vuln-sweep` (OWASP MAS checklist: MASVS controls, MASWE v1.0.0 weaknesses and MASTG v2.0.0 tests mapped to the tools). Eight MCP **prompts** guide the same workflows: `master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`. Your client's prompt picker lists them; they cost nothing to call.
 
 Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unpinning`, `root_detection_bypass`, `frida_detection_bypass`, `crypto_monitor`, `memory_scan`, `method_tracer`, `trace_class`, `storage_monitor`, `network_monitor`, `dex_dump`) — every one accepts live config: post or send `{type:'config', ...}` (UPPER-case keys as shown by `frida_list_scripts` usage strings; lowercase accepted too; the older multi-unpin/dex-dump scripts accept a no-op config). Drop your own script into `~/.local/share/android-re-mcp/frida_scripts` using the same catalogue filename and yours is used instead of the shipped one.
 

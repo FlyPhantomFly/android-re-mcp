@@ -2080,6 +2080,11 @@ RESOURCE_DEFS = [
         "common-mistakes.md",
         "Common mistakes made by junior pentesters on Android assessments",
     ),
+    (
+        "knowledge://vuln-sweep",
+        "vuln-sweep.md",
+        "OWASP MAS vulnerability-sweep checklist (MASVS v2.1.0, MASWE v1.0.0, MASTG v2.0.0) mapped to android-re-mcp tools",
+    ),
 ]
 
 # ---------------------------------------------------------------------------
@@ -2096,6 +2101,11 @@ PROMPT_DEFS = [
         "first-look",
         "Ordered checklist for any new APK before running tools",
         "first-look.md",
+    ),
+    (
+        "vuln-sweep",
+        "OWASP MAS vulnerability sweep (MASVS controls, MASWE weaknesses, MASTG v2 tests) mapped to the static and device tools",
+        "vuln-sweep.md",
     ),
     (
         "rasp-assess",
