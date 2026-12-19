@@ -273,16 +273,18 @@ def _check_aapt2() -> ToolStatus:
 
 
 def _check_hermes_decoder() -> ToolStatus:
-    """hermes_decode tries hbc-decompiler (the hermes-dec pip package) first, then hbctool."""
+    """hermes_decode tries hermes-decomp first, then hbc-decompiler (hermes-dec), then hbctool."""
     used_by = ["hermes_decode"]
-    for name in ("hbc-decompiler", "hbctool"):
+    for name in ("hermes-decomp", "hbc-decompiler", "hbctool"):
         found = find_cli(name)
         if found:
-            return ToolStatus(name="hermes decoder", kind="python", available=True, path=found, used_by=used_by)
+            kind = "binary" if name == "hermes-decomp" else "python"
+            return ToolStatus(name="hermes decoder", kind=kind, available=True, path=found, used_by=used_by)
     return ToolStatus(
-        name="hermes decoder", kind="python", available=False, used_by=used_by,
-        error="neither hbc-decompiler nor hbctool is on PATH",
-        install_hint="pip install hermes-dec (installs hbc-decompiler) into the server's environment",
+        name="hermes decoder", kind="binary", available=False, used_by=used_by,
+        error="none of hermes-decomp, hbc-decompiler or hbctool is on PATH",
+        install_hint="install hermes-decomp (https://github.com/SymbioticSec/hermes-decomp) or "
+                     "pip install hermes-dec (installs hbc-decompiler) into the server's environment",
     )
 
 

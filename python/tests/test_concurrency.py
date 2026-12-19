@@ -8,11 +8,12 @@ letting them race on shared state.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
 
-from android_re_mcp.handlers.device import DeviceHandler
+from android_re_mcp.handlers.device import DeviceHandler, HermesHandler
 from android_re_mcp.handlers.dynamic import DynamicHandler
 from android_re_mcp.handlers.network import NetworkHandler
 from android_re_mcp.server import _run_tool
@@ -105,6 +106,7 @@ def test_stateful_flag_is_set_on_the_stateful_classes_and_lambdas_are_free():
     assert DynamicHandler._SERIALIZE is True
     assert NetworkHandler._SERIALIZE is True
     assert DeviceHandler._SERIALIZE is True
+    assert HermesHandler._SERIALIZE is True
     # plain function/lambda dispatches have no bound _SERIALIZE
     assert getattr(lambda _a: {}, "_SERIALIZE", False) is False
 
@@ -128,3 +130,150 @@ def test_handler_exception_is_reported_not_raised():
     res = asyncio.run(_run_tool("boom", {}, {"boom": boom}, {}))
     assert res.isError is False
     assert _result(res) == {"status": "error", "tool": "boom", "error": "RuntimeError: kaboom"}
+
+
+def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):
+    """A long hermes_decode must not head-of-line block adb/logcat/UI tools."""
+    from mcp import types
+
+    from android_re_mcp.server import create_server
+
+    monkeypatch.delenv("ANDROID_RE_MCP_ALLOWED_DIRS", raising=False)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_hermes_decode(self, args: dict) -> dict:
+        started.set()
+        assert release.wait(5.0), "test never released slow hermes_decode"
+        return {
+            "status": "ok",
+            "tool": "hermes_decode",
+            "output": {"decoder": "slow-stub"},
+        }
+
+    def fast_adb_shell(self, args: dict) -> dict:
+        return {"status": "ok", "tool": "adb", "output": {"stdout": "ok\n", "stderr": ""}}
+
+    def fast_logcat_read(self, args: dict) -> dict:
+        return {"status": "ok", "tool": "adb", "output": {"lines": [], "count": 0}}
+
+    def fast_ui_dump(self, args: dict) -> dict:
+        return {"status": "ok", "tool": "adb_ui_dump", "output": {"element_count": 0}}
+
+    monkeypatch.setattr(DeviceHandler, "hermes_decode", slow_hermes_decode)
+    monkeypatch.setattr(DeviceHandler, "adb_shell", fast_adb_shell)
+    monkeypatch.setattr(DeviceHandler, "adb_logcat_read", fast_logcat_read)
+    monkeypatch.setattr(DeviceHandler, "adb_ui_dump", fast_ui_dump)
+
+    server = create_server()
+    caller = server.request_handlers[types.CallToolRequest]
+
+    def request(name: str, args: dict):
+        return types.CallToolRequest(
+            method="tools/call",
+            params=types.CallToolRequestParams(name=name, arguments=args),
+        )
+
+    async def go():
+        decode_task = asyncio.create_task(
+            caller(request("hermes_decode", {"bundle_path": str(tmp_path / "bundle.hbc")}))
+        )
+        try:
+            deadline = time.monotonic() + 2.0
+            while not started.is_set() and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert started.is_set(), "slow hermes_decode never started"
+
+            calls = [
+                ("adb_shell", {"command": "true", "serial": "test-serial"}),
+                ("adb_logcat_read", {"lines": 5}),
+                ("adb_ui_dump", {"serial": "test-serial"}),
+            ]
+            results = []
+            call_started = time.monotonic()
+            for name, args in calls:
+                res = await asyncio.wait_for(caller(request(name, args)), timeout=1.0)
+                results.append((name, res.root))
+            elapsed = time.monotonic() - call_started
+            assert not decode_task.done(), "slow decode finished before device calls"
+            assert elapsed < 1.0, f"device MCP tools blocked behind hermes_decode: {elapsed:.2f}s"
+
+            release.set()
+            decode_res = (await asyncio.wait_for(decode_task, timeout=2.0)).root
+            return elapsed, results, decode_res
+        finally:
+            release.set()
+
+    elapsed, results, decode_res = asyncio.run(go())
+    assert elapsed < 1.0
+    for name, result in results:
+        assert result.isError is False, (name, result)
+        assert _result(result)["status"] == "ok"
+    assert decode_res.isError is False
+    assert _result(decode_res) == {
+        "status": "ok",
+        "tool": "hermes_decode",
+        "output": {"decoder": "slow-stub"},
+    }
+
+
+def test_hermes_decode_jobs_serialize_on_their_own_queue(monkeypatch, tmp_path):
+    """Two decompiles serialize with each other, but not with device tools."""
+    monkeypatch.delenv("ANDROID_RE_MCP_ALLOWED_DIRS", raising=False)
+    intervals: list[tuple[float, float]] = []
+    active = 0
+    lock = threading.Lock()
+
+    def slow_hermes_decode(self, args: dict) -> dict:
+        nonlocal active
+        with lock:
+            active += 1
+            assert active == 1, "hermes_decode jobs overlapped"
+            start = time.monotonic()
+        time.sleep(0.25)
+        with lock:
+            end = time.monotonic()
+            intervals.append((start, end))
+            active -= 1
+        return {"status": "ok", "tool": "hermes_decode", "output": {"ok": True}}
+
+    def fast_adb_shell(self, args: dict) -> dict:
+        return {"status": "ok", "tool": "adb", "output": {"stdout": "ok\n", "stderr": ""}}
+
+    monkeypatch.setattr(DeviceHandler, "hermes_decode", slow_hermes_decode)
+    monkeypatch.setattr(DeviceHandler, "adb_shell", fast_adb_shell)
+
+    device = DeviceHandler()
+    hermes = HermesHandler(device)
+    dispatch = {
+        "hermes_decode": hermes.hermes_decode,
+        "adb_shell": device.adb_shell,
+    }
+    pools: dict = {}
+
+    async def go():
+        first = asyncio.create_task(
+            _run_tool("hermes_decode", {"bundle_path": str(tmp_path / "a.hbc")}, dispatch, pools)
+        )
+        await asyncio.sleep(0.05)
+        second = asyncio.create_task(
+            _run_tool("hermes_decode", {"bundle_path": str(tmp_path / "b.hbc")}, dispatch, pools)
+        )
+        await asyncio.sleep(0.05)
+        adb_started = time.monotonic()
+        adb_res = await asyncio.wait_for(
+            _run_tool("adb_shell", {"command": "true"}, dispatch, pools), timeout=0.5
+        )
+        adb_elapsed = time.monotonic() - adb_started
+        first_res, second_res = await asyncio.wait_for(
+            asyncio.gather(first, second), timeout=2.0
+        )
+        return adb_elapsed, adb_res, first_res, second_res
+
+    adb_elapsed, adb_res, first_res, second_res = asyncio.run(go())
+    assert adb_elapsed < 0.2, f"adb blocked behind decompiles: {adb_elapsed:.2f}s"
+    assert adb_res.isError is False and _result(adb_res)["status"] == "ok"
+    assert first_res.isError is False and second_res.isError is False
+    assert len(intervals) == 2
+    ordered = sorted(intervals)
+    assert ordered[1][0] >= ordered[0][1] - 0.02, intervals

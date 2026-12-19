@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import queue
+import re
 import subprocess
 import threading
 import time
@@ -22,10 +23,33 @@ logger = logging.getLogger(__name__)
 
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers.caps import output_cap
+from android_re_mcp.guard import HBC_MODULES_PATTERN
+from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
 from android_re_mcp.clitools import find_cli
 from android_re_mcp.paths import scratch_dir
 
 _TIMEOUT = 120
+# Full-bundle decompile of large HBC bundles (e.g. IRS v99, 50k functions) takes >7 min;
+# give hermes-decomp a longer budget than the hbc-decompiler/hbctool fallbacks.
+_HERMES_DECOMP_TIMEOUT = 900
+_MODULES_RE = re.compile(HBC_MODULES_PATTERN)
+
+
+def _parse_int_arg(value, name: str, lo: int, hi: int) -> tuple[Optional[int], Optional[str]]:
+    """Coerce a handler argument to an int in [lo, hi], or explain the refusal."""
+    if value is None:
+        return None, f"'{name}' is required"
+    if isinstance(value, bool):
+        return None, f"'{name}' must be an integer"
+    if isinstance(value, int):
+        number = value
+    elif isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+        number = int(value.strip())
+    else:
+        return None, f"'{name}' must be an integer"
+    if not lo <= number <= hi:
+        return None, f"'{name}' must be between {lo} and {hi}"
+    return number, None
 
 
 def _check_adb() -> bool:
@@ -344,18 +368,41 @@ class DeviceHandler:
 
         Strategy:
           1. Extract the .bundle file from the APK
-          2. Run hbc-decompiler (the pip `hermes-dec` package's console
-             script) to produce readable JS
-          3. Fall back to hbctool if hbc-decompiler is unavailable
+          2. Run hermes-decomp (the Rust HBC 40-99 CLI) to produce readable JS
+          3. Fall back to hbc-decompiler (the pip `hermes-dec` package's
+             console script)
+          4. Fall back to hbctool disassembly
 
         Args:
             apk_path:     path to the APK
             bundle_path:  explicit path to a .bundle/.hbc file (alternative to apk_path)
             output_dir:   where to write the decompiled JS (optional)
+            function:     target one Hermes function ID (hermes-decomp only; exclusive with modules)
+            modules:      target Metro module IDs/ranges like "100-150,200" (hermes-decomp only; exclusive with function)
         """
         apk_path = args.get("apk_path", "")
         bundle_path_arg = args.get("bundle_path", "")
         output_dir = args.get("output_dir", "")
+        function = args.get("function")
+        modules = args.get("modules")
+
+        function_id: Optional[int] = None
+        if function is not None:
+            function_id, error = _parse_int_arg(function, "function", 0, 4294967295)
+            if error:
+                return {"status": "error", "tool": "hermes_decode", "error": error}
+        if modules is not None:
+            if not isinstance(modules, str) or not _MODULES_RE.fullmatch(modules):
+                return {
+                    "status": "error", "tool": "hermes_decode",
+                    "error": "'modules' must be comma-separated Metro module IDs/ranges like '100-150,200'",
+                }
+        if function_id is not None and modules is not None:
+            return {
+                "status": "error", "tool": "hermes_decode",
+                "error": "'function' and 'modules' are mutually exclusive",
+            }
+        selector = function_id is not None or modules is not None
 
         bundle_file: Optional[Path] = None
 
@@ -399,37 +446,102 @@ class DeviceHandler:
 
         out_dir = Path(output_dir) if output_dir else bundle_file.parent / "hermes_out"
         out_dir.mkdir(parents=True, exist_ok=True)
-        out_js = out_dir / (bundle_file.stem + "_decoded.js")
+        suffix = f"_f{function_id}" if function_id is not None else ("_modules" if modules is not None else "")
+        out_js = out_dir / f"{bundle_file.stem}{suffix}_decoded.js"
 
-        # 2. Try hbc-decompiler first (the pip `hermes-dec` package's
-        #    console script; that package installs hbc-decompiler,
-        #    hbc-disassembler and hbc-file-parser — no binary named
-        #    `hermes-dec`, so resolving that name never found anything)
         # F-60: a found-but-failing decoder is not a missing decoder. Each
         # attempt is recorded so a bundle no decoder can read answers with
         # the actual failures instead of the "Neither found" lie.
         failures: list[str] = []
+
+        # 2. Prefer the Rust hermes-decomp CLI (HBC 40-99, MIT). --no-cache
+        #    keeps it from writing a <bundle>.hdcache next to the input.
+        hermes_decomp = find_cli("hermes-decomp")
+        if selector and not hermes_decomp:
+            return {
+                "status": "missing_tool",
+                "tool": "hermes_decode",
+                "error": "hermes-decomp is required for 'function' or 'modules' selection, but it is not on PATH",
+                "hint": ("Install hermes-decomp from https://github.com/SymbioticSec/hermes-decomp "
+                         "(v99 fix: https://github.com/FlyPhantomFly/hermes-decomp); the "
+                         "hbc-decompiler and hbctool fallbacks only decode whole bundles."),
+                "bundle_found_at": str(bundle_file),
+            }
+        if hermes_decomp:
+            try:
+                command = [hermes_decomp, "decompile", str(bundle_file)]
+                if function_id is not None:
+                    command += ["--function", str(function_id)]
+                elif modules is not None:
+                    command += ["--modules", modules]
+                command += ["-o", str(out_js), "--no-cache"]
+                # only a file this run writes counts: an earlier run's output must not pass
+                before = snapshot_dir(out_dir)
+                proc = subprocess.run(
+                    command,
+                    capture_output=True, text=True, errors="replace", timeout=_HERMES_DECOMP_TIMEOUT,
+                    stdin=subprocess.DEVNULL,
+                )
+                if proc.returncode == 0 and out_js.exists() and is_fresh(out_js, before):
+                    result = self._hermes_success(bundle_file, out_js, out_dir, "hermes-decomp", proc)
+                    if function_id is not None:
+                        result["output"]["function"] = function_id
+                    elif modules is not None:
+                        result["output"]["modules"] = modules
+                    return result
+                if proc.returncode != 0:
+                    tail = (proc.stderr or "").strip()[-300:]
+                    failures.append(f"hermes-decomp exit {proc.returncode}"
+                                    + (f": {tail}" if tail else " (no stderr)"))
+                else:
+                    failures.append("hermes-decomp exit 0 but wrote no output file")
+            except Exception as exc:  # noqa: BLE001  # timeout / spawn failure
+                failures.append(f"hermes-decomp {type(exc).__name__}: {exc}")
+
+        if selector:
+            result = {
+                "status": "error",
+                "tool": "hermes_decode",
+                "error": ("hermes-decomp could not decode the selected "
+                          + ("function" if function_id is not None else "modules")
+                          + " — " + "; ".join(failures)),
+                "hint": ("hermes-decomp is required for 'function'/'modules' selection; check the "
+                         "selector and the bundle (the fallback decoders cannot target functions or modules)."),
+                "bundle_found_at": str(bundle_file),
+            }
+            if bytecode_version is not None:
+                result["hermes_bytecode_version"] = bytecode_version
+            return result
+
+        # 3. Try hbc-decompiler (the pip `hermes-dec` package's console script;
+        #    that package installs hbc-decompiler, hbc-disassembler and
+        #    hbc-file-parser — no binary named `hermes-dec`, so resolving that
+        #    name never found anything)
         hbc_decompiler = find_cli("hbc-decompiler")
         if hbc_decompiler:
             try:
+                before = snapshot_dir(out_dir)
                 proc = subprocess.run(
                     [hbc_decompiler, str(bundle_file), str(out_js)],
                     capture_output=True, text=True, errors="replace", timeout=120,
                            stdin=subprocess.DEVNULL,
                 )
-                if proc.returncode == 0 and out_js.exists():
+                if proc.returncode == 0 and out_js.exists() and is_fresh(out_js, before):
                     return self._hermes_success(bundle_file, out_js, out_dir, "hbc-decompiler", proc)
                 # hbc-decompiler writes the decompiled JS to its output
                 # argument; a run whose file is missing fails even on a
                 # clean exit (1.10.0 treated ANY non-empty stdout as a
                 # decode — the stdout is diagnostics, not a decode)
                 tail = (proc.stderr or "").strip()[-300:]
-                failures.append(f"hbc-decompiler exit {proc.returncode}"
-                                + (f": {tail}" if tail else " (no stderr)"))
+                if proc.returncode == 0:
+                    failures.append("hbc-decompiler exit 0 but wrote no output file")
+                else:
+                    failures.append(f"hbc-decompiler exit {proc.returncode}"
+                                    + (f": {tail}" if tail else " (no stderr)"))
             except Exception as exc:  # noqa: BLE001  # timeout / spawn failure
                 failures.append(f"hbc-decompiler {type(exc).__name__}: {exc}")
 
-        # 3. Try hbctool (pip hbctool; npm installs a same-named tool)
+        # 4. Try hbctool (pip hbctool; npm installs a same-named tool)
         hbctool_cli = find_cli("hbctool")
         if hbctool_cli:
             try:
@@ -460,9 +572,16 @@ class DeviceHandler:
             hint = ("The decoder that ran failed on this bundle: it may be truncated or damaged, or use a "
                     "Hermes bytecode version the decoder does not support"
                     + (" (see hermes_bytecode_version)." if bytecode_version is not None else "."))
-            absent = [f"pip install {pkg}    # {what}" for found, pkg, what in (
-                (hbc_decompiler, "hermes-dec", "installs hbc-decompiler, outputs readable JS"),
-                (hbctool_cli, "hbctool", "outputs HBC assembly")) if not found]
+            absent: list[str] = []
+            if not hermes_decomp:
+                absent.append(
+                    "hermes-decomp    # preferred — Rust HBC 40-99 decompiler; build from "
+                    "https://github.com/SymbioticSec/hermes-decomp "
+                    "(v99 fix: https://github.com/FlyPhantomFly/hermes-decomp)")
+            absent.extend(
+                f"pip install {pkg}    # {what}" for found, pkg, what in (
+                    (hbc_decompiler, "hermes-dec", "installs hbc-decompiler, outputs readable JS"),
+                    (hbctool_cli, "hbctool", "outputs HBC assembly")) if not found)
             if absent:
                 hint += " Not installed, and worth trying as well:\n" + "\n".join(absent)
             result = {
@@ -480,9 +599,12 @@ class DeviceHandler:
         return {
             "status": "missing_tool",
             "tool": "hermes_decode",
-            "error": "Neither hbc-decompiler (pip hermes-dec) nor hbctool found",
+            "error": "No Hermes decoder found: hermes-decomp, hbc-decompiler (pip hermes-dec) and hbctool are not installed",
             "hint": (
-                "pip install hermes-dec    # preferred — installs hbc-decompiler, outputs readable JS\n"
+                "hermes-decomp    # preferred — Rust HBC 40-99 decompiler, outputs readable JS; "
+                "build from https://github.com/SymbioticSec/hermes-decomp "
+                "(v99 fix: https://github.com/FlyPhantomFly/hermes-decomp)\n"
+                "pip install hermes-dec    # installs hbc-decompiler, outputs readable JS\n"
                 "pip install hbctool       # alternative — outputs HBC assembly"
             ),
             "bundle_found_at": str(bundle_file),
@@ -818,3 +940,24 @@ class DeviceHandler:
                 "report": "\n".join(lines),
             },
         }
+
+
+class HermesHandler:
+    """Dedicated serialized handler boundary for ``hermes_decode``.
+
+    ``hermes_decode`` extracts the bundle to a shared scratch path and writes
+    into the output directory, so concurrent decompile jobs should not race
+    each other.  Exposing it through its own handler instance gives it a
+    dedicated single-worker executor in ``server._run_tool`` instead of
+    sharing ``DeviceHandler``'s queue with adb/logcat/UI calls; long
+    decompiles stay mutually exclusive but never head-of-line block device
+    tools.
+    """
+
+    _SERIALIZE = True
+
+    def __init__(self, device: DeviceHandler) -> None:
+        self._device = device
+
+    def hermes_decode(self, args: dict) -> dict:
+        return self._device.hermes_decode(args)

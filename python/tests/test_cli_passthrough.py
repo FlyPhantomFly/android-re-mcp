@@ -111,7 +111,8 @@ EXEMPT_ARGV = {
     "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
                         "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "
                         "fake-_run assertions in test_apkeditor.py",
-    "hermes_decode": "positional paths; bundled decoder pipeline",
+    "hermes_decode": "positional paths; decoder pipeline and function/modules selector argv tested "
+                     "in test_hermes_decode.py",
     "apk_rebuild_sign": "positional smali_dir; apktool build + sign pipeline",
     "apk_sign": "positional; keystore resolved from config",
     "adb_devices": "no arguments; single adb positional",

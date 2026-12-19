@@ -154,7 +154,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `quark_scan` | quark-engine behaviour rules: scored matches like "send SMS" or "load dex from external source"; `keywords` filters, `min_score`/`max_results` bound the report, the rule set comes from `freshquark` or `rules_dir` | quark-engine |
 | `manifest_parse` | androguard: package, versions, SDK levels, exported components, permissions, debuggable/allowBackup flags; `categorize_permissions` adds a dangerous/normal split with per-permission reasons and a risk summary | androguard |
 | `search_strings` | ripgrep with JSON output over any folder (a decompile, a dump, a HAR); capped per call with the honest total kept | ripgrep |
-| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS | hbc-decompiler (the `hermes-dec` pip package) or hbctool |
+| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS; optional `function` (one function ID) or `modules` (Metro module IDs/ranges like `100-150,200`) selects a target via hermes-decomp only and the two are mutually exclusive | hermes-decomp (Rust CLI, HBC 40-99; preferred), hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 
 #### Bytecode deep-dive (3)
 

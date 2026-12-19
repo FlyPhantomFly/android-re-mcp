@@ -51,6 +51,8 @@ _CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
 _SERIAL = re.compile(r"[A-Za-z0-9._:\-]{1,100}")
 _REMOTE_PATH = re.compile(r"/[A-Za-z0-9._/\-]{1,200}")
+HBC_MODULES_PATTERN = r"\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*"
+_HBC_MODULES = re.compile(HBC_MODULES_PATTERN)
 # adb pull/push remote paths: relative or absolute, but never a leading dash
 # (adb would parse "-sync"/"-o" as its own flags)
 _DEVICE_PATH = re.compile(r"(?!-)[A-Za-z0-9._/\-]{1,200}")
@@ -346,6 +348,15 @@ def validate(tool: str, args: Any) -> dict:
                 raise GuardError(f"'{key}' must be an array of non-empty strings")
             if key == "abis" and any(x not in _ABIS for x in value):
                 raise GuardError("'abis' elements must be one of " + ", ".join(sorted(_ABIS)))
+    if tool == "hermes_decode":
+        if "function" in args:
+            _int_arg(args, "function", 0, 4294967295)
+        if args.get("modules") is not None:
+            value = args["modules"]
+            if not isinstance(value, str) or not _HBC_MODULES.fullmatch(value):
+                raise GuardError("'modules' must be comma-separated module IDs/ranges like '100-150,200'")
+        if args.get("function") is not None and args.get("modules") is not None:
+            raise GuardError("'function' and 'modules' are mutually exclusive")
     for key in ("port",):
         if key in args:
             try:
@@ -355,6 +366,20 @@ def validate(tool: str, args: Any) -> dict:
             if not 1024 <= port <= 65535:
                 raise GuardError("'port' must be between 1024 and 65535")
     return args
+
+
+def _int_arg(args: dict, key: str, lo: int, hi: int, required: bool = False) -> None:
+    if key not in args:
+        if required:
+            raise GuardError(f"'{key}' is required")
+        return
+    value = args[key]
+    if value is None and not required:
+        return
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise GuardError(f"'{key}' must be an integer")
+    if not lo <= value <= hi:
+        raise GuardError(f"'{key}' must be between {lo} and {hi}")
 
 
 def _match(args: dict, key: str, pattern: re.Pattern, what: str, required: bool = False) -> None:

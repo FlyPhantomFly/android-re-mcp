@@ -106,7 +106,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `flutter_version` | `{"so_path":".../libflutter.so"}` | `ok` on a Flutter app |
 | `dart_snapshot_info` | `{"so_path":".../libapp.so"}` | `ok` |
 | `blutter_extract` | `{"apk_path":"<flutter.apk>","output_dir":...}` | `ok`; Blutter needs the libapp+libflutter pair |
-| `hermes_decode` | `{"apk_path":"<rn.apk>"}` | `ok`; hermes-dec |
+| `hermes_decode` | `{"apk_path":"<rn.apk>"}` | `ok`; hermes-decomp preferred, hermes-dec/hbctool fallback; optional `function` or `modules` targets hermes-decomp only |
 | `il2cpp_dump` | `{"apk_path":"<unity.apk>","output_dir":...}` | `ok` only when the ABIs' libil2cpp.so is in the APK (split libs must be merged first) |
 
 ## Frida

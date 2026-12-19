@@ -7,6 +7,8 @@ Tool logic is intentionally thin here; this file only wires registration.
 Dispatch is non-blocking (F-PY-4): sync handlers run on worker threads via
 module-level _run_tool; handler classes that hold process/session state
 flag themselves with _SERIALIZE and get a dedicated single-worker pool.
+hermes_decode has its own handler/executor so long decompiles never share
+DeviceHandler's device-tool queue.
 """
 
 from __future__ import annotations
@@ -37,7 +39,7 @@ from mcp.types import (
 
 from android_re_mcp import __version__, guard
 from android_re_mcp.config import config_permission_warning, config_problem
-from android_re_mcp.handlers.device import DeviceHandler
+from android_re_mcp.handlers.device import DeviceHandler, HermesHandler
 from android_re_mcp.handlers.dynamic import DynamicHandler
 from android_re_mcp.handlers.flutter import FlutterHandler
 from android_re_mcp.handlers.memory import MemoryHandler
@@ -1628,13 +1630,15 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "hermes_decode",
-        "description": "Decode a React Native Hermes bytecode bundle (.hbc): hbc-decompiler (pip hermes-dec) to readable JS, hbctool disasm as fallback. A bundle that is plain JavaScript (an app without Hermes) is reported as such, not decoded.",
+        "description": "Decode a React Native Hermes bytecode bundle (.hbc): hermes-decomp (Rust, HBC 40-99) to readable JS first, then hbc-decompiler (pip hermes-dec), hbctool disasm as fallback. Optional function (one Hermes function ID) or modules (Metro module IDs/ranges like '100-150,200') restricts decoding to that target; they are mutually exclusive, require hermes-decomp, and never run the whole-bundle fallbacks. A bundle that is plain JavaScript (an app without Hermes) is reported as such, not decoded.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "apk_path": {"type": "string", "description": "Extracts bundle from APK if provided"},
                 "bundle_path": {"type": "string", "description": "Path to the .bundle or .hbc file direct"},
                 "output_dir": {"type": "string"},
+                "function": {"type": "integer", "description": "Decompile only this Hermes function ID via hermes-decomp (mutually exclusive with modules)"},
+                "modules": {"type": "string", "description": "Decompile only these Metro module IDs/ranges, e.g. '100-150,200', via hermes-decomp (mutually exclusive with function)"},
             },
         },
     },
@@ -1976,10 +1980,12 @@ async def _run_tool(
     * sync handlers of stateless classes run on the default executor
       (``asyncio.to_thread``) — concurrent calls overlap freely
     * sync handlers of classes flagged ``_SERIALIZE`` (Dynamic/Network/
-      Device: they own a Frida session, mitm process or logcat reader) run
-      on a per-instance single-worker pool, so a second call queues
-      instead of racing the first on shared state — same observable
-      ordering as the old synchronous dispatch, minus the block
+      Device/Hermes: they own a Frida session, mitm process, logcat reader or
+      shared decompile output) run on a per-instance single-worker pool, so a
+      second call queues instead of racing the first on shared state — same
+      observable ordering as the old synchronous dispatch, minus the block.
+      HermesHandler is a separate instance, so decompiles serialize with each
+      other but never with DeviceHandler's adb/logcat calls.
     """
     try:
         args = guard.validate(name, arguments)
@@ -2140,6 +2146,7 @@ def create_server() -> Server:
     dynamic = DynamicHandler()
     rasp = RaspHandler()
     device = DeviceHandler()
+    hermes = HermesHandler(device)
     network = NetworkHandler()
     proxypin = ProxyPinHandler()
     signing = SigningHandler()
@@ -2198,7 +2205,7 @@ def create_server() -> Server:
         "adb_logcat_start": device.adb_logcat_start,
         "adb_logcat_read": device.adb_logcat_read,
         "adb_logcat_stop": device.adb_logcat_stop,
-        "hermes_decode": device.hermes_decode,
+        "hermes_decode": hermes.hermes_decode,
         "scrcpy_start": device.scrcpy_start,
         "adb_ui_dump": device.adb_ui_dump,
         "scrcpy_screenshot": device.scrcpy_screenshot,
@@ -2276,7 +2283,8 @@ def create_server() -> Server:
         "install_tool": lambda args: _install_tool(args.get("tool_name", "")),
     }
     # One single-worker executor per stateful handler instance (F-PY-4):
-    # dynamic (Frida session), network (mitm process), device (logcat).
+    # dynamic (Frida session), network (mitm process), device (logcat),
+    # and HermesHandler (hermes_decode's own dedicated decompile queue).
     _serial_pools: dict[int, ThreadPoolExecutor] = {}
 
     # ── List tools ─────────────────────────────────────────────────────────

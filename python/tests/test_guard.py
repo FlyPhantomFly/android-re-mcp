@@ -224,6 +224,18 @@ def test_output_suffixes():
                           "output_path": "/tmp/x/out.txt"})
 
 
+def test_hermes_decode_selector_arguments():
+    guard.validate("hermes_decode", {"bundle_path": "/tmp/x/a.hbc"})
+    guard.validate("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "function": 370})
+    guard.validate("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "modules": "100-150,200,5"})
+    refused("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "function": -1})
+    refused("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "function": "370"})
+    refused("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "function": True})
+    for bad in ("", "abc", "1,", ",1", "1-2-3", "100-150, 200", "1,,2"):
+        refused("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "modules": bad})
+    refused("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "function": 1, "modules": "1"})
+
+
 def test_package_and_serial_and_port():
     guard.validate("frida_attach", {"package": "com.example.app"})
     guard.validate("frida_attach", {"package": "com.example.app:service", "serial": "192.168.1.5:5555"})

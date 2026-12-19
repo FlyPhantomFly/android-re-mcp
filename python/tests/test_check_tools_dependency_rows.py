@@ -59,13 +59,23 @@ def test_aapt2_is_found_where_the_handlers_find_it(rows, tmp_path, monkeypatch):
     assert row["available"] and row["path"] == str(tool)
 
 
-def test_the_hermes_row_accepts_either_decoder(monkeypatch):
+def test_the_hermes_row_prefers_hermes_decomp_then_falls_back(monkeypatch):
+    monkeypatch.setattr(ct, "find_cli", lambda name: {
+        "hermes-decomp": "/opt/x/hermes-decomp",
+        "hbc-decompiler": "/opt/x/hbc-decompiler",
+        "hbctool": "/opt/x/hbctool",
+    }.get(name))
+    row = ct._check_hermes_decoder().to_dict()
+    assert row["available"] and row["path"] == "/opt/x/hermes-decomp" and row["kind"] == "binary"
+    monkeypatch.setattr(ct, "find_cli", lambda name: "/opt/x/hbc-decompiler" if name == "hbc-decompiler" else None)
+    row = ct._check_hermes_decoder().to_dict()
+    assert row["available"] and row["path"] == "/opt/x/hbc-decompiler" and row["kind"] == "python"
     monkeypatch.setattr(ct, "find_cli", lambda name: "/opt/x/hbctool" if name == "hbctool" else None)
     row = ct._check_hermes_decoder().to_dict()
     assert row["available"] and row["path"] == "/opt/x/hbctool"
     monkeypatch.setattr(ct, "find_cli", lambda name: None)
     row = ct._check_hermes_decoder().to_dict()
-    assert not row["available"] and "hermes-dec" in row["install_hint"]
+    assert not row["available"] and "hermes-decomp" in row["install_hint"] and "hermes-dec" in row["install_hint"]
 
 
 def test_the_blutter_row_searches_the_handlers_list(tmp_path, monkeypatch):
