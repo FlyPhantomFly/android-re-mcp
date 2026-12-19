@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- README: `hermes_decode` and `il2cpp_dump` join the Flutter tools in a new Cross-platform frameworks group (Static analysis is now 11 tools, Native libraries 3), the first-session examples cover React Native and UI driving, and the `rdx` companion row links upstream [Ch0pin/rdx](https://github.com/Ch0pin/rdx).
+- The `framework-fingerprints` and `master-workflow` knowledge packs route Flutter, React Native and Unity apps to their tools, and no longer suggest prettier for a Hermes bytecode bundle; the routing skill's application reference gains the same section, and the `il2cpp_dump` schema names the .NET 8 runtime.
+- `hermes_decode`'s hbctool fallback note recommends hermes-decomp first.
+
 ## [1.16.0] - 2026-12-18
 
 ### Added

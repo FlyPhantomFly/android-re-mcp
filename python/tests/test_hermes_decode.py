@@ -101,6 +101,7 @@ exit 0
         "bundle_path": str(bundle), "output_dir": str(tmp_path / "out")})
     argv = log.read_text().splitlines()
     assert out["status"] == "ok" and out["output"]["decoder"] == "hbctool", out
+    assert "hermes-decomp (preferred)" in out["output"]["note"]
     assert argv[:3] == ["disasm", str(bundle), str(tmp_path / "out" / "hbc_disasm")]
 
 

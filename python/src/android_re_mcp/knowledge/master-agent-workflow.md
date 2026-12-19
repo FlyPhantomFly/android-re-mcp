@@ -7,6 +7,7 @@ Before executing *any* tools on a target APK, you MUST follow this reasoning fra
 1. **Identify the Framework**:
    - Run `apk_identify` first. Is this a native app? Flutter? React Native? Unity? 
    - Your choice of tools depends entirely on this framework (e.g., do not run `il2cpp_dump` on a Flutter app).
+   - Framework tools: Flutter → `flutter_version` and `blutter_extract`; React Native → `hermes_decode`; Unity IL2CPP → `il2cpp_dump`.
 2. **Check for RASP / Protections**:
    - Run `rasp_identify` early. If Zimperium, Guardsquare, or Promon is detected, standard Frida hooks *will fail*. You must plan for bypasses (e.g., using `frida_spawn_hluda` or custom scripts).
 3. **Map the Attack Surface**:

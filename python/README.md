@@ -47,7 +47,7 @@ The main groups:
 
 | Group | Highlights | Needs |
 | --- | --- | --- |
-| Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan`, `hermes_decode` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine, hermes-decomp / hermes-dec |
+| Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine |
 | Bytecode deep-dive | `analyze_code`, `dex_read_pseudocode`, `dex_read_class_outline` | androguard, jadx, dexfile-cli |
 | Frida | `frida_spawn`, `frida_attach`, `frida_inject`, `frida_run_script`, `frida_memdump`, `objection_run` | Frida, a rooted phone or a gadget |
 | Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_logcat_*`, `adb_ui_dump`, `ui_tap`/`ui_swipe`/`ui_text`/`ui_key`, `ui_tap_text`/`ui_tap_id`/`ui_wait_for`, `scrcpy_*` | adb, scrcpy |
@@ -55,7 +55,8 @@ The main groups:
 | Patching and signing | `smali_patch`, `inject_gadget`, `apk_sign`, `apk_rebuild_sign` | apktool, uber-apk-signer, Java |
 | DEX surgery | `dex_info`, `dex_convert`, `dex_patch`, `dex_assemble`, `dex_split`, `dex_merge`, `dex_validate`, `dex_swap` | dexfile-cli |
 | APK/zip surgery | `apk_read_signature`, `zip_test`, `zip_extract`, `zip_update`, `resource_table_list`, `resource_read`, `apk_build_check` | apksigner, openssl, aapt2 |
-| Native and cross-platform | `native_strings`, `native_exports`, `native_disasm`, `so_xrefs`, `native_patch_string`, `il2cpp_dump`, `blutter_extract` | radare2, capstone, Il2CppDumper, Blutter |
+| Native | `native_strings`, `native_exports`, `native_disasm`, `so_xrefs`, `native_patch_string` | radare2, capstone |
+| Cross-platform frameworks | `flutter_version`, `blutter_extract` (Flutter), `hermes_decode` (React Native), `il2cpp_dump` (Unity) | Blutter, hermes-decomp or hermes-dec, Il2CppDumper + .NET 8 |
 | Protections and workflow | `rasp_identify`, `rasp_bypass`, `memory_read`, `memory_write`, `check_tools` | none |
 
 Eleven hook scripts ship with the package (SSL pinning, multi-method unpinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner, a method tracer, a class tracer and a dex dumper); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.

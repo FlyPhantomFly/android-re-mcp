@@ -567,7 +567,7 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Run Il2CppDumper on a Unity IL2CPP APK to recover class/method symbols.\n"
             "Extracts libil2cpp.so + global-metadata.dat then produces dump.cs + script.json. "
-            "Needs a .NET runtime. Default output folder: <apk folder>/il2cpp_out/<apk name>-<hash>; "
+            "Needs a .NET 8 runtime. Default output folder: <apk folder>/il2cpp_out/<apk name>-<hash>; "
             "status ok means this run wrote a new dump.cs."
         ),
         "inputSchema": {

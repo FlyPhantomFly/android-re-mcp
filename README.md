@@ -21,11 +21,11 @@ One package, on PyPI as `android-re-mcp`.
   - [Connect it](#connect-it)
   - [A first session](#a-first-session)
   - [The tool set](#the-tool-set)
-    - Static: [Static analysis](#static-analysis-12) · [Bytecode deep-dive](#bytecode-deep-dive-3) · [Deobfuscation & JNI binding](#deobfuscation--jni-binding-2)
+    - Static: [Static analysis](#static-analysis-11) · [Bytecode deep-dive](#bytecode-deep-dive-3) · [Deobfuscation & JNI binding](#deobfuscation--jni-binding-2)
     - Frida: [Frida sessions](#frida-sessions-7) · [Frida script library](#frida-script-library-3) · [Anti-detection](#anti-detection-2) · [Process memory](#process-memory-2)
     - Device and traffic: [Device control](#device-control-18) · [Network](#network-6) · [ProxyPin](#proxypin-4)
     - Patching: [Patching and signing](#patching-and-signing-4) · [DEX surgery](#dex-surgery-11) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
-    - Native: [Native libraries](#native-libraries-4) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Flutter / Dart](#flutter--dart-3)
+    - Native: [Native libraries](#native-libraries-3) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Cross-platform frameworks](#cross-platform-frameworks-5)
     - Workflow: [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-2)
   - [Knowledge packs and prompts](#knowledge-packs-and-prompts)
   - [Files and settings](#files-and-settings)
@@ -48,7 +48,7 @@ One package, on PyPI as `android-re-mcp`.
 - **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, drive the UI (tap, swipe, type, key events, tap by label or resource-id, wait for elements), mirror the screen with scrcpy, and take screenshots.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
 - **Patching and signing** — edit smali in a decompiled folder, embed a Frida gadget so you can hook a non-rooted device, rebuild with apktool and sign with uber-apk-signer using your keystore or the debug one.
-- **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Il2CppDumper for Unity, Blutter and engine-version detection for Flutter, Hermes decoding for React Native.
+- **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Blutter and engine-version detection for Flutter, Hermes bytecode decoding (hermes-decomp) for React Native, Il2CppDumper for Unity.
 - **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and five knowledge packs served as MCP resources, with seven guided prompts built on them (assessments, bypass escalation ladders, common mistakes).
 
 An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
@@ -130,6 +130,8 @@ Ask in plain language, and the assistant picks the tools. Some prompts and what 
 - "Patch the license string inside libnative.so and swap it back." (`native_patch_string` or `native_patch_instructions`, `zip_update`, `apk_sign`)
 - "Where does @string/app_name point, and who references that id?" (`resource_table_list`, `resource_read`, `resource_xref`)
 - "Dump the app's memory and find the session key." (`frida_attach`, `frida_find_bytes`, `frida_memdump`)
+- "Decode this React Native app's Hermes bundle and find the login request." (`apk_identify`, `hermes_decode`, `search_strings`)
+- "Open the app, sign in with the test account and wait for the home screen." (`adb_ui_dump`, `ui_tap_text`, `ui_text`, `ui_wait_for`)
 
 The server also carries seven guided prompts (`master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`) and keeps per-app notes so a later session can pick up where the last one stopped (`memory_read`, `memory_write`).
 
@@ -139,7 +141,7 @@ Every tool returns structured JSON with a `status` field — `ok`, `error` or `m
 
 Heavy list outputs are token-conserved: a search, a strings dump, logcat and Frida script output are capped per call (default 200 lines, `ANDROID_RE_MCP_MAX_OUTPUT_LINES`) with the honest total kept and an actionable narrowing hint, so one call can't flood the model's context.
 
-#### Static analysis (12)
+#### Static analysis (11)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -154,7 +156,6 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `quark_scan` | quark-engine behaviour rules: scored matches like "send SMS" or "load dex from external source"; `keywords` filters, `min_score`/`max_results` bound the report, the rule set comes from `freshquark` or `rules_dir` | quark-engine |
 | `manifest_parse` | androguard: package, versions, SDK levels, exported components, permissions, debuggable/allowBackup flags; `categorize_permissions` adds a dangerous/normal split with per-permission reasons and a risk summary | androguard |
 | `search_strings` | ripgrep with JSON output over any folder (a decompile, a dump, a HAR); capped per call with the honest total kept | ripgrep |
-| `hermes_decode` | extract and decode the React Native Hermes bundle to readable JS; optional `function` (one function ID) or `modules` (Metro module IDs/ranges like `100-150,200`) selects a target via hermes-decomp only and the two are mutually exclusive | hermes-decomp (Rust CLI, HBC 40-99; preferred), hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 
 #### Bytecode deep-dive (3)
 
@@ -214,8 +215,8 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `ui_swipe` | swipe from `x1`,`y1` to `x2`,`y2` with `duration_ms` (default 300, 1–60000); `serial` selects the device | adb |
 | `ui_text` | type single-line `text` into the focused field. ASCII goes through shell-quoted `input text`, and a literal `%s` stays literal. Non-ASCII text needs an enabled [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) (the active IME is switched and restored); without it the tool falls back to `cmd clipboard set` + paste only where the device implements that command (stock Android up to 16 does not), otherwise it fails with `non_ascii_no_fallback` and a `remedy`. Newlines are refused (use `ui_key ENTER`); `serial` selects the device | adb; ADBKeyboard for non-ASCII |
 | `ui_key` | send a key event: `key` is an Android `KeyEvent` name (`KEYCODE_ENTER` or just `ENTER`) or a numeric keycode; unknown names are refused because `input keyevent` silently ignores them, and numbers are sent as given; `serial` selects the device | adb |
-| `ui_tap_text` | dump the UI, find elements whose text or content-desc exactly equals `text`, and tap its centre; `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
-| `ui_tap_id` | dump the UI, find elements whose resource-id equals `resource_id`, and tap its centre; `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
+| `ui_tap_text` | dump the UI, find elements whose text or content-desc exactly equals `text`, and tap the match's centre; `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
+| `ui_tap_id` | dump the UI, find elements whose resource-id equals `resource_id`, and tap the match's centre; `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
 | `ui_wait_for` | poll the UI dump until an element matches `text` or `resource_id` (at least one); `timeout_s` (default 10, max 120) is a hard deadline for the whole call and `interval_ms` defaults to 500. A one-shot `uiautomator dump` takes about 2 s on a current phone, so use a `timeout_s` of a few seconds or enable the resident service; a dump still running at the deadline is killed (`timeout_dump_killed`); `serial` selects the device | adb |
 | `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
 | `scrcpy_screenshot` | capture a PNG of the current screen from `serial` | adb only |
@@ -260,14 +261,13 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `apk_sign` | sign with uber-apk-signer (debug keystore or your `[signing]` config) | java, signer jar |
 | `apk_rebuild_sign` | apktool build + sign in one step | apktool, java, signer jar |
 
-#### Native libraries (4)
+#### Native libraries (3)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `native_strings` | strings from a `.so` or all libs in an APK selected by `abi`, filtered by `min_len` to `interesting_only` entries | strings (or pure-Python fallback) |
 | `native_exports` | exported symbols per library from the `abi` selected | readelf/nm (or built-in ELF parser) |
 | `native_disasm` | radare2 disassembly of `target` (asm, `mode` graph/pseudocode), bounded by `n_instructions`; `target` takes a symbol, an `0x` offset, or a symbol with a trailing `@plt` — bare `@`/`@@` are radare2 operators and are refused | radare2 |
-| `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper v108.0 (c01ns fork), .NET 8+ |
 
 #### Native ELF security & code search (5)
 
@@ -326,13 +326,17 @@ Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) j
 | `native_patch_string` | patch a UTF-8 string inside a .so: zero-padded to the original length, `expected_text` guarded; an `so_path` source patches in place (`.bak` first), an APK source refuses in-place and requires `output_path`; `abi` selects the APK entry and `padding_mode` controls padding | nothing |
 | `native_patch_instructions` | keystone-assembled replacement instructions at a virtual address: `expected_hex` guarded, arch-correct NOP padding (Thumb at odd ARM addresses), BSS/zero-fill addresses refused; an `so_path` source patches in place (`.bak` first), an APK source requires `output_path`; `abi` selects the APK entry and `padding_mode` controls padding | keystone-engine (`[native]` extra) |
 
-#### Flutter / Dart (3)
+#### Cross-platform frameworks (5)
+
+Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_identify` first to know which one you have. For function-level Hermes work (xrefs, patching), add the [`hermes-mcp`](#mcp-server-suite) companion server.
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `flutter_version` | what a Flutter library is (`library_kind`: engine, AOT snapshot `libapp.so` or FFI plugin) and, for the engine, its commit, Flutter SDK version and Dart version line; `abi` picks the APK's libraries | nothing |
 | `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
 | `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols as per-library asm, object-pool dumps, an IDA names script and a Frida template; `output_dir` selects the target | blutter clone |
+| `hermes_decode` | React Native: extract and decode the Hermes bundle to readable JS; optional `function` (one function ID) or `modules` (Metro module IDs/ranges like `100-150,200`) selects a target via hermes-decomp only and the two are mutually exclusive | hermes-decomp (Rust CLI, HBC 40-99; preferred), hbc-decompiler (the `hermes-dec` pip package) or hbctool |
+| `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper v108.0 (c01ns fork), .NET 8+ |
 
 #### RASP assessment (2)
 
@@ -409,7 +413,7 @@ These companion MCP servers mirror the full reverse-engineering setup around `an
 | `hermes-mcp` | [SymbioticSec/hermes-decomp](https://github.com/SymbioticSec/hermes-decomp) (ships `hermes-decomp` and `hermes-mcp`; HBC v99 fix in [FlyPhantomFly/hermes-decomp](https://github.com/FlyPhantomFly/hermes-decomp)) | Hermes bytecode MCP/CLI: HBC 40-99 decompilation, disassembly, xrefs, callgraph, module views, secrets, patching |
 | `jadx` | [zinja-coder/jadx-mcp-server](https://github.com/zinja-coder/jadx-mcp-server) (headless-fallback fork: [FlyPhantomFly/jadx-mcp-server](https://github.com/FlyPhantomFly/jadx-mcp-server)) | JADX MCP: class/source/resource search, project comments, debug bridge (threads, stack frames, variables) |
 | `zword` | [sai2fast/zword](https://github.com/sai2fast/zword) | Whole-binary decompiler for agents (Rust): functions, callers, xrefs, strings, emulation, multi-format sweeps |
-| `rdx` | [FlyPhantomFly/rdx](https://github.com/FlyPhantomFly/rdx) | Native Rust APK/DEX decompiler with its own MCP server: reconstructed Java, manifest/resources, search, call navigation |
+| `rdx` | [Ch0pin/rdx](https://github.com/Ch0pin/rdx) | Native Rust APK/DEX decompiler with its own MCP server: reconstructed Java, manifest/resources, search, call navigation |
 | `rea` | [morluto/rea](https://github.com/morluto/rea) | Reverse-engineering toolkit and MCP server: local artifacts, native binaries, managed code, runtimes, persistent target sessions |
 | `ghidra-mcp` | [clearbluejar/pyghidra-mcp](https://github.com/clearbluejar/pyghidra-mcp) | Headless Ghidra through PyGhidra: import, decompile, disassemble, xrefs, symbols, strings, callgraphs, edits |
 | `ida-mcp` | [HexRaysSA/ida-mcp](https://github.com/HexRaysSA/ida-mcp) | Official Hex-Rays IDA MCP server: IDA database, function, xref, type and decompilation operations |

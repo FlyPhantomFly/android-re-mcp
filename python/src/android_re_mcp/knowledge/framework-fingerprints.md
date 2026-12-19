@@ -15,7 +15,7 @@ How to identify the mobile application framework from APK artefacts.
 
 ### Notes
 - Business logic is entirely in `libapp.so` (Dart AOT)
-- Use Blutter or reFlutter to extract Dart symbols
+- Check the engine with `flutter_version`, then extract Dart symbols with `blutter_extract` (Blutter) or reFlutter
 - SSL pinning requires Dart-level hook (not Java)
 - Root detection is often in Dart code, need Frida + Dart VM hooks
 
@@ -30,7 +30,7 @@ How to identify the mobile application framework from APK artefacts.
 - APKiD reports: `react native`
 
 ### Notes
-- Business logic is in JS bundle — extract and beautify with prettier
+- Business logic is in the JS bundle. A Hermes build ships bytecode: decode it with `hermes_decode` (hermes-decomp, HBC 40-99). A plain-JS bundle is readable as is; beautify it with prettier
 - SSL pinning usually OkHttp-based (Java layer), hookable normally
 - Can patch JS bundle directly to disable security checks
 
@@ -45,7 +45,7 @@ How to identify the mobile application framework from APK artefacts.
 - APKiD reports: `unity`
 
 ### Notes
-- IL2CPP: native code, use Il2CppDumper to extract symbols
+- IL2CPP: native code; `il2cpp_dump` (Il2CppDumper) recovers class and method symbols from libil2cpp.so and global-metadata.dat
 - Mono: managed assemblies in `assets/bin/Data/Managed/*.dll`
 - For Mono builds, dnSpy / ILSpy can decompile assemblies
 

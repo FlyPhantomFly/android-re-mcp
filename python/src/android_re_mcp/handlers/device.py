@@ -1127,7 +1127,7 @@ class DeviceHandler:
                             "bundle_file": str(bundle_file),
                             "output_dir": str(out_dir / "hbc_disasm"),
                             "decoder": "hbctool",
-                            "note": "hbctool produces assembly-level output. For JS-level, install hermes-dec (hbc-decompiler).",
+                            "note": "hbctool produces assembly-level output. For JS-level, install hermes-decomp (preferred) or hermes-dec (hbc-decompiler).",
                         },
                     }
                 tail = (proc.stderr or "").strip()[-300:]
