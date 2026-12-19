@@ -1990,18 +1990,26 @@ async def _run_tool(
     try:
         args = guard.validate(name, arguments)
     except guard.GuardError as exc:
+        message = f"refused: {exc} (reason=guard_refused)"
         return CallToolResult(
             content=[TextContent(type="text", text=json.dumps(
-                {"status": "error", "tool": name, "error": f"refused: {exc}"}, indent=2))],
+                {"status": "error", "tool": name, "error": message,
+                 "reason": "guard_refused"}, indent=2))],
             isError=True,
+            structuredContent={"status": "error", "reason": "guard_refused"},
         )
 
     handler = dispatch.get(name)
+    is_error = False
+    structured: dict[str, object] | None = None
     if handler is None:
+        is_error = True
+        structured = {"status": "error", "reason": "unknown_tool"}
         result = {
             "status": "error",
             "tool": name,
-            "error": f"Unknown tool: {name}",
+            "reason": "unknown_tool",
+            "error": f"Unknown tool: {name} (reason=unknown_tool)",
         }
     else:
         try:
@@ -2021,16 +2029,38 @@ async def _run_tool(
                     )
                 else:
                     result = await asyncio.to_thread(handler, args)
+            if isinstance(result, dict):
+                status = result.get("status")
+                reason = result.get("reason")
+                if status == "error":
+                    is_error = True
+                    structured = {
+                        "status": "error",
+                        "reason": reason if isinstance(reason, str) and reason else "error",
+                    }
+                elif status == "missing_tool":
+                    is_error = True
+                    structured = {
+                        "status": "missing_tool",
+                        "reason": reason if isinstance(reason, str) and reason else "missing_tool",
+                    }
+                elif isinstance(reason, str) and reason:
+                    structured = {"status": status, "reason": reason}
         except Exception as exc:  # noqa: BLE001
             logger.exception("Tool %s raised an exception", name)
+            is_error = True
+            structured = {"status": "error", "reason": "tool_exception"}
             result = {
                 "status": "error",
                 "tool": name,
-                "error": _sanitize_error(exc),
+                "reason": "tool_exception",
+                "error": f"{_sanitize_error(exc)} (reason=tool_exception)",
             }
 
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(result, indent=2))]
+        content=[TextContent(type="text", text=json.dumps(result, indent=2))],
+        isError=is_error,
+        structuredContent=structured,
     )
 
 

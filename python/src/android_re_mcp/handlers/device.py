@@ -60,7 +60,9 @@ def _missing_adb() -> dict:
     return {
         "status": "missing_tool",
         "tool": "adb",
-        "error": "adb not found on PATH. Install Android SDK platform-tools.",
+        "reason": "missing_tool",
+        "error": "adb not found on PATH. Install Android SDK platform-tools. "
+                 "(reason=missing_tool)",
     }
 
 

@@ -65,3 +65,71 @@ def test_resources_and_prompts(tmp_path):
 
     resources, prompts = asyncio.run(_session_run(_env(tmp_path), go))
     assert resources and prompts
+
+
+def test_stdio_stdout_is_protocol_only_and_logs_go_to_stderr(tmp_path):
+    import subprocess
+
+    env = _env(tmp_path)
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "android_re_mcp", "--log-level", "INFO"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, env=env,
+    )
+    try:
+        proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05", "capabilities": {},
+                "clientInfo": {"name": "stdio-hygiene", "version": "1"},
+            },
+        }) + "\n")
+        proc.stdin.flush()
+        first = json.loads(proc.stdout.readline())
+        assert first["id"] == 1 and first["jsonrpc"] == "2.0"
+
+        proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "method": "notifications/initialized", "params": {},
+        }) + "\n")
+        proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {},
+        }) + "\n")
+        proc.stdin.flush()
+        second = json.loads(proc.stdout.readline())
+        assert second["id"] == 2 and second["result"]["tools"]
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=5)
+    stdout_rest = proc.stdout.read()
+    stderr = proc.stderr.read()
+    for line in stdout_rest.splitlines():
+        if line.strip():
+            assert json.loads(line)["jsonrpc"] == "2.0"
+    assert "Starting android-re-mcp over stdio" in stderr
+
+
+def test_unknown_tool_and_handler_exception_are_structured_tool_errors():
+    from android_re_mcp.server import _run_tool
+
+    def boom(_args):
+        raise RuntimeError("handler exploded")
+
+    unknown = asyncio.run(_run_tool("no_such_tool", {}, {}, {}))
+    assert unknown.isError is True
+    assert unknown.structuredContent == {
+        "status": "error", "reason": "unknown_tool",
+    }
+    unknown_body = json.loads(unknown.content[0].text)
+    assert "reason=unknown_tool" in unknown_body["error"]
+
+    failed = asyncio.run(_run_tool("explode", {}, {"explode": boom}, {}))
+    assert failed.isError is True
+    assert failed.structuredContent == {
+        "status": "error", "reason": "tool_exception",
+    }
+    failed_body = json.loads(failed.content[0].text)
+    assert "reason=tool_exception" in failed_body["error"]

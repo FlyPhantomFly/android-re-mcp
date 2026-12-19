@@ -114,13 +114,19 @@ def test_stateful_flag_is_set_on_the_stateful_classes_and_lambdas_are_free():
 def test_unknown_tool_and_guard_paths_look_the_same():
     dispatch = {"echo": lambda args: {"status": "ok"}}
     res = asyncio.run(_run_tool("nope", {}, dispatch, {}))
-    assert res.isError is False  # 'Unknown tool' is a normal result, not protocol error
-    assert _result(res)["status"] == "error"
+    # Unknown tool is a normal structured tool result, not a protocol error.
+    assert res.isError is True
+    body = _result(res)
+    assert body["status"] == "error"
+    assert body["reason"] == "unknown_tool"
+    assert "reason=unknown_tool" in body["error"]
+    assert res.structuredContent == {"status": "error", "reason": "unknown_tool"}
 
     # guard refusal (install_tool is off by default) → isError + structured body
     res = asyncio.run(_run_tool("install_tool", {"tool_name": "jadx"}, {"echo": lambda a: {}}, {}))
     assert res.isError is True
     assert "refused" in _result(res)["error"]
+    assert res.structuredContent == {"status": "error", "reason": "guard_refused"}
 
 
 def test_handler_exception_is_reported_not_raised():
@@ -128,8 +134,12 @@ def test_handler_exception_is_reported_not_raised():
         raise RuntimeError("kaboom")
 
     res = asyncio.run(_run_tool("boom", {}, {"boom": boom}, {}))
-    assert res.isError is False
-    assert _result(res) == {"status": "error", "tool": "boom", "error": "RuntimeError: kaboom"}
+    assert res.isError is True
+    body = _result(res)
+    assert body["status"] == "error"
+    assert body["reason"] == "tool_exception"
+    assert "RuntimeError: kaboom" in body["error"]
+    assert res.structuredContent == {"status": "error", "reason": "tool_exception"}
 
 
 def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):

@@ -135,7 +135,7 @@ The server also carries seven guided prompts (`master-workflow`, `first-look`, `
 
 ### The tool set
 
-Every tool returns structured JSON with a `status` field — `ok`, `error` or `missing_tool`, plus `warning` from `dex_patch` when no op matched, `degraded` from `check_tools` when some tools are missing, and `manual_required` from `install_tool` — so your assistant can chain calls. File arguments are absolute paths validated by the guard. `apk_decompile` and `apk_decompile_java` land next to the APK (`<name>_apktool/`, `<name>_jadx/`); dumps and captures go to the private data folder.
+Every tool returns structured JSON with a `status` field — `ok`, `error` or `missing_tool`, plus `warning` from `dex_patch` when no op matched, `degraded` from `check_tools` when some tools are missing, and `manual_required` from `install_tool` — so your assistant can chain calls. A result whose status is `error` or `missing_tool` also sets the MCP `isError` flag and carries `structuredContent` with `status` and a machine-readable `reason` (`guard_refused`, `unknown_tool`, `tool_exception`, or one the tool gives), so clients can branch without parsing the text. File arguments are absolute paths validated by the guard. `apk_decompile` and `apk_decompile_java` land next to the APK (`<name>_apktool/`, `<name>_jadx/`); dumps and captures go to the private data folder.
 
 Heavy list outputs are token-conserved: a search, a strings dump, logcat and Frida script output are capped per call (default 200 lines, `ANDROID_RE_MCP_MAX_OUTPUT_LINES`) with the honest total kept and an actionable narrowing hint, so one call can't flood the model's context.
 

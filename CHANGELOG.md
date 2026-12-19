@@ -6,6 +6,7 @@
 - `hermes_decode` prefers the Rust `hermes-decomp` CLI (HBC 40-99) and keeps `hbc-decompiler` and `hbctool` as fallbacks; optional `function` or `modules` selectors decode one function or a set of Metro modules with `hermes-decomp` only. `check_tools` reports `hermes-decomp` first.
 
 ### Changed
+- Every tool result with status `error` or `missing_tool` now sets the MCP `isError` flag and carries `structuredContent` with `status` and a machine-readable `reason` (`guard_refused`, `unknown_tool`, `tool_exception`, or one the tool gives); other results carry `structuredContent` only when they name a `reason`. Guard refusals were already `isError`, and now also say `reason=guard_refused`.
 - `hermes_decode` runs on its own queue, so a long decompile (up to 900 s for `hermes-decomp`) no longer blocks adb, logcat and UI calls; decompiles still run one at a time.
 - Il2CppDumper pin moved from Perfare 6.7.46 to the c01ns fork's v108.0 net8 release (`4c47399a…`), which reads metadata v31, v39 and v108; `il2cpp_dump` and `check_tools` now need a .NET 8 runtime.
 - Pinned scrcpy 5.1 for Windows (`c605b06a…`), up from 5.0.1; the setup plan now carries the new URL and hash.
