@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.16.0] - 2026-12-18
 
 ### Added
 - Seven UI-driving device tools: `ui_tap` (`x`, `y`), `ui_swipe` (`x1`, `y1`, `x2`, `y2`, `duration_ms`), `ui_text` (`text`), `ui_key` (`key`), `ui_tap_text` (`text`, `nth`), `ui_tap_id` (`resource_id`, `nth`) and `ui_wait_for` (`text` or `resource_id`, `timeout_s`, `interval_ms`). They wrap `adb shell input` and the uiautomator dump, each takes an optional `serial`, and `adb_ui_dump` now also lists resource-id-only nodes so `ui_tap_id` targets show up.
@@ -22,6 +22,9 @@
 ### Fixed
 - `adb_ui_dump` and the UI tools strip the `UI hierchary dumped to: /dev/tty` notice Android 16 prints after the XML, which made parsing fail with `junk after document element`; the two-step fallback deletes the old dump file first so it cannot return a stale hierarchy.
 - `hermes_decode` counts only an output file the decoder wrote during this call, so a `_decoded.js` left by an earlier run no longer turns a decoder exit 0 that wrote nothing into `ok`.
+
+### Verification
+- 2026-12-18 1.16.0 round on `f982678d` (CPH2487, Android 16, SELinux Enforcing, KernelSU): through the stdio server, all seven UI tools against Settings; `ui_text` typed `armcp live`, `50%sale`, `a%sb c`, `%s%s`, a string of shell metacharacters, `héllo 世界` and `naïve café's` exactly, in one-shot and resident modes, and the IME was restored to Gboard each time; with ADBKeyboard disabled the call failed with `non_ascii_no_fallback` and `clipboard_probe_error: not_implemented`. Resident service: first dump 0.71 s, warm 0.033 s; no-token and wrong-token requests from a debuggable app's context (`run-as`, `runas_app`) and from the host forward got 403, and that context could not list the service directory or write the jar (the pre-fix jar served a full dump and a world-readable dump file to it); after the server was killed with SIGKILL a new server killed the orphan and relaunched. `il2cpp_dump` on NIO with a fresh pin install, and `hermes_decode` on the FreeRASP React Native demo while `adb_shell` calls answered in 0.03 s. Suite 1748 passed + 5 skipped; CI-shaped 1707 + 46 and jar shape 1730 + 23 with all 20 required nodes; bad-input sweep 906 calls, 0 escaped; ruff, schema, docs-sync (three modes) and registry checks clean.
 
 ## [1.15.1] - 2026-12-10
 
