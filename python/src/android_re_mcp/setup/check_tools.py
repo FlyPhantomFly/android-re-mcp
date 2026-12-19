@@ -175,20 +175,20 @@ def _check_il2cpp_dumper() -> ToolStatus:
              if plan.problem == "apphost_only"
              else "Il2CppDumper not found in the tools directory's il2cppdumper folder or on PATH")
     return ToolStatus(name="Il2CppDumper", kind="binary", available=False, used_by=used_by, error=error,
-                      install_hint="Run android-re-mcp --setup, or extract Il2CppDumper-net6 into "
+                      install_hint="Run android-re-mcp --setup, or extract Il2CppDumper-net8 into "
                                    "<tools dir>/il2cppdumper yourself")
 
 
 def _check_dotnet(used_by: Optional[list[str]] = None, probe: Optional[bool] = None) -> ToolStatus:
     """dotnet, judged by the runtimes it lists.
 
-    Il2CppDumper 6.7.46 targets net6.0 and il2cpp_dump lets a newer runtime run it
-    (DOTNET_ROLL_FORWARD=Major), so any Microsoft.NETCore.App 6 or newer will do. A
+    Il2CppDumper v108.0 targets net8.0 and il2cpp_dump lets a newer runtime run it
+    (DOTNET_ROLL_FORWARD=Major), so any Microsoft.NETCore.App 8 or newer will do. A
     dotnet host with no runtime, or only an older one, cannot. ``probe=False`` (plan
     mode) resolves the host and does not run it.
     """
     used_by = used_by or []
-    hint = "Install a .NET runtime, 6.0 or newer (https://dotnet.microsoft.com/download/dotnet); the runtime alone is enough"
+    hint = "Install a .NET runtime, 8.0 or newer (https://dotnet.microsoft.com/download/dotnet); the runtime alone is enough"
     path = find_cli("dotnet")
     if path is None:
         return ToolStatus(name="dotnet", kind="binary", available=False, used_by=used_by,
@@ -206,13 +206,13 @@ def _check_dotnet(used_by: Optional[list[str]] = None, probe: Optional[bool] = N
                           used_by=used_by, install_hint=hint)
     runtimes = sorted((tuple(int(g) for g in m.groups()) for m in _DOTNET_RUNTIME.finditer(result.stdout or "")),
                       reverse=True)
-    if runtimes and runtimes[0][0] >= 6:
+    if runtimes and runtimes[0][0] >= 8:
         return ToolStatus(name="dotnet", kind="binary", available=True,
                           version="Microsoft.NETCore.App " + ".".join(map(str, runtimes[0])),
                           path=path, used_by=used_by)
     seen = ("Microsoft.NETCore.App " + ".".join(map(str, runtimes[0]))) if runtimes else "no Microsoft.NETCore.App runtime"
     return ToolStatus(name="dotnet", kind="binary", available=False, path=path, used_by=used_by,
-                      error=f"dotnet --list-runtimes shows {seen}; Il2CppDumper needs 6.0 or newer",
+                      error=f"dotnet --list-runtimes shows {seen}; Il2CppDumper needs 8.0 or newer",
                       install_hint=hint)
 
 

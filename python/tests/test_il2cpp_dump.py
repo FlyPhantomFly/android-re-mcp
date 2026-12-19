@@ -266,7 +266,7 @@ def test_nothing_installed_says_how_to_install(env):
     result = _run(_unity(env.tmp / "game.apk"))
     assert result["status"] == "missing_tool"
     assert result["tool"] == "il2cpp_dump"
-    assert "Il2CppDumper-net6" in result["hint"]
+    assert "Il2CppDumper-net8" in result["hint"]
 
 
 # ── F-27: only this run's dump.cs counts ───────────────────────────────────
@@ -397,7 +397,7 @@ def test_a_missing_dumper_is_reported_with_the_install_hint(env):
 @pytest.mark.parametrize("listing, available, shown", [
     ("Microsoft.NETCore.App 6.0.36 [/usr/lib/dotnet/shared/Microsoft.NETCore.App]\n"
      "Microsoft.AspNetCore.App 8.0.2 [/usr/lib/dotnet/shared/Microsoft.AspNetCore.App]\n",
-     True, "Microsoft.NETCore.App 6.0.36"),
+     False, "Microsoft.NETCore.App 6.0.36"),
     ("Microsoft.NETCore.App 6.0.36 [/a]\nMicrosoft.NETCore.App 8.0.11 [/b]\n", True, "Microsoft.NETCore.App 8.0.11"),
     ("Microsoft.NETCore.App 10.0.0-preview.1.25080.5 [/a]\n", True, "Microsoft.NETCore.App 10.0.0"),
     ("Microsoft.NETCore.App 3.1.32 [/a]\n", False, "Microsoft.NETCore.App 3.1.32"),
@@ -411,7 +411,7 @@ def test_the_dotnet_row_reads_the_runtime_list(env, listing, available, shown):
     if available:
         assert row.version == shown
     else:
-        assert shown in row.error and "6.0 or newer" in row.error
+        assert shown in row.error and "8.0 or newer" in row.error
         assert ".NET runtime" in row.install_hint
 
 

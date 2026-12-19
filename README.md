@@ -74,7 +74,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server. The extr
 
 If Frida is already pinned in your environment, install without extras and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper 6.7.46, dexfile-cli 0.6.2 and APKEditor 1.4.9 into `~/tools`; on Windows it also downloads scrcpy 5.1. adb comes from your package manager (`sudo apt install adb`), and on Linux and macOS so do scrcpy and radare2. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper v108.0 (c01ns fork, metadata v31/v39/v108, .NET 8+), dexfile-cli 0.6.2 and APKEditor 1.4.9 into `~/tools`; on Windows it also downloads scrcpy 5.1. adb comes from your package manager (`sudo apt install adb`), and on Linux and macOS so do scrcpy and radare2. Run `android-re-mcp --setup` again any time to fill in whatever is missing.
 
 Handlers invoke the pinned apktool jar directly (`java -jar ~/tools/apktool.jar`), so the 2.12.1 pin governs what actually runs — a system `apktool` on PATH does not. To use a different jar set `[apktool] jar_path` in the user config.toml. Standalone smali/baksmali jars are deliberately not installed: apktool bundles both internally (the smali trees `apk_decompile` produces and `apk_rebuild_sign` consumes are smali/baksmali output), the pinned dexfile-cli covers smali-level dex surgery (`dex_assemble`, `dex_read_class_outline`, `dex_patch`), and `install_tool smali` / `install_tool baksmali` point at the Maven Central jars for anyone who wants them outside this server.
 
@@ -259,7 +259,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_strings` | strings from a `.so` or all libs in an APK selected by `abi`, filtered by `min_len` to `interesting_only` entries | strings (or pure-Python fallback) |
 | `native_exports` | exported symbols per library from the `abi` selected | readelf/nm (or built-in ELF parser) |
 | `native_disasm` | radare2 disassembly of `target` (asm, `mode` graph/pseudocode), bounded by `n_instructions`; `target` takes a symbol, an `0x` offset, or a symbol with a trailing `@plt` — bare `@`/`@@` are radare2 operators and are refused | radare2 |
-| `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper |
+| `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper v108.0 (c01ns fork), .NET 8+ |
 
 #### Native ELF security & code search (5)
 

@@ -92,8 +92,8 @@ def resolve_il2cpp_dumper(windows: bool | None = None) -> Il2CppDumperPlan:
     """Find Il2CppDumper by file and say how to start it. Nothing is executed.
 
     ``il2cpp_dump`` and ``check_tools`` both resolve through this, so the inventory
-    reports what the tool will really run. The pinned release (6.7.46, net6) is a
-    managed ``Il2CppDumper.dll`` plus a Windows-only apphost ``Il2CppDumper.exe`` and
+    reports what the tool will really run. The pinned release (v108.0, net8, c01ns
+    fork) is a managed ``Il2CppDumper.dll`` plus a Windows-only apphost ``Il2CppDumper.exe`` and
     nothing named plain ``Il2CppDumper``, so a PATH lookup of that name never finds it
     on Linux or macOS and running ``dotnet Il2CppDumper.exe`` cannot work anywhere
     (pass-2 F-28). Order: a plain ``Il2CppDumper`` (wrapper script, native build or a

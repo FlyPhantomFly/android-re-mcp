@@ -445,21 +445,21 @@ def _il2cpp_dumper_command(windows: bool | None = None) -> tuple[list[str] | Non
     if plan.problem == "no_dotnet":
         return None, {
             "status": "missing_tool", "tool": "dotnet",
-            "error": "'dotnet' not found; Il2CppDumper is a .NET 6 program",
-            "hint": ("Install a .NET runtime (6.0 or newer; a newer one works because il2cpp_dump "
+            "error": "'dotnet' not found; Il2CppDumper is a .NET 8 program",
+            "hint": ("Install a .NET runtime (8.0 or newer; a newer one works because il2cpp_dump "
                      "sets DOTNET_ROLL_FORWARD=Major unless you set it)"),
         }
     if plan.problem == "apphost_only":
         return None, {
             "status": "missing_tool", "tool": "il2cpp_dump",
             "error": "only Il2CppDumper.exe (the Windows apphost) is installed; the managed Il2CppDumper.dll is missing",
-            "hint": f"Re-run android-re-mcp --setup, or extract the Il2CppDumper-net6 release into {_tools_dir()}/il2cppdumper/",
+            "hint": f"Re-run android-re-mcp --setup, or extract the Il2CppDumper-net8 release into {_tools_dir()}/il2cppdumper/",
         }
     return None, {
         "status": "missing_tool", "tool": "il2cpp_dump",
         "error": "Il2CppDumper not found",
-        "hint": ("Run android-re-mcp --setup, or download Il2CppDumper-net6 from "
-                 "https://github.com/Perfare/Il2CppDumper/releases and extract it to "
+        "hint": ("Run android-re-mcp --setup, or download Il2CppDumper-net8 from "
+                 "https://github.com/c01ns/Il2CppDumper/releases and extract it to "
                  f"{_tools_dir()}/il2cppdumper/"),
     }
 
@@ -877,7 +877,7 @@ class NativeHandler:
         failing, and exits non-zero after succeeding when its config asks for a key press with
         stdin closed, so the exit code is reported but is not the verdict.
 
-        Requires a .NET runtime and Il2CppDumper from https://github.com/Perfare/Il2CppDumper
+        Requires a .NET 8 runtime and Il2CppDumper from https://github.com/c01ns/Il2CppDumper
         """
         apk_path = args.get("apk_path", "")
         abi = args.get("abi", "arm64-v8a")
@@ -940,7 +940,7 @@ class NativeHandler:
         # What was already in the folder (an explicit output_dir can hold an older
         # dump.cs): only a file this run creates or rewrites counts.
         before = snapshot_dir(out_dir)
-        # Il2CppDumper 6.7.46 targets net6.0; let a newer installed runtime run it.
+        # Il2CppDumper v108.0 targets net8.0; let a newer installed runtime run it.
         env = dict(os.environ)
         env.setdefault("DOTNET_ROLL_FORWARD", "Major")
 

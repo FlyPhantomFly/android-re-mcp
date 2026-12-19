@@ -43,8 +43,9 @@ _DEXFILE_CLI_VERSION = "0.6.2"
 _UBER_APK_SIGNER_VERSION = "1.3.0"
 _APKEDITOR_VERSION = "1.4.9"
 _SCRCPY_VERSION = "5.1"
+_IL2CPP_DUMPER_VERSION = "108.0"
 
-# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.6.2 hash on 2026-12-10 — built from the tagged commit, reproducible with JDK 17 on Linux; the scrcpy 5.1 hash on 2026-12-11; the rest on 2026-11-02).
+# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.6.2 hash on 2026-12-10 — built from the tagged commit, reproducible with JDK 17 on Linux; the scrcpy 5.1 hash on 2026-12-11; the Il2CppDumper v108.0 c01ns-fork hash on 2026-12-18; the rest on 2026-11-02).
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
         f"https://github.com/iBotPeaches/Apktool/releases/download/v{_APKTOOL}/apktool_{_APKTOOL}.jar",
@@ -68,8 +69,9 @@ _PINNED: dict[str, tuple[str, str]] = {
         "e1299fd6fcf4da527dd53735b56127e8ea922a321128123b9c32d619bba1d835",
     ),
     "il2cppdumper.zip": (
-        "https://github.com/Perfare/Il2CppDumper/releases/download/v6.7.46/Il2CppDumper-net6-v6.7.46.zip",
-        "db9bbbc538e33abfb057c7757ae5d6c1f16a05fdc0d13af8a5a67ea31faaba0c",
+        f"https://github.com/c01ns/Il2CppDumper/releases/download/"
+        f"v{_IL2CPP_DUMPER_VERSION}/Il2CppDumper-net8.0.zip",
+        "4c47399ab14ca7260418bd272b9b94af36dbaf4fee34a60bdf05bbd4fe6e7364",
     ),
     "scrcpy-win.zip": (
         f"https://github.com/Genymobile/scrcpy/releases/download/"
@@ -263,7 +265,7 @@ def _install_apkeditor() -> dict:
 def _install_il2cppdumper() -> dict:
     def run() -> dict:
         _download_zip("il2cppdumper.zip", tools_dir() / "il2cppdumper")
-        return {"status": "ok", "message": "Il2CppDumper 6.7.46 installed and verified; running it needs a .NET runtime (6.0 or newer)"}
+        return {"status": "ok", "message": f"Il2CppDumper v{_IL2CPP_DUMPER_VERSION} (c01ns fork) installed and verified; running it needs a .NET runtime (8.0 or newer)"}
 
     return _result(run)
 

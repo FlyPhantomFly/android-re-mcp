@@ -95,6 +95,14 @@ def test_scrcpy_pin_uses_the_shared_version():
     assert len(digest) == 64
 
 
+def test_il2cppdumper_pin_uses_the_shared_version():
+    url, digest = installer._PINNED["il2cppdumper.zip"]
+    version = installer._IL2CPP_DUMPER_VERSION
+    assert url == ("https://github.com/c01ns/Il2CppDumper/releases/download/"
+                   f"v{version}/Il2CppDumper-net8.0.zip")
+    assert digest == "4c47399ab14ca7260418bd272b9b94af36dbaf4fee34a60bdf05bbd4fe6e7364"
+
+
 def test_plan_performs_no_filesystem_or_network_mutation(empty_tools, clean_check, monkeypatch):
     tools_dir = empty_tools
     tools_dir.mkdir(parents=True, exist_ok=True)
