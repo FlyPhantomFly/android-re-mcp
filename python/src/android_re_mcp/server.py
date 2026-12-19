@@ -14,6 +14,7 @@ DeviceHandler's device-tool queue.
 from __future__ import annotations
 
 import asyncio
+import atexit
 import hmac
 import inspect
 import ipaddress
@@ -1661,7 +1662,9 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Dump the current device UI as structured elements "
             "(class, text, resource-id, bounds, clickable) via "
-            "uiautomator — the read-only complement to scrcpy_screenshot."
+            "uiautomator — the read-only complement to scrcpy_screenshot. "
+            "Uses the resident UI Automator service when [ui] resident_service "
+            "is enabled (falling back to one-shot uiautomator dump)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1678,6 +1681,166 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "serial": {"type": "string"},
                 "output_path": {"type": "string", "description": "Optional custom local path"},
+            },
+        },
+    },
+    {
+        "name": "ui_tap",
+        "description": (
+            "Tap pixel coordinates via adb `input tap` (x/y from adb_ui_dump "
+            "bounds). Does not wait for the UI to settle; `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer", "description": "X pixel coordinate (0-100000)"},
+                "y": {"type": "integer", "description": "Y pixel coordinate (0-100000)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["x", "y"],
+        },
+    },
+    {
+        "name": "ui_swipe",
+        "description": (
+            "Swipe from (x1,y1) to (x2,y2) via adb `input swipe`; `duration_ms` "
+            "defaults to 300 (1-60000). Does not wait for the UI to settle; "
+            "`serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x1": {"type": "integer", "description": "Start X coordinate"},
+                "y1": {"type": "integer", "description": "Start Y coordinate"},
+                "x2": {"type": "integer", "description": "End X coordinate"},
+                "y2": {"type": "integer", "description": "End Y coordinate"},
+                "duration_ms": {"type": "integer", "default": 300, "description": "Swipe duration in ms"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["x1", "y1", "x2", "y2"],
+        },
+    },
+    {
+        "name": "ui_text",
+        "description": (
+            "Type single-line text. Newlines/NUL are refused (use ui_key "
+            "KEYCODE_ENTER); spaces are sent as %s and the text is shell-quoted "
+            "so metacharacters stay literal. A literal `%s` in `text` is split "
+            "across separate `input text` calls so it is not turned into a space "
+            "(status error reason `percent_s_unrepresentable` if it cannot be "
+            "represented exactly). Pure ASCII uses `input text` only, with no "
+            "ADBKeyboard or clipboard probe. Non-ASCII fallback chain: (1) if "
+            "ADBKeyboard (https://github.com/senzhk/ADBKeyBoard, package "
+            "com.android.adbkeyboard/.AdbIME) is installed and enabled it switches "
+            "to it, waits for the IME, broadcasts ADB_INPUT_TEXT (ADB_INPUT_B64 "
+            "on Oreo/Pie, API 26-28, or for shell-risky characters) and restores "
+            "the previous IME; (2) if ADBKeyboard is absent or its broadcast fails, "
+            "it probes `cmd clipboard set` on the device (never assumes support "
+            "from the API level; exit status and output are checked, and the "
+            "per-serial result is cached for the server session) and, only if the "
+            "probe succeeds, runs `cmd clipboard set` followed by `input keyevent "
+            "279` (KEYCODE_PASTE), overwriting the device clipboard and requiring "
+            "a focused editable field; (3) if neither is viable the call returns "
+            "isError with reason `non_ascii_no_fallback` and structuredContent "
+            "`{status, reason, attempted, adbkeyboard_available, "
+            "clipboard_available, clipboard_probe_error, remedy}` (the "
+            "`clipboard_probe_error` field is only present when clipboard-paste "
+            "is unavailable and the probe was attempted: `not_implemented` for "
+            "`No shell command implementation.`/unknown/not found-style output, "
+            "`transport` for an adb transport/timeout failure with remedy "
+            "`check_adb_connection_then_install_adbkeyboard`, and `unknown` for "
+            "any other probe failure; it is omitted when clipboard-paste works or "
+            "ADBKeyboard succeeds), naming only remedies that are "
+            "available. It never falls back to raw `input text` for non-ASCII. "
+            "`serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Text to type (single line)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "ui_key",
+        "description": (
+            "Send a key event via adb `input keyevent`; `key` is an Android KeyEvent "
+            "name (KEYCODE_ENTER or ENTER) or a numeric keycode. Unknown names are refused "
+            "(input keyevent silently ignores them); numbers are sent as given. "
+            "`serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "key": {"type": "string", "description": "Android KeyEvent name (KEYCODE_HOME or HOME) or a numeric keycode"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["key"],
+        },
+    },
+    {
+        "name": "ui_tap_text",
+        "description": (
+            "Dump the UI via uiautomator, find elements whose text or content-desc "
+            "exactly equals `text`, and tap the centre of bounds; `nth` picks the "
+            "match (default 0) and an out-of-range index is an error. "
+            "`serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Exact text or content-desc to tap"},
+                "nth": {"type": "integer", "default": 0, "description": "Match index (0-based)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["text"],
+        },
+    },
+    {
+        "name": "ui_tap_id",
+        "description": (
+            "Dump the UI via uiautomator, find elements whose resource-id exactly "
+            "equals `resource_id`, and tap the centre of bounds; `nth` picks the "
+            "match (default 0) and an out-of-range index is an error. "
+            "`serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "resource_id": {"type": "string", "description": "Exact resource-id to tap"},
+                "nth": {"type": "integer", "default": 0, "description": "Match index (0-based)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["resource_id"],
+        },
+    },
+    {
+        "name": "ui_wait_for",
+        "description": (
+            "Poll the UI dump until an element exactly matches `text` "
+            "(text or content-desc) or `resource_id`, then return it; at least one "
+            "of text/resource_id is required. `timeout_s` defaults to 10 (max 120) and "
+            "is a hard deadline for the whole call: no dump starts once it is reached, "
+            "each dump gets only the remaining time as its timeout, and an overrunning "
+            "dump is killed immediately with device-side uiautomator cleanup. "
+            "Cancellation kills the running dump and cleans up before returning. "
+            "Failures are tool results with isError and structuredContent "
+            "{status, reason}: `timeout_dump_killed` for a killed dump, "
+            "`timeout_condition` for deadline expiry. Uses the resident UI Automator "
+            "service first when [ui] resident_service is enabled (one-shot dump "
+            "fallback on startup/service failure). `interval_ms` defaults to 500 "
+            "(50-10000). `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Exact text or content-desc to wait for"},
+                "resource_id": {"type": "string", "description": "Exact resource-id to wait for"},
+                "timeout_s": {"type": "number", "default": 10, "description": "Timeout in seconds (0-120)"},
+                "interval_ms": {"type": "integer", "default": 500, "description": "Poll interval in ms (50-10000)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
             },
         },
     },
@@ -1967,6 +2130,17 @@ PROMPT_DEFS = [
 # ---------------------------------------------------------------------------
 
 
+# Diagnostic fields from tool results that also belong in structuredContent
+# when a tool returns a structured failure (in addition to status and reason).
+_STRUCTURED_RESULT_KEYS = (
+    "attempted",
+    "adbkeyboard_available",
+    "clipboard_available",
+    "clipboard_probe_error",
+    "remedy",
+)
+
+
 async def _run_tool(
     name: str,
     arguments: dict,
@@ -1985,7 +2159,7 @@ async def _run_tool(
       second call queues instead of racing the first on shared state — same
       observable ordering as the old synchronous dispatch, minus the block.
       HermesHandler is a separate instance, so decompiles serialize with each
-      other but never with DeviceHandler's adb/logcat calls.
+      other but never with DeviceHandler's adb/logcat/UI calls.
     """
     try:
         args = guard.validate(name, arguments)
@@ -2038,6 +2212,9 @@ async def _run_tool(
                         "status": "error",
                         "reason": reason if isinstance(reason, str) and reason else "error",
                     }
+                    for key in _STRUCTURED_RESULT_KEYS:
+                        if key in result:
+                            structured[key] = result[key]
                 elif status == "missing_tool":
                     is_error = True
                     structured = {
@@ -2177,6 +2354,7 @@ def create_server() -> Server:
     rasp = RaspHandler()
     device = DeviceHandler()
     hermes = HermesHandler(device)
+    atexit.register(device.shutdown_ui_services)
     network = NetworkHandler()
     proxypin = ProxyPinHandler()
     signing = SigningHandler()
@@ -2239,6 +2417,13 @@ def create_server() -> Server:
         "scrcpy_start": device.scrcpy_start,
         "adb_ui_dump": device.adb_ui_dump,
         "scrcpy_screenshot": device.scrcpy_screenshot,
+        "ui_tap": device.ui_tap,
+        "ui_swipe": device.ui_swipe,
+        "ui_text": device.ui_text_async,
+        "ui_key": device.ui_key,
+        "ui_tap_text": device.ui_tap_text,
+        "ui_tap_id": device.ui_tap_id,
+        "ui_wait_for": device.ui_wait_for_async,
         # network
         "mitm_start": network.mitm_start,
         "mitm_stop": network.mitm_stop,
@@ -2313,7 +2498,7 @@ def create_server() -> Server:
         "install_tool": lambda args: _install_tool(args.get("tool_name", "")),
     }
     # One single-worker executor per stateful handler instance (F-PY-4):
-    # dynamic (Frida session), network (mitm process), device (logcat),
+    # dynamic (Frida session), network (mitm process), device (logcat/UI),
     # and HermesHandler (hermes_decode's own dedicated decompile queue).
     _serial_pools: dict[int, ThreadPoolExecutor] = {}
 
@@ -2406,12 +2591,15 @@ def create_server() -> Server:
     async def run_stdio() -> None:
         from mcp.server.stdio import stdio_server
 
-        async with stdio_server() as (read_stream, write_stream):
-            await server.run(
-                read_stream,
-                write_stream,
-                server.create_initialization_options(),
-            )
+        try:
+            async with stdio_server() as (read_stream, write_stream):
+                await server.run(
+                    read_stream,
+                    write_stream,
+                    server.create_initialization_options(),
+                )
+        finally:
+            await asyncio.to_thread(device.shutdown_ui_services)
 
     async def run_sse(host: str = "127.0.0.1", port: int = 8765) -> None:
         import os
@@ -2471,7 +2659,10 @@ def create_server() -> Server:
             )
         )
         config = uvicorn.Config(app, host=host, port=port, log_level="warning")
-        await uvicorn.Server(config).serve()
+        try:
+            await uvicorn.Server(config).serve()
+        finally:
+            await asyncio.to_thread(device.shutdown_ui_services)
 
     # Attach transport helpers to the server object so __main__ can call them
     server.run_stdio = run_stdio  # type: ignore[attr-defined]

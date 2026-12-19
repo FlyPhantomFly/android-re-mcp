@@ -3,16 +3,24 @@
 ## [Unreleased]
 
 ### Added
+- Seven UI-driving device tools: `ui_tap` (`x`, `y`), `ui_swipe` (`x1`, `y1`, `x2`, `y2`, `duration_ms`), `ui_text` (`text`), `ui_key` (`key`), `ui_tap_text` (`text`, `nth`), `ui_tap_id` (`resource_id`, `nth`) and `ui_wait_for` (`text` or `resource_id`, `timeout_s`, `interval_ms`). They wrap `adb shell input` and the uiautomator dump, each takes an optional `serial`, and `adb_ui_dump` now also lists resource-id-only nodes so `ui_tap_id` targets show up.
+- `ui_text` types exactly what it is given: text is shell-quoted, spaces travel as `%s`, and a literal `%s` is split across `input text` calls so it is not turned into a space (`percent_s_unrepresentable` if it cannot be typed exactly).
+- Non-ASCII `ui_text` uses an enabled ADBKeyboard (switching the IME to it and restoring the previous one on success, failure and cancellation; base64 broadcast on API 26-28 or for shell-special characters). Without it, it falls back to `cmd clipboard set` + paste only after probing that the device implements the command (stock Android 15 and 16 do not), and otherwise fails with `non_ascii_no_fallback` plus `attempted`, `remedy` and `clipboard_probe_error` fields.
+- Opt-in resident UI Automator service (`[ui] resident_service` or `ANDROID_RE_MCP_UI_RESIDENT_SERVICE`) for `adb_ui_dump`, `ui_tap_text`, `ui_tap_id` and `ui_wait_for`: warm dumps take about 35 ms instead of about 2 s, and any failure falls back to one-shot `uiautomator dump`. It runs on the phone's shared loopback, so it only answers requests carrying a random per-launch token (403 otherwise), keeps its jar, log and dump file in an owner-only directory, kills a service left by a crashed session before launching, and stops with the server.
+- `scripts/build_ui_service.py` builds `assets/ui_service.jar` reproducibly from `assets/UiDumpService.java` (JDK 17, build-tools 37.0.0, android-36), and `--check` confirms the committed jar; `test_ui_service_jar.py` runs that check where the toolchain exists.
 - `hermes_decode` prefers the Rust `hermes-decomp` CLI (HBC 40-99) and keeps `hbc-decompiler` and `hbctool` as fallbacks; optional `function` or `modules` selectors decode one function or a set of Metro modules with `hermes-decomp` only. `check_tools` reports `hermes-decomp` first.
 
 ### Changed
 - Every tool result with status `error` or `missing_tool` now sets the MCP `isError` flag and carries `structuredContent` with `status` and a machine-readable `reason` (`guard_refused`, `unknown_tool`, `tool_exception`, or one the tool gives); other results carry `structuredContent` only when they name a `reason`. Guard refusals were already `isError`, and now also say `reason=guard_refused`.
+- `ui_wait_for`'s `timeout_s` is a hard deadline for the whole call: each dump gets only the remaining time, a dump still running at the deadline is killed with device-side `pkill -x uiautomator` cleanup (`timeout_dump_killed`), and client cancellation does the same.
+- `ui_key` refuses key names that are not Android `KeyEvent` constants (the list comes from the android-37.2 platform), because `input keyevent` exits 0 and does nothing for an unknown name; numeric codes are sent as given.
 - `hermes_decode` runs on its own queue, so a long decompile (up to 900 s for `hermes-decomp`) no longer blocks adb, logcat and UI calls; decompiles still run one at a time.
 - Il2CppDumper pin moved from Perfare 6.7.46 to the c01ns fork's v108.0 net8 release (`4c47399a…`), which reads metadata v31, v39 and v108; `il2cpp_dump` and `check_tools` now need a .NET 8 runtime.
 - Pinned scrcpy 5.1 for Windows (`c605b06a…`), up from 5.0.1; the setup plan now carries the new URL and hash.
 - README: an MCP server suite table under Companion servers, links to FlyPhantomFly/mitm-ca-system (also in `mitm_install_ca`'s hint) and wanghongenpin/proxypin, and a note on the upcoming apk-xray analyzer.
 
 ### Fixed
+- `adb_ui_dump` and the UI tools strip the `UI hierchary dumped to: /dev/tty` notice Android 16 prints after the XML, which made parsing fail with `junk after document element`; the two-step fallback deletes the old dump file first so it cannot return a stale hierarchy.
 - `hermes_decode` counts only an output file the decoder wrote during this call, so a `_decoded.js` left by an earlier run no longer turns a decoder exit 0 that wrote nothing into `ok`.
 
 ## [1.15.1] - 2026-12-10

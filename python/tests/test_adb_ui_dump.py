@@ -78,6 +78,15 @@ def test_ui_dump_parses_elements(fake_adb_factory):
     assert "FrameLayout" not in report
 
 
+def test_ui_dump_ignores_trailing_tty_notice(fake_adb_factory):
+    """Android 16 / uiautomator prints 'UI hierchary dumped to: /dev/tty' after the XML."""
+    fake_adb_factory(f"cat <<'XMLEOF'\n{UI_XML}XMLEOF\necho 'UI hierchary dumped to: /dev/tty'\n")
+    result = device_mod.DeviceHandler().adb_ui_dump({})
+    assert result["status"] == "ok", result
+    assert result["output"]["package"] == "com.example.notes"
+    assert result["output"]["element_count"] == 3
+
+
 def test_ui_dump_falls_back_to_two_step_when_tty_refused(fake_adb_factory):
     """/dev/tty unsupported → dump to file + cat is used automatically."""
     fake_adb_factory(

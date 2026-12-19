@@ -45,6 +45,15 @@ CASES = [
     ("scrcpy_start", "record_file", "/x/rec.mp4", ["--record", "/x/rec.mp4"]),
     ("scrcpy_start", "no_display", True, ["--no-display"]),
     ("scrcpy_screenshot", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_tap", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_swipe", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_swipe", "duration_ms", 150,
+     ["shell", "input", "swipe", "10", "20", "30", "40", "150"]),
+    ("ui_text", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_key", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_tap_text", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_tap_id", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_wait_for", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("native_disasm", "n_instructions", 7, "pd 7 @ sym.main"),
     ("native_disasm", "mode", "graph", "agf @ sym.main"),
     ("native_disasm", "mode", "pseudocode", "pdg @ sym.main"),
@@ -67,6 +76,13 @@ BASE = {
     "adb_logcat_start": {},
     "scrcpy_start": {},
     "scrcpy_screenshot": {},
+    "ui_tap": {"x": 250, "y": 600},
+    "ui_swipe": {"x1": 10, "y1": 20, "x2": 30, "y2": 40},
+    "ui_text": {"text": "hello world"},
+    "ui_key": {"key": "KEYCODE_BACK"},
+    "ui_tap_text": {"text": "Add note"},
+    "ui_tap_id": {"resource_id": "com.example.notes:id/fab"},
+    "ui_wait_for": {"text": "Add note"},
     "native_disasm": {"so_path": "{SO}", "target": "main"},
     "mitm_start": {},
     "mitm_install_ca": {"pem_path": "{PEM}"},
@@ -77,7 +93,15 @@ BASE = {
 # the base call itself (they are always in argv) or by a dedicated test.
 # pem_path: the host PEM source; the push argv carrying it is proven by
 # test_mitm_install_ca.py::test_stages_the_cert_and_verifies_the_copy.
-PROP_EXEMPT = {"apk_path", "command", "remote", "local", "so_path", "target", "output_path", "pem_path"}
+# UI tools: x/y/x1/y1/x2/y2 and text/resource_id/key are positional values whose
+# rendering into `input ...` is asserted by test_ui_control.py; nth, timeout_s
+# and interval_ms select behaviour (match index / polling) and never reach
+# argv, proven by the same file's tap/selection and wait tests.
+PROP_EXEMPT = {
+    "apk_path", "command", "remote", "local", "so_path", "target", "output_path", "pem_path",
+    "x", "y", "x1", "y1", "x2", "y2", "text", "key", "resource_id",
+    "nth", "timeout_s", "interval_ms",
+}
 
 # Other tools whose handler path reaches subprocess, each with the reason it
 # has no parametrized cases here (the drift checker still proves every schema
@@ -127,6 +151,13 @@ _CLASSES = {
     "adb_logcat_start": device_mod.DeviceHandler,
     "scrcpy_start": device_mod.DeviceHandler,
     "scrcpy_screenshot": device_mod.DeviceHandler,
+    "ui_tap": device_mod.DeviceHandler,
+    "ui_swipe": device_mod.DeviceHandler,
+    "ui_text": device_mod.DeviceHandler,
+    "ui_key": device_mod.DeviceHandler,
+    "ui_tap_text": device_mod.DeviceHandler,
+    "ui_tap_id": device_mod.DeviceHandler,
+    "ui_wait_for": device_mod.DeviceHandler,
     "native_disasm": native_mod.NativeHandler,
     "mitm_start": network_mod.NetworkHandler,
     "mitm_install_ca": network_mod.NetworkHandler,
@@ -183,16 +214,28 @@ def _argv_tools() -> set[str]:
 
 # ── fakes ─────────────────────────────────────────────────────────────────
 
+_UI_XML = (
+    '<?xml version="1.0"?><hierarchy rotation="0">'
+    '<node text="" resource-id="" class="android.widget.FrameLayout" '
+    'package="com.example.notes" content-desc="" clickable="false" bounds="[0,0][1080,2400]">'
+    '<node text="" resource-id="com.example.notes:id/fab" class="android.widget.Button" '
+    'package="com.example.notes" content-desc="Add note" clickable="true" '
+    'bounds="[900,2200][1050,2350]"/>'
+    '</node></hierarchy>'
+)
+
+
 def _prepare(tool: str, monkeypatch, calls: dict) -> None:
-    if tool in ("adb_shell", "adb_install", "adb_pull", "adb_push", "adb_ui_dump"):
+    if tool in ("adb_shell", "adb_install", "adb_pull", "adb_push", "adb_ui_dump",
+                "ui_tap", "ui_swipe", "ui_text", "ui_key",
+                "ui_tap_text", "ui_tap_id", "ui_wait_for"):
         monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
 
         def fake_adb(*args, serial=None, timeout=120):  # noqa: ARG001
             cmd = ["adb"] + (["-s", serial] if serial else []) + list(args)
             calls["argv"] = cmd
             if "dump" in args or "cat" in args:
-                xml = '<?xml version="1.0"?><hierarchy rotation="0"></hierarchy>'
-                return SimpleNamespace(returncode=0, stdout=xml, stderr="")
+                return SimpleNamespace(returncode=0, stdout=_UI_XML, stderr="")
             return SimpleNamespace(returncode=0, stdout="Success", stderr="")
 
         monkeypatch.setattr(device_mod, "_adb", fake_adb)

@@ -236,6 +236,65 @@ def test_hermes_decode_selector_arguments():
     refused("hermes_decode", {"bundle_path": "/tmp/x/a.hbc", "function": 1, "modules": "1"})
 
 
+def test_guard_modules_pattern_is_the_handler_pattern():
+    from android_re_mcp.handlers import device as device_mod
+
+    assert device_mod._MODULES_RE.pattern == guard.HBC_MODULES_PATTERN
+
+
+def test_ui_tool_arguments():
+    guard.validate("ui_tap", {"x": 0, "y": 100000, "serial": "emulator-5"})
+    guard.validate("ui_tap", {"x": 10, "y": 20})
+    refused("ui_tap", {"x": "10", "y": 20})
+    refused("ui_tap", {"x": True, "y": 20})
+    refused("ui_tap", {"x": -1, "y": 20})
+    refused("ui_tap", {"x": 10, "y": 100001})
+    refused("ui_tap", {"y": 20})
+
+    guard.validate("ui_swipe", {"x1": 0, "y1": 0, "x2": 1, "y2": 1})
+    guard.validate("ui_swipe", {"x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration_ms": 1})
+    refused("ui_swipe", {"x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration_ms": 0})
+    refused("ui_swipe", {"x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration_ms": 60001})
+    refused("ui_swipe", {"x1": 0, "y1": 0, "x2": 1})
+    refused("ui_swipe", {"x1": "0", "y1": 0, "x2": 1, "y2": 1})
+
+    guard.validate("ui_text", {"text": "hello world"})
+    refused("ui_text", {"text": ""})
+    refused("ui_text", {"text": "a\nb"})
+    refused("ui_text", {"text": "a\rb"})
+    refused("ui_text", {"text": "a\x00b"})
+
+    for key in ("KEYCODE_HOME", "HOME", "4", "KEYCODE_VOLUME_UP"):
+        guard.validate("ui_key", {"key": key})
+    for key in ("", "home", "HOME; id", "-4", "HOME x"):
+        refused("ui_key", {"key": key})
+    refused("ui_key", {})
+
+    guard.validate("ui_tap_text", {"text": "Add note", "nth": 1})
+    refused("ui_tap_text", {"text": ""})
+    refused("ui_tap_text", {"text": "Add note", "nth": -1})
+    guard.validate("ui_tap_id", {"resource_id": "com.example.notes:id/fab"})
+    refused("ui_tap_id", {"resource_id": ""})
+
+    guard.validate("ui_wait_for", {"text": "Add note"})
+    guard.validate("ui_wait_for", {"resource_id": "com.example.notes:id/fab",
+                                   "timeout_s": 1.5, "interval_ms": 100})
+    refused("ui_wait_for", {})
+    refused("ui_wait_for", {"text": ""})
+    refused("ui_wait_for", {"text": "Add note", "timeout_s": 0})
+    refused("ui_wait_for", {"text": "Add note", "timeout_s": 121})
+    refused("ui_wait_for", {"text": "Add note", "timeout_s": "10"})
+    refused("ui_wait_for", {"text": "Add note", "interval_ms": 10})
+    refused("ui_wait_for", {"text": "Add note", "interval_ms": 10001})
+
+
+def test_guard_keycode_pattern_is_the_handler_pattern():
+    from android_re_mcp.handlers import device as device_mod
+
+    assert device_mod._KEYCODE_RE.pattern == guard.UI_KEYCODE_PATTERN
+    assert device_mod.UI_COORD_MAX == guard.UI_COORD_MAX
+
+
 def test_package_and_serial_and_port():
     guard.validate("frida_attach", {"package": "com.example.app"})
     guard.validate("frida_attach", {"package": "com.example.app:service", "serial": "192.168.1.5:5555"})
@@ -305,3 +364,25 @@ def test_tool_own_data_dir_still_accepted(isolated_env):
     scratch = data_dir() / "jadx-cache" / "base" / "sources"
     guard.validate("search_strings", {"path": str(scratch), "pattern": "x"})
     guard.validate("dex_extract", {"apk_path": "/x/a.apk", "output_path": str(scratch)})
+
+
+@pytest.mark.parametrize("tool,args", [
+    ("ui_swipe", {"x1": 1, "y1": 1, "x2": 2, "y2": 2, "duration_ms": None}),
+    ("ui_tap_text", {"text": "OK", "nth": None}),
+    ("ui_tap_id", {"resource_id": "a:id/b", "nth": None}),
+    ("ui_wait_for", {"text": None, "resource_id": "a:id/b", "timeout_s": None, "interval_ms": None}),
+    ("hermes_decode", {"bundle_path": "x.hbc", "function": None, "modules": "1-2"}),
+    ("hermes_decode", {"bundle_path": "x.hbc", "function": 3, "modules": None}),
+])
+def test_optional_ui_and_hermes_args_accept_null(tool, args):
+    """A client that sends null for an unset optional argument is not refused (same rule as _match)."""
+    guard.validate(tool, args)
+
+
+def test_required_ui_args_still_refuse_null():
+    with pytest.raises(guard.GuardError):
+        guard.validate("ui_tap", {"x": None, "y": 1})
+    with pytest.raises(guard.GuardError):
+        guard.validate("ui_text", {"text": None})
+    with pytest.raises(guard.GuardError):
+        guard.validate("ui_wait_for", {"text": None, "resource_id": None})

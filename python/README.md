@@ -42,15 +42,15 @@ The server also carries short playbooks as MCP prompts, and it keeps per-app not
 HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [repository README's tool-set section](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 
 ## What is in it
-The server exposes **97 tools** (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The full table with every name is in the [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
+The server exposes **104 tools** (103 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The full table with every name is in the [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 The main groups:
 
 | Group | Highlights | Needs |
 | --- | --- | --- |
-| Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan`, `hermes_decode` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine, hermes-dec |
+| Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan`, `hermes_decode` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine, hermes-decomp / hermes-dec |
 | Bytecode deep-dive | `analyze_code`, `dex_read_pseudocode`, `dex_read_class_outline` | androguard, jadx, dexfile-cli |
 | Frida | `frida_spawn`, `frida_attach`, `frida_inject`, `frida_run_script`, `frida_memdump`, `objection_run` | Frida, a rooted phone or a gadget |
-| Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_logcat_*`, `scrcpy_*` | adb, scrcpy |
+| Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_logcat_*`, `adb_ui_dump`, `ui_tap`/`ui_swipe`/`ui_text`/`ui_key`, `ui_tap_text`/`ui_tap_id`/`ui_wait_for`, `scrcpy_*` | adb, scrcpy |
 | Network | `mitm_start`, `mitm_read_flows`, `mitm_export_har`, `ssl_kill_switch` | mitmproxy; `ssl_kill_switch` needs frida |
 | Patching and signing | `smali_patch`, `inject_gadget`, `apk_sign`, `apk_rebuild_sign` | apktool, uber-apk-signer, Java |
 | DEX surgery | `dex_info`, `dex_convert`, `dex_patch`, `dex_assemble`, `dex_split`, `dex_merge`, `dex_validate`, `dex_swap` | dexfile-cli |

@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (97; `install_tool` is
+Every tool in `TOOL_SCHEMAS` at the time of writing (104; `install_tool` is
 hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The "call" column is a
 representative safe input, not the only valid one. Work by family: later calls
 reuse earlier artifacts.
@@ -29,6 +29,13 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `adb_install` | a **valid signed** APK (a resource-only APK fails `INSTALL_PARSE_FAILED`) | `ok`; uninstall after |
 | `adb_logcat_start`, `adb_logcat_read`, `adb_logcat_stop` | no filter, 5 lines | `ok` three times |
 | `adb_ui_dump` | `{}` | `ok` with XML/element list |
+| `ui_tap` | `{"x":1,"y":1,"serial":"<serial>"}` | `ok` (pick a harmless coordinate; an input tap is real) |
+| `ui_swipe` | `{"x1":2,"y1":2,"x2":2,"y2":2,"duration_ms":100,"serial":"<serial>"}` | `ok` |
+| `ui_text` | `{"text":"armcp"}` | `ok` only meaningful with an editable field focused |
+| `ui_key` | `{"key":"KEYCODE_HOME"}` | `ok` (leaves the app; relaunch after) |
+| `ui_tap_text` | `{"text":"<label seen in adb_ui_dump>","serial":"<serial>"}` | `ok` with x/y/bounds; error when no exact match |
+| `ui_tap_id` | `{"resource_id":"<id seen in adb_ui_dump>","serial":"<serial>"}` | `ok` with x/y/bounds; error when no exact match |
+| `ui_wait_for` | `{"text":"<label seen in adb_ui_dump>","timeout_s":5,"serial":"<serial>"}` | `ok` with element; error on timeout |
 | `scrcpy_screenshot` | `{"output_path":".../screen.png"}` | `ok`, PNG exists |
 | `scrcpy_start` | `{"no_display":true,"max_fps":1}` | starts a process; stop it yourself |
 | `check_tools` | `{}` | inventory; `degraded` only for optional/absent entries |

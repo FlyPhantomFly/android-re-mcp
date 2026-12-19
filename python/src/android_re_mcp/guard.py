@@ -8,11 +8,14 @@ Environment:
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import zipfile
 from pathlib import Path
 from typing import Any
+
+from android_re_mcp.keycodes import KEYCODE_NAMES
 
 # Host-side file arguments, by tool argument name.
 PATH_KEYS = {
@@ -51,6 +54,10 @@ _CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
 _SERIAL = re.compile(r"[A-Za-z0-9._:\-]{1,100}")
 _REMOTE_PATH = re.compile(r"/[A-Za-z0-9._/\-]{1,200}")
+# UI control: KEYCODE_HOME / HOME / numeric keycode; pixel coordinates cap.
+UI_KEYCODE_PATTERN = r"(?:[A-Z][A-Z0-9_]{0,63}|[0-9]{1,5})"
+_UI_KEYCODE = re.compile(UI_KEYCODE_PATTERN)
+UI_COORD_MAX = 100000
 HBC_MODULES_PATTERN = r"\d+(?:-\d+)?(?:,\d+(?:-\d+)?)*"
 _HBC_MODULES = re.compile(HBC_MODULES_PATTERN)
 # adb pull/push remote paths: relative or absolute, but never a leading dash
@@ -286,6 +293,11 @@ def refuse_bundle(value: str, key: str) -> None:
         )
 
 
+def ui_key_name(key: str) -> str:
+    """HOME -> KEYCODE_HOME; a name already prefixed is returned unchanged."""
+    return key if key.startswith("KEYCODE_") else f"KEYCODE_{key}"
+
+
 def validate(tool: str, args: Any) -> dict:
     """Return the checked arguments or raise GuardError."""
     if tool in disabled_tools():
@@ -357,6 +369,33 @@ def validate(tool: str, args: Any) -> dict:
                 raise GuardError("'modules' must be comma-separated module IDs/ranges like '100-150,200'")
         if args.get("function") is not None and args.get("modules") is not None:
             raise GuardError("'function' and 'modules' are mutually exclusive")
+    if tool == "ui_tap":
+        _int_arg(args, "x", 0, UI_COORD_MAX, required=True)
+        _int_arg(args, "y", 0, UI_COORD_MAX, required=True)
+    elif tool == "ui_swipe":
+        for key in ("x1", "y1", "x2", "y2"):
+            _int_arg(args, key, 0, UI_COORD_MAX, required=True)
+        _int_arg(args, "duration_ms", 1, 60000)
+    elif tool == "ui_text":
+        _text_arg(args, "text", required=True, single_line=True)
+    elif tool == "ui_key":
+        _match(args, "key", _UI_KEYCODE, "KEYCODE_HOME, a bare key name like HOME, or a numeric keycode", required=True)
+        key = args["key"]
+        if not key.isdigit() and ui_key_name(key) not in KEYCODE_NAMES:
+            raise GuardError(f"'key' {key!r} is not an Android KeyEvent name (KEYCODE_ENTER, HOME, BACK, ...)")
+    elif tool == "ui_tap_text":
+        _text_arg(args, "text", required=True)
+        _int_arg(args, "nth", 0, 1000)
+    elif tool == "ui_tap_id":
+        _text_arg(args, "resource_id", required=True)
+        _int_arg(args, "nth", 0, 1000)
+    elif tool == "ui_wait_for":
+        _text_arg(args, "text")
+        _text_arg(args, "resource_id")
+        if not args.get("text") and not args.get("resource_id"):
+            raise GuardError("ui_wait_for requires 'text' or 'resource_id'")
+        _number_arg(args, "timeout_s", 0, 120, exclusive_min=True)
+        _int_arg(args, "interval_ms", 50, 10000)
     for key in ("port",):
         if key in args:
             try:
@@ -380,6 +419,33 @@ def _int_arg(args: dict, key: str, lo: int, hi: int, required: bool = False) -> 
         raise GuardError(f"'{key}' must be an integer")
     if not lo <= value <= hi:
         raise GuardError(f"'{key}' must be between {lo} and {hi}")
+
+
+def _number_arg(args: dict, key: str, lo: float, hi: float,
+                exclusive_min: bool = False) -> None:
+    if args.get(key) is None:
+        return
+    value = args[key]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise GuardError(f"'{key}' must be a number")
+    above = value > lo if exclusive_min else value >= lo
+    if not above or value > hi:
+        op = ">" if exclusive_min else ">="
+        raise GuardError(f"'{key}' must be {op} {lo} and <= {hi}")
+
+
+def _text_arg(args: dict, key: str, required: bool = False, single_line: bool = False) -> None:
+    if key not in args:
+        if required:
+            raise GuardError(f"'{key}' is required")
+        return
+    value = args[key]
+    if value is None and not required:
+        return
+    if not isinstance(value, str) or not value:
+        raise GuardError(f"'{key}' must be a non-empty string")
+    if "\x00" in value or (single_line and ("\n" in value or "\r" in value)):
+        raise GuardError(f"'{key}' must not contain NUL" + (", newline or carriage return" if single_line else ""))
 
 
 def _match(args: dict, key: str, pattern: re.Pattern, what: str, required: bool = False) -> None:

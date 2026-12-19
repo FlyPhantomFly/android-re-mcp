@@ -1,0 +1,1940 @@
+"""Hermetic tests for the UI control tools (ui_tap/swipe/text/key and
+ui_tap_text/ui_tap_id/ui_wait_for).
+
+No device: a fake `adb` script on PATH logs its argv and answers
+uiautomator dumps with fixture XML (same style as test_adb_ui_dump.py), and
+the polling tests stub `_adb` with a fake clock.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import re
+import os
+import stat
+import textwrap
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from android_re_mcp.handlers import device as device_mod
+
+UI_XML = textwrap.dedent("""\
+    <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+    <hierarchy rotation="0">
+      <node index="0" text="" resource-id="" class="android.widget.FrameLayout"
+            package="com.example.notes" content-desc=""
+            clickable="false" scrollable="false" checked="false"
+            bounds="[0,0][1080,2400]">
+        <node index="0" text="Notes" resource-id="com.example.notes:id/title"
+              class="android.widget.TextView" package="com.example.notes"
+              content-desc="" clickable="false" bounds="[42,110][300,180]"/>
+        <node index="1" text="" resource-id="com.example.notes:id/fab"
+              class="android.widget.Button" package="com.example.notes"
+              content-desc="Add note" clickable="true"
+              bounds="[900,2200][1050,2350]"/>
+        <node index="2" text="Item" resource-id="" class="android.widget.TextView"
+              package="com.example.notes" content-desc=""
+              bounds="[10,300][110,340]"/>
+        <node index="3" text="Item" resource-id="" class="android.widget.TextView"
+              package="com.example.notes" content-desc=""
+              bounds="[10,400][110,440]"/>
+        <node index="4" text="" resource-id="com.example.notes:id/nameless"
+              class="android.view.View" package="com.example.notes" content-desc=""
+              bounds="[0,500][100,600]"/>
+      </node>
+    </hierarchy>
+""")
+
+UI_XML_NO_MATCH = textwrap.dedent("""\
+    <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+    <hierarchy rotation="0">
+      <node index="0" text="Other" resource-id="com.example.notes:id/title"
+            class="android.widget.TextView" package="com.example.notes"
+            bounds="[42,110][300,180]"/>
+    </hierarchy>
+""")
+
+
+@pytest.fixture()
+def make_adb(monkeypatch, tmp_path):
+    log = tmp_path / "argv.log"
+
+    def install(xml: str = UI_XML, body: str | None = None):
+        if log.exists():
+            log.unlink()
+        bin_dir = tmp_path / f"bin-{len(list(tmp_path.iterdir()))}"
+        bin_dir.mkdir()
+        adb = bin_dir / "adb"
+        if body is None:
+            script = (
+                "#!/bin/sh\n"
+                f'for a in "$@"; do printf \'%s\\n\' "$a" >> "{log}"; done\n'
+                f'printf \'%s\\n\' __END__ >> "{log}"\n'
+                "cat <<'XMLEOF'\n" + xml + "XMLEOF\n"
+            )
+        else:
+            script = "#!/bin/sh\n" + body
+        adb.write_text(script)
+        adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+        monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+        return log
+
+    return install
+
+
+def _calls(log) -> list[list[str]]:
+    if not log.exists():
+        return []
+    calls: list[list[str]] = []
+    current: list[str] = []
+    for line in log.read_text().splitlines():
+        if line == "__END__":
+            calls.append(current)
+            current = []
+        else:
+            current.append(line)
+    return calls
+
+
+def _fake_clock(monkeypatch):
+    clock = {"t": 0.0}
+
+    def sleep(seconds):
+        clock["t"] += seconds
+
+    monkeypatch.setattr(device_mod.time, "monotonic", lambda: clock["t"])
+    monkeypatch.setattr(device_mod.time, "sleep", sleep)
+    return clock
+
+
+# ── raw input wrappers ────────────────────────────────────────────────────
+
+def test_ui_tap_runs_input_tap_with_serial(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap({"x": 250, "y": 600, "serial": "emulator-5"})
+    assert out["status"] == "ok", out
+    assert out["output"]["x"] == 250 and out["output"]["y"] == 600
+    assert _calls(log) == [["-s", "emulator-5", "shell", "input", "tap", "250", "600"]]
+
+
+@pytest.mark.parametrize("args", [
+    {"x": -1, "y": 5},
+    {"x": 5, "y": 100001},
+    {"x": "abc", "y": 5},
+    {"x": True, "y": 5},
+    {"y": 5},
+    {"x": 5},
+])
+def test_ui_tap_refuses_bad_coordinates_before_adb(make_adb, args):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap(args)
+    assert out["status"] == "error", out
+    assert not _calls(log), "adb ran despite invalid coordinates"
+
+
+def test_ui_swipe_default_and_custom_duration(make_adb):
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_swipe({"x1": 10, "y1": 20, "x2": 30, "y2": 40})
+    assert out["status"] == "ok", out
+    assert out["output"]["duration_ms"] == 300
+    assert _calls(log) == [["shell", "input", "swipe", "10", "20", "30", "40", "300"]]
+
+    log = make_adb()
+    out = handler.ui_swipe({"x1": 10, "y1": 20, "x2": 30, "y2": 40, "duration_ms": 150})
+    assert out["status"] == "ok", out
+    assert out["output"]["duration_ms"] == 150
+    assert _calls(log) == [["shell", "input", "swipe", "10", "20", "30", "40", "150"]]
+
+
+@pytest.mark.parametrize("args", [
+    {"x1": -1, "y1": 0, "x2": 1, "y2": 1},
+    {"x1": 0, "y1": 0, "x2": 1, "y2": 1, "duration_ms": 0},
+    {"x1": 0, "y1": 0, "x2": 1},
+])
+def test_ui_swipe_refuses_bad_arguments_before_adb(make_adb, args):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_swipe(args)
+    assert out["status"] == "error", out
+    assert not _calls(log)
+
+
+def test_ui_text_quotes_metacharacters_and_spends_spaces_as_percent_s(make_adb):
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_text({"text": "hello world; rm -rf /"})
+    assert out["status"] == "ok", out
+    assert out["output"]["text"] == "hello world; rm -rf /"
+    # The whole text is one single-quoted shell word; spaces became %s, and
+    # the ';' is inside the quotes so the device shell treats it as data.
+    assert _calls(log) == [["shell", "input", "text",
+                            "'hello%sworld;%srm%s-rf%s/'"]]
+
+    log = make_adb()
+    out = handler.ui_text({"text": "it's ok"})
+    assert out["status"] == "ok", out
+    assert _calls(log) == [["shell", "input", "text", "'it'\\''s%sok'"]]
+
+
+@pytest.mark.parametrize("text", ["", "line1\nline2", "line1\rline2", "nul\x00byte"])
+def test_ui_text_refuses_empty_multiline_and_nul(make_adb, text):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_text({"text": text})
+    assert out["status"] == "error", out
+    assert not _calls(log)
+
+
+def test_ui_key_normalizes_names_and_accepts_numbers(make_adb):
+    handler = device_mod.DeviceHandler()
+
+    log = make_adb()
+    out = handler.ui_key({"key": "KEYCODE_BACK"})
+    assert out["status"] == "ok", out
+    assert out["output"]["key"] == "KEYCODE_BACK"
+    assert _calls(log) == [["shell", "input", "keyevent", "KEYCODE_BACK"]]
+
+    log = make_adb()
+    out = handler.ui_key({"key": "HOME"})
+    assert out["status"] == "ok", out
+    assert out["output"]["key"] == "KEYCODE_HOME"
+    assert _calls(log) == [["shell", "input", "keyevent", "KEYCODE_HOME"]]
+
+    log = make_adb()
+    out = handler.ui_key({"key": "4"})
+    assert out["status"] == "ok", out
+    assert _calls(log) == [["shell", "input", "keyevent", "4"]]
+
+
+@pytest.mark.parametrize("key", ["", "home", "HOME; id", "-4", "HOME x", None])
+def test_ui_key_refuses_bad_keycodes_before_adb(make_adb, key):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_key({"key": key})
+    assert out["status"] == "error", out
+    assert not _calls(log)
+
+
+def test_input_failure_is_reported(make_adb):
+    make_adb(body="echo 'Exception: no such thing' >&2\nexit 1\n")
+    out = device_mod.DeviceHandler().ui_tap({"x": 1, "y": 2})
+    assert out["status"] == "error"
+    assert "no such thing" in out["error"]
+
+
+# ── bounds-based helpers ──────────────────────────────────────────────────
+
+def test_ui_tap_text_taps_bounds_centre_by_text_or_desc(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_text({"text": "Add note"})
+    assert out["status"] == "ok", out
+    assert out["output"]["x"] == 975 and out["output"]["y"] == 2275
+    assert out["output"]["bounds"] == "[900,2200][1050,2350]"
+    assert out["output"]["element"]["desc"] == "Add note"
+    assert _calls(log) == [
+        ["exec-out", "uiautomator", "dump", "/dev/tty"],
+        ["shell", "input", "tap", "975", "2275"],
+    ]
+
+    # A TextView with text (not clickable) is tappable at its centre too.
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_text({"text": "Notes"})
+    assert out["status"] == "ok", out
+    assert (out["output"]["x"], out["output"]["y"]) == (171, 145)
+
+
+def test_ui_tap_text_nth_selects_among_matches(make_adb):
+    handler = device_mod.DeviceHandler()
+
+    log = make_adb()
+    out = handler.ui_tap_text({"text": "Item"})
+    assert out["status"] == "ok", out
+    assert (out["output"]["x"], out["output"]["y"]) == (60, 320)
+    assert out["output"]["match_count"] == 2
+
+    log = make_adb()
+    out = handler.ui_tap_text({"text": "Item", "nth": 1})
+    assert out["status"] == "ok", out
+    assert (out["output"]["x"], out["output"]["y"]) == (60, 420)
+
+    log = make_adb()
+    out = handler.ui_tap_text({"text": "Item", "nth": 2})
+    assert out["status"] == "error" and "out of range" in out["error"]
+    assert len(_calls(log)) == 1, "no tap should run when nth is out of range"
+
+
+def test_ui_tap_text_reports_missing_label_without_tapping(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_text({"text": "Does not exist"})
+    assert out["status"] == "error"
+    assert "no UI element" in out["error"]
+    assert len(_calls(log)) == 1
+
+
+def test_ui_tap_id_taps_resource_id_including_id_only_nodes(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_id({"resource_id": "com.example.notes:id/fab"})
+    assert out["status"] == "ok", out
+    assert (out["output"]["x"], out["output"]["y"]) == (975, 2275)
+    assert _calls(log)[1] == ["shell", "input", "tap", "975", "2275"]
+
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_id({"resource_id": "com.example.notes:id/nameless"})
+    assert out["status"] == "ok", out
+    assert (out["output"]["x"], out["output"]["y"]) == (50, 550)
+
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_id({"resource_id": "com.example.notes:id/nope"})
+    assert out["status"] == "error" and "no UI element" in out["error"]
+    assert len(_calls(log)) == 1
+
+
+def test_adb_ui_dump_lists_resource_id_only_nodes(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().adb_ui_dump({})
+    assert out["status"] == "ok"
+    ids = [el.get("id") for el in out["output"]["elements"]]
+    assert "com.example.notes:id/nameless" in ids
+
+
+# ── ui_wait_for ───────────────────────────────────────────────────────────
+
+def test_ui_wait_for_returns_immediately_when_present(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for({"text": "Add note", "timeout_s": 5})
+    assert out["status"] == "ok", out
+    assert out["output"]["found"] is True
+    assert out["output"]["element"]["desc"] == "Add note"
+    assert len(_calls(log)) == 1, "one dump is enough when the element is visible"
+
+
+def test_ui_wait_for_matches_resource_id(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for({"resource_id": "com.example.notes:id/fab"})
+    assert out["status"] == "ok", out
+    assert out["output"]["element"]["id"] == "com.example.notes:id/fab"
+
+
+def test_ui_wait_for_polls_until_the_element_appears(monkeypatch):
+    _fake_clock(monkeypatch)
+    responses = [UI_XML_NO_MATCH, UI_XML]
+    calls: list = []
+
+    def fake_adb(*args, serial=None, timeout=120):  # noqa: ARG001
+        calls.append(args)
+        xml = responses[min(len(calls) - 1, len(responses) - 1)]
+        return SimpleNamespace(returncode=0, stdout=xml, stderr="")
+
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    out = device_mod.DeviceHandler().ui_wait_for(
+        {"text": "Add note", "timeout_s": 2, "interval_ms": 500},
+    )
+    assert out["status"] == "ok", out
+    assert out["output"]["elapsed_s"] == 0.5
+    assert len(calls) == 2
+
+
+def test_ui_wait_for_times_out_with_last_poll_info(monkeypatch):
+    _fake_clock(monkeypatch)
+    calls: list = []
+
+    def fake_adb(*args, serial=None, timeout=120):  # noqa: ARG001
+        calls.append(args)
+        return SimpleNamespace(returncode=0, stdout=UI_XML_NO_MATCH, stderr="")
+
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    out = device_mod.DeviceHandler().ui_wait_for(
+        {"text": "Add note", "timeout_s": 1, "interval_ms": 500},
+    )
+    assert out["status"] == "error"
+    assert "timed out after 1s" in out["error"]
+    assert out["output"]["elapsed_s"] == 1.0
+    assert out["output"]["element_count"] == 1
+    assert out["output"]["package"] == "com.example.notes"
+    assert out["reason"] == "timeout_condition"
+    assert "reason=timeout_condition" in out["error"]
+    # The hard deadline is checked before a dump: t=0 and t=0.5 dump, then
+    # t=1.0 returns timeout without starting a third dump.
+    assert len(calls) == 2
+
+
+def test_ui_wait_for_retries_transient_dump_errors(monkeypatch):
+    _fake_clock(monkeypatch)
+    calls: list = []
+
+    def fake_adb(*args, serial=None, timeout=120):  # noqa: ARG001
+        calls.append(args)
+        if args[:2] == ("exec-out", "uiautomator"):
+            # Attempt 1: /dev/tty fails. Attempt 2: /dev/tty answers with XML.
+            if len([c for c in calls if c[:2] == ("exec-out", "uiautomator")]) == 1:
+                return SimpleNamespace(returncode=1, stdout="", stderr="ERROR: could not get idle state.")
+            return SimpleNamespace(returncode=0, stdout=UI_XML, stderr="")
+        if args == ("shell", "uiautomator", "dump"):
+            # Fallback dump failed after rm; cat must not run (no stale XML).
+            return SimpleNamespace(returncode=1, stdout="", stderr="ERROR: could not get idle state.")
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb", fake_adb)
+    out = device_mod.DeviceHandler().ui_wait_for(
+        {"text": "Add note", "timeout_s": 2, "interval_ms": 500},
+    )
+    assert out["status"] == "ok", out
+    assert out["output"]["elapsed_s"] == 0.5
+    # Attempt 1: exec-out, rm, failed dump (no cat); attempt 2: exec-out.
+    assert len(calls) == 4
+    assert ["shell", "cat", "/sdcard/window_dump.xml"] not in calls
+
+
+def test_ui_wait_for_requires_a_target(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for({})
+    assert out["status"] == "error"
+    assert "requires 'text' or 'resource_id'" in out["error"]
+    assert not _calls(log)
+
+
+@pytest.mark.parametrize("args", [
+    {"text": "Add note", "timeout_s": 0},
+    {"text": "Add note", "timeout_s": 121},
+    {"text": "Add note", "interval_ms": 10},
+    {"text": "Add note", "interval_ms": "abc"},
+    {"text": ""},
+])
+def test_ui_wait_for_refuses_bad_timing_and_empty_text(make_adb, args):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for(args)
+    assert out["status"] == "error", out
+    assert not _calls(log)
+
+
+# ── P0: hard deadline, cancellation cleanup, literal %s, ADBKeyboard ──────
+
+def _script_adb(monkeypatch, tmp_path, body: str, name: str = "bin-script"):
+    """Install a fake adb executable that logs argv and runs `body`."""
+    log = tmp_path / f"{name}.log"
+    bin_dir = tmp_path / name
+    bin_dir.mkdir(exist_ok=True)
+    adb = bin_dir / "adb"
+    adb.write_text(
+        "#!/bin/sh\n"
+        f"for a in \"$@\"; do printf '%s\\n' \"$a\" >> \"{log}\"; done\n"
+        f"printf '%s\\n' __END__ >> \"{log}\"\n"
+        + body
+    )
+    adb.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    return log
+
+
+def _xml_response_body() -> str:
+    return (
+        "case \" $* \" in\n"
+        "  *\" uiautomator dump /dev/tty \"*)\n"
+        "    cat <<'XMLEOF'\n" + UI_XML + "XMLEOF\n"
+        "    ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+
+
+def _mcp_result(name: str, args: dict):
+    """Call a tool through the real MCP server factory and return its result."""
+    from mcp import types
+
+    from android_re_mcp.server import create_server
+
+    request = types.CallToolRequest(
+        method="tools/call",
+        params=types.CallToolRequestParams(name=name, arguments=args),
+    )
+    result = asyncio.run(
+        create_server().request_handlers[types.CallToolRequest](request)
+    ).root
+    return result
+
+
+def _body(result) -> dict:
+    return json.loads(result.content[0].text)
+
+
+def test_ui_wait_for_hard_deadline_kills_dump_and_cleans_up_through_mcp(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" uiautomator dump /dev/tty \"*) sleep 30 ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-slow-dump",
+    )
+    started = time.monotonic()
+    result = _mcp_result("ui_wait_for", {"text": "Never", "timeout_s": 0.3})
+    elapsed = time.monotonic() - started
+    assert elapsed < 2.0, f"hard deadline not enforced promptly: {elapsed:.2f}s"
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "timeout_dump_killed"
+    assert "reason=timeout_dump_killed" in body["error"]
+    assert result.structuredContent == {
+        "status": "error", "reason": "timeout_dump_killed",
+    }
+    calls = _calls(log)
+    assert ["shell", "pkill", "-x", "uiautomator"] in calls
+
+
+def test_ui_wait_for_timeout_condition_is_structured_error_through_mcp(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(monkeypatch, tmp_path, _xml_response_body(), name="bin-nomatch")
+    # UI_XML matches "Add note", so waiting for an absent label hits the deadline.
+    result = _mcp_result(
+        "ui_wait_for",
+        {"text": "Never", "timeout_s": 0.25, "interval_ms": 50},
+    )
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "timeout_condition"
+    assert "timed out after 0.25s" in body["error"]
+    assert "reason=timeout_condition" in body["error"]
+    assert result.structuredContent == {
+        "status": "error", "reason": "timeout_condition",
+    }
+    assert len(_calls(log)) >= 1
+
+
+def test_ui_wait_for_cancellation_kills_dump_cleans_up_and_returns_promptly(
+    monkeypatch, tmp_path
+):
+    from mcp import types
+
+    from android_re_mcp.server import create_server
+
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" uiautomator dump /dev/tty \"*) sleep 30 ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-cancel-dump",
+    )
+    request = types.CallToolRequest(
+        method="tools/call",
+        params=types.CallToolRequestParams(
+            name="ui_wait_for",
+            arguments={"text": "Never", "timeout_s": 30},
+        ),
+    )
+    def forbidden(*args, **kwargs):
+        raise AssertionError("async cancellation cleanup called blocking _adb")
+
+    monkeypatch.setattr(device_mod, "_adb", forbidden)
+    handler = create_server().request_handlers[types.CallToolRequest]
+
+    async def go():
+        task = asyncio.create_task(handler(request))
+        await asyncio.sleep(0.25)
+        started = time.monotonic()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return time.monotonic() - started
+
+    cancel_elapsed = asyncio.run(go())
+    assert cancel_elapsed < 2.0, f"cancellation cleanup stalled: {cancel_elapsed:.2f}s"
+    assert ["shell", "pkill", "-x", "uiautomator"] in _calls(log)
+
+
+def test_ui_wait_for_async_does_not_block_the_event_loop(monkeypatch, tmp_path):
+    _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" uiautomator dump /dev/tty \"*) sleep 0.4; cat <<'XMLEOF'\n"
+        + UI_XML + "XMLEOF\n"
+        "    ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-slow-ok",
+    )
+    from android_re_mcp.server import _run_tool
+
+    async def go():
+        task = asyncio.create_task(
+            _run_tool("ui_wait_for", {"text": "Add note", "timeout_s": 2},
+                      {"ui_wait_for": device_mod.DeviceHandler().ui_wait_for_async}, {})
+        )
+        started = time.monotonic()
+        await asyncio.sleep(0.1)
+        tick = time.monotonic() - started
+        assert task.done() is False
+        result = await task
+        return tick, result
+
+    tick, result = asyncio.run(go())
+    assert tick < 0.3, f"event loop blocked for {tick:.2f}s"
+    assert result.isError is False
+    assert _body(result)["status"] == "ok"
+
+
+def test_concurrent_ui_wait_for_dumps_are_serialized(monkeypatch, tmp_path):
+    order = tmp_path / "order.log"
+    _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" uiautomator dump /dev/tty \"*)\n"
+        f"    echo START >> \"{order}\"\n"
+        "    sleep 0.15\n"
+        f"    echo END >> \"{order}\"\n"
+        "    cat <<'XMLEOF'\n" + UI_XML + "XMLEOF\n"
+        "    ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-serialized",
+    )
+    from android_re_mcp.server import _run_tool
+
+    handler = device_mod.DeviceHandler()
+    dispatch = {"ui_wait_for": handler.ui_wait_for_async}
+
+    async def go():
+        return await asyncio.gather(
+            _run_tool("ui_wait_for", {"text": "Add note", "timeout_s": 2}, dispatch, {}),
+            _run_tool("ui_wait_for", {"text": "Notes", "timeout_s": 2}, dispatch, {}),
+        )
+
+    results = asyncio.run(go())
+    assert all(r.isError is False for r in results)
+    assert order.read_text().splitlines() == ["START", "END", "START", "END"]
+
+
+def test_ui_text_literal_percent_s_splits_across_calls_through_mcp(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-text")
+    result = _mcp_result("ui_text", {"text": "50%sale"})
+    assert result.isError is False
+    body = _body(result)
+    assert body["status"] == "ok"
+    assert body["output"]["calls"] == 2
+    calls = _calls(log)
+    assert calls == [
+        ["shell", "input", "text", "'50%'"],
+        ["shell", "input", "text", "'sale'"],
+    ]
+
+
+def test_ui_text_literal_percent_s_with_spaces_reconstructs_exactly(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-text-spaces")
+    text = "a %s b%s c"
+    result = _mcp_result("ui_text", {"text": text})
+    assert result.isError is False
+    payloads = []
+    for call in _calls(log):
+        assert call[:3] == ["shell", "input", "text"]
+        raw = call[3]
+        assert raw.startswith("'") and raw.endswith("'")
+        payloads.append(raw[1:-1].replace("'\\''", "'"))
+    assert "".join(p.replace("%s", " ") for p in payloads) == text
+    # Three literal-%s occurrences split into three calls; each decodes back
+    # to its segment before space encoding.
+    assert payloads == ["a%s%", "s%sb%", "s%sc"]
+
+
+def test_ui_text_plain_ascii_stays_one_call(monkeypatch, tmp_path):
+    log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-text-one")
+    result = _mcp_result("ui_text", {"text": "hello world"})
+    assert result.isError is False
+    assert _body(result)["output"]["calls"] == 1
+    assert _calls(log) == [["shell", "input", "text", "'hello%sworld'"]]
+
+
+def test_ui_text_percent_s_unrepresentable_is_structured_error(monkeypatch, tmp_path):
+    log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-unrep")
+    monkeypatch.setattr(device_mod, "_text_plan", lambda text: None)
+    result = _mcp_result("ui_text", {"text": "50%sale"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "percent_s_unrepresentable"
+    assert "reason=percent_s_unrepresentable" in body["error"]
+    assert result.structuredContent == {
+        "status": "error", "reason": "percent_s_unrepresentable",
+    }
+    assert _calls(log) == []
+
+
+def _adbkeyboard_body(
+    *,
+    installed: bool = True,
+    enabled: bool = False,
+    active: str = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+    broadcast_rc: int = 0,
+    api: str | None = None,
+) -> str:
+    ime_list = (
+        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\n"
+        "com.android.adbkeyboard/.AdbIME\n"
+        if enabled
+        else "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\n"
+    )
+    pm = "package:com.android.adbkeyboard\n" if installed else ""
+    api_branch = (
+        f"  *\" getprop ro.build.version.sdk \"*) printf '%s\\n' '{api}' ;;\n"
+        if api is not None else ""
+    )
+    return (
+        "case \" $* \" in\n"
+        f"  *\" ime list -s \"*) printf '%s' '{ime_list}' ;;\n"
+        f"  *\" pm list packages \"*) printf '%s' '{pm}' ;;\n"
+        f"  *\" settings get secure default_input_method \"*) printf '%s\\n' '{active}' ;;\n"
+        + api_branch
+        + "  *\" ime enable \"*) exit 0 ;;\n"
+        "  *\" ime set \"*) exit 0 ;;\n"
+        f"  *\" am broadcast \"*) exit {broadcast_rc} ;;\n"
+        "  *\" dumpsys input_method \"*)\n"
+        "    printf '%s\\n' '      mCurId=com.android.adbkeyboard/.AdbIME'\n"
+        "    printf '%s\\n' '      mCurMethod=com.android.server.inputmethod.IInputMethodInvoker@1'\n"
+        "    printf '%s\\n' '  mCurMethod=com.android.internal.inputmethod.IInputMethodSession$Stub$Proxy@2'\n"
+        "    printf '%s\\n' '      mInputShown=true' ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+
+
+def _input_text_calls(calls: list[list[str]]) -> list[list[str]]:
+    return [c for c in calls if "input" in c and "text" in c]
+
+
+def test_ui_text_non_ascii_uses_adbkeyboard_and_restores_ime(monkeypatch, tmp_path):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True),
+        name="bin-adbk-enabled",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is False, _body(result)
+    body = _body(result)
+    assert body["status"] == "ok"
+    assert body["output"]["via"] == "adbkeyboard"
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    enable_idx = calls.index(
+        ["shell", "ime", "enable", "com.android.adbkeyboard/.AdbIME"]
+    )
+    set_idx = calls.index(
+        ["shell", "ime", "set", "com.android.adbkeyboard/.AdbIME"]
+    )
+    broadcast_idx = calls.index(
+        ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
+         "--es", "msg", "'café'"]
+    )
+    restore_idx = calls.index([
+        "shell", "ime", "set",
+        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+    ])
+    assert enable_idx < set_idx < broadcast_idx < restore_idx
+    assert ["shell", "cmd", "clipboard", "set", "''"] not in calls
+    assert "clipboard_probe_error" not in body
+    assert "clipboard_probe_error" not in body["output"]
+    assert result.structuredContent is None
+
+
+def test_ui_text_non_ascii_disabled_adbkeyboard_reports_no_fallback(
+    monkeypatch, tmp_path
+):
+    """A disabled IME is absent from `ime list -s` and must not be auto-enabled."""
+    previous = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=False, active=previous),
+        name="bin-adbk-disabled",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert body["adbkeyboard_available"] is False
+    assert body["clipboard_available"] is False
+    assert body["clipboard_probe_error"] == "unknown"
+    assert body["remedy"] == "install_adbkeyboard"
+    # installed but disabled: the message must not claim it is missing outright
+    assert "ADBKeyboard is not installed or not enabled" in body["error"]
+    assert result.structuredContent == _structured_no_fallback()
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert not any(c[:3] == ["shell", "ime", "enable"] for c in calls)
+    assert not any(c[:3] == ["shell", "ime", "set"] for c in calls)
+    assert not any("broadcast" in c for c in calls)
+    assert not any(c[:3] == ["shell", "pm", "list"] for c in calls)
+
+
+def test_ui_text_non_ascii_risky_characters_use_b64_broadcast(monkeypatch, tmp_path):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True),
+        name="bin-adbk-b64",
+    )
+    text = "café; it's"
+    result = _mcp_result("ui_text", {"text": text})
+    assert result.isError is False, _body(result)
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
+    assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_B64",
+            "--es", "msg", f"'{encoded}'"] in calls
+
+
+@pytest.mark.parametrize("api", ["26", "28"])
+def test_ui_text_non_ascii_oreo_pie_uses_b64_broadcast(
+    monkeypatch, tmp_path, api
+):
+    """Oreo/Pie (API 26-28) broadcasts non-ASCII text via ADB_INPUT_B64."""
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True, api=api),
+        name=f"bin-adbk-api{api}",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is False, _body(result)
+    calls = _calls(log)
+    encoded = base64.b64encode("café".encode("utf-8")).decode("ascii")
+    assert ["shell", "getprop", "ro.build.version.sdk"] in calls
+    assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_B64",
+            "--es", "msg", f"'{encoded}'"] in calls
+    assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
+            "--es", "msg", "'café'"] not in calls
+
+
+@pytest.mark.parametrize("api", ["29", "30"])
+def test_ui_text_non_ascii_modern_api_uses_text_broadcast(
+    monkeypatch, tmp_path, api
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True, api=api),
+        name=f"bin-adbk-api{api}",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is False, _body(result)
+    calls = _calls(log)
+    assert ["shell", "getprop", "ro.build.version.sdk"] in calls
+    assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
+            "--es", "msg", "'café'"] in calls
+
+
+def _structured_no_fallback(
+    *,
+    probe_error: str = "unknown",
+    remedy: str = "install_adbkeyboard",
+    adbkeyboard_available: bool = False,
+) -> dict:
+    return {
+        "status": "error",
+        "reason": "non_ascii_no_fallback",
+        "attempted": ["adbkeyboard", "clipboard"],
+        "adbkeyboard_available": adbkeyboard_available,
+        "clipboard_available": False,
+        "clipboard_probe_error": probe_error,
+        "remedy": remedy,
+    }
+
+
+def test_ui_text_non_ascii_without_adbkeyboard_never_falls_back_to_input_text(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=False, enabled=False),
+        name="bin-adbk-missing",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert "ADBKeyboard" in body["error"]
+    assert "clipboard-paste is not available" in body["error"]
+    assert "Install and enable ADBKeyboard" in body["error"]
+    assert "Android 10" not in body["error"]
+    assert "reason=non_ascii_no_fallback" in body["error"]
+    assert result.structuredContent == _structured_no_fallback()
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert not any("broadcast" in c for c in calls)
+    # The clipboard probe ran (empty response => unavailable), but no text was
+    # pushed there and KEYCODE_PASTE was not sent.
+    assert ["shell", "cmd", "clipboard", "set", "''"] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "input", "keyevent", "279"] not in calls
+
+
+def test_ui_text_non_ascii_probe_transport_error_is_structured(
+    monkeypatch, tmp_path
+):
+    """An ADBKeyboard probe failure falls through, never a protocol error."""
+    _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-probe-err")
+
+    async def boom(*args, **kwargs):
+        raise asyncio.TimeoutError()
+
+    monkeypatch.setattr(device_mod, "_adb_async", boom)
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert "reason=non_ascii_no_fallback" in body["error"]
+    assert result.structuredContent == _structured_no_fallback(
+        probe_error="transport",
+        remedy="check_adb_connection_then_install_adbkeyboard",
+    )
+    assert "adb transport failure" in body["error"]
+    assert "not implemented" not in body["error"]
+    assert "Android build" not in body["error"]
+
+
+def test_ui_text_non_ascii_sync_probe_timeout_is_structured(monkeypatch, tmp_path):
+    _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-probe-sync-err")
+
+    def boom(*args, **kwargs):
+        raise device_mod.subprocess.TimeoutExpired("adb", 30)
+
+    monkeypatch.setattr(device_mod, "_adb", boom)
+    out = device_mod.DeviceHandler().ui_text({"text": "café"})
+    assert out["status"] == "error"
+    assert out["reason"] == "non_ascii_no_fallback"
+    assert out["attempted"] == ["adbkeyboard", "clipboard"]
+    assert out["adbkeyboard_available"] is False
+    assert out["clipboard_available"] is False
+    assert out["clipboard_probe_error"] == "transport"
+    assert out["remedy"] == "check_adb_connection_then_install_adbkeyboard"
+    assert "adb transport failure" in out["error"]
+    assert "not implemented" not in out["error"]
+
+
+def _non_ascii_fallback_body(
+    *,
+    api: str = "28",
+    probe_stdout: str = "Success",
+    probe_stderr: str = "",
+    probe_rc: int = 0,
+    set_stdout: str = "",
+    set_stderr: str = "",
+    set_rc: int = 0,
+    paste_rc: int = 0,
+) -> str:
+    def q(value: str) -> str:
+        return "'" + value.replace("'", "'\"'\"'") + "'"
+
+    return (
+        "case \" $* \" in\n"
+        "  *\" ime list -s \"*) printf '%s\\n' 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME' ;;\n"
+        "  *\" pm list packages \"*) ;;\n"
+        f"  *\" getprop ro.build.version.sdk \"*) printf '%s\\n' {q(api)} ;;\n"
+        "  *\" cmd clipboard set '' \"*)\n"
+        + (f"    printf '%s\\n' {q(probe_stdout)}\n" if probe_stdout else "")
+        + (f"    printf '%s\\n' {q(probe_stderr)} >&2\n" if probe_stderr else "")
+        + f"    exit {probe_rc} ;;\n"
+        "  *\" cmd clipboard set \"*)\n"
+        + (f"    printf '%s\\n' {q(set_stdout)}\n" if set_stdout else "")
+        + (f"    printf '%s\\n' {q(set_stderr)} >&2\n" if set_stderr else "")
+        + f"    exit {set_rc} ;;\n"
+        f"  *\" input keyevent 279 \"*) exit {paste_rc} ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+
+
+def test_ui_text_non_ascii_clipboard_probe_works_below_api_29(monkeypatch, tmp_path):
+    """Clipboard is chosen from a real probe, never from ro.build.version.sdk."""
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(api="28", probe_stdout="clipboard set ok"),
+        name="bin-api28-clipboard-ok",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is False, _body(result)
+    body = _body(result)
+    assert body["status"] == "ok"
+    assert body["output"]["via"] == "clipboard"
+    assert body["output"]["clipboard_overwritten"] is True
+    assert body["output"]["message"] == (
+        "ADBKeyboard is not installed or not enabled; used clipboard-paste fallback."
+    )
+    assert "clipboard_probe_error" not in body
+    assert "clipboard_probe_error" not in body["output"]
+    assert result.structuredContent is None
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert not any("getprop" in c for c in calls)
+    probe = ["shell", "cmd", "clipboard", "set", "''"]
+    set_text = ["shell", "cmd", "clipboard", "set", "'café'"]
+    paste = ["shell", "input", "keyevent", "279"]
+    assert probe in calls
+    assert set_text in calls
+    assert paste in calls
+    assert calls.index(probe) < calls.index(set_text) < calls.index(paste)
+
+
+@pytest.mark.parametrize(
+    ("probe_stdout", "probe_stderr", "probe_rc", "probe_error"),
+    [
+        ("", "", 0, "unknown"),  # empty response is not proof
+        ("No shell command implementation.", "", 0, "not_implemented"),
+        ("Unknown command: clipboard", "", 0, "not_implemented"),
+        ("cmd: not found", "", 0, "not_implemented"),
+        ("", "permission denied", 1, "unknown"),
+    ],
+)
+def test_ui_text_non_ascii_clipboard_probe_failures_report_no_fallback(
+    monkeypatch, tmp_path, probe_stdout, probe_stderr, probe_rc, probe_error
+):
+    safe_name = "".join(
+        ch for ch in probe_stdout[:8] if ch.isalnum()
+    ) or "empty"
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(
+            api="36", probe_stdout=probe_stdout, probe_stderr=probe_stderr,
+            probe_rc=probe_rc,
+        ),
+        name=f"bin-clipboard-probe-fail-{probe_rc}-{safe_name}",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert "ADBKeyboard" in body["error"]
+    assert "clipboard-paste is not available" in body["error"]
+    assert "Android 10" not in body["error"]
+    assert "reason=non_ascii_no_fallback" in body["error"]
+    if probe_rc != 0 or not probe_stdout:
+        assert "clipboard probe failed:" in body["error"]
+    else:
+        assert (
+            "cmd clipboard set is not implemented on this Android build"
+            in body["error"]
+        )
+    if probe_stdout == "No shell command implementation.":
+        assert (
+            "Non-ASCII input requires ADBKeyboard on this device. ADBKeyboard "
+            "is not installed or not enabled, and clipboard-paste is not available (cmd "
+            "clipboard set is not implemented on this Android build). Install "
+            "and enable ADBKeyboard to enable non-ASCII input."
+        ) in body["error"]
+    assert result.structuredContent == _structured_no_fallback(
+        probe_error=probe_error,
+        remedy="install_adbkeyboard",
+    )
+    assert body["clipboard_probe_error"] == probe_error
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert ["shell", "cmd", "clipboard", "set", "''"] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "input", "keyevent", "279"] not in calls
+
+
+def test_ui_text_clipboard_probe_not_implemented_is_distinct(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(
+            api="36", probe_stdout="No shell command implementation.",
+        ),
+        name="bin-clipboard-probe-not-impl",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert result.structuredContent == _structured_no_fallback(
+        probe_error="not_implemented",
+        remedy="install_adbkeyboard",
+    )
+    assert "not implemented on this Android build" in body["error"]
+    assert "transport" not in body["error"]
+    calls = _calls(log)
+    assert ["shell", "cmd", "clipboard", "set", "''"] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+
+
+def test_ui_text_clipboard_probe_transport_failure_is_distinct(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(
+            api="36", probe_stdout="", probe_stderr="error: device offline",
+            probe_rc=1,
+        ),
+        name="bin-clipboard-probe-transport",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert result.structuredContent == _structured_no_fallback(
+        probe_error="transport",
+        remedy="check_adb_connection_then_install_adbkeyboard",
+    )
+    assert "clipboard probe could not be completed due to an adb transport failure" in body["error"]
+    assert "not implemented" not in body["error"]
+    assert "Android build" not in body["error"]
+    assert "clipboard-paste is not available" not in body["error"]
+    calls = _calls(log)
+    assert ["shell", "cmd", "clipboard", "set", "''"] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+
+
+def test_ui_text_non_ascii_clipboard_command_failure_does_not_paste(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(api="30", probe_stdout="ok", set_rc=1,
+                                 set_stderr="clipboard write failed"),
+        name="bin-clipboard-set-fail",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert body["clipboard_available"] is True
+    assert body["adbkeyboard_available"] is False
+    assert body["attempted"] == ["adbkeyboard", "clipboard"]
+    assert result.structuredContent["clipboard_available"] is True
+    assert result.structuredContent["reason"] == "non_ascii_no_fallback"
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert ["shell", "input", "keyevent", "279"] not in calls
+
+
+def test_ui_text_clipboard_set_unsupported_output_is_unavailable(
+    monkeypatch, tmp_path
+):
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(
+            api="36", probe_stdout="ok",
+            set_stdout="No shell command implementation.",
+        ),
+        name="bin-clipboard-set-unsupported",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert body["clipboard_available"] is False
+    assert body["adbkeyboard_available"] is False
+    assert body["clipboard_probe_error"] == "not_implemented"
+    assert body["remedy"] == "install_adbkeyboard"
+    assert "cmd clipboard set is not implemented on this Android build" in body["error"]
+    assert result.structuredContent == _structured_no_fallback(
+        probe_error="not_implemented",
+        remedy="install_adbkeyboard",
+    )
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] in calls
+    assert ["shell", "input", "keyevent", "279"] not in calls
+
+
+def test_ui_text_clipboard_probe_cached_per_serial_through_one_server(
+    monkeypatch, tmp_path
+):
+    from mcp import types
+
+    from android_re_mcp.server import create_server
+
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(api="36", probe_stdout="ok"),
+        name="bin-clipboard-cache",
+    )
+    server = create_server()
+    caller = server.request_handlers[types.CallToolRequest]
+
+    def call(serial: str, text: str):
+        request = types.CallToolRequest(
+            method="tools/call",
+            params=types.CallToolRequestParams(
+                name="ui_text", arguments={"text": text, "serial": serial},
+            ),
+        )
+        return asyncio.run(caller(request)).root
+
+    assert call("serial-a", "café").isError is False
+    assert call("serial-a", "résumé").isError is False
+    assert call("serial-b", "naïve").isError is False
+    # Switching back to serial-a reuses its cached probe for the session.
+    assert call("serial-a", "piñata").isError is False
+    calls = _calls(log)
+
+    def probes(serial: str) -> list[list[str]]:
+        return [
+            c for c in calls
+            if c[:2] == ["-s", serial]
+            and c[-3:] == ["clipboard", "set", "''"]
+        ]
+
+    assert len(probes("serial-a")) == 1
+    assert len(probes("serial-b")) == 1
+    # The cached probe is only paid once per serial; each actual call still
+    # sets the clipboard and pastes.
+    assert len([
+        c for c in calls
+        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'café'"]
+    ]) == 1
+    assert len([
+        c for c in calls
+        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'résumé'"]
+    ]) == 1
+    assert len([
+        c for c in calls
+        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'piñata'"]
+    ]) == 1
+
+
+def test_ui_text_clipboard_probe_cache_invalidated_on_disconnect(
+    monkeypatch, tmp_path
+):
+    import shlex
+
+    state = tmp_path / "devices.txt"
+    state.write_text("List of devices attached\n\n")
+    body = (
+        "case \" $* \" in\n"
+        "  *\" ime list -s \"*) printf '%s\\n' 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME' ;;\n"
+        "  *\" pm list packages \"*) ;;\n"
+        "  *\" cmd clipboard set '' \"*) printf '%s\\n' 'ok' ;;\n"
+        "  *\" cmd clipboard set \"*) exit 0 ;;\n"
+        "  *\" input keyevent 279 \"*) exit 0 ;;\n"
+        f"  *\" devices -l \"*) cat {shlex.quote(str(state))} ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+    log = _script_adb(monkeypatch, tmp_path, body, name="bin-cache-disconnect")
+    handler = device_mod.DeviceHandler()
+    assert handler.ui_text({"text": "café", "serial": "dev-1"})["status"] == "ok"
+    assert handler.ui_text({"text": "résumé", "serial": "dev-1"})["status"] == "ok"
+
+    def probes() -> int:
+        return sum(
+            1 for c in _calls(log) if c[-3:] == ["clipboard", "set", "''"]
+        )
+
+    assert probes() == 1
+    state.write_text("List of devices attached\n\n")
+    assert handler.adb_devices({})["status"] == "ok"
+    assert handler.ui_text({"text": "naïve", "serial": "dev-1"})["status"] == "ok"
+    assert probes() == 2
+
+
+def test_ui_text_clipboard_probe_cache_invalidated_on_transport_error(
+    monkeypatch, tmp_path
+):
+    fail_flag = tmp_path / "fail"
+    body = (
+        "case \" $* \" in\n"
+        "  *\" ime list -s \"*) printf '%s\\n' 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME' ;;\n"
+        "  *\" pm list packages \"*) ;;\n"
+        "  *\" cmd clipboard set '' \"*) printf '%s\\n' 'ok' ;;\n"
+        "  *\" cmd clipboard set \"*)\n"
+        f"    if [ -e {fail_flag} ]; then\n"
+        "      printf '%s\\n' 'error: device offline' >&2\n"
+        "      exit 1\n"
+        "    fi\n"
+        "    exit 0 ;;\n"
+        "  *\" input keyevent 279 \"*) exit 0 ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+    log = _script_adb(monkeypatch, tmp_path, body, name="bin-cache-transport")
+    handler = device_mod.DeviceHandler()
+    assert handler.ui_text({"text": "café", "serial": "dev-1"})["status"] == "ok"
+    fail_flag.write_text("1")
+    failed = handler.ui_text({"text": "résumé", "serial": "dev-1"})
+    assert failed["status"] == "error"
+    assert failed["reason"] == "non_ascii_no_fallback"
+    fail_flag.unlink()
+    assert handler.ui_text({"text": "naïve", "serial": "dev-1"})["status"] == "ok"
+    probes = [
+        c for c in _calls(log) if c[-3:] == ["clipboard", "set", "''"]
+    ]
+    assert len(probes) == 2
+
+
+def test_ui_text_adbkeyboard_broadcast_failure_restores_ime_and_reports(
+    monkeypatch, tmp_path
+):
+    previous = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True, active=previous,
+                          broadcast_rc=1),
+        name="bin-adbk-bcast-fail",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "error"
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert body["adbkeyboard_available"] is True
+    assert body["clipboard_available"] is False
+    assert body["clipboard_probe_error"] == "unknown"
+    assert body["attempted"] == ["adbkeyboard", "clipboard"]
+    assert body["remedy"] == "retry_adbkeyboard"
+    assert "ADBKeyboard is installed but could not type" in body["error"]
+    assert "is not installed" not in body["error"]
+    assert result.structuredContent["adbkeyboard_available"] is True
+    assert result.structuredContent["reason"] == "non_ascii_no_fallback"
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert ["shell", "ime", "set", previous] in calls
+    # IME is restored before the clipboard fallback probe runs.
+    assert calls.index(["shell", "ime", "set", previous]) < calls.index(
+        ["shell", "cmd", "clipboard", "set", "''"]
+    )
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+
+
+def test_ui_text_adbkeyboard_broadcast_failure_falls_back_to_clipboard(
+    monkeypatch, tmp_path
+):
+    previous = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+
+    def q(value: str) -> str:
+        return "'" + value.replace("'", "'\"'\"'") + "'"
+
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" ime list -s \"*) printf '%s\\n' 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME' 'com.android.adbkeyboard/.AdbIME' ;;\n"
+        "  *\" pm list packages \"*) printf '%s\\n' 'package:com.android.adbkeyboard' ;;\n"
+        f"  *\" settings get secure default_input_method \"*) printf '%s\\n' {q(previous)} ;;\n"
+        "  *\" ime enable \"*) exit 0 ;;\n"
+        "  *\" ime set \"*) exit 0 ;;\n"
+        "  *\" dumpsys input_method \"*)\n"
+        "    printf '%s\\n' '      mCurId=com.android.adbkeyboard/.AdbIME'\n"
+        "    printf '%s\\n' '      mCurMethod=com.android.server.inputmethod.IInputMethodInvoker@1'\n"
+        "    printf '%s\\n' '      mInputShown=true' ;;\n"
+        "  *\" getprop ro.build.version.sdk \"*) printf '%s\\n' '30' ;;\n"
+        "  *\" am broadcast \"*) printf '%s\\n' 'broadcast failed' >&2; exit 1 ;;\n"
+        "  *\" cmd clipboard set '' \"*) printf '%s\\n' 'ok' ;;\n"
+        "  *\" cmd clipboard set \"*) exit 0 ;;\n"
+        "  *\" input keyevent 279 \"*) exit 0 ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-adbk-bcast-fallback-clipboard",
+    )
+    result = _mcp_result("ui_text", {"text": "café"})
+    assert result.isError is False, _body(result)
+    body = _body(result)
+    assert body["status"] == "ok"
+    assert body["output"]["via"] == "clipboard"
+    assert body["output"]["clipboard_overwritten"] is True
+    assert body["output"]["adbkeyboard_available"] is True
+    assert body["output"]["message"] == (
+        "ADBKeyboard could not type the text; used clipboard-paste fallback."
+    )
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert ["shell", "ime", "set", previous] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'café'"] in calls
+    assert ["shell", "input", "keyevent", "279"] in calls
+
+
+def test_ui_text_non_ascii_cancellation_restores_ime_promptly(monkeypatch, tmp_path):
+    previous = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" ime list -s \"*) printf '%s\\n' 'com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME' 'com.android.adbkeyboard/.AdbIME' ;;\n"
+        "  *\" pm list packages \"*) printf '%s\\n' 'package:com.android.adbkeyboard' ;;\n"
+        f"  *\" settings get secure default_input_method \"*) printf '%s\\n' '{previous}' ;;\n"
+        "  *\" am broadcast \"*) sleep 30 ;;\n"
+        "  *\" dumpsys input_method \"*)\n"
+        "    printf '%s\\n' '      mCurId=com.android.adbkeyboard/.AdbIME'\n"
+        "    printf '%s\\n' '      mCurMethod=com.android.server.inputmethod.IInputMethodInvoker@1'\n"
+        "    printf '%s\\n' '      mInputShown=true' ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-adbk-cancel",
+    )
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("async cancellation restore called blocking _adb")
+
+    monkeypatch.setattr(device_mod, "_adb", forbidden)
+    from android_re_mcp.server import _run_tool
+
+    handler = device_mod.DeviceHandler()
+
+    async def go():
+        task = asyncio.create_task(
+            _run_tool("ui_text", {"text": "café"}, {"ui_text": handler.ui_text_async}, {})
+        )
+        await asyncio.sleep(0.25)
+        started = time.monotonic()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return time.monotonic() - started
+
+    cancel_elapsed = asyncio.run(go())
+    assert cancel_elapsed < 2.0
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    assert ["shell", "ime", "set", previous] in calls
+
+
+def test_ui_wait_for_missing_adb_is_structured_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    result = _mcp_result("ui_wait_for", {"text": "Add note"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["status"] == "missing_tool"
+    assert result.structuredContent["status"] == "missing_tool"
+
+
+# ── P1: resident UI Automator service ───────────────────────────────────
+
+
+_FAKE_SERVICES: dict[int, "_FakeUiService"] = {}
+
+
+class _FakeUiService:
+    """Hermetic standby for the on-device resident HTTP service.
+
+    Like the real service it answers 403 unless the request carries the token
+    from the launch command; the fake adb writes that token to ``token_file``
+    when it sees the app_process launch.
+    """
+
+    def __init__(self, xml: str = UI_XML, *, health_failures: int = 0,
+                 dump_delay: float = 0.0):
+        import http.server
+        import tempfile
+        import threading
+
+        self.token_file = Path(tempfile.mkdtemp()) / "token"
+        self.tokens_seen: list[str | None] = []
+        self.forbidden: list[str] = []
+        self.xml = xml
+        self.health_failures = health_failures
+        self.dump_delay = dump_delay
+        self.requests: list[str] = []
+        self._lock = threading.Lock()
+        service = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002, ARG002
+                pass
+
+            def _reply(self, status: int, body: bytes,
+                       content_type: str = "application/json") -> None:
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(body)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+
+            def do_GET(self):  # noqa: N802
+                presented = self.headers.get("X-Android-RE-MCP-Token")
+                expected = (service.token_file.read_text().strip()
+                            if service.token_file.exists() else None)
+                with service._lock:
+                    service.tokens_seen.append(presented)
+                    if not expected or presented != expected:
+                        service.forbidden.append(self.path)
+                if not expected or presented != expected:
+                    self._reply(403, b"forbidden\n", "text/plain")
+                    return
+                with service._lock:
+                    service.requests.append(self.path)
+                if self.path == "/health":
+                    with service._lock:
+                        fail = service.health_failures != 0
+                        if fail:
+                            service.health_failures -= 1
+                    if fail:
+                        self._reply(503, b'{"status":"starting"}')
+                    else:
+                        self._reply(200, json.dumps({
+                            "status": "ok",
+                            "service": "android-re-ui-resident",
+                            "version": 1,
+                            "pid": 4242,
+                        }).encode("utf-8"))
+                    return
+                if self.path == "/dump":
+                    if service.dump_delay:
+                        time.sleep(service.dump_delay)
+                    self._reply(200, service.xml.encode("utf-8"),
+                                "application/xml; charset=utf-8")
+                    return
+                if self.path == "/shutdown":
+                    self._reply(200, b'{"status":"shutting_down"}')
+                    return
+                self._reply(404, b"not found\n", "text/plain")
+
+        class Server(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+            block_on_close = False
+
+        self._httpd = Server(("127.0.0.1", 0), Handler)
+        self.port = self._httpd.server_address[1]
+        _FAKE_SERVICES[self.port] = self
+        self._thread = threading.Thread(
+            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.02},
+            daemon=True,
+        )
+        self._thread.start()
+
+    def close(self) -> None:
+        self._httpd.shutdown()
+        self._httpd.server_close()
+        self._thread.join(timeout=2.0)
+
+
+@pytest.fixture()
+def fake_ui_service():
+    services: list[_FakeUiService] = []
+
+    def make(**kwargs) -> _FakeUiService:
+        service = _FakeUiService(**kwargs)
+        services.append(service)
+        return service
+
+    yield make
+    for service in services:
+        service.close()
+
+
+def _resident_adb_body(port: int, *, launch_rc: int = 0) -> str:
+    token_file = _FAKE_SERVICES[port].token_file
+    return (
+        "case \" $* \" in\n"
+        "  *\" push \"*) exit 0 ;;\n"
+        f"  *\" forward tcp:0 tcp:19876 \"*) printf '%s\\n' '{port}' ;;\n"
+        "  *\" app_process \"*)\n"
+        f"    printf '%s' \"$*\" | sed -n 's/.*--token \\([0-9a-f]*\\).*/\\1/p' > '{token_file}'\n"
+        f"    printf '%s\\n' '4242'\n"
+        f"    exit {launch_rc} ;;\n"
+        "  *\" forward --remove \"*) exit 0 ;;\n"
+        "  *\" kill \"*) exit 0 ;;\n"
+        "  *\" pkill -x uiautomator \"*) exit 0 ;;\n"
+        "  *\" uiautomator dump /dev/tty \"*)\n"
+        "    cat <<'XMLEOF'\n" + UI_XML + "XMLEOF\n"
+        "    ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n"
+    )
+
+
+def test_ui_resident_service_serves_dumps_and_shuts_down(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service(health_failures=1)
+    log = _script_adb(
+        monkeypatch, tmp_path, _resident_adb_body(service.port),
+        name="bin-resident-ok",
+    )
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+    try:
+        first = handler._dump_ui(None, "adb_ui_dump", timeout=5)
+        assert first["status"] == "ok", first
+        assert first["element_count"] == 5
+        second = handler._dump_ui(None, "adb_ui_dump", timeout=5)
+        assert second["status"] == "ok", second
+        calls = _calls(log)
+        assert ["exec-out", "uiautomator", "dump", "/dev/tty"] not in calls
+        assert any(c[:1] == ["push"] for c in calls)
+        assert any(c[:2] == ["forward", "tcp:0"] for c in calls)
+        assert any("app_process" in " ".join(c) for c in calls)
+        assert service.requests == ["/health", "/health", "/dump", "/dump"]
+    finally:
+        handler.shutdown_ui_services()
+    assert service.requests[-1] == "/shutdown"
+    assert any(c[:2] == ["forward", "--remove"] for c in _calls(log))
+    assert handler._ui_services == {}
+
+
+def test_ui_resident_service_disabled_uses_only_one_shot(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service()
+    log = _script_adb(
+        monkeypatch, tmp_path, _resident_adb_body(service.port),
+        name="bin-resident-off",
+    )
+    monkeypatch.delenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", raising=False)
+    handler = device_mod.DeviceHandler()
+    out = handler._dump_ui(None, "adb_ui_dump", timeout=5)
+    assert out["status"] == "ok", out
+    assert _calls(log) == [["exec-out", "uiautomator", "dump", "/dev/tty"]]
+    assert service.requests == []
+    assert handler._ui_services == {}
+
+
+def test_ui_resident_service_config_flag_and_env_override(monkeypatch, tmp_path):
+    from android_re_mcp import config
+
+    cfg = tmp_path / "config.toml"
+    monkeypatch.setenv("ANDROID_RE_MCP_CONFIG", str(cfg))
+    monkeypatch.delenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", raising=False)
+    assert config.ui_resident_service() is False
+    cfg.write_text("[ui]\nresident_service = true\n", encoding="utf-8")
+    assert config.ui_resident_service() is True
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "0")
+    assert config.ui_resident_service() is False
+    cfg.write_text("[ui]\nresident_service = false\n", encoding="utf-8")
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    assert config.ui_resident_service() is True
+
+
+def test_ui_resident_startup_failure_falls_back_to_one_shot(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service(health_failures=-1)
+    log = _script_adb(
+        monkeypatch, tmp_path, _resident_adb_body(service.port, launch_rc=1),
+        name="bin-resident-start-fail",
+    )
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+    out = handler._dump_ui(None, "ui_tap_text", timeout=5)
+    assert out["status"] == "ok", out
+    assert out["element_count"] == 5
+    calls = _calls(log)
+    assert ["exec-out", "uiautomator", "dump", "/dev/tty"] in calls
+    assert any(c[:2] == ["forward", "--remove"] for c in calls)
+    assert handler._ui_services == {}
+
+
+def test_ui_resident_dump_timeout_honors_deadline_and_cleans_up(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service(dump_delay=1.5)
+    log = _script_adb(
+        monkeypatch, tmp_path, _resident_adb_body(service.port),
+        name="bin-resident-slow",
+    )
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+    started = time.monotonic()
+    out = handler._dump_ui(None, "ui_wait_for", timeout=0.25)
+    elapsed = time.monotonic() - started
+    assert elapsed < 1.0, f"resident deadline exceeded: {elapsed:.2f}s"
+    assert out["status"] == "error"
+    assert out["reason"] == "timeout_dump_killed"
+    calls = _calls(log)
+    assert ["shell", "pkill", "-x", "uiautomator"] in calls
+    assert ["exec-out", "uiautomator", "dump", "/dev/tty"] not in calls
+    assert handler._ui_services == {}
+
+
+def test_ui_resident_async_cancellation_uses_async_dispose_and_cleans_up(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service(dump_delay=5.0)
+    log = _script_adb(
+        monkeypatch, tmp_path, _resident_adb_body(service.port),
+        name="bin-resident-cancel-async",
+    )
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("resident cancellation called blocking _adb")
+
+    monkeypatch.setattr(device_mod, "_adb", forbidden)
+    handler = device_mod.DeviceHandler()
+
+    async def go():
+        task = asyncio.create_task(
+            handler.ui_wait_for_async({"text": "Never", "timeout_s": 30})
+        )
+        await asyncio.sleep(0.25)
+        started = time.monotonic()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        return time.monotonic() - started
+
+    elapsed = asyncio.run(go())
+    assert elapsed < 1.0, f"resident cancellation stalled: {elapsed:.2f}s"
+    assert handler._ui_services == {}
+    calls = _calls(log)
+    assert ["shell", "pkill", "-x", "uiautomator"] in calls
+    assert ["exec-out", "uiautomator", "dump", "/dev/tty"] not in calls
+    assert "/shutdown" in service.requests
+
+
+def test_ui_resident_async_cancellation_returns_promptly(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service(dump_delay=5.0)
+    log = _script_adb(
+        monkeypatch, tmp_path, _resident_adb_body(service.port),
+        name="bin-resident-cancel",
+    )
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+
+    async def go():
+        task = asyncio.create_task(
+            handler.ui_wait_for_async({"text": "Never", "timeout_s": 30})
+        )
+        await asyncio.sleep(0.25)
+        started = time.monotonic()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        elapsed = time.monotonic() - started
+        await asyncio.to_thread(handler.shutdown_ui_services)
+        return elapsed
+
+    elapsed = asyncio.run(go())
+    assert elapsed < 1.0, f"resident cancellation stalled: {elapsed:.2f}s"
+    calls = _calls(log)
+    assert ["shell", "pkill", "-x", "uiautomator"] in calls
+    assert ["exec-out", "uiautomator", "dump", "/dev/tty"] not in calls
+
+
+def test_ui_wait_for_protocol_cancellation_notification_kills_dump(
+    monkeypatch, tmp_path
+):
+    """End-to-end JSON-RPC notifications/cancelled through the MCP server."""
+    import anyio
+    from mcp import types
+    from mcp.shared.memory import create_client_server_memory_streams
+    from mcp.shared.message import SessionMessage
+
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        "case \" $* \" in\n"
+        "  *\" uiautomator dump /dev/tty \"*) sleep 30 ;;\n"
+        "  *) exit 0 ;;\n"
+        "esac\n",
+        name="bin-proto-cancel",
+    )
+    from android_re_mcp.server import create_server
+
+    async def go() -> float:
+        server = create_server()
+        async with create_client_server_memory_streams() as (client_streams,
+                                                            server_streams):
+            client_read, client_write = client_streams
+            server_read, server_write = server_streams
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(
+                    lambda: server.run(
+                        server_read, server_write,
+                        server.create_initialization_options(),
+                    )
+                )
+                init = types.JSONRPCRequest(
+                    jsonrpc="2.0", id=1, method="initialize",
+                    params={
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "1"},
+                    },
+                )
+                await client_write.send(
+                    SessionMessage(types.JSONRPCMessage(init))
+                )
+                with anyio.fail_after(2):
+                    await client_read.receive()
+                await client_write.send(SessionMessage(types.JSONRPCMessage(
+                    types.JSONRPCNotification(
+                        jsonrpc="2.0", method="notifications/initialized",
+                    )
+                )))
+                call = types.CallToolRequest(
+                    method="tools/call",
+                    params=types.CallToolRequestParams(
+                        name="ui_wait_for",
+                        arguments={"text": "Never", "timeout_s": 30},
+                    ),
+                )
+                request = types.JSONRPCRequest(
+                    jsonrpc="2.0", id=2, method="tools/call",
+                    params=call.params.model_dump(by_alias=True, exclude_none=True),
+                )
+                await client_write.send(
+                    SessionMessage(types.JSONRPCMessage(request))
+                )
+                await anyio.sleep(0.25)
+                cancel = types.CancelledNotification(
+                    method="notifications/cancelled",
+                    params=types.CancelledNotificationParams(
+                        requestId=2, reason="test cancellation",
+                    ),
+                )
+                started = time.monotonic()
+                await client_write.send(SessionMessage(types.JSONRPCMessage(
+                    types.JSONRPCNotification(
+                        jsonrpc="2.0", method=cancel.method,
+                        params=cancel.params.model_dump(
+                            by_alias=True, exclude_none=True,
+                        ),
+                    )
+                )))
+                with anyio.fail_after(2):
+                    while True:
+                        message = await client_read.receive()
+                        root = getattr(
+                            getattr(message, "message", message), "root", None,
+                        )
+                        if getattr(root, "id", None) == 2:
+                            break
+                elapsed = time.monotonic() - started
+                tg.cancel_scope.cancel()
+                return elapsed
+
+    elapsed = anyio.run(go)
+    assert elapsed < 2.0, f"protocol cancellation stalled: {elapsed:.2f}s"
+    assert ["shell", "pkill", "-x", "uiautomator"] in _calls(log)
+
+
+def test_ui_resident_service_requests_carry_the_launch_token(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    """Device loopback is shared by every app: the service is launched with a fresh
+    random token and every host request (health, dump, shutdown) presents it."""
+    service = fake_ui_service()
+    log = _script_adb(monkeypatch, tmp_path, _resident_adb_body(service.port),
+                      name="bin-resident-token")
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+    try:
+        assert handler._dump_ui(None, "adb_ui_dump", timeout=5)["status"] == "ok"
+    finally:
+        handler.shutdown_ui_services()
+    launches = [" ".join(c) for c in _calls(log) if "app_process" in " ".join(c)]
+    assert len(launches) == 1
+    token = re.search(r"--token ([0-9a-f]+)", launches[0]).group(1)
+    assert len(token) == 32
+    assert service.forbidden == [], service.forbidden
+    assert service.requests[-1] == "/shutdown"
+    assert set(service.tokens_seen) == {token}
+
+
+def test_ui_resident_service_token_is_fresh_per_launch(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service()
+    log = _script_adb(monkeypatch, tmp_path, _resident_adb_body(service.port),
+                      name="bin-resident-token2")
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    tokens = []
+    for _ in range(2):
+        handler = device_mod.DeviceHandler()
+        try:
+            assert handler._dump_ui(None, "adb_ui_dump", timeout=5)["status"] == "ok"
+        finally:
+            handler.shutdown_ui_services()
+    for call in _calls(log):
+        match = re.search(r"--token ([0-9a-f]+)", " ".join(call))
+        if match:
+            tokens.append(match.group(1))
+    assert len(tokens) == 2 and tokens[0] != tokens[1]
+
+
+def test_ui_resident_service_kills_a_stale_service_before_launch(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    """A service left by an earlier session holds the device port with an unknown
+    token; it is killed (by a pattern that cannot match pkill's own shell) and the
+    owner-only directory is made before the jar is pushed into it and launched."""
+    service = fake_ui_service()
+    log = _script_adb(monkeypatch, tmp_path, _resident_adb_body(service.port),
+                      name="bin-resident-stale")
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+    try:
+        assert handler._dump_ui(None, "adb_ui_dump", timeout=5)["status"] == "ok"
+    finally:
+        handler.shutdown_ui_services()
+    joined = [" ".join(c) for c in _calls(log)]
+    prepare = [i for i, c in enumerate(joined) if c == (
+        "shell pkill -f 'com[.]androidremcp[.]uidump[.]UiDumpService'; "
+        "mkdir -p /data/local/tmp/android_re_mcp_ui && chmod 700 /data/local/tmp/android_re_mcp_ui")]
+    push = [i for i, c in enumerate(joined)
+            if c.startswith("push ") and c.endswith(" /data/local/tmp/android_re_mcp_ui/ui_service.jar")]
+    launch = [i for i, c in enumerate(joined) if "app_process" in c]
+    assert prepare and push and launch, joined
+    assert prepare[0] < push[0] < launch[0], joined
+    assert joined[launch[0]].startswith(
+        "shell umask 077; chmod 600 /data/local/tmp/android_re_mcp_ui/ui_service.jar; "), joined
+
+
+def test_ui_resident_async_requests_carry_the_launch_token(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    service = fake_ui_service()
+    _script_adb(monkeypatch, tmp_path, _resident_adb_body(service.port),
+                name="bin-resident-token-async")
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+
+    async def go():
+        try:
+            return await handler._dump_ui_async(None, "ui_wait_for", timeout=5)
+        finally:
+            await asyncio.to_thread(handler.shutdown_ui_services)
+
+    assert asyncio.run(go())["status"] == "ok"
+    assert service.forbidden == [], service.forbidden
+    assert "/dump" in service.requests and service.requests[-1] == "/shutdown"
+
+
+@pytest.mark.parametrize("key", ["ENTRE", "KEYCODE_NOPE_ZZ", "KEYCODE_", "UNKNOWN", "KEYCODE_UNKNOWN"])
+def test_ui_key_refuses_unknown_key_names(monkeypatch, tmp_path, key):
+    """`input keyevent` exits 0 and does nothing for a name it does not know
+    (checked on Android 16), so a misspelt key must not report ok."""
+    from android_re_mcp import guard
+
+    log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-badkey")
+    with pytest.raises(guard.GuardError):
+        guard.validate("ui_key", {"key": key})
+    result = device_mod.DeviceHandler().ui_key({"key": key})
+    assert result["status"] == "error" and result["reason"] == "invalid_argument", result
+    assert not any(c[:3] == ["shell", "input", "keyevent"] for c in _calls(log))
+
+
+@pytest.mark.parametrize("key,sent", [
+    ("HOME", "KEYCODE_HOME"), ("KEYCODE_ENTER", "KEYCODE_ENTER"),
+    ("MOVE_END", "KEYCODE_MOVE_END"), ("CONTEXTUAL_QUERY", "KEYCODE_CONTEXTUAL_QUERY"), ("66", "66"),
+])
+def test_ui_key_accepts_known_names_and_numbers(monkeypatch, tmp_path, key, sent):
+    from android_re_mcp import guard
+
+    log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-goodkey")
+    guard.validate("ui_key", {"key": key})
+    assert device_mod.DeviceHandler().ui_key({"key": key})["status"] == "ok"
+    assert ["shell", "input", "keyevent", sent] in _calls(log)

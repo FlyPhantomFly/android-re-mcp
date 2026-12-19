@@ -32,3 +32,11 @@ jar_path = ""
 # `apktool` on PATH does not change what runs.
 [apktool]
 jar_path = ""
+
+# UI hierarchy dumps (adb_ui_dump, ui_tap_text, ui_tap_id, ui_wait_for).
+# true reuses a lazily started resident on-device UI Automator service over
+# adb forward (fast reads, falls back to one-shot uiautomator dump on failure);
+# false always runs one-shot `uiautomator dump`. The environment variable
+# ANDROID_RE_MCP_UI_RESIDENT_SERVICE overrides this per run.
+[ui]
+resident_service = false

@@ -3,13 +3,13 @@
   <img src="docs/social-preview-light.svg" alt="android-re-mcp" width="100%">
 </picture>
 
-[![version](https://img.shields.io/pypi/v/android-re-mcp?style=flat-square&logo=pypi&logoColor=white&label=version&color=0e7490)](https://pypi.org/project/android-re-mcp/) [![tests](https://img.shields.io/github/actions/workflow/status/FlyPhantomFly/android-re-mcp/ci.yml?style=flat-square&label=tests&color=10b981)](https://github.com/FlyPhantomFly/android-re-mcp/actions) [![code style](https://img.shields.io/badge/code%20style-ruff-261230?style=flat-square&logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/) [![python](https://img.shields.io/badge/python-3.11%2B-0e7490?style=flat-square&logo=python&logoColor=white)](https://pypi.org/project/android-re-mcp/) [![dexfile-cli](https://img.shields.io/github/v/release/FlyPhantomFly/dexfile-cli?style=flat-square&label=dexfile-cli&color=0e7490)](https://github.com/FlyPhantomFly/dexfile-cli/releases) [![license](https://img.shields.io/badge/license-MIT-10b981?style=flat-square)](LICENSE)
+[![version](https://img.shields.io/pypi/v/android-re-mcp?style=flat-square&logo=pypi&logoColor=white&label=version&color=0e7490)](https://pypi.org/project/android-re-mcp/) [![tests](https://img.shields.io/github/actions/workflow/status/FlyPhantomFly/android-re-mcp/ci.yml?style=flat-square&label=tests&color=10b981)](https://github.com/FlyPhantomFly/android-re-mcp/actions) [![code style](https://img.shields.io/badge/code%20style-ruff-261230?style=flat-square&logo=ruff&logoColor=white)](https://docs.astral.sh/ruff/) [![python](https://img.shields.io/badge/python-3.11%2B-0e7490?style=flat-square&logo=python&logoColor=white)](https://pypi.org/project/android-re-mcp/) [![dexfile-cli](https://img.shields.io/github/v/release/FlyPhantomFly/dexfile-cli?style=flat-square&label=dexfile-cli&color=0e7490)](https://github.com/FlyPhantomFly/dexfile-cli/releases) [![proxypin](https://img.shields.io/github/v/release/wanghongenpin/proxypin?style=flat-square&label=proxypin&color=0e7490)](https://github.com/wanghongenpin/proxypin) [![license](https://img.shields.io/badge/license-MIT-10b981?style=flat-square)](LICENSE)
 
 android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from 97 tools (96 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 104 tools (103 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -23,7 +23,7 @@ One package, on PyPI as `android-re-mcp`.
   - [The tool set](#the-tool-set)
     - Static: [Static analysis](#static-analysis-12) · [Bytecode deep-dive](#bytecode-deep-dive-3) · [Deobfuscation & JNI binding](#deobfuscation--jni-binding-2)
     - Frida: [Frida sessions](#frida-sessions-7) · [Frida script library](#frida-script-library-3) · [Anti-detection](#anti-detection-2) · [Process memory](#process-memory-2)
-    - Device and traffic: [Device control](#device-control-11) · [Network](#network-6) · [ProxyPin](#proxypin-4)
+    - Device and traffic: [Device control](#device-control-18) · [Network](#network-6) · [ProxyPin](#proxypin-4)
     - Patching: [Patching and signing](#patching-and-signing-4) · [DEX surgery](#dex-surgery-11) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
     - Native: [Native libraries](#native-libraries-4) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Flutter / Dart](#flutter--dart-3)
     - Workflow: [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-2)
@@ -41,11 +41,11 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **97 tools over one Android target at a time**:
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **104 tools over one Android target at a time**:
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
-- **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, mirror the screen with scrcpy, and take screenshots.
+- **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, drive the UI (tap, swipe, type, key events, tap by label or resource-id, wait for elements), mirror the screen with scrcpy, and take screenshots.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
 - **Patching and signing** — edit smali in a decompiled folder, embed a Frida gadget so you can hook a non-rooted device, rebuild with apktool and sign with uber-apk-signer using your keystore or the debug one.
 - **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Il2CppDumper for Unity, Blutter and engine-version detection for Flutter, Hermes decoding for React Native.
@@ -200,7 +200,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write failed) and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
-#### Device control (11)
+#### Device control (18)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -209,7 +209,14 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `adb_install` | install an APK (`install -r -t`) on `serial` | adb |
 | `adb_pull` / `adb_push` | copy files between host and device; optional `serial` selects the device | adb |
 | `adb_logcat_start` / `adb_logcat_read` / `adb_logcat_stop` | stream and buffer up to 50k log lines in the background; `serial` selects the device, `filter` is the logcat tag filter, reads are capped per call (`ANDROID_RE_MCP_MAX_OUTPUT_LINES`) | adb |
-| `adb_ui_dump` | the current UI as structured elements (class, text, resource-id, bounds, clickable) from `serial` | adb |
+| `adb_ui_dump` | the current UI as structured elements (class, text, resource-id, bounds, clickable; resource-id-only nodes are included) from `serial`; with `[ui] resident_service` enabled it reuses the resident UI Automator service and falls back to one-shot `uiautomator dump` | adb |
+| `ui_tap` | tap pixel `x`, `y` via adb `input tap` (0–100000; coordinates come from `adb_ui_dump` bounds); `serial` selects the device | adb |
+| `ui_swipe` | swipe from `x1`,`y1` to `x2`,`y2` with `duration_ms` (default 300, 1–60000); `serial` selects the device | adb |
+| `ui_text` | type single-line `text` into the focused field. ASCII goes through shell-quoted `input text`, and a literal `%s` stays literal. Non-ASCII text needs an enabled [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) (the active IME is switched and restored); without it the tool falls back to `cmd clipboard set` + paste only where the device implements that command (stock Android up to 16 does not), otherwise it fails with `non_ascii_no_fallback` and a `remedy`. Newlines are refused (use `ui_key ENTER`); `serial` selects the device | adb; ADBKeyboard for non-ASCII |
+| `ui_key` | send a key event: `key` is an Android `KeyEvent` name (`KEYCODE_ENTER` or just `ENTER`) or a numeric keycode; unknown names are refused because `input keyevent` silently ignores them, and numbers are sent as given; `serial` selects the device | adb |
+| `ui_tap_text` | dump the UI, find elements whose text or content-desc exactly equals `text`, and tap its centre; `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
+| `ui_tap_id` | dump the UI, find elements whose resource-id equals `resource_id`, and tap its centre; `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
+| `ui_wait_for` | poll the UI dump until an element matches `text` or `resource_id` (at least one); `timeout_s` (default 10, max 120) is a hard deadline for the whole call and `interval_ms` defaults to 500. A one-shot `uiautomator dump` takes about 2 s on a current phone, so use a `timeout_s` of a few seconds or enable the resident service; a dump still running at the deadline is killed (`timeout_dump_killed`); `serial` selects the device | adb |
 | `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
 | `scrcpy_screenshot` | capture a PNG of the current screen from `serial` | adb only |
 
@@ -356,7 +363,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 ### Files and settings
 
 - Notes, captures and scratch files: `~/.local/share/android-re-mcp` (`ANDROID_RE_MCP_HOME` to move; created `0700`)
-- Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — `[signing]` keystore paths and passwords, `[frida]` endpoint and `[proxypin]` port/token. Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
+- Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — `[signing]` keystore paths and passwords, `[frida]` endpoint, `[proxypin]` port/token and `[ui] resident_service` (default `false`). Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
 - Downloaded tools: `~/tools` (`ANDROID_RE_MCP_TOOLS_DIR`); subfolders (jadx, platform-tools, il2cppdumper, scrcpy) are appended to the server's PATH if present
 - Logs that tools write on the server's behalf (quark-engine's `<date>.quark.log`): `~/.local/share/android-re-mcp/logs` (`ANDROID_RE_MCP_LOG_DIR` to move them, for example to a checkout's ignored `logs/` folder); nothing is written to the directory the server was started from
 - `ANDROID_RE_MCP_ALLOWED_DIRS` — folders (separated by `:`) that all file arguments must stay inside. **Empty by default**: without it, the denylist of sensitive locations below is the only confinement, so set it to the folders you actually analyze
@@ -367,6 +374,8 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 - `ANDROID_RE_MCP_MAX_ENTRY_MB` — refuse to read a single zip entry heavier than this many megabytes (default 256; `0` disables the cap) — used by every tool that reads archive entries; entries above it are refused, never loaded
 - `ANDROID_RE_MCP_ALLOW_INSTALL=1` — the only way `install_tool` becomes callable over MCP (`--setup` always works)
 - `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` — force every `frida_*` tool to a remote frida-server and skip USB discovery. Without it the tools are stealth-first: they probe `127.0.0.1:31337` (where the root start command from `frida_server_push` runs the server) and fall back to normal USB/27042 only when it is not answering. Use `[frida] endpoint` in the user config for a persistent override.
+- `ANDROID_RE_MCP_UI_RESIDENT_SERVICE=1` — use the resident UI Automator service for `adb_ui_dump`, `ui_tap_text`, `ui_tap_id` and `ui_wait_for` (`1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`; overrides `[ui] resident_service`, default off). Warm dumps take tens of milliseconds instead of about 2 s; any failure falls back to one-shot `uiautomator dump`.
+- How the resident service works: on first use the server pushes `ui_service.jar` into an owner-only directory (`/data/local/tmp/android_re_mcp_ui`), starts it with `app_process` on device port 19876 with a fresh random token, and reaches it through an `adb forward`. It is stopped, and the forward removed, when the server exits; a service left by a crashed session is killed before the next launch. The jar is built from `assets/UiDumpService.java` by `scripts/build_ui_service.py`, and `--check` rebuilds it to confirm the committed bytes.
 
 ### Staying safe
 
@@ -374,6 +383,8 @@ This server runs commands on your phone and your computer, so treat its tools wi
 
 - Every call passes the guard first: file arguments reject a leading `-`, NUL bytes, and protected locations (`~/.ssh`, `~/.config/gh`, shell rc files, keyrings, …); `package`, `serial`, `port` and similar arguments are pattern-checked; writes into `/etc` are refused.
 - `adb_shell` runs its command on the DEVICE's shell: the string goes to adb as one argument and the device shell parses it, so `|`, `&&` and `;` evaluate on the device. Treat it as a full shell tool (that is what the stateful-tools ask-first guidance below is for) — quoting inside the command is the caller's responsibility.
+- `ui_tap`, `ui_swipe`, `ui_text`, `ui_key` and `ui_tap_*` act on the real screen, so ask first in your client. Non-ASCII `ui_text` switches the active IME to ADBKeyboard and back, and the clipboard fallback overwrites the device clipboard.
+- The resident UI service listens on the device's loopback, which every app on the phone shares, so it answers only requests that carry the token the server generated at launch (others get 403), and its jar, log and dump file sit in an owner-only directory. Apps cannot read the token from the process list (`/proc` is mounted `hidepid=invisible`). It is off by default; leave it off on a device whose other apps you do not trust.
 - The stateful tools (`frida_spawn`, `adb_shell`, `adb_install`, `mitm_*`, signing) change a real device — set them to ask first in your client, and keep `ANDROID_RE_MCP_DISABLE_TOOLS` around anything you do not want reachable.
 - mitmproxy listens on 127.0.0.1. Run `adb reverse tcp:8080 tcp:8080` and point the phone's proxy at 127.0.0.1:8080.
 - SSE transport is loopback-only unless you set `ANDROID_RE_MCP_TOKEN`; on a loopback or specific-address bind foreign Host headers are rejected (DNS-rebinding protection), while a wildcard bind (`0.0.0.0`, `::` or any other spelling that binds every interface) accepts any Host header — the bearer token is the protection there. A non-ASCII token works; malformed `Authorization` headers answer 401. Loopback without a token is allowed for convenience, but it logs a warning: any local user can connect to a server that can run adb and Frida commands, so set a token on shared hosts.

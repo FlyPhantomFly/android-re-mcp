@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
@@ -88,6 +89,29 @@ def signer_jar() -> Path:
 
 def apktool_jar() -> Path:
     return _configured_jar("apktool", "jar_path", tools_dir() / "apktool.jar")
+
+
+def ui_resident_service() -> bool:
+    """Whether UI dumps reuse the resident on-device UI Automator service.
+
+    ``ANDROID_RE_MCP_UI_RESIDENT_SERVICE`` (1/0, true/false, on/off, yes/no)
+    wins when set; otherwise the user config ``[ui] resident_service`` value
+    or the packaged default decides. Invalid/unset env falls back to config.
+    """
+    raw_env = os.environ.get("ANDROID_RE_MCP_UI_RESIDENT_SERVICE")
+    if raw_env is not None and raw_env.strip():
+        value = raw_env.strip().lower()
+        if value in ("1", "true", "yes", "on"):
+            return True
+        if value in ("0", "false", "no", "off"):
+            return False
+    section = load_config().get("ui", {})
+    value = section.get("resident_service", False) if isinstance(section, dict) else False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return False
 
 
 def apkeditor_jar() -> Path:
