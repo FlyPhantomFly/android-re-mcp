@@ -54,6 +54,11 @@ from android_re_mcp.handlers.jni import JniHandler
 from android_re_mcp.handlers.rasp import RaspHandler
 from android_re_mcp.handlers.signing import SigningHandler
 from android_re_mcp.handlers.apkdiff import ApkDiffHandler
+from android_re_mcp.handlers.findings import FindingsHandler
+from android_re_mcp.handlers.framework_strings import FrameworkStringsHandler
+from android_re_mcp.handlers.runtime import RuntimeMonitorHandler
+from android_re_mcp.handlers.supplychain import SupplyChainHandler
+from android_re_mcp.handlers.sweep import SweepHandler
 from android_re_mcp.handlers.apkops import ApkOpsHandler
 from android_re_mcp.handlers.apiextractor import ApiExtractorHandler
 from android_re_mcp.handlers.dex import DexHandler
@@ -2031,6 +2036,299 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["package", "content"],
         },
     },
+    # ── Vulnerability sweep, findings, runtime & supply chain ──────────────
+    {
+        "name": "vuln_sweep",
+        "description": (
+            "Deterministic OWASP MAS vulnerability sweep: fast static checks (manifest flags, "
+            "exported components, cleartext/NSC trust and pins, backup, secrets fused across "
+            "apkleaks and framework/native strings, cleartext URLs, weak-crypto string indicators, "
+            "native PIE/canary hardening, APK signature, dangerous permissions, supply-chain "
+            "inventory) and an optional deep tier (quark behaviour rules + androguard crypto API "
+            "usage). Returns per-stage statuses, a per-control coverage matrix with reasons, "
+            "finding leads mapped to MASVS/MASWE/MASTG IDs, and explicit limitations; record=true "
+            "merges findings into the per-package findings store."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "apk_path": {"type": "string", "description": "Absolute path to the APK"},
+                "tier": {
+                    "type": "string",
+                    "enum": ["fast", "deep"],
+                    "default": "fast",
+                    "description": "fast runs static checks and string/native stages; deep adds quark-engine and find_crypto_usage",
+                },
+                "sbom_path": {
+                    "type": "string",
+                    "description": "Optional CycloneDX JSON SBOM path; enables dependency vulnerability checks and provenance validation",
+                },
+                "record": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "When true, merge the sweep findings into the per-package findings store",
+                },
+            },
+            "required": ["apk_path"],
+        },
+    },
+    {
+        "name": "framework_strings",
+        "description": (
+            "Extract and pattern-scan strings across non-Java and native app layers: DEX string "
+            "tables, APK assets (JS/Hermes bundles, configs), Flutter libapp.so/libflutter.so, "
+            "Unity IL2CPP global-metadata.dat, native libraries, and an optional decoded output "
+            "directory. Flags URLs, cleartext HTTP URLs, secret patterns, weak-crypto string "
+            "indicators and an optional custom regex, with source/layer provenance and honest "
+            "caps; extraction is heuristic printable-string scanning."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "apk_path": {"type": "string", "description": "Absolute path to the APK"},
+                "abi": {
+                    "type": "string",
+                    "default": "arm64-v8a",
+                    "description": "ABI to scan for Flutter/native libraries (arm64-v8a, armeabi-v7a, x86_64, x86)",
+                },
+                "min_len": {
+                    "type": "integer",
+                    "default": 6,
+                    "description": "Minimum extracted string length (1-128, default 6)",
+                },
+                "decoded_dir": {
+                    "type": "string",
+                    "description": "Optional directory of decoded artifacts (hermes_decode output, Blutter dumps, il2cpp_dump output) to scan as text",
+                },
+                "pattern": {
+                    "type": "string",
+                    "description": "Optional Python regex to match across extracted strings",
+                },
+            },
+            "required": ["apk_path"],
+        },
+    },
+    {
+        "name": "findings_add",
+        "description": (
+            "Add one structured finding to the per-package findings store (atomic JSON under the "
+            "server data directory). Re-adding the same fingerprint merges fields/evidence and "
+            "returns duplicate=true. Findings carry MASVS/MASWE/MASTG IDs, severity, confidence, "
+            "status (lead/confirmed/dismissed) and evidence records."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Android package name"},
+                "title": {"type": "string", "description": "Short finding title"},
+                "masvs": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "MASVS control IDs, e.g. MASVS-STORAGE-1",
+                },
+                "maswe": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "MASWE weakness IDs, e.g. MASWE-0004",
+                },
+                "mastg_tests": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "MASTG test/technique IDs, e.g. MASTG-TEST-0212",
+                },
+                "severity": {
+                    "type": "string",
+                    "enum": ["info", "low", "medium", "high", "critical"],
+                    "default": "medium",
+                },
+                "confidence": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high"],
+                    "default": "medium",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": ["lead", "confirmed", "dismissed"],
+                    "default": "lead",
+                },
+                "description": {"type": "string"},
+                "impact": {"type": "string"},
+                "recommendation": {"type": "string"},
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string"},
+                            "artifact": {"type": "string"},
+                            "artifact_sha256": {"type": "string"},
+                            "location": {"type": "string"},
+                            "snippet": {"type": "string"},
+                            "provenance": {
+                                "type": "string",
+                                "enum": ["static_observed", "device_observed", "inferred", "unknown"],
+                            },
+                        },
+                    },
+                    "description": "Evidence objects (tool, artifact, artifact_sha256, location, snippet, provenance)",
+                },
+            },
+            "required": ["package", "title"],
+        },
+    },
+    {
+        "name": "findings_list",
+        "description": "List structured findings for a package, with optional status/severity filters, counts and an honest limit/truncation marker.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Android package name"},
+                "status": {
+                    "type": "string",
+                    "enum": ["lead", "confirmed", "dismissed"],
+                    "description": "Filter by status",
+                },
+                "severity": {
+                    "type": "string",
+                    "enum": ["info", "low", "medium", "high", "critical"],
+                    "description": "Filter by severity",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 200,
+                    "description": "Maximum findings returned (1-1000, default 200)",
+                },
+            },
+            "required": ["package"],
+        },
+    },
+    {
+        "name": "findings_update",
+        "description": (
+            "Update a stored finding by finding_id: status, severity, confidence, description, "
+            "impact, recommendation and/or append evidence entries; timestamps and fingerprint "
+            "are refreshed."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Android package name"},
+                "finding_id": {"type": "string", "description": "Finding id from findings_add/list, e.g. F-0123456789ab"},
+                "status": {"type": "string", "enum": ["lead", "confirmed", "dismissed"]},
+                "severity": {"type": "string", "enum": ["info", "low", "medium", "high", "critical"]},
+                "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+                "description": {"type": "string"},
+                "impact": {"type": "string"},
+                "recommendation": {"type": "string"},
+                "evidence": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "tool": {"type": "string"},
+                            "artifact": {"type": "string"},
+                            "artifact_sha256": {"type": "string"},
+                            "location": {"type": "string"},
+                            "snippet": {"type": "string"},
+                            "provenance": {
+                                "type": "string",
+                                "enum": ["static_observed", "device_observed", "inferred", "unknown"],
+                            },
+                        },
+                    },
+                    "description": "Additional evidence objects to append",
+                },
+            },
+            "required": ["package", "finding_id"],
+        },
+    },
+    {
+        "name": "findings_report",
+        "description": (
+            "Export a package's stored findings as native JSON, SARIF 2.1.0 (with the OWASP MASVS "
+            "taxonomy and per-rule properties), Markdown, or CycloneDX 1.6 JSON. Dismissed "
+            "findings are excluded unless include_dismissed=true; output_path writes the report "
+            "to a .json/.sarif/.md file."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Android package name"},
+                "format": {
+                    "type": "string",
+                    "enum": ["json", "sarif", "markdown", "cyclonedx"],
+                    "default": "json",
+                    "description": "Report format (default json)",
+                },
+                "output_path": {
+                    "type": "string",
+                    "description": "Optional absolute output file path (.json, .sarif or .md); the report is also returned inline",
+                },
+                "include_dismissed": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Include findings with status dismissed in the report",
+                },
+            },
+            "required": ["package"],
+        },
+    },
+    {
+        "name": "runtime_monitor",
+        "description": (
+            "Supervised one-shot runtime confirmation: snapshots adb device state, optionally "
+            "captures logcat with a filter, spawns the package with a built-in Frida monitor "
+            "script for duration_s, forwards config, drains normalized messages/logcat "
+            "observations and always detaches/stops. State-changing (spawns the app); output is "
+            "labelled device-observed evidence."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Android package name"},
+                "script_name": {
+                    "type": "string",
+                    "description": "Built-in Frida script name from frida_list_scripts (e.g. storage_monitor, crypto_monitor, network_monitor, method_tracer)",
+                },
+                "duration_s": {
+                    "type": "number",
+                    "default": 10,
+                    "description": "Bounded monitor window in seconds (0.1-300, default 10)",
+                },
+                "config": {
+                    "type": "object",
+                    "description": "Optional config object posted to the Frida script as {'type':'config', ...}",
+                },
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+                "logcat_filter": {
+                    "type": "string",
+                    "description": "Optional single-line adb logcat filter (e.g. *:V) to capture during the run",
+                },
+            },
+            "required": ["package", "script_name"],
+        },
+    },
+    {
+        "name": "supply_chain_audit",
+        "description": (
+            "Supply-chain inventory without overclaiming: hashes native libraries, infers "
+            "bundled SDK/framework markers from APK entries and DEX strings, and optionally "
+            "validates a CycloneDX JSON SBOM (components, vulnerabilities, metadata/provenance "
+            "checks against the APK identity). No CVE database is queried; vulnerabilities are "
+            "reported only when the supplied SBOM carries them."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "apk_path": {"type": "string", "description": "Absolute path to the APK"},
+                "sbom_path": {
+                    "type": "string",
+                    "description": "Optional CycloneDX JSON SBOM file path",
+                },
+            },
+            "required": ["apk_path"],
+        },
+    },
     # ── Setup ──────────────────────────────────────────────────────────────
     {
         "name": "check_tools",
@@ -2378,6 +2676,14 @@ def create_server() -> Server:
     mapping = MappingHandler()
     jni = JniHandler()
     patcher = PatcherHandler()
+    findings = FindingsHandler()
+    framework_strings = FrameworkStringsHandler()
+    supply_chain = SupplyChainHandler()
+    runtime_monitor = RuntimeMonitorHandler()
+    sweep = SweepHandler(
+        static=static, apkops=apkops, rasp=rasp, googleservices=googleservices,
+        framework=framework_strings, supply=supply_chain, findings=findings,
+    )
 
     # Dispatch table: tool_name → callable(args) → dict
     _dispatch: dict[str, object] = {
@@ -2450,6 +2756,15 @@ def create_server() -> Server:
         # memory
         "memory_read": memory.memory_read,
         "memory_write": memory.memory_write,
+        # vulnerability sweep, findings, runtime confirmation, supply chain
+        "vuln_sweep": sweep.vuln_sweep,
+        "framework_strings": framework_strings.framework_strings,
+        "findings_add": findings.findings_add,
+        "findings_list": findings.findings_list,
+        "findings_update": findings.findings_update,
+        "findings_report": findings.findings_report,
+        "runtime_monitor": runtime_monitor.runtime_monitor,
+        "supply_chain_audit": supply_chain.supply_chain_audit,
         # static — deep androguard (Gap #7)
         "analyze_code": static.analyze_code,
         "find_crypto_usage": static.find_crypto_usage,

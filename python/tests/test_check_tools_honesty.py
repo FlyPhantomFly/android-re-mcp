@@ -91,7 +91,7 @@ def test_check_tools_reports_pip_cli_not_module(tmp_path, monkeypatch):
     assert tools["apkleaks"]["available"] is True
     assert tools["apkleaks"]["path"] == str(tmp_path / "apkleaks")
     assert tools["apkid"]["available"] is True
-    assert tools["apkleaks"]["used_by"] == ["apk_scan_secrets", "apk_analyze_full"]
+    assert tools["apkleaks"]["used_by"] == ["apk_scan_secrets", "apk_analyze_full", "vuln_sweep"]
 
 
 def test_check_tools_marks_module_only_pip_tool_missing(tmp_path, monkeypatch):
@@ -108,7 +108,7 @@ def test_check_tools_marks_module_only_pip_tool_missing(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(tmp_path / "fake-prefix"))
     tools = ct.check_all_tools()["tools"]
     assert tools["apkleaks"]["available"] is False
-    assert tools["apkleaks"]["used_by"] == ["apk_scan_secrets", "apk_analyze_full"]
+    assert tools["apkleaks"]["used_by"] == ["apk_scan_secrets", "apk_analyze_full", "vuln_sweep"]
 
 
 def test_check_tools_rejects_ssh_cracker_medusa(tmp_path, monkeypatch):

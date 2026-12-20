@@ -140,6 +140,8 @@ EXEMPT_ARGV = {
     "apk_rebuild_sign": "positional smali_dir; apktool build + sign pipeline",
     "apk_sign": "positional; keystore resolved from config",
     "adb_devices": "no arguments; single adb positional",
+    "runtime_monitor": "adb device-state/logcat helpers plus Frida monitor; arguments and cleanup are covered by "
+                        "test_runtime_monitor.py",
 }
 
 _CLASSES = {

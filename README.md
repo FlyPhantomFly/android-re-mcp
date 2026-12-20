@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from 104 tools (103 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 112 tools (111 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -26,7 +26,7 @@ One package, on PyPI as `android-re-mcp`.
     - Device and traffic: [Device control](#device-control-18) · [Network](#network-6) · [ProxyPin](#proxypin-4)
     - Patching: [Patching and signing](#patching-and-signing-4) · [DEX surgery](#dex-surgery-11) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
     - Native: [Native libraries](#native-libraries-3) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Cross-platform frameworks](#cross-platform-frameworks-5)
-    - Workflow: [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-2)
+    - Workflow: [Sweep, findings and runtime](#sweep-findings-and-runtime-8) · [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-2)
   - [Knowledge packs and prompts](#knowledge-packs-and-prompts)
   - [Files and settings](#files-and-settings)
   - [Staying safe](#staying-safe)
@@ -41,7 +41,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **104 tools over one Android target at a time**:
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **112 tools over one Android target at a time**:
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -49,6 +49,7 @@ One package, on PyPI as `android-re-mcp`.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
 - **Patching and signing** — edit smali in a decompiled folder, embed a Frida gadget so you can hook a non-rooted device, rebuild with apktool and sign with uber-apk-signer using your keystore or the debug one.
 - **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Blutter and engine-version detection for Flutter, Hermes bytecode decoding (hermes-decomp) for React Native, Il2CppDumper for Unity.
+- **Sweep, findings and reporting** — `vuln_sweep` runs deterministic OWASP MAS checks with a per-control coverage matrix and fused lead findings (`framework_strings` covers non-Java/native layers, `runtime_monitor` supervises bounded device confirmation, `supply_chain_audit` validates optional CycloneDX SBOMs), and `findings_add`/`findings_list`/`findings_update`/`findings_report` keep a structured per-target findings store with SARIF 2.1, CycloneDX 1.6 and Markdown exports.
 - **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and six knowledge packs served as MCP resources, with eight guided prompts built on them (assessments, vulnerability sweeps, bypass escalation ladders, common mistakes).
 
 An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
@@ -338,6 +339,19 @@ Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_
 | `hermes_decode` | React Native: extract and decode the Hermes bundle to readable JS; optional `function` (one function ID) or `modules` (Metro module IDs/ranges like `100-150,200`) selects a target via hermes-decomp only and the two are mutually exclusive | hermes-decomp (Rust CLI, HBC 40-99; preferred), hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 | `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper v108.0 (c01ns fork), .NET 8+ |
 
+#### Sweep, findings and runtime (8)
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `vuln_sweep` | deterministic OWASP MAS sweep over `apk_path`: fast tier checks manifest debuggable/backup/exported components, cleartext traffic and network-security-config trust/pins, secrets fused across `apk_scan_secrets` and `framework_strings`, cleartext URLs, weak-crypto string indicators, native PIE/canary hardening, signature scheme/verification, dangerous permissions and supply-chain inventory; optional `tier` `deep` adds quark behaviour rules and androguard crypto API usage, `sbom_path` adds CycloneDX SBOM vulnerabilities/provenance checks, and `record` merges findings into the findings store. Returns per-stage statuses, a per-control MASVS coverage matrix with reasons, lead findings mapped to MASVS/MASWE/MASTG IDs and explicit limitations; coverage is never implied for missing tools | androguard, apkid, apkleaks, jadx, quark-engine (deep), apksigner, openssl for the full stage set; stages degrade honestly when one is missing |
+| `framework_strings` | unified non-Java/native string extraction over `apk_path`: DEX string tables, APK assets (JS/Hermes bundles, configs), Flutter `libapp.so`/`libflutter.so`, Unity `global-metadata.dat`, native `.so` for `abi` (default arm64-v8a), `decoded_dir` is optional for text artifacts (hermes_decode/Blutter/il2cpp_dump output) and `pattern` is optional for a custom regex; `min_len` sets the minimum string length. Flags URLs, cleartext HTTP URLs, secret patterns and weak-crypto indicators with source/layer/method provenance and honest caps; extraction is heuristic printable-string scanning | nothing (pure Python) |
+| `findings_add` | add one structured finding for `package`: required `title`, `masvs`/`maswe`/`mastg_tests` ID arrays, `severity`, `confidence`, `status` (lead/confirmed/dismissed), `description`, `impact`, `recommendation` and `evidence` objects (tool/artifact/artifact_sha256/location/snippet/provenance); the ID arrays and descriptive fields are optional. Atomic per-package JSON store under the data directory; re-adding the same fingerprint merges fields/evidence and returns `duplicate=true` | nothing |
+| `findings_list` | list stored findings for `package`; `status` and `severity` are optional filters and `limit` bounds the output; returns counts by status/severity/MASVS/MASWE and an honest truncation marker | nothing |
+| `findings_update` | update a stored finding for `package` by `finding_id`: `status`, `severity`, `confidence`, `description`, `impact`, `recommendation` and/or append `evidence`; refreshes timestamps and fingerprint | nothing |
+| `findings_report` | export `package` findings in `format` json/sarif/markdown/cyclonedx: SARIF 2.1.0 with the official OWASP MASVS taxonomy GUID and per-rule properties/fingerprints, CycloneDX 1.6 with MASVS standards and vulnerability entries, native JSON or Markdown; `include_dismissed` includes dismissed findings; optional `output_path` (.json/.sarif/.md) writes the report as well | nothing |
+| `runtime_monitor` | supervised one-shot runtime confirmation for `package`: snapshots adb device state, captures logcat when `logcat_filter` is set, spawns the app with a built-in Frida script `script_name` for a bounded `duration_s` (0.1-300), posts `config` when set, drains normalized messages/logcat as device-observed observations and always detaches/stops; `serial` is optional; state-changing because it spawns the app | frida (python module), adb; logcat capture uses adb |
+| `supply_chain_audit` | inventory `apk_path`: sha256/size, native library hashes and inferred SDK/framework markers from entry names and DEX strings; optional `sbom_path` validates a CycloneDX JSON SBOM (components, vulnerabilities, metadata/provenance checks against the APK identity). No CVE database is queried: vulnerabilities are reported only when the supplied SBOM carries them, and marker presence is not a resolved library version | androguard (package/version identity when installed; sha256/size inventory still works without it), stdlib |
+
 #### RASP assessment (2)
 
 | Tool | What it does | Needs |
@@ -366,7 +380,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 
 ### Files and settings
 
-- Notes, captures and scratch files: `~/.local/share/android-re-mcp` (`ANDROID_RE_MCP_HOME` to move; created `0700`)
+- Notes, captures and scratch files: `~/.local/share/android-re-mcp` (`ANDROID_RE_MCP_HOME` to move; created `0700`); structured findings live per target at `targets/<package>/findings.json` inside it
 - Your settings: `~/.config/android-re-mcp/config.toml` (`ANDROID_RE_MCP_CONFIG`) — `[signing]` keystore paths and passwords, `[frida]` endpoint, `[proxypin]` port/token and `[ui] resident_service` (default `false`). Those passwords are plaintext: the server warns at startup when the file is group- or world-readable (`chmod 600` to fix), and uber-apk-signer still receives them as command-line arguments, visible to other local users in the process list
 - Downloaded tools: `~/tools` (`ANDROID_RE_MCP_TOOLS_DIR`); subfolders (jadx, platform-tools, il2cppdumper, scrcpy) are appended to the server's PATH if present
 - Logs that tools write on the server's behalf (quark-engine's `<date>.quark.log`): `~/.local/share/android-re-mcp/logs` (`ANDROID_RE_MCP_LOG_DIR` to move them, for example to a checkout's ignored `logs/` folder); nothing is written to the directory the server was started from

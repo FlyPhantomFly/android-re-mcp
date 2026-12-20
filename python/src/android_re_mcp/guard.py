@@ -19,10 +19,10 @@ from android_re_mcp.keycodes import KEYCODE_NAMES
 
 # Host-side file arguments, by tool argument name.
 PATH_KEYS = {
-    "apk_path", "bundle_path", "cache_dir", "capture_path", "dex_path", "from_file", "gadget_path",
-    "in_path", "input_path", "local", "mapping_path", "new_path", "old_path", "output_apk",
-    "output_dir", "output_path", "path",
-    "record_file", "rules_dir", "smali_dir", "so_path", "zip_path",
+    "apk_path", "bundle_path", "cache_dir", "capture_path", "decoded_dir", "dex_path", "from_file",
+    "gadget_path", "in_path", "input_path", "local", "mapping_path", "new_path", "old_path",
+    "output_apk", "output_dir", "output_path", "path",
+    "record_file", "rules_dir", "sbom_path", "smali_dir", "so_path", "zip_path",
 }
 # Array-valued path arguments: every element is a host path (dex_merge's
 # dex_paths). The handler also checks per element; this is the server-side
@@ -43,6 +43,7 @@ OUTPUT_SUFFIXES = {
     "dex_merge": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
     "dex_swap": {"output_apk": {".apk"}},
     "apk_merge_splits": {"output_apk": {".apk"}},
+    "findings_report": {"output_path": {".json", ".sarif", ".md"}},
 }
 
 # One symbol rule for the guard and the native handler (R5-2): '@' is allowed
@@ -351,6 +352,16 @@ def validate(tool: str, args: Any) -> dict:
     # be frida_server_push-only)
     if "abi" in args and args["abi"] not in _ABIS:
         raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
+    if tool == "framework_strings":
+        _int_arg(args, "min_len", 1, 128)
+        _text_arg(args, "pattern")
+    if tool == "findings_list":
+        _int_arg(args, "limit", 1, 1000)
+    if tool == "runtime_monitor":
+        _number_arg(args, "duration_s", 0.1, 300)
+        _text_arg(args, "logcat_filter", single_line=True)
+        if "config" in args and args.get("config") is not None and not isinstance(args.get("config"), dict):
+            raise GuardError("'config' must be an object")
     if tool == "jni_bindings":
         for key in ("abis", "method_names", "descriptors", "library_paths"):
             value = args.get(key)

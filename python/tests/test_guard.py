@@ -169,6 +169,43 @@ def test_zip_path_has_no_output_suffix_rule():
     guard.validate("zip_test", {"zip_path": "/tmp/anything.txt"})
 
 
+def test_new_sweep_paths_and_runtime_arguments_are_guarded(tmp_path, monkeypatch):
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.setenv("ANDROID_RE_MCP_ALLOWED_DIRS", str(work))
+    guard.validate("vuln_sweep", {"apk_path": str(work / "a.apk"), "sbom_path": str(work / "a.json")})
+    refused("vuln_sweep", {"apk_path": str(work / "a.apk"), "sbom_path": str(tmp_path / "out.json")})
+    guard.validate("supply_chain_audit", {"apk_path": str(work / "a.apk"),
+                                          "sbom_path": str(work / "a.json")})
+    refused("supply_chain_audit", {"apk_path": str(work / "a.apk"),
+                                   "sbom_path": str(tmp_path / "out.json")})
+    guard.validate("framework_strings", {"apk_path": str(work / "a.apk"),
+                                         "decoded_dir": str(work), "min_len": 6,
+                                         "abi": "arm64-v8a", "pattern": "x"})
+    refused("framework_strings", {"apk_path": str(work / "a.apk"), "min_len": 0})
+    refused("framework_strings", {"apk_path": str(work / "a.apk"), "decoded_dir": str(tmp_path / "elsewhere")})
+    refused("framework_strings", {"apk_path": str(work / "a.apk"), "pattern": 5})
+    guard.validate("findings_report", {"package": "com.example.app",
+                                       "output_path": str(work / "report.sarif")})
+    refused("findings_report", {"package": "com.example.app",
+                                "output_path": str(work / "report.txt")})
+    guard.validate("findings_list", {"package": "com.example.app", "limit": 10})
+    refused("findings_list", {"package": "com.example.app", "limit": 0})
+    refused("findings_list", {"package": "com.example.app", "limit": 1001})
+    guard.validate("runtime_monitor", {"package": "com.example.app",
+                                       "script_name": "storage_monitor",
+                                       "duration_s": 1, "config": {"a": 1},
+                                       "serial": "dev1", "logcat_filter": "*:V"})
+    refused("runtime_monitor", {"package": "com.example.app",
+                                "script_name": "storage_monitor", "duration_s": 0})
+    refused("runtime_monitor", {"package": "com.example.app",
+                                "script_name": "storage_monitor", "duration_s": 301})
+    refused("runtime_monitor", {"package": "com.example.app",
+                                "script_name": "storage_monitor", "config": "not-an-object"})
+    refused("runtime_monitor", {"package": "com.example.app",
+                                "script_name": "storage_monitor", "logcat_filter": "a\nb"})
+
+
 def test_zip_update_nested_from_file_is_guarded(isolated_env, tmp_path, monkeypatch):
     """zip_update's ops[].from_file is a host read and must use check_path."""
     (isolated_env / ".ssh").mkdir()
