@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import AdbResolutionError, adb_resolution, find_cli
 
 
 @dataclass
@@ -557,6 +557,30 @@ def check_all_tools(read_only: bool = False) -> dict:
         _PROBE.reset(probe_token)  # a check that raised must not leave plan mode switched on for the next caller
 
 
+def _adb_tool_row() -> ToolStatus:
+    """The adb check_tools row: reports which adb resolution won (WP5.7)."""
+    row = _check_binary(
+        "adb", "version",
+        hint="Run android-re-mcp --setup, or install adb yourself",
+        used_by=["adb_devices", "adb_transport", "adb_shell", "adb_install",
+                 "adb_pull", "adb_push",
+                 "adb_logcat_start", "adb_logcat_read", "adb_logcat_stop",
+                 "adb_ui_dump", "scrcpy_screenshot", "ui_tap", "ui_swipe",
+                 "ui_text", "ui_clear_text", "ui_key", "ui_tap_text", "ui_tap_id",
+                 "ui_wait_for",
+                 "frida_server_push", "frida_spawn_hluda", "mitm_install_ca",
+                 "proxypin_connect", "proxypin_status", "proxypin_tools",
+                 "proxypin_call"],
+    )
+    try:
+        _adb_path, _adb_source = adb_resolution()
+    except AdbResolutionError as _exc:
+        _adb_source = f"override error: {_exc}"
+    if row.available and row.version and _adb_source != "path":
+        row.version = f"{row.version} (adb resolved via {_adb_source})"
+    return row
+
+
 def _check_all_tools(read_only: bool) -> dict:
     cfg = _get_config_signing()
     jar_path = cfg.get("jar_path", "uber-apk-signer.jar")
@@ -666,15 +690,10 @@ def _check_all_tools(read_only: bool) -> dict:
         ),
 
         # ── Device control ─────────────────────────────────────────────────
-        _check_binary("adb", "version", hint="Run android-re-mcp --setup, or install adb yourself",
-                      used_by=["adb_devices", "adb_shell", "adb_install", "adb_pull", "adb_push",
-                               "adb_logcat_start", "adb_logcat_read", "adb_logcat_stop",
-                               "adb_ui_dump", "scrcpy_screenshot", "ui_tap", "ui_swipe",
-                               "ui_text", "ui_clear_text", "ui_key", "ui_tap_text", "ui_tap_id",
-                               "ui_wait_for",
-                               "frida_server_push", "frida_spawn_hluda", "mitm_install_ca",
-                               "proxypin_connect", "proxypin_status", "proxypin_tools",
-                               "proxypin_call"]),
+        # adb resolves through adb_resolution (override → PATH → SDK
+        # platform-tools), the same order the device handlers use; the row
+        # reports which resolution won.
+        _adb_tool_row(),
         _check_binary("scrcpy", "--version", hint="Install scrcpy from your package manager",
                       used_by=["scrcpy_start"]),
 

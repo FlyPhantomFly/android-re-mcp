@@ -1532,8 +1532,60 @@ TOOL_SCHEMAS: list[dict] = [
     # ── Device control ─────────────────────────────────────────────────────
     {
         "name": "adb_devices",
-        "description": "List connected ADB devices.",
+        "description": (
+            "List connected ADB devices. Every state is listed (device, "
+            "offline, unauthorized, recovery, …) with `state` and the "
+            "`adb devices -l` key=value details; serials keep their internal "
+            "spaces (mDNS form). Read-only; mDNS auto-connect is a separate "
+            "`adb_transport` action."
+        ),
         "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
+        "name": "adb_transport",
+        "description": (
+            "Manage adb's own transport state — not device data. Actions: "
+            "`connect <address>` (host or host:port; a host without port "
+            "becomes host:5555; success requires adb to answer `connected to`/"
+            "`already connected to` since it exits 0 on failure too; an mDNS "
+            "service name is never connected and answers `already managed by "
+            "wireless debugging`), `disconnect <address>` (adb's `no such "
+            "peer`/`disconnected` shapes pass as ok; a hard failure is "
+            "`adb_disconnect_failed`), `mdns` (list `_adb-tls-connect._tcp` "
+            "peers via `adb mdns services` and connect them; a no-op when "
+            "devices are attached; per-peer failures are reported, never "
+            "fatal), `to_wifi` (switch the USB device to TCP/IP mode: read "
+            "the device's Wi-Fi IPv4 with `ip -f inet addr` — refused with "
+            "`no_wifi_address` without one — then `adb tcpip <port>` "
+            "(default 5555, 1-65535) and up to 5 one-second `adb connect` "
+            "retries; the new `host:port` serial comes back) and `to_usb` "
+            "(switch a `host:port` device back: `getprop ro.serialno`, "
+            "`adb usb`, poll for the hardware serial, then best-effort "
+            "disconnect of the stale entry; Wireless-debugging (mDNS) peers "
+            "are refused — disable the setting on the device instead). "
+            "Changing transports drops existing device connections briefly. "
+            "`serial` selects the device for to_wifi/to_usb."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["connect", "disconnect", "mdns", "to_wifi", "to_usb"],
+                    "description": "Transport action (required)",
+                },
+                "address": {
+                    "type": "string",
+                    "description": "Host, host:port, or mDNS service name (connect/disconnect only)",
+                },
+                "port": {
+                    "type": "integer",
+                    "description": "TCP port for to_wifi (1-65535, default 5555)",
+                },
+                "serial": {"type": "string", "description": "Device serial (to_wifi/to_usb; optional)"},
+            },
+            "required": ["action"],
+        },
     },
     {
         "name": "adb_shell",
@@ -1675,12 +1727,27 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "scrcpy_screenshot",
-        "description": "Capture a UI screenshot from the device (returns local PNG path).",
+        "description": (
+            "Capture a UI screenshot from the device (returns local PNG "
+            "path). The PNG signature is located anywhere in adb's output, "
+            "its header is validated before writing, and the file is "
+            "written atomically (a .partial sibling replaced into place, "
+            "mode bits preserved). `display_id` (0-1000) captures a specific "
+            "display; when omitted on a multi-display device the first ON "
+            "display is auto-selected (`cmd display get-displays`, with a "
+            "`dumpsys display` fallback) and every parse failure degrades to "
+            "a plain capture with a note instead of failing. `serial` "
+            "selects the device (optional)."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "serial": {"type": "string"},
                 "output_path": {"type": "string", "description": "Optional custom local path"},
+                "display_id": {
+                    "type": "integer",
+                    "description": "Capture this display id (0-1000); omitted auto-selects the first ON display on multi-display devices",
+                },
             },
         },
     },
@@ -1796,6 +1863,47 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "ui_tap_selector",
+        "description": (
+            "Dump the UI and tap the one element matching the selector "
+            "criteria (at least one of `text`, `desc`, `resource_id`, "
+            "`class_name` is required; criteria AND; `resource_id` matches "
+            "the full id or the short form after the last `/`; `class_name` "
+            "takes the full view class or the short form). Strict: zero "
+            "matches is `ui_element_not_found`, more than one is "
+            "`ui_element_ambiguous` with up to 5 candidates (class, text, "
+            "desc, id, bounds, name) in structuredContent — never a silent "
+            "first-match; a zero-area match is refused "
+            "(`ui_element_bounds_invalid`) instead of tapping a corner, and "
+            "when the tap centre reaches neither the element nor one of its "
+            "children the ok result carries a non-fatal `tappable: false`. "
+            "`exact: false` switches to case-insensitive substring matching "
+            "for every criterion. `dry_run: true` is read-only: it returns "
+            "`matches` (the adb_ui_dump element shape plus `tappable` and "
+            "`name`), `match_count` and `total_matches` when capped by "
+            "`max_results` (default 50, 1-200) — it never taps; ambiguity "
+            "still errors with the candidate list. `nth` (0-1000, default 0) "
+            "is only meaningful when `dry_run` narrows to exactly one "
+            "reportable match; the strict tap always requires exactly one "
+            "match. `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Exact text or content-desc to match (or substring with exact=false)"},
+                "desc": {"type": "string", "description": "Exact content-desc to match (ANDed with the other criteria)"},
+                "resource_id": {"type": "string", "description": "Full or short resource-id to match"},
+                "class_name": {"type": "string", "description": "View class (android.widget.Button or Button)"},
+                "exact": {"type": "boolean", "description": "Exact equality (default true); false = case-insensitive substring"},
+                "dry_run": {"type": "boolean", "description": "Report matches without tapping (default false)"},
+                "nth": {"type": "integer", "description": "Match index for dry_run reports (0-1000, default 0)"},
+                "max_results": {"type": "integer", "description": "Dry-run report cap (1-200, default 50)"},
+                "visible_only": {"type": "boolean", "description": "Only elements whose bounds intersect the screen (default false)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+    },
+    {
         "name": "ui_key",
         "description": (
             "Send a key event via adb `input keyevent`; `key` is an Android KeyEvent "
@@ -1833,8 +1941,12 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "ui_tap_id",
         "description": (
-            "Dump the UI via uiautomator, find elements whose resource-id exactly "
-            "equals `resource_id`, and tap the centre of bounds; `nth` picks the "
+            "Dump the UI via uiautomator, find elements whose resource-id "
+            "equals `resource_id` — the full id or its short form after the "
+            "last `/` — and tap the centre of bounds; a zero-area match is "
+            "refused (`ui_element_bounds_invalid`) and when the tap centre "
+            "reaches neither the element nor one of its children the ok "
+            "result carries a non-fatal `tappable: false`. `nth` picks the "
             "match (default 0) and an out-of-range index is an error. "
             "`serial` selects the device (optional)."
         ),
@@ -1851,25 +1963,34 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "ui_wait_for",
         "description": (
-            "Poll the UI dump until an element exactly matches `text` "
-            "(text or content-desc) or `resource_id`, then return it; at least one "
-            "of text/resource_id is required. `timeout_s` defaults to 10 (max 120) and "
-            "is a hard deadline for the whole call: no dump starts once it is reached, "
-            "each dump gets only the remaining time as its timeout, and an overrunning "
-            "dump is killed immediately with device-side uiautomator cleanup. "
-            "Cancellation kills the running dump and cleans up before returning. "
-            "Failures are tool results with isError and structuredContent "
-            "{status, reason}: `timeout_dump_killed` for a killed dump, "
-            "`timeout_condition` for deadline expiry. Uses the resident UI Automator "
-            "service first when [ui] resident_service is enabled (one-shot dump "
-            "fallback on startup/service failure). `interval_ms` defaults to 500 "
-            "(50-10000). `serial` selects the device (optional)."
+            "Poll the UI dump until an element matches the criteria, then "
+            "return it; at least one of `text`/`resource_id`/`desc`/"
+            "`class_name` is required. `text` alone keeps the legacy "
+            "text-or-content-desc meaning; every other criterion is a "
+            "separate AND clause (`resource_id` matches the full id or its "
+            "short form; `class_name` takes the full view class or the "
+            "short form); `nth` (0-1000, default 0) selects among matches. "
+            "`timeout_s` defaults to 10 (max 120) and is a hard deadline "
+            "for the whole call: no dump starts once it is reached, each "
+            "dump gets only the remaining time as its timeout, and an "
+            "overrunning dump is killed immediately with device-side "
+            "uiautomator cleanup. Cancellation kills the running dump and "
+            "cleans up before returning. Failures are tool results with "
+            "isError and structuredContent {status, reason}: "
+            "`timeout_dump_killed` for a killed dump, `timeout_condition` "
+            "for deadline expiry. Uses the resident UI Automator service "
+            "first when [ui] resident_service is enabled (one-shot dump "
+            "fallback on startup/service failure). `interval_ms` defaults "
+            "to 500 (50-10000). `serial` selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "Exact text or content-desc to wait for"},
-                "resource_id": {"type": "string", "description": "Exact resource-id to wait for"},
+                "resource_id": {"type": "string", "description": "Full or short resource-id to wait for"},
+                "desc": {"type": "string", "description": "Exact content-desc to wait for (ANDed)"},
+                "class_name": {"type": "string", "description": "View class to wait for (full or short form, ANDed)"},
+                "nth": {"type": "integer", "description": "Match index (0-1000, default 0)"},
                 "timeout_s": {"type": "number", "default": 10, "description": "Timeout in seconds (0-120)"},
                 "interval_ms": {"type": "integer", "default": 500, "description": "Poll interval in ms (50-10000)"},
                 "serial": {"type": "string", "description": "Device serial (optional)"},
@@ -2438,6 +2559,7 @@ def create_server() -> Server:
         "rasp_bypass": rasp.rasp_bypass,
         # device
         "adb_devices": device.adb_devices,
+        "adb_transport": device.adb_transport,
         "adb_shell": device.adb_shell,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
@@ -2456,6 +2578,7 @@ def create_server() -> Server:
         "ui_key": device.ui_key,
         "ui_tap_text": device.ui_tap_text,
         "ui_tap_id": device.ui_tap_id,
+        "ui_tap_selector": device.ui_tap_selector,
         "ui_wait_for": device.ui_wait_for_async,
         # network
         "mitm_start": network.mitm_start,

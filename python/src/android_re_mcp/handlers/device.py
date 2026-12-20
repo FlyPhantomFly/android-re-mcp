@@ -37,14 +37,19 @@ logger = logging.getLogger(__name__)
 from android_re_mcp.config import ui_resident_service, ui_untrusted_warning
 from android_re_mcp.guard import (
     HBC_MODULES_PATTERN, UI_COORD_MAX, UI_KEYCODE_PATTERN, control_char_report,
-    ui_key_name,
+    is_mdns_address as guard_is_mdns_address, ui_key_name,
 )
 from android_re_mcp.keycodes import KEYCODE_NAMES
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
 from android_re_mcp.handlers import uitree
 from android_re_mcp.handlers.caps import output_cap
 from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import (
+    AdbResolutionError,
+    adb_resolution,
+    find_adb,
+    find_cli,
+)
 from android_re_mcp.paths import scratch_dir
 
 _TIMEOUT = 120
@@ -459,6 +464,35 @@ def _normalize_keycode(value) -> tuple[Optional[str], Optional[str]]:
     return name, None
 
 
+# WP5.2: `adb devices -l` line parser. The state is matched explicitly
+# instead of split() so mDNS serials with spaces keep their state; every
+# state is listed (offline included) and `rest` holds the key=value tail.
+_DEVICE_STATES = (
+    "device", "offline", "unauthorized", "authorizing", "connecting",
+    "bootloader", "recovery", "sideload", "no", "unknown",
+)
+_DEVICE_LINE_RE = re.compile(
+    r"^(?P<serial>\S.*?)\s+(?P<state>" + "|".join(_DEVICE_STATES) + r")"
+    r"(?=\s|$)(?P<rest>.*)$"
+)
+
+
+def _parse_wifi_ip(stdout: str) -> "str | None":
+    """The wlan interface's IPv4 from `ip -f inet addr` output (WP5.6)."""
+    interface = ""
+    for line in (stdout or "").splitlines():
+        match = re.match(r"^\d+:\s+([^\s:@]+)", line)
+        if match:
+            interface = match.group(1)
+            continue
+        if not interface.startswith("wlan"):
+            continue
+        match = re.match(r"^\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", line)
+        if match:
+            return match.group(1)
+    return None
+
+
 def _sh_quote(value: str) -> str:
     """Single-quote for the device sh, escaping embedded single quotes."""
     return "'" + value.replace("'", "'\\''") + "'"
@@ -569,6 +603,19 @@ def _parse_wm_density(stdout: Optional[str]) -> str:
     return chosen if chosen.isdigit() else ""
 
 
+def _element_id_matches(element_id: "str | None", resource_id: str) -> bool:
+    """Full id or short id matching for the element dicts (WP6).
+
+    A query carrying a `/` only matches exactly; a bare short id matches
+    any package's `…/<short>`.
+    """
+    if not element_id:
+        return False
+    if element_id == resource_id:
+        return True
+    return "/" not in resource_id and element_id.rsplit("/", 1)[-1] == resource_id
+
+
 def _parse_bounds(bounds) -> Optional[tuple[int, int, int, int]]:
     if not isinstance(bounds, str):
         return None
@@ -596,22 +643,46 @@ def _ui_xml_text(raw) -> str:
     return stripped
 
 
+# The ANDROID_RE_MCP_ADB_PATH override failure text from the last _check_adb
+# call, surfaced by _missing_adb (a typo in the override must fail visibly).
+_adb_override_problem: Optional[str] = None
+
+
 def _check_adb() -> bool:
-    return find_cli("adb") is not None
+    global _adb_override_problem
+    _adb_override_problem = None
+    try:
+        return adb_resolution()[0] is not None
+    except AdbResolutionError as exc:
+        _adb_override_problem = str(exc)
+        return False
 
 
 def _missing_adb() -> dict:
+    problem = f" {_adb_override_problem}" if _adb_override_problem else ""
     return {
         "status": "missing_tool",
         "tool": "adb",
         "reason": "missing_tool",
-        "error": "adb not found on PATH. Install Android SDK platform-tools. "
-                 "(reason=missing_tool)",
+        "error": "adb not found on PATH. Install Android SDK platform-tools."
+                 f"{problem} (reason=missing_tool)",
     }
 
 
+def _adb_bin() -> str:
+    """The adb binary the handlers run (WP5.7 resolution order)."""
+    hit = find_adb()
+    if hit is None:
+        # _check_adb guards every handler; reaching here means a direct call.
+        raise AdbResolutionError(
+            "adb not found on PATH, in the Android SDK platform-tools, and "
+            "ANDROID_RE_MCP_ADB_PATH is not set"
+        )
+    return hit
+
+
 def _adb(*args: str, serial: Optional[str] = None, timeout: int = _TIMEOUT) -> subprocess.CompletedProcess:
-    cmd = [find_cli("adb") or "adb"]
+    cmd = [_adb_bin()]
     if serial:
         cmd += ["-s", serial]
     cmd += list(args)
@@ -620,7 +691,7 @@ def _adb(*args: str, serial: Optional[str] = None, timeout: int = _TIMEOUT) -> s
 
 
 def _adb_cmd(*args: str, serial: Optional[str] = None) -> list[str]:
-    cmd = [find_cli("adb") or "adb"]
+    cmd = [_adb_bin()]
     if serial:
         cmd += ["-s", serial]
     return cmd + list(args)
@@ -798,21 +869,25 @@ class DeviceHandler:
             return _missing_adb()
         try:
             proc = _adb("devices", "-l")
-            lines = proc.stdout.strip().splitlines()
             devices = []
             online: set[str] = set()
-            for line in lines[1:]:  # skip header
-                parts = line.split()
-                if len(parts) >= 2 and parts[1] != "offline":
-                    info = {"serial": parts[0], "state": parts[1]}
-                    if parts[1] == "device":
-                        online.add(parts[0])
-                    # Parse extra key=value tokens
-                    for token in parts[2:]:
-                        if "=" in token:
-                            k, v = token.split("=", 1)
-                            info[k] = v
-                    devices.append(info)
+            for line in (proc.stdout or "").splitlines():
+                if line.startswith("*"):
+                    continue  # daemon notices
+                match = _DEVICE_LINE_RE.match(line.strip())
+                if match is None:
+                    continue  # header or unrelated line
+                info = {"serial": match.group("serial"), "state": match.group("state")}
+                if info["state"] == "device":
+                    online.add(info["serial"])
+                for token in match.group("rest").split():
+                    # `adb devices -l` details are key:value (usb:1-1,
+                    # product:CPH2487, transport_id:2) — the old parser
+                    # looked for '=' and silently dropped every one.
+                    if ":" in token:
+                        k, v = token.split(":", 1)
+                        info[k] = v
+                devices.append(info)
             for key in list(self._clipboard_probe_cache):
                 # Drop explicit serials that are gone/offline and any auto
                 # entry (its default device can change between calls).
@@ -825,6 +900,325 @@ class DeviceHandler:
             }
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "adb", "error": str(exc)}
+
+    # ── adb_transport (WP5.3–5.6 folded) ──────────────────────────────────
+
+    @staticmethod
+    def _device_serials(proc) -> list[str]:
+        """Serials in the `device` state from `adb devices` output."""
+        serials: list[str] = []
+        for line in (proc.stdout or "").splitlines():
+            match = _DEVICE_LINE_RE.match(line.strip())
+            if match is not None and match.group("state") == "device":
+                serials.append(match.group("serial"))
+        return serials
+
+    def adb_transport(self, args: dict) -> dict:
+        """connect/disconnect/mdns/to_wifi/to_usb over one tool."""
+        if not _check_adb():
+            return _missing_adb()
+        action = args["action"]
+        address = args.get("address")
+        serial = args.get("serial")
+        try:
+            if action == "connect":
+                return self._transport_connect(address)
+            if action == "disconnect":
+                return self._transport_disconnect(address)
+            if action == "mdns":
+                return self._transport_mdns()
+            if action == "to_wifi":
+                return self._transport_to_wifi(args.get("port"), serial)
+            return self._transport_to_usb(serial)
+        except subprocess.TimeoutExpired:
+            return _ui_error("adb_transport", f"adb timed out during {action} "
+                             "(reason=adb_connect_failed)",
+                             reason="adb_connect_failed")
+        except Exception as exc:  # noqa: BLE001
+            return _ui_error("adb_transport", f"adb transport {action} failed: "
+                             f"{type(exc).__name__}: {exc}",
+                             reason="adb_connect_failed")
+
+    @staticmethod
+    def _transport_connect(address: str) -> dict:
+        if guard_is_mdns_address(address):
+            # Never `adb connect` an mDNS service serial: adb manages those
+            # connections itself.
+            return {
+                "status": "ok",
+                "tool": "adb_transport",
+                "output": {
+                    "action": "connect", "address": address,
+                    "connected": False,
+                    "note": "already managed by wireless debugging; adb manages "
+                            "the connection itself (no connect attempt was made)",
+                },
+            }
+        normalized = address if address.rpartition(":")[2].isdigit() else f"{address}:5555"
+        proc = _adb("connect", normalized)
+        lowered = (proc.stdout or "").strip().lower()
+        if lowered.startswith("connected to") or lowered.startswith("already connected to"):
+            return {
+                "status": "ok",
+                "tool": "adb_transport",
+                "output": {
+                    "action": "connect", "address": normalized,
+                    "connected": True, "raw": (proc.stdout or "").strip(),
+                },
+            }
+        return _ui_error(
+            "adb_transport",
+            f"adb connect {normalized} failed: {(proc.stdout or '').strip() or '(no output)'} "
+            "(reason=adb_connect_failed)",
+            reason="adb_connect_failed",
+        )
+
+    @staticmethod
+    def _transport_disconnect(address: str) -> dict:
+        proc = _adb("disconnect", address)
+        raw = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        lowered = raw.lower()
+        # Absence of the peer is not an error: adb's shapes pass through.
+        known_shapes = (
+            lowered.startswith("disconnected"),
+            "no such peer" in lowered,
+            lowered.startswith("cannot connect to"),
+            lowered.startswith("already disconnected"),
+            raw == "",
+        )
+        if proc.returncode == 0 and known_shapes:
+            return {
+                "status": "ok",
+                "tool": "adb_transport",
+                "output": {
+                    "action": "disconnect", "address": address,
+                    "raw": raw or "(no output)",
+                },
+            }
+        return _ui_error(
+            "adb_transport",
+            f"adb disconnect {address} failed: {raw or f'(exited {proc.returncode})'} "
+            "(reason=adb_disconnect_failed)",
+            reason="adb_disconnect_failed",
+        )
+
+    def _transport_mdns(self) -> dict:
+        """Discover `_adb-tls-connect._tcp` peers and connect them (WP5.4)."""
+        listing = _adb("devices", "-l")
+        attached = self._device_serials(listing)
+        if attached:
+            return {
+                "status": "ok",
+                "tool": "adb_transport",
+                "output": {
+                    "action": "mdns",
+                    "note": "devices are already attached; nothing to do",
+                    "devices": attached,
+                },
+            }
+        services = _adb("mdns", "services")
+        peers: list[str] = []
+        for line in (services.stdout or "").splitlines():
+            if "_adb-tls-connect._tcp" not in line:
+                continue
+            fields = line.split()
+            if fields:
+                peers.append(fields[-1])
+        if not peers:
+            current = self._device_serials(_adb("devices", "-l"))
+            if services.returncode != 0:
+                note = ("mDNS discovery unavailable: "
+                        + ((services.stdout or services.stderr or "").strip()[:200]
+                           or "adb mdns services produced no answer"))
+            else:
+                note = "no wireless-debugging peers found"
+            return {
+                "status": "ok",
+                "tool": "adb_transport",
+                "output": {
+                    "action": "mdns", "note": note, "peers": [],
+                    "devices": current,
+                },
+            }
+        failures: list[dict] = []
+        connected: list[str] = []
+        for peer in peers:
+            proc = _adb("connect", peer)
+            lowered = (proc.stdout or "").strip().lower()
+            if lowered.startswith(("connected to", "already connected to")):
+                connected.append(peer)
+            else:
+                failures.append({
+                    "peer": peer,
+                    "output": (proc.stdout or proc.stderr or "").strip()[:200],
+                })
+        after = self._device_serials(_adb("devices", "-l"))
+        output: dict = {
+            "action": "mdns",
+            "peers": peers,
+            "connected": connected,
+            "devices": after,
+        }
+        if failures:
+            output["failures"] = failures
+        return {"status": "ok", "tool": "adb_transport", "output": output}
+
+    def _attached_devices(self) -> list[tuple[str, str]]:
+        """(serial, state) pairs from `adb devices -l`."""
+        listing = _adb("devices", "-l")
+        devices = []
+        for line in (listing.stdout or "").splitlines():
+            match = _DEVICE_LINE_RE.match(line.strip())
+            if match is not None:
+                devices.append((match.group("serial"), match.group("state")))
+        return devices
+
+    def _single_attached_device(self, serial: Optional[str]) -> "tuple[str | None, dict | None]":
+        """The device a transport switch applies to, or an error dict."""
+        devices = self._attached_devices()
+        ready = [s for s, state in devices if state == "device"]
+        if serial:
+            if serial in ready:
+                return serial, None
+            return None, _ui_error(
+                "adb_transport",
+                f"serial {serial!r} is not a connected device "
+                "(reason=switch_not_applicable)",
+                reason="switch_not_applicable",
+            )
+        if len(ready) == 1:
+            return ready[0], None
+        if len(ready) > 1:
+            return None, _ui_error(
+                "adb_transport",
+                "multiple devices are attached; pass a `serial` "
+                "(reason=switch_not_applicable)",
+                reason="switch_not_applicable",
+            )
+        return None, _ui_error(
+            "adb_transport",
+            "no connected device to switch (reason=switch_not_applicable)",
+            reason="switch_not_applicable",
+        )
+
+    def _transport_to_wifi(self, port_value, serial: Optional[str]) -> dict:
+        port, error = _parse_int_arg(port_value if port_value is not None else 5555,
+                                     "port", 1, 65535)
+        if error:
+            return _ui_error("adb_transport", error, reason="invalid_argument")
+        current, error_result = self._single_attached_device(serial)
+        if error_result is not None:
+            return error_result
+        if (
+            current.startswith("emulator-")
+            or current.startswith("adb-")
+            or "._adb" in current
+            or ":" in current
+        ):
+            return _ui_error(
+                "adb_transport",
+                f"serial {current!r} is not a USB device; to_wifi switches a "
+                "USB-connected device to Wi-Fi (reason=switch_not_applicable)",
+                reason="switch_not_applicable",
+            )
+        wifi = _adb("shell", "ip", "-f", "inet", "addr", serial=current)
+        addr = _parse_wifi_ip(wifi.stdout or "")
+        if addr is None:
+            return _ui_error(
+                "adb_transport",
+                "the device has no Wi-Fi IPv4 address (is it on Wi-Fi?) "
+                "(reason=no_wifi_address)",
+                reason="no_wifi_address",
+            )
+        tcpip = _adb("tcpip", str(port), serial=current)
+        lowered = ((tcpip.stdout or "") + (tcpip.stderr or "")).lower()
+        if tcpip.returncode != 0 or "restarting in tcp mode" not in lowered:
+            detail = ((tcpip.stdout or "") + (tcpip.stderr or "")).strip()[:200]
+            return _ui_error(
+                "adb_transport",
+                f"adb tcpip {port} failed: {detail or f'exited {tcpip.returncode}'} "
+                "(reason=adb_tcpip_failed)",
+                reason="adb_tcpip_failed",
+            )
+        target = f"{addr}:{port}"
+        last_output = ""
+        for attempt in range(5):
+            proc = _adb("connect", target)
+            lowered = (proc.stdout or "").strip().lower()
+            last_output = (proc.stdout or "").strip()
+            if lowered.startswith(("connected to", "already connected to")):
+                return {
+                    "status": "ok",
+                    "tool": "adb_transport",
+                    "output": {
+                        "action": "to_wifi", "serial": current,
+                        "wifi_serial": target, "port": port,
+                        "attempts": attempt + 1,
+                    },
+                }
+            time.sleep(1.0)
+        return _ui_error(
+            "adb_transport",
+            f"the device did not answer on {target} within 5 attempts: "
+            f"{last_output} (reason=adb_switch_timeout)",
+            reason="adb_switch_timeout",
+        )
+
+    def _transport_to_usb(self, serial: Optional[str]) -> dict:
+        current, error_result = self._single_attached_device(serial)
+        if error_result is not None:
+            return error_result
+        if current.startswith("adb-") or "._adb" in current:
+            return _ui_error(
+                "adb_transport",
+                f"serial {current!r} is a Wireless-debugging (mDNS) peer adb "
+                "cannot turn off; disable Wireless debugging in Developer "
+                "options instead (reason=switch_not_applicable)",
+                reason="switch_not_applicable",
+            )
+        if ":" not in current:
+            return _ui_error(
+                "adb_transport",
+                f"serial {current!r} is already a USB connection "
+                "(reason=switch_not_applicable)",
+                reason="switch_not_applicable",
+            )
+        hardware = _adb("shell", "getprop", "ro.serialno", serial=current)
+        hw_serial = (hardware.stdout or "").strip()
+        usb = _adb("usb", serial=current)
+        lowered = ((usb.stdout or "") + (usb.stderr or "")).lower()
+        if usb.returncode != 0 or "restarting in usb mode" not in lowered:
+            detail = ((usb.stdout or "") + (usb.stderr or "")).strip()[:200]
+            return _ui_error(
+                "adb_transport",
+                f"adb usb failed: {detail or f'exited {usb.returncode}'} "
+                "(reason=adb_tcpip_failed)",
+                reason="adb_tcpip_failed",
+            )
+        for attempt in range(5):
+            after = self._device_serials(_adb("devices", "-l"))
+            if hw_serial and hw_serial in after:
+                # Best-effort cleanup of the stale host:port entry.
+                try:
+                    _adb("disconnect", current)
+                except Exception:  # noqa: BLE001 — cleanup is best-effort
+                    pass
+                return {
+                    "status": "ok",
+                    "tool": "adb_transport",
+                    "output": {
+                        "action": "to_usb", "previous_serial": current,
+                        "serial": hw_serial, "attempts": attempt + 1,
+                    },
+                }
+            time.sleep(1.0)
+        return _ui_error(
+            "adb_transport",
+            "the device did not re-appear over USB within 5 attempts "
+            f"(hardware serial {hw_serial or 'unknown'}) "
+            "(reason=adb_switch_timeout)",
+            reason="adb_switch_timeout",
+        )
 
     # ── adb_shell ──────────────────────────────────────────────────────────
 
@@ -1467,6 +1861,145 @@ class DeviceHandler:
 
     # ── scrcpy_screenshot ─────────────────────────────────────────────────
 
+    _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+    @staticmethod
+    def _png_ihrd_ok(png: bytes) -> bool:
+        """Validate the IHDR: bytes 16-24 hold width/height, both > 0."""
+        if len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n":
+            return False
+        width = int.from_bytes(png[16:20], "big")
+        height = int.from_bytes(png[20:24], "big")
+        return width > 0 and height > 0
+
+    @staticmethod
+    def _first_on_display(proc_stdout: str) -> "tuple[int | str | None, int]":
+        """Parse `cmd display get-displays` for the first ON display id.
+
+        Lines look like ``Display id 1, state ON, uniqueId "local:1", ...``.
+        A leading ``local:`` is stripped (screencap -d wants the id); a
+        non-numeric id is passed through as-is (adb accepts it). Returns
+        ``(display_id, display_count)``.
+        """
+        count = 0
+        chosen: "int | str | None" = None
+        for line in (proc_stdout or "").splitlines():
+            if not line.startswith("Display id "):
+                continue
+            count += 1
+            if chosen is not None:
+                continue
+            if ", state ON," in line and ', uniqueId "' in line:
+                unique = line.split(', uniqueId "', 1)[1].split('"', 1)[0]
+                unique = unique.removeprefix("local:")
+                if unique:
+                    chosen = int(unique) if unique.isdigit() else unique
+        return chosen, count
+
+    @staticmethod
+    def _display_fallback(proc_stdout: str) -> "tuple[int | str | None, int]":
+        """`dumpsys display` fallback for the first ON internal display.
+
+        Prefers a `DisplayViewport{type=INTERNAL ... isActive=true ...
+        uniqueId='...'}` block, then a `Display Id=N ... Display State=ON`
+        pair. Returns ``(display_id, display_count)``.
+        """
+        import re as _re
+
+        count = len(_re.findall(r"(?m)^Display \d+=", proc_stdout or ""))
+        match = _re.search(
+            r"DisplayViewport\{type=INTERNAL[^}]*isActive=true[^}]*uniqueId='([^']+)'",
+            proc_stdout or "",
+        )
+        if match:
+            unique = match.group(1).removeprefix("local:")
+            if unique:
+                return (int(unique) if unique.isdigit() else unique), count
+        match = _re.search(
+            r"Display Id=(\d+)[\s\S]*?Display State=ON", proc_stdout or ""
+        )
+        if match:
+            return int(match.group(1)), count
+        return None, count
+
+    def _pick_display(self, serial: Optional[str]) -> "tuple[int | str | None, list[str]]":
+        """Auto-select the first ON display when the device has more than one.
+
+        Never raises: every parse failure degrades to plain `screencap -p`
+        with a note naming what was skipped.
+        """
+        notes: list[str] = []
+        try:
+            surface = _adb("shell", "dumpsys", "SurfaceFlinger", "--display-id",
+                           serial=serial, timeout=15)
+            display_count = sum(
+                1 for line in (surface.stdout or "").splitlines()
+                if line.startswith("Display ")
+            )
+        except Exception:  # noqa: BLE001 — decorative auto-selection
+            return None, ["display auto-selection skipped (adb failure)"]
+        if display_count <= 1:
+            return None, []
+        try:
+            proc = _adb("shell", "cmd", "display", "get-displays",
+                        serial=serial, timeout=15)
+            chosen, count = self._first_on_display(proc.stdout or "")
+            if count > 1 and chosen is not None:
+                return chosen, []
+            if count > 1:
+                notes.append(
+                    "display auto-selection skipped (get-displays answered "
+                    f"{count} displays but none matched the ON pattern)"
+                )
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"display auto-selection skipped ({type(exc).__name__})")
+        try:
+            proc = _adb("shell", "dumpsys", "display", serial=serial, timeout=15)
+            chosen, count = self._display_fallback(proc.stdout or "")
+            if chosen is not None:
+                return chosen, notes
+        except Exception as exc:  # noqa: BLE001
+            notes.append(f"display auto-selection skipped ({type(exc).__name__})")
+        if not notes:
+            notes.append(
+                "display auto-selection skipped (no parsable ON display in "
+                "cmd display get-displays or dumpsys display)"
+            )
+        return None, notes
+
+    @staticmethod
+    def _atomic_write(target: Path, data: bytes) -> None:
+        """Write ``data`` to ``target`` atomically (mobile-mcp pattern).
+
+        A `.partial` sibling is created O_CREAT|O_EXCL 0600 and `os.replace`d
+        over the target; an existing target keeps its mode bits.
+        """
+        import secrets as _secrets
+
+        partial = target.parent / f".{target.name}.{_secrets.token_hex(4)}.partial"
+        previous_mode = None
+        if target.exists():
+            try:
+                previous_mode = target.stat().st_mode & 0o777
+            except OSError:
+                previous_mode = None
+        fd = os.open(partial, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+        except BaseException:
+            try:
+                os.unlink(partial)
+            except OSError:
+                pass
+            raise
+        if previous_mode is not None:
+            try:
+                os.chmod(partial, previous_mode)
+            except OSError:
+                pass
+        os.replace(partial, target)
+
     def scrcpy_screenshot(self, args: dict) -> dict:
         """Capture a screenshot from the device via adb screencap.
 
@@ -1476,6 +2009,8 @@ class DeviceHandler:
         Args:
             output_path:  local path to save PNG (optional, defaults to a private scratch folder)
             serial:       device serial (optional)
+            display_id:   capture a specific display (0-1000; auto-selects the
+                          first ON display on multi-display devices when omitted)
         """
         if not _check_adb():
             return _missing_adb()
@@ -1483,11 +2018,25 @@ class DeviceHandler:
         output_path = args.get("output_path",
                                str(scratch_dir("screenshots") / f"screenshot_{int(time.time())}.png"))
         serial = args.get("serial", "")
-
+        display_id = args.get("display_id")
+        display_note = ""
         cmd = [find_cli("adb") or "adb"]
         if serial:
             cmd += ["-s", serial]
-        cmd += ["exec-out", "screencap", "-p"]
+        if display_id is not None:
+            parsed, error = _parse_int_arg(display_id, "display_id", 0, 1000)
+            if error:
+                return _ui_error("scrcpy_screenshot", error, reason="invalid_argument")
+            cmd += ["exec-out", "screencap", "-d", str(parsed), "-p"]
+            display_note = f"capturing display {parsed} (-d)"
+        else:
+            auto_display, auto_notes = self._pick_display(serial)
+            if auto_display is not None:
+                cmd += ["exec-out", "screencap", "-d", str(auto_display), "-p"]
+                display_note = f"auto-selected display {auto_display} (-d)"
+            elif auto_notes:
+                display_note = auto_notes[0]
+            cmd += ["exec-out", "screencap", "-p"]
 
         try:
             result = subprocess.run(cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
@@ -1498,29 +2047,41 @@ class DeviceHandler:
                     "error": result.stderr.decode("utf-8", errors="ignore"),
                 }
 
-            # adb exec-out screencap -p returns raw PNG bytes
+            # The PNG may be preceded by adb notices (multi-display/foldable
+            # builds print "[Warning] Multiple displays..."); locate the
+            # signature anywhere in stdout instead of assuming offset 0.
             png_bytes = result.stdout
-            if not png_bytes or png_bytes[:4] != b"\x89PNG":
-                # On Windows, adb may add \r to line endings; strip them
-                png_bytes = png_bytes.replace(b"\r\n", b"\n")
-
-            if not png_bytes or png_bytes[:4] != b"\x89PNG":
+            start = png_bytes.find(self._PNG_SIGNATURE)
+            if start == -1:
                 return {
                     "status": "error",
                     "tool": "scrcpy_screenshot",
                     "error": "Received data is not a valid PNG. Try scrcpy_start() + manual screenshot instead.",
                     "hint": "Some devices need: adb shell screencap /sdcard/sc.png && adb pull /sdcard/sc.png",
                 }
+            png_bytes = png_bytes[start:]
+            # Validate the IHDR before writing: width/height must be > 0.
+            if not self._png_ihrd_ok(png_bytes):
+                return {
+                    "status": "error",
+                    "tool": "scrcpy_screenshot",
+                    "error": "PNG data has an invalid header (IHDR). Try scrcpy_start() + manual screenshot instead.",
+                }
 
-            Path(output_path).write_bytes(png_bytes)
+            target = Path(output_path)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self._atomic_write(target, png_bytes)
+            output = {
+                "screenshot_path": str(target),
+                "size_bytes": len(png_bytes),
+                "note": "Open the PNG to review the current UI state of the device.",
+            }
+            if display_note:
+                output["display_note"] = display_note
             return {
                 "status": "ok",
                 "tool": "scrcpy_screenshot",
-                "output": {
-                    "screenshot_path": output_path,
-                    "size_bytes": len(png_bytes),
-                    "note": "Open the PNG to review the current UI state of the device.",
-                },
+                "output": output,
             }
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "scrcpy_screenshot", "error": "adb screencap timed out"}
@@ -2275,6 +2836,21 @@ class DeviceHandler:
         self._screen_cache[key] = (now, info)
         return info
 
+    def _screen_rect(self, serial: Optional[str]) -> "tuple[int, int, int, int] | None":
+        """(0, 0, W, H) from `wm size` for visible_only filtering, or None."""
+        try:
+            proc = _adb("shell", "wm", "size", serial=serial, timeout=10)
+            size = _parse_wm_size(proc.stdout)
+        except Exception:  # noqa: BLE001 — filtering is best-effort
+            return None
+        if not size:
+            return None
+        width, _, height = size.partition("x")
+        try:
+            return (0, 0, int(width), int(height))
+        except ValueError:
+            return None
+
     def _input(self, *tokens: str, serial: Optional[str], tool: str) -> dict:
         """Run `adb shell input <tokens>` and normalise failures."""
         with self._sync_ui_lock:
@@ -2312,7 +2888,8 @@ class DeviceHandler:
             )
 
     def _tap_element(self, element: dict, *, match_count: int,
-                     serial: Optional[str], tool: str) -> dict:
+                     serial: Optional[str], tool: str,
+                     tree: "list[uitree.UiNode] | None" = None) -> dict:
         bounds = element.get("bounds")
         parsed = _parse_bounds(bounds)
         if parsed is None:
@@ -2323,22 +2900,63 @@ class DeviceHandler:
                 output={"element": element},
             )
         x1, y1, x2, y2 = parsed
+        if x2 <= x1 or y2 <= y1:
+            # Zero-area: refuse rather than tap a corner of nothing (WP6).
+            return _ui_error(
+                tool,
+                f"matched element has zero-area bounds {bounds} — nothing "
+                "tappable there (reason=ui_element_bounds_invalid)",
+                reason="ui_element_bounds_invalid",
+                output={"element": element},
+            )
         x, y = (x1 + x2) // 2, (y1 + y2) // 2
         result = self._input("tap", str(x), str(y), serial=serial, tool=tool)
         if result.get("status") != "ok":
             return result
+        output = {
+            "x": x,
+            "y": y,
+            "bounds": bounds,
+            "element": element,
+            "match_count": match_count,
+            "serial": serial or "(auto)",
+        }
+        if tree:
+            # Non-fatal hit-test note: when the tap centre reaches neither
+            # the element nor one of its children (a late overlay covers
+            # it, say), the tap still ran — the caller decides what to do.
+            node = self._tree_node_for_element(tree, element)
+            if node is not None and not uitree.is_tappable(
+                self._tree_root_for(tree, node), node,
+            ):
+                output["tappable"] = False
         return {
             "status": "ok",
             "tool": tool,
-            "output": {
-                "x": x,
-                "y": y,
-                "bounds": bounds,
-                "element": element,
-                "match_count": match_count,
-                "serial": serial or "(auto)",
-            },
+            "output": output,
         }
+
+    @staticmethod
+    def _tree_root_for(tree: "list[uitree.UiNode]", node: uitree.UiNode) -> uitree.UiNode:
+        """The window root containing `node` (hit-testing starts there)."""
+        root = node
+        while root.parent is not None:
+            root = root.parent
+        return root
+
+    @classmethod
+    def _tree_node_for_element(cls, tree, element) -> "uitree.UiNode | None":
+        """Find the retained node matching a flat element (bounds+class+text)."""
+        bounds = element.get("bounds", "")
+        for root in tree:
+            for node in uitree.iter_nodes(root):
+                if (node.bounds_str == bounds
+                        and node.short_class == element.get("class")
+                        and node.text == element.get("text", "")
+                        and node.desc == element.get("desc", "")
+                        and node.resource_id == element.get("id", "")):
+                    return node
+        return None
 
     def ui_tap(self, args: dict) -> dict:
         """Tap a screen coordinate via `adb shell input tap`."""
@@ -3612,6 +4230,7 @@ class DeviceHandler:
         if dumped.get("status") != "ok":
             return dumped
         elements = dumped["elements"]
+        tree = dumped.get("_tree") or []
         matches = [el for el in elements if el.get("text") == text or el.get("desc") == text]
         if not matches:
             return _ui_error(
@@ -3626,10 +4245,15 @@ class DeviceHandler:
                 f"nth {nth} is out of range ({len(matches)} matching element(s))",
                 reason="ui_element_nth_out_of_range",
             )
-        return self._tap_element(matches[nth], match_count=len(matches), serial=serial, tool="ui_tap_text")
+        return self._tap_element(matches[nth], match_count=len(matches),
+                                 serial=serial, tool="ui_tap_text", tree=tree)
 
     def ui_tap_id(self, args: dict) -> dict:
-        """Tap the element whose resource-id equals `resource_id`."""
+        """Tap the element whose resource-id equals `resource_id`.
+
+        The full id (`com.example:id/title`) or its short form after the
+        last `/` (`title`) both match.
+        """
         serial = args.get("serial")
         resource_id = args.get("resource_id")
         if not isinstance(resource_id, str) or not resource_id:
@@ -3647,7 +4271,10 @@ class DeviceHandler:
         if dumped.get("status") != "ok":
             return dumped
         elements = dumped["elements"]
-        matches = [el for el in elements if el.get("id") == resource_id]
+        tree = dumped.get("_tree") or []
+        matches = [
+            el for el in elements if _element_id_matches(el.get("id"), resource_id)
+        ]
         if not matches:
             return _ui_error(
                 "ui_tap_id",
@@ -3661,21 +4288,125 @@ class DeviceHandler:
                 f"nth {nth} is out of range ({len(matches)} matching element(s))",
                 reason="ui_element_nth_out_of_range",
             )
-        return self._tap_element(matches[nth], match_count=len(matches), serial=serial, tool="ui_tap_id")
+        return self._tap_element(matches[nth], match_count=len(matches),
+                                 serial=serial, tool="ui_tap_id", tree=tree)
+
+    def ui_tap_selector(self, args: dict) -> dict:
+        """Strict selector tap (WP6): at least one criterion, never ambiguous.
+
+        `dry_run: true` only reports the matches (element shape + `tappable`
+        + `name`); otherwise exactly one match is required — ambiguity is an
+        error listing candidates, zero matches is `ui_element_not_found`,
+        and a zero-area match is refused instead of tapping a corner.
+        """
+        serial = args.get("serial")
+        text = args.get("text")
+        desc = args.get("desc")
+        resource_id = args.get("resource_id")
+        class_name = args.get("class_name")
+        if not any(v is not None for v in (text, desc, resource_id, class_name)):
+            return _ui_error(
+                "ui_tap_selector",
+                "at least one of text, desc, resource_id, class_name is required",
+                reason="invalid_argument",
+            )
+        exact = args.get("exact") is not False
+        dry_run = args.get("dry_run") is True
+        visible_only = args.get("visible_only") is True
+        raw_nth = args.get("nth")
+        if raw_nth is None:
+            raw_nth = 0
+        nth, error = _parse_int_arg(raw_nth, "nth", 0, 1000)
+        if error:
+            return _ui_error("ui_tap_selector", error, reason="invalid_argument")
+        max_results, error = _parse_int_arg(args.get("max_results", 50),
+                                            "max_results", 1, 200)
+        if error:
+            return _ui_error("ui_tap_selector", error, reason="invalid_argument")
+
+        dumped = self._dump_ui(serial, "ui_tap_selector")
+        if dumped.get("status") != "ok":
+            return dumped
+        tree = dumped.get("_tree") or []
+        screen = self._screen_rect(serial) if visible_only else None
+        nodes = uitree.find_nodes(
+            tree, text=text, desc=desc, resource_id=resource_id,
+            class_name=class_name, exact=exact,
+        )
+        if screen is not None:
+            nodes = [node for node in nodes if node.intersects(screen)]
+        if not nodes:
+            return _ui_error(
+                "ui_tap_selector",
+                f"no UI element matches the selector "
+                f"(text={text!r}, desc={desc!r}, resource_id={resource_id!r}, "
+                f"class_name={class_name!r})",
+                reason="ui_element_not_found",
+                output={"element_count": dumped["element_count"],
+                        "package": dumped["package"]},
+            )
+        total = len(nodes)
+        capped = nodes[:max_results]
+        if dry_run:
+            matches = []
+            for node in capped:
+                element = node.element()
+                root = self._tree_root_for(tree, node)
+                element["tappable"] = uitree.is_tappable(root, node)
+                element["name"] = uitree.element_name(node)
+                matches.append(element)
+            output = {
+                "matches": matches,
+                "match_count": len(matches),
+            }
+            if total > len(matches):
+                output["total_matches"] = total
+            return {
+                "status": "ok",
+                "tool": "ui_tap_selector",
+                "output": output,
+            }
+        if total > 1:
+            candidates = []
+            for node in nodes[:5]:
+                candidates.append({
+                    "class": node.short_class,
+                    "text": node.text,
+                    "desc": node.desc,
+                    "id": node.resource_id,
+                    "bounds": node.bounds_str,
+                    "name": uitree.element_name(node),
+                })
+            return _ui_error(
+                "ui_tap_selector",
+                f"the selector matched {total} elements — narrow it (or pass "
+                "dry_run=true to list them) (reason=ui_element_ambiguous)",
+                reason="ui_element_ambiguous",
+                candidates=candidates,
+                match_count=total,
+            )
+        node = nodes[0]
+        if nth > 0:
+            return _ui_error(
+                "ui_tap_selector",
+                f"nth {nth} is out of range (1 matching element(s))",
+                reason="ui_element_nth_out_of_range",
+            )
+        element = node.element()
+        return self._tap_element(element, match_count=1, serial=serial,
+                                 tool="ui_tap_selector", tree=tree)
 
     @staticmethod
     def _wait_timeout_result(
         timeout_s: float,
         start: float,
-        text: Optional[str],
-        resource_id: Optional[str],
+        label: str,
         serial: Optional[str],
         last_count: Optional[int],
         last_package: Optional[str],
         last_error: Optional[str],
     ) -> dict:
         now = time.monotonic()
-        label = f"text {text!r}" if text is not None else f"resource_id {resource_id!r}"
         output: dict = {
             "elapsed_s": round(max(0.0, now - start), 3),
             "serial": serial or "(auto)",
@@ -3692,30 +4423,42 @@ class DeviceHandler:
             output=output,
         )
 
-    def ui_wait_for(self, args: dict) -> dict:
-        """Poll the UI dump until an element matches `text` or `resource_id`.
+    @staticmethod
+    def _wait_for_label(text, resource_id, desc, class_name) -> str:
+        parts = []
+        if text is not None:
+            parts.append(f"text {text!r}")
+        if resource_id is not None:
+            parts.append(f"resource_id {resource_id!r}")
+        if desc is not None:
+            parts.append(f"desc {desc!r}")
+        if class_name is not None:
+            parts.append(f"class {class_name!r}")
+        return " and ".join(parts) if parts else "any element"
 
-        The `timeout_s` budget is a hard deadline: each dump starts only while
-        time remains and its subprocess timeout is exactly the remaining budget.
-        When the resident UI Automator service is enabled, dumps use it first
-        (lazy start, one-shot fallback on startup/service failure).
+    @classmethod
+    def _wait_for_validate(cls, args: dict) -> "tuple[Optional[tuple], Optional[dict]]":
+        """Shared validation for ui_wait_for (sync and async).
+
+        Returns ``((serial, text, resource_id, desc, timeout_s, interval_ms,
+        class_name), None)`` or ``(None, error_result)``.
         """
         serial = args.get("serial")
         text = args.get("text")
         resource_id = args.get("resource_id")
-        if text is not None and (not isinstance(text, str) or not text):
-            return _ui_error(
-                "ui_wait_for", "'text' must be a non-empty string",
-                reason="invalid_argument",
-            )
-        if resource_id is not None and (not isinstance(resource_id, str) or not resource_id):
-            return _ui_error(
-                "ui_wait_for", "'resource_id' must be a non-empty string",
-                reason="invalid_argument",
-            )
-        if not text and not resource_id:
-            return _ui_error(
-                "ui_wait_for", "ui_wait_for requires 'text' or 'resource_id'",
+        desc = args.get("desc")
+        class_name = args.get("class_name")
+        for key, value in (("text", text), ("resource_id", resource_id),
+                           ("desc", desc), ("class_name", class_name)):
+            if value is not None and (not isinstance(value, str) or not value):
+                return None, _ui_error(
+                    "ui_wait_for", f"'{key}' must be a non-empty string",
+                    reason="invalid_argument",
+                )
+        if not any(v is not None for v in (text, resource_id, desc, class_name)):
+            return None, _ui_error(
+                "ui_wait_for",
+                "ui_wait_for requires 'text', 'resource_id', 'desc' or 'class_name'",
                 reason="invalid_argument",
             )
         raw_timeout = args.get("timeout_s")
@@ -3723,13 +4466,58 @@ class DeviceHandler:
             raw_timeout = 10
         timeout_s, error = _parse_number_arg(raw_timeout, "timeout_s", 0, 120, exclusive_min=True)
         if error:
-            return _ui_error("ui_wait_for", error, reason="invalid_argument")
+            return None, _ui_error("ui_wait_for", error, reason="invalid_argument")
         raw_interval = args.get("interval_ms")
         if raw_interval is None:
             raw_interval = 500
         interval_ms, error = _parse_int_arg(raw_interval, "interval_ms", 50, 10000)
         if error:
+            return None, _ui_error("ui_wait_for", error, reason="invalid_argument")
+        return (serial, text, resource_id, desc, timeout_s, interval_ms,
+                class_name), None
+
+    @staticmethod
+    def _wait_for_matches(elements, text, resource_id, desc, class_name) -> list[dict]:
+        """WP6 matching: `text` keeps its legacy text-or-desc meaning; every
+        other criterion ANDs with it and with each other; `nth` selects
+        among matches (applied by the caller)."""
+        matches = []
+        for el in elements:
+            if text is not None and not (el.get("text") == text or el.get("desc") == text):
+                continue
+            if resource_id is not None and not _element_id_matches(
+                el.get("id"), resource_id,
+            ):
+                continue
+            if desc is not None and el.get("desc") != desc:
+                continue
+            if class_name is not None:
+                # Elements carry the short class; the requested name may be
+                # the full view class or the short form.
+                if el.get("class") != class_name.rsplit(".", 1)[-1]:
+                    continue
+            matches.append(el)
+        return matches
+
+    def ui_wait_for(self, args: dict) -> dict:
+        """Poll the UI dump until an element matches the criteria.
+
+        The `timeout_s` budget is a hard deadline: each dump starts only while
+        time remains and its subprocess timeout is exactly the remaining budget.
+        When the resident UI Automator service is enabled, dumps use it first
+        (lazy start, one-shot fallback on startup/service failure).
+        """
+        values, validation_error = self._wait_for_validate(args)
+        if validation_error is not None:
+            return validation_error
+        serial, text, resource_id, desc, timeout_s, interval_ms, class_name = values
+        raw_nth = args.get("nth")
+        if raw_nth is None:
+            raw_nth = 0
+        nth, error = _parse_int_arg(raw_nth, "nth", 0, 1000)
+        if error:
             return _ui_error("ui_wait_for", error, reason="invalid_argument")
+        label = self._wait_for_label(text, resource_id, desc, class_name)
 
         start = time.monotonic()
         deadline = start + timeout_s
@@ -3740,7 +4528,7 @@ class DeviceHandler:
             now = time.monotonic()
             if now >= deadline:
                 return self._wait_timeout_result(
-                    timeout_s, start, text, resource_id, serial,
+                    timeout_s, start, label, serial,
                     last_count, last_package, last_error,
                 )
             dumped = self._dump_ui(
@@ -3749,19 +4537,17 @@ class DeviceHandler:
             )
             if dumped.get("status") == "ok":
                 elements = dumped["elements"]
-                matches = [
-                    el for el in elements
-                    if (text is not None and (el.get("text") == text or el.get("desc") == text))
-                    or (resource_id is not None and el.get("id") == resource_id)
-                ]
-                if matches:
+                matches = self._wait_for_matches(
+                    elements, text, resource_id, desc, class_name,
+                )
+                if len(matches) > nth:
                     elapsed = time.monotonic() - start
                     return {
                         "status": "ok",
                         "tool": "ui_wait_for",
                         "output": {
                             "found": True,
-                            "element": matches[0],
+                            "element": matches[nth],
                             "match_count": len(matches),
                             "elapsed_s": round(elapsed, 3),
                             "serial": serial or "(auto)",
@@ -3779,7 +4565,7 @@ class DeviceHandler:
             now = time.monotonic()
             if now >= deadline:
                 return self._wait_timeout_result(
-                    timeout_s, start, text, resource_id, serial,
+                    timeout_s, start, label, serial,
                     last_count, last_package, last_error,
                 )
             time.sleep(min(interval_ms / 1000.0, max(0.0, deadline - now)))
@@ -3791,36 +4577,17 @@ class DeviceHandler:
         (lazy start, one-shot fallback on startup/service failure); the same
         deadline and cancellation cleanup apply to both paths.
         """
-        serial = args.get("serial")
-        text = args.get("text")
-        resource_id = args.get("resource_id")
-        if text is not None and (not isinstance(text, str) or not text):
-            return _ui_error(
-                "ui_wait_for", "'text' must be a non-empty string",
-                reason="invalid_argument",
-            )
-        if resource_id is not None and (not isinstance(resource_id, str) or not resource_id):
-            return _ui_error(
-                "ui_wait_for", "'resource_id' must be a non-empty string",
-                reason="invalid_argument",
-            )
-        if not text and not resource_id:
-            return _ui_error(
-                "ui_wait_for", "ui_wait_for requires 'text' or 'resource_id'",
-                reason="invalid_argument",
-            )
-        raw_timeout = args.get("timeout_s")
-        if raw_timeout is None:
-            raw_timeout = 10
-        timeout_s, error = _parse_number_arg(raw_timeout, "timeout_s", 0, 120, exclusive_min=True)
+        values, validation_error = self._wait_for_validate(args)
+        if validation_error is not None:
+            return validation_error
+        serial, text, resource_id, desc, timeout_s, interval_ms, class_name = values
+        raw_nth = args.get("nth")
+        if raw_nth is None:
+            raw_nth = 0
+        nth, error = _parse_int_arg(raw_nth, "nth", 0, 1000)
         if error:
             return _ui_error("ui_wait_for", error, reason="invalid_argument")
-        raw_interval = args.get("interval_ms")
-        if raw_interval is None:
-            raw_interval = 500
-        interval_ms, error = _parse_int_arg(raw_interval, "interval_ms", 50, 10000)
-        if error:
-            return _ui_error("ui_wait_for", error, reason="invalid_argument")
+        label = self._wait_for_label(text, resource_id, desc, class_name)
 
         start = time.monotonic()
         deadline = start + timeout_s
@@ -3831,7 +4598,7 @@ class DeviceHandler:
             now = time.monotonic()
             if now >= deadline:
                 return self._wait_timeout_result(
-                    timeout_s, start, text, resource_id, serial,
+                    timeout_s, start, label, serial,
                     last_count, last_package, last_error,
                 )
             dumped = await self._dump_ui_async(
@@ -3840,19 +4607,17 @@ class DeviceHandler:
             )
             if dumped.get("status") == "ok":
                 elements = dumped["elements"]
-                matches = [
-                    el for el in elements
-                    if (text is not None and (el.get("text") == text or el.get("desc") == text))
-                    or (resource_id is not None and el.get("id") == resource_id)
-                ]
-                if matches:
+                matches = self._wait_for_matches(
+                    elements, text, resource_id, desc, class_name,
+                )
+                if len(matches) > nth:
                     elapsed = time.monotonic() - start
                     return {
                         "status": "ok",
                         "tool": "ui_wait_for",
                         "output": {
                             "found": True,
-                            "element": matches[0],
+                            "element": matches[nth],
                             "match_count": len(matches),
                             "elapsed_s": round(elapsed, 3),
                             "serial": serial or "(auto)",
@@ -3870,7 +4635,7 @@ class DeviceHandler:
             now = time.monotonic()
             if now >= deadline:
                 return self._wait_timeout_result(
-                    timeout_s, start, text, resource_id, serial,
+                    timeout_s, start, label, serial,
                     last_count, last_package, last_error,
                 )
             await asyncio.sleep(min(interval_ms / 1000.0, max(0.0, deadline - now)))

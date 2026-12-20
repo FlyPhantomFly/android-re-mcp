@@ -348,11 +348,15 @@ def histogram_similarity(a: list[int], b: list[int]) -> int:
 # ── selector matching (WP6/WP11) ──────────────────────────────────────────
 
 def id_matches(node: UiNode, resource_id: str) -> bool:
-    """Full id or the short id after the last `/`."""
-    want_short = short_resource_id(resource_id)
-    return node.resource_id == resource_id or (
-        want_short != "" and node.resource_id.endswith("/" + want_short)
-    )
+    """Full id or the short id after the last `/`.
+
+    A query carrying a `/` (a full id) only matches exactly; a bare short
+    id (`title`) matches any package's `…/title`.
+    """
+    if node.resource_id == resource_id:
+        return True
+    return bool(resource_id) and "/" not in resource_id \
+        and node.resource_id.rsplit("/", 1)[-1] == resource_id
 
 
 def _contains_ci(haystack: str, needle: str) -> bool:
@@ -395,9 +399,12 @@ def node_matches(
             return False
     if class_name is not None:
         if exact:
-            if node.cls != class_name:
+            # Accept the full view class or the short form (Button).
+            want_short = class_name.rsplit(".", 1)[-1]
+            if node.cls != class_name and node.short_class != want_short:
                 return False
-        elif not _contains_ci(node.cls, class_name):
+        elif not (_contains_ci(node.cls, class_name)
+                  or _contains_ci(node.short_class, class_name)):
             return False
     # At least one criterion must actually be set, so an empty selector
     # never matches everything by accident.

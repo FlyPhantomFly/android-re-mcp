@@ -53,7 +53,20 @@ SYMBOL_PATTERN = r"(0x[0-9a-fA-F]{1,16}|[A-Za-z0-9_.]{1,196}(?:@plt)?)"
 _SYMBOL = re.compile(SYMBOL_PATTERN)
 _CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
-_SERIAL = re.compile(r"[A-Za-z0-9._:\-]{1,100}")
+# WP5.1: mDNS serials carry internal single spaces
+# (`adb-RF8M…-xYz1Qa (2)._adb-tls-connect._tcp`); serials travel as one argv
+# element so spaces are exec-safe. Length is capped explicitly — the regex
+# alone does not bound it.
+_SERIAL = re.compile(r"[A-Za-z0-9._:\-()]+(?: [A-Za-z0-9._:\-()]+)*")
+_SERIAL_MAX_LENGTH = 100
+# adb_transport's `address`: a host, host:port, or an mDNS service name.
+# The port range (1-65535) is checked after the match.
+_ADDRESS = re.compile(
+    r"(?:[A-Za-z0-9._\-]+(?: [A-Za-z0-9._\-]+)*)"
+    r"|"
+    r"(?:[A-Za-z0-9._\-]+:[0-9]{1,5})"
+)
+_MDNS_SERVICE_MARKERS = ("._adb-tls-connect._tcp", "._adb._tcp")
 _REMOTE_PATH = re.compile(r"/[A-Za-z0-9._/\-]{1,200}")
 # UI control: KEYCODE_HOME / HOME / numeric keycode; pixel coordinates cap.
 UI_KEYCODE_PATTERN = r"(?:[A-Z][A-Z0-9_]{0,63}|[0-9]{1,5})"
@@ -299,6 +312,33 @@ def ui_key_name(key: str) -> str:
     return key if key.startswith("KEYCODE_") else f"KEYCODE_{key}"
 
 
+def check_address(value: Any) -> str:
+    """adb_transport's `address`: host, host:port, or an mDNS service name.
+
+    One regex with an explicit port group; anything else, a NUL or a
+    leading `-` is refused, and a port must be 1-65535.
+    """
+    bad = "'address' must be a host, host:port, or an mDNS service name"
+    if not isinstance(value, str) or not value:
+        raise GuardError(bad)
+    if "\x00" in value:
+        raise GuardError(bad)
+    if value.startswith("-"):
+        raise GuardError(bad)
+    if not _ADDRESS.fullmatch(value):
+        raise GuardError(bad)
+    for token in value.split():
+        _, _, port = token.rpartition(":")
+        if port and port.isdigit() and not 1 <= int(port) <= 65535:
+            raise GuardError("'address' port must be between 1 and 65535")
+    return value
+
+
+def is_mdns_address(value: str) -> bool:
+    """Whether an adb address names an mDNS-managed service (never `adb connect`ed)."""
+    return any(marker in value for marker in _MDNS_SERVICE_MARKERS)
+
+
 def validate(tool: str, args: Any) -> dict:
     """Return the checked arguments or raise GuardError."""
     if tool in disabled_tools():
@@ -332,7 +372,24 @@ def validate(tool: str, args: Any) -> dict:
     if isinstance(args.get("apk_path"), str) and tool not in _BUNDLE_OK:
         refuse_bundle(args["apk_path"], "apk_path")
     _match(args, "serial", _SERIAL, "a device serial")
+    if isinstance(args.get("serial"), str) and len(args["serial"]) > _SERIAL_MAX_LENGTH:
+        raise GuardError(f"'serial' must be at most {_SERIAL_MAX_LENGTH} characters")
     _match(args, "package", _PACKAGE, "an Android package name")
+    if tool == "adb_transport":
+        action = args.get("action")
+        if action not in ("connect", "disconnect", "mdns", "to_wifi", "to_usb"):
+            raise GuardError(
+                "'action' must be one of connect, disconnect, mdns, to_wifi, to_usb"
+            )
+        if action in ("connect", "disconnect"):
+            check_address(args.get("address"))
+        elif args.get("address") is not None:
+            raise GuardError(
+                f"'address' is not accepted for action {action!r} (connect/disconnect only)"
+            )
+        if args.get("port") is not None and action != "to_wifi":
+            raise GuardError("'port' is only meaningful for action 'to_wifi'")
+        _int_arg(args, "port", 1, 65535)
     if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch"):
         _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":
@@ -370,6 +427,8 @@ def validate(tool: str, args: Any) -> dict:
                 raise GuardError("'modules' must be comma-separated module IDs/ranges like '100-150,200'")
         if args.get("function") is not None and args.get("modules") is not None:
             raise GuardError("'function' and 'modules' are mutually exclusive")
+    if tool == "scrcpy_screenshot":
+        _int_arg(args, "display_id", 0, 1000)
     if tool == "ui_tap":
         _int_arg(args, "x", 0, UI_COORD_MAX, required=True)
         _int_arg(args, "y", 0, UI_COORD_MAX, required=True)
@@ -391,15 +450,36 @@ def validate(tool: str, args: Any) -> dict:
     elif tool == "ui_tap_id":
         _text_arg(args, "resource_id", required=True)
         _int_arg(args, "nth", 0, 1000)
+    elif tool == "ui_tap_selector":
+        # `class_name` here is a view class (android.widget.Button or the
+        # short Button form) — NOT the dotted-Java rule the dex tools use.
+        for key in ("text", "desc", "resource_id", "class_name"):
+            _text_arg(args, key)
+        if not any(key in args and args[key] is not None
+                   for key in ("text", "desc", "resource_id", "class_name")):
+            raise GuardError(
+                "ui_tap_selector requires at least one of text, desc, "
+                "resource_id, class_name"
+            )
+        _bool_arg(args, "exact")
+        _bool_arg(args, "dry_run")
+        _bool_arg(args, "visible_only")
+        _int_arg(args, "nth", 0, 1000)
+        _int_arg(args, "max_results", 1, 200)
     elif tool == "ui_wait_for":
         _text_arg(args, "text")
         _text_arg(args, "resource_id")
-        if not args.get("text") and not args.get("resource_id"):
-            raise GuardError("ui_wait_for requires 'text' or 'resource_id'")
+        _text_arg(args, "desc")
+        _text_arg(args, "class_name")
+        if not any(args.get(key) for key in ("text", "resource_id", "desc", "class_name")):
+            raise GuardError(
+                "ui_wait_for requires 'text', 'resource_id', 'desc' or 'class_name'"
+            )
+        _int_arg(args, "nth", 0, 1000)
         _number_arg(args, "timeout_s", 0, 120, exclusive_min=True)
         _int_arg(args, "interval_ms", 50, 10000)
     for key in ("port",):
-        if key in args:
+        if key in args and tool != "adb_transport":
             try:
                 port = int(args[key])
             except (TypeError, ValueError) as exc:

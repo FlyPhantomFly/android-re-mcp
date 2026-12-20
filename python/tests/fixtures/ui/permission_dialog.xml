@@ -1,0 +1,55 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0" windows="3">
+  <window id="3" type="APPLICATION" pkg="com.example.demo" title="Demo"
+          layer="21025" active="true" focused="false">
+    <node index="0" text="" resource-id="" class="android.widget.FrameLayout"
+          package="com.example.demo" content-desc="" clickable="false"
+          enabled="true" bounds="[0,0][1080,2400]">
+      <node index="0" text="" resource-id="com.example.demo:id/camera_preview"
+            class="android.view.View" package="com.example.demo" content-desc="Camera"
+            clickable="false" enabled="true" bounds="[0,0][1080,2000]"/>
+    </node>
+  </window>
+  <window id="57" type="APPLICATION" pkg="com.android.systemui" title=""
+          layer="26000" active="false" focused="false">
+    <node index="0" text="" resource-id="" class="android.widget.FrameLayout"
+          package="com.android.systemui" content-desc="" clickable="false"
+          enabled="true" bounds="[0,0][1080,2400]"/>
+  </window>
+  <window id="102" type="APPLICATION" pkg="com.google.android.permissioncontroller"
+          title="Permission dialog" layer="31000" active="true" focused="true">
+    <node index="0" text="" resource-id="" class="android.widget.FrameLayout"
+          package="com.google.android.permissioncontroller" content-desc=""
+          clickable="false" enabled="true" bounds="[100,900][980,1700]">
+      <node index="0" text="Allow Demo to take pictures and record video?"
+            resource-id="com.google.android.permissioncontroller:id/permission_message"
+            class="android.widget.TextView"
+            package="com.google.android.permissioncontroller" content-desc=""
+            enabled="true" bounds="[140,940][940,1060]"/>
+      <node index="1" text="" resource-id="com.google.android.permissioncontroller:id/permission_allow_foreground_only_button"
+            class="android.widget.Button" package="com.google.android.permissioncontroller"
+            content-desc="" clickable="true" enabled="true"
+            bounds="[500,1560][900,1660]">
+        <node index="0" text="While using the app" resource-id="android:id/text1"
+              class="android.widget.TextView"
+              package="com.google.android.permissioncontroller" content-desc=""
+              enabled="true" bounds="[560,1580][840,1640]"/>
+      </node>
+      <node index="2" text="" resource-id="com.google.android.permissioncontroller:id/permission_deny_button"
+            class="android.widget.Button" package="com.google.android.permissioncontroller"
+            content-desc="" clickable="true" enabled="true"
+            bounds="[140,1560][480,1660]">
+        <node index="0" text="Don't allow" resource-id="android:id/text1"
+              class="android.widget.TextView"
+              package="com.google.android.permissioncontroller" content-desc=""
+              enabled="true" bounds="[200,1580][420,1640]"/>
+      </node>
+    </node>
+  </window>
+  <window id="240" type="INPUT_METHOD" pkg="com.google.android.inputmethod.latin"
+          title="" layer="101100" active="false" focused="false">
+    <node index="0" text="" resource-id="" class="android.inputmethodservice.InputMethodService$InputView"
+          package="com.google.android.inputmethod.latin" content-desc=""
+          clickable="false" enabled="true" bounds="[0,1900][1080,2400]"/>
+  </window>
+</hierarchy>

@@ -80,6 +80,70 @@ def find_cli(name: str) -> str | None:
     return None
 
 
+class AdbResolutionError(RuntimeError):
+    """``ANDROID_RE_MCP_ADB_PATH`` is set but unusable (a typo must fail visibly)."""
+
+
+def _adb_sdk_platform_tools() -> list[Path]:
+    """Platform-tools directories of the known Android SDK locations."""
+    home = Path.home()
+    bases = [
+        os.environ.get("ANDROID_HOME"),
+        os.environ.get("ANDROID_SDK_ROOT"),
+        str(home / "Android" / "Sdk"),
+        str(home / "Library" / "Android" / "sdk"),
+    ]
+    if os.name == "nt":
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            bases.append(str(Path(local) / "Android" / "Sdk"))
+    dirs: list[Path] = []
+    for base in bases:
+        if base:
+            dirs.append(Path(base).expanduser() / "platform-tools")
+    return dirs
+
+
+def adb_resolution() -> tuple[str | None, str]:
+    """Resolve adb the device handlers and check_tools use.
+
+    Order: the ``ANDROID_RE_MCP_ADB_PATH`` override (an unusable override is
+    an error, never a silent fallback), then ``find_cli("adb")``, then the
+    SDK platform-tools directories. Returns ``(path, source)`` where source
+    is ``override`` | ``path`` | ``sdk`` | ``missing``; a bad override raises
+    :class:`AdbResolutionError`.
+    """
+    override = os.environ.get("ANDROID_RE_MCP_ADB_PATH")
+    if override:
+        candidate = Path(override).expanduser()
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate), "override"
+        raise AdbResolutionError(
+            f"ANDROID_RE_MCP_ADB_PATH={override} is not an executable file"
+        )
+    hit = find_cli("adb")
+    if hit:
+        return hit, "path"
+    for directory in _adb_sdk_platform_tools():
+        binary = directory / ("adb.exe" if os.name == "nt" else "adb")
+        try:
+            if binary.is_file() and os.access(binary, os.X_OK):
+                return str(binary), "sdk"
+        except OSError:  # pragma: no cover - defensive
+            continue
+    return None, "missing"
+
+
+def find_adb() -> str | None:
+    """The adb binary the device handlers run, or None (see :func:`adb_resolution`)."""
+    return adb_resolution()[0]
+
+
+def adb_resolution_problem(exc: AdbResolutionError) -> str:
+    """The override text for a missing_tool report."""
+    return str(exc)
+
+
 class Il2CppDumperPlan(NamedTuple):
     """How Il2CppDumper can be started on this machine (:func:`resolve_il2cpp_dumper`)."""
 

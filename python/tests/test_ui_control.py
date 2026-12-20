@@ -496,7 +496,7 @@ def test_ui_wait_for_requires_a_target(make_adb):
     log = make_adb()
     out = device_mod.DeviceHandler().ui_wait_for({})
     assert out["status"] == "error"
-    assert "requires 'text' or 'resource_id'" in out["error"]
+    assert "requires 'text', 'resource_id', 'desc' or 'class_name'" in out["error"]
     assert not _calls(log)
 
 
@@ -1747,12 +1747,174 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
 
 
 def test_ui_wait_for_missing_adb_is_structured_error(monkeypatch, tmp_path):
-    monkeypatch.setenv("PATH", str(tmp_path))
+    # Simulate a host with no adb at all (the SDK fallback would find one).
+    monkeypatch.setattr(device_mod, "adb_resolution", lambda: (None, "missing"))
+    monkeypatch.setattr(device_mod, "find_adb", lambda: None)
     result = _mcp_result("ui_wait_for", {"text": "Add note"})
     assert result.isError is True
     body = _body(result)
     assert body["status"] == "missing_tool"
     assert result.structuredContent["status"] == "missing_tool"
+
+
+# ── WP6: ui_tap_selector ─────────────────────────────────────────────────
+
+def _tap_calls(calls: list[list[str]]) -> list[list[str]]:
+    return [c for c in calls if "input" in c and "tap" in c]
+
+
+def test_ui_tap_selector_strict_taps_the_single_match(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector({"text": "Add note"})
+    assert out["status"] == "ok", out
+    assert _tap_calls(_calls(log)) == [["shell", "input", "tap", "975", "2275"]]
+
+
+def test_ui_tap_selector_ambiguity_lists_candidates(make_adb):
+    make_adb()  # UI_XML has two "Item" TextViews
+    out = device_mod.DeviceHandler().ui_tap_selector({"text": "Item"})
+    assert out["status"] == "error"
+    assert out["reason"] == "ui_element_ambiguous"
+    assert len(out["candidates"]) == 2
+    assert out["candidates"][0]["text"] == "Item"
+    assert all("bounds" in c and "name" in c for c in out["candidates"])
+
+
+def test_ui_tap_selector_zero_matches_is_not_found(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector({"text": "Nope"})
+    assert out["status"] == "error"
+    assert out["reason"] == "ui_element_not_found"
+    assert not _tap_calls(_calls(log))
+
+
+def test_ui_tap_selector_requires_a_criterion(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector({})
+    assert out["status"] == "error"
+    assert not _tap_calls(_calls(log))
+
+
+def test_ui_tap_selector_dry_run_never_taps(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector(
+        {"text": "Item", "dry_run": True},
+    )
+    assert out["status"] == "ok", out
+    assert out["output"]["match_count"] == 2
+    matches = out["output"]["matches"]
+    assert all(m["class"] == "TextView" for m in matches)
+    assert all("tappable" in m and "name" in m for m in matches)
+    assert not _tap_calls(_calls(log)), "dry_run must not tap"
+
+
+def test_ui_tap_selector_dry_run_zero_matches_errors(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector(
+        {"text": "Nope", "dry_run": True},
+    )
+    assert out["status"] == "error"
+    assert out["reason"] == "ui_element_not_found"
+
+
+def test_ui_tap_selector_dry_run_caps_and_counts(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector(
+        {"text": "Item", "dry_run": True, "max_results": 1},
+    )
+    assert out["status"] == "ok"
+    assert out["output"]["match_count"] == 1
+    assert out["output"]["total_matches"] == 2
+
+
+def test_ui_tap_selector_short_resource_id(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector(
+        {"resource_id": "com.example.notes:id/nameless"},
+    )
+    assert out["status"] == "ok", out
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_selector({"resource_id": "nameless"})
+    assert out["status"] == "ok", out
+    assert _tap_calls(_calls(log)) == [["shell", "input", "tap", "50", "550"]]
+
+
+def test_ui_tap_selector_full_id_does_not_match_other_packages():
+    """A full-id query never matches another package's same short id."""
+    xml = (
+        "<?xml version='1.0'?><hierarchy>"
+        "<node class=\"android.widget.Button\" resource-id=\"com.other:id/save\""
+        " text=\"B\" bounds=\"[0,0][10,10]\"/></hierarchy>"
+    )
+    from android_re_mcp.handlers.device import _parse_ui_xml
+    from android_re_mcp.handlers import uitree
+    _result, roots = _parse_ui_xml(xml, "test")
+    assert uitree.find_nodes(roots, resource_id="com.example:id/save") == []
+    assert len(uitree.find_nodes(roots, resource_id="save")) == 1
+
+
+def test_ui_tap_selector_zero_area_match_is_refused(make_adb):
+    xml = UI_XML.replace(
+        'bounds="[0,500][100,600]"', 'bounds="[50,500][50,500]"',
+    )
+    log = make_adb(xml=xml)
+    out = device_mod.DeviceHandler().ui_tap_selector(
+        {"resource_id": "com.example.notes:id/nameless"},
+    )
+    assert out["status"] == "error"
+    assert out["reason"] == "ui_element_bounds_invalid"
+    assert not _tap_calls(_calls(log))
+
+
+def test_ui_tap_text_zero_area_match_is_refused(make_adb):
+    xml = (
+        "<?xml version='1.0'?><hierarchy>"
+        "<node class=\"android.widget.TextView\" text=\"Corner\""
+        " bounds=\"[5,5][5,5]\"/></hierarchy>"
+    )
+    log = make_adb(xml=xml)
+    out = device_mod.DeviceHandler().ui_tap_text({"text": "Corner"})
+    assert out["status"] == "error"
+    assert out["reason"] == "ui_element_bounds_invalid"
+    assert not _tap_calls(_calls(log))
+
+
+def test_ui_tap_id_short_id_taps(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_tap_id({"resource_id": "nameless"})
+    assert out["status"] == "ok", out
+    assert _tap_calls(_calls(log)) == [["shell", "input", "tap", "50", "550"]]
+
+
+def test_ui_wait_for_desc_and_class_criteria(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for(
+        {"desc": "Add note", "timeout_s": 1},
+    )
+    assert out["status"] == "ok", out
+    assert out["output"]["found"] is True
+    make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for(
+        {"class_name": "android.widget.Button", "desc": "Add note", "timeout_s": 1},
+    )
+    assert out["status"] == "ok", out
+    make_adb()
+    out = device_mod.DeviceHandler().ui_wait_for(
+        {"class_name": "android.widget.TextView", "desc": "Add note", "timeout_s": 1},
+    )
+    assert out["status"] == "error"
+    assert out["reason"] == "timeout_condition"
+
+
+def test_ui_wait_for_nth_selects_among_matches(make_adb):
+    make_adb()
+    handler = device_mod.DeviceHandler()
+    dumped = handler._dump_ui(None, "ui_wait_for")
+    matches = handler._wait_for_matches(
+        dumped["elements"], "Item", None, None, None,
+    )
+    assert len(matches) == 2
+    assert matches[1]["bounds"] == "[10,400][110,440]"
 
 
 # ── P1: resident UI Automator service ───────────────────────────────────
