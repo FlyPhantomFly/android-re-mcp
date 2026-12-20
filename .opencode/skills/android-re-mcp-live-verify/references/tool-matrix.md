@@ -28,7 +28,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `adb_push` / `adb_pull` | a small file under `/data/local/tmp` | `ok`; pull it back and compare |
 | `adb_install` | a **valid signed** APK (a resource-only APK fails `INSTALL_PARSE_FAILED`) | `ok`; uninstall after |
 | `adb_logcat_start`, `adb_logcat_read`, `adb_logcat_stop` | no filter, 5 lines | `ok` three times |
-| `adb_ui_dump` | `{}` | `ok` with XML/element list |
+| `adb_ui_dump` | `{}` | `ok` with a `report` (one line per element), `element_count`, `package` |
 | `ui_tap` | `{"x":1,"y":1,"serial":"<serial>"}` | `ok` (pick a harmless coordinate; an input tap is real) |
 | `ui_swipe` | `{"x1":2,"y1":2,"x2":2,"y2":2,"duration_ms":100,"serial":"<serial>"}` | `ok` |
 | `ui_text` | `{"text":"armcp"}` | `ok` only meaningful with an editable field focused |
@@ -36,6 +36,15 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `ui_tap_text` | `{"text":"<label seen in adb_ui_dump>","serial":"<serial>"}` | `ok` with x/y/bounds; error when no exact match |
 | `ui_tap_id` | `{"resource_id":"<id seen in adb_ui_dump>","serial":"<serial>"}` | `ok` with x/y/bounds; error when no exact match |
 | `ui_wait_for` | `{"text":"<label seen in adb_ui_dump>","timeout_s":5,"serial":"<serial>"}` | `ok` with element; error on timeout |
+| `ui_tap_selector` | `{"text":"<label>","dry_run":true,"serial":"<serial>"}` | `ok` with `matches`; without `dry_run` a unique match is tapped, several are `ui_element_ambiguous` |
+| `ui_wait_idle` | `{"timeout_s":10,"serial":"<serial>"}` | `ok` with `similarity` and `checks`; `timeout_idle` on an animated screen (lower `match_percentage`) |
+| `ui_scroll_to` | `{"text":"<label below the fold>","direction":"down","serial":"<serial>"}` | `ok` with `scrolls`; `container_exhausted` when the list ends first |
+| `ui_text` (clear) | `{"text":"","clear":true,"serial":"<serial>"}` with a filled field focused | `ok`, `cleared_via` `ctrl_a`; the field is empty |
+| `adb_app_foreground` | `{"serial":"<serial>"}` | `ok` with `package` and `activity` |
+| `adb_app_launch` / `adb_app_stop` | `{"package":"com.android.settings","serial":"<serial>"}` | `ok`; check with `adb_app_foreground` |
+| `adb_send_intent` | `{"type":"activity","action":"android.intent.action.VIEW","data":"https://example.com","serial":"<serial>"}` | `ok`; the browser opens |
+| `adb_shell_start` / `adb_shell_output` / `adb_shell_kill` | `{"command":"logcat -v brief"}`, then output with `wait_seconds` 2, then kill | `ok`; output pages; no `process_id` lists the jobs |
+| `adb_transport` | `{"action":"mdns"}` | `ok`; a no-op while a device is attached (do not run `to_wifi` without the user's say-so: it drops USB) |
 | `scrcpy_screenshot` | `{"output_path":".../screen.png"}` | `ok`, PNG exists |
 | `scrcpy_start` | `{"no_display":true,"max_fps":1}` | starts a process; stop it yourself |
 | `check_tools` | `{}` | inventory; `degraded` only for optional/absent entries |

@@ -181,16 +181,20 @@ Ask the assistant to call `adb_devices` first. Device tools accept an optional `
 Common device tools:
 
 - `adb_shell` runs one command on the device. The device's shell parses the string, so pipes, semicolons, and quotes work as they would in a device shell. Treat it as a full shell tool.
+- `adb_shell_start` runs a long command (tcpdump, logcat variants, `top`) in the background and returns a `process_id`. Page its output with `adb_shell_output`, starting at `offset` 0 and continuing from `next_offset`; call `adb_shell_output` without a `process_id` to list the jobs, and stop one with `adb_shell_kill`. Jobs end at their timeout (30 minutes by default) or when the server stops.
 - `adb_install` installs an APK with `install -r -t`.
 - `adb_pull` and `adb_push` move files between host and device.
 - `adb_logcat_start`, `adb_logcat_read`, and `adb_logcat_stop` capture logcat in the background. Use `filter` to narrow the capture.
 - `scrcpy_start` mirrors the device; `scrcpy_screenshot` captures a PNG using adb alone.
+- `adb_app_launch`, `adb_app_stop`, `adb_app_clear`, and `adb_app_foreground` start an app by package, force-stop it, wipe its data, and report what is on screen. `adb_app_launch` can set a per-app `locale` first.
+- `adb_send_intent` sends an activity, broadcast, or service intent with typed extras and named flags. To open a URL or deep link, send `type` activity, `action` `android.intent.action.VIEW`, and the URI as `data`.
+- `adb_transport` connects or disconnects a wireless device by address, connects the peers wireless debugging advertises (`mdns`), and switches a USB device to Wi-Fi and back (`to_wifi`, `to_usb`).
 
-For UI work, call `adb_ui_dump` to get the current screen as structured elements. Use `ui_tap_text` or `ui_tap_id` to tap an element by label or resource id, or `ui_tap` with coordinates from the dump. Use `ui_swipe`, `ui_text`, and `ui_key` for input. `ui_wait_for` polls until a label or resource id appears; its `timeout_s` is a hard deadline. A one-shot UI dump takes about two seconds on a current phone.
+For UI work, call `adb_ui_dump` to get the current screen as a compact report, one line per element. Use `ui_tap_text` or `ui_tap_id` to tap an element by label or resource id, `ui_tap_selector` to tap the one element that matches a combination of text, description, resource id, and class (it refuses an ambiguous match, and `dry_run` lists the matches with their fields without tapping), or `ui_tap` with coordinates from the dump. `ui_scroll_to` scrolls a list until a target appears. Use `ui_swipe`, `ui_text`, and `ui_key` for input. `ui_wait_for` polls until an element appears and `ui_wait_idle` until the screen stops changing; both take `timeout_s` as a hard deadline. A one-shot UI dump takes about two seconds on a current phone, so check the screen with a fresh dump after each action rather than assuming it worked.
 
 If you want faster UI dumps, enable the resident UI Automator service with `[ui] resident_service = true` in the config file or `ANDROID_RE_MCP_UI_RESIDENT_SERVICE=1`. Warm dumps take tens of milliseconds instead of about two seconds. Any failure falls back to the one-shot dump. The service is off by default.
 
-`ui_text` types one line at a time. Non-ASCII text needs an enabled [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) ([APK](https://github.com/senzhk/ADBKeyBoard/releases/download/v2.5-dev/keyboardservice-debug.apk), Android 16 fix); without it, the tool tries a clipboard-paste fallback only where the device supports the needed command, and otherwise returns `non_ascii_no_fallback` with a remedy. Newlines are refused; send `ui_key ENTER` instead.
+`ui_text` types into the focused field. A newline types Enter and a tab types Tab, and accented letters a dead key can compose (é, ñ, ü) type without help. Other non-ASCII text needs [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) ([APK](https://github.com/senzhk/ADBKeyBoard/releases/download/v2.5-dev/keyboardservice-debug.apk), Android 16 fix), which the tool enables and switches back from if it is installed; without it, the tool tries a clipboard-paste fallback only where the device supports the needed command, and otherwise returns `non_ascii_no_fallback` with a remedy. `clear: true` empties the field first, and `text: ""` with `clear: true` only clears it.
 
 ## Frida and runtime hooks
 
@@ -282,18 +286,20 @@ Seven guided prompts wrap the same material: `master-workflow`, `first-look`, `r
 
 Data written by the server lives in `~/.local/share/android-re-mcp`. Set `ANDROID_RE_MCP_HOME` to move it. The directory is created with owner-only permissions. Per-target notes and captures live inside it. Logs written on the server's behalf go in `logs/` inside that folder unless `ANDROID_RE_MCP_LOG_DIR` points elsewhere.
 
-User settings live in `~/.config/android-re-mcp/config.toml`, or the path in `ANDROID_RE_MCP_CONFIG`. Sections include `[signing]` for keystore paths and passwords, `[frida]` for an endpoint override, `[proxypin]` for its port and token, and `[ui]` for the resident UI service. Signing passwords and the ProxyPin token in that file are plain text; keep it readable only by your user. The server warns at startup if the file is group or world readable and holds one of those secrets.
+User settings live in `~/.config/android-re-mcp/config.toml`, or the path in `ANDROID_RE_MCP_CONFIG`. Sections include `[signing]` for keystore paths and passwords, `[frida]` for an endpoint override, `[proxypin]` for its port and token, and `[ui]` for the resident UI service and the optional caution line on screen text. Signing passwords and the ProxyPin token in that file are plain text; keep it readable only by your user. The server warns at startup if the file is group or world readable and holds one of those secrets.
 
 Downloaded tools live in `~/tools` by default. Set `ANDROID_RE_MCP_TOOLS_DIR` to use another folder. The server adds common tool subfolders to its PATH lookup.
 
 The most useful environment settings during a session are:
 
 - `ANDROID_RE_MCP_ALLOWED_DIRS`: folders separated by `:` (`;` on Windows) that host file arguments must stay inside. It is empty by default. Set it to the folders you actually use. (`mitm_install_ca`'s `pem_path` is exempt so the mitmproxy CA under `~/.mitmproxy` works, but it still cannot point at protected home files.)
-- `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`. Every listed tool costs context on every turn (about 19,000 tokens for the full list), so hiding groups you never use, such as the DEX surgery or ProxyPin tools, also saves tokens. `scripts/count_tool_tokens.py` shows the cost per tool.
+- `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`. Every listed tool costs context on every turn (about 18,000 tokens for the full list), so hiding groups you never use, such as the DEX surgery or ProxyPin tools, also saves tokens. `scripts/count_tool_tokens.py` shows the cost per tool.
 - `ANDROID_RE_MCP_MAX_OUTPUT_LINES`: per-call line cap for heavy list output (default 200; 0 disables).
 - `ANDROID_RE_MCP_MAX_FILE_MB` and `ANDROID_RE_MCP_MAX_ENTRY_MB`: input file and zip entry size limits used by the zip and scan tools.
 - `ANDROID_RE_MCP_FRIDA_ENDPOINT`: force Frida tools to a specific endpoint such as `127.0.0.1:31337` instead of automatic discovery.
 - `ANDROID_RE_MCP_UI_RESIDENT_SERVICE`: set to `1` to use the resident UI Automator service.
+- `ANDROID_RE_MCP_UI_UNTRUSTED_WARNING`: set to `1` to prefix screen-text reports with a note that the text comes from an untrusted app.
+- `ANDROID_RE_MCP_MAX_SHELL_READ_KIB`: how much one `adb_shell_output` read returns, in KiB (default 64).
 - `ANDROID_RE_MCP_ALLOW_INSTALL`: set to `1` to expose the `install_tool` MCP tool.
 
 ## When something is missing or fails
@@ -302,7 +308,7 @@ If a tool returns `missing_tool`, run `check_tools` to see the full inventory. I
 
 If a call is refused by the guard, read the message. It names the bad argument, such as a path outside `ANDROID_RE_MCP_ALLOWED_DIRS`, a protected home file, a symbol with disallowed characters, or a path that starts with a dash. Fix the argument. Do not route around the guard with `adb_shell` unless you genuinely need a shell command and say so.
 
-If no device is found, call `adb_devices` first. A wireless device has to be paired and connected first (`adb pair`, then `adb connect`) before it shows up. Check the cable, the USB debugging prompt on the phone, or the serial if more than one device is attached. Traffic capture also needs the `adb reverse` forward and the device proxy setting; recreate the forward after a reboot and verify the proxy still points at `127.0.0.1:8080`.
+If no device is found, call `adb_devices` first. A wireless device has to be paired once with `adb pair`; after that `adb_transport` with `connect` (or `mdns`) attaches it. Check the cable, the USB debugging prompt on the phone, or the serial if more than one device is attached. Traffic capture also needs the `adb reverse` forward and the device proxy setting; recreate the forward after a reboot and verify the proxy still points at `127.0.0.1:8080`.
 
 If a client times out during a long operation, the server may still be working. Full jadx decompiles, dex surgery, APKEditor merges, and CA reboots can take minutes. Check the output folder or capture file before repeating the call, and raise the client timeout for long jobs. For a Frida failure, call `frida_status`, check that the server was actually started, and check whether the target detected the server. `frida_memdump` and `frida_find_bytes` need an active session.
 
@@ -311,7 +317,7 @@ If `mitm_start` reports that its port is already in use, it includes the stderr 
 ## Safety habits
 
 - Keep `ANDROID_RE_MCP_ALLOWED_DIRS` set to the folders you use for APKs and analysis output.
-- Configure your client to ask for approval before tools that change the device, including `adb_shell`, `adb_install`, `frida_spawn`, `mitm_*`, signing tools, UI taps, and `reboot: true` on `mitm_install_ca`.
+- Configure your client to ask for approval before tools that change the device, including `adb_shell`, `adb_shell_start`, `adb_install`, `adb_send_intent`, `adb_app_clear`, `adb_transport`, `frida_spawn`, `mitm_*`, signing tools, UI taps, and `reboot: true` on `mitm_install_ca`. Tools carry MCP read-only and destructive hints, so a client that auto-approves read-only tools still asks for these.
 - `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`, and `ui_tap_*` act on a real screen. `ui_text` can switch the device keyboard to [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) and back, and its clipboard fallback overwrites the clipboard.
 - `mitm_start` binds to loopback only. Keep the bearer token set if you use SSE on a shared host.
 - Installed and patched apps are modified copies. Keep the originals and note which build you tested.
