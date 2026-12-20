@@ -109,6 +109,33 @@ def test_knowledge_files_and_vuln_sweep_surface(tmp_path):
     assert "find_crypto_usage" in text and "elf_checksec" in text and "storage_monitor" in text
 
 
+def test_new_sweep_findings_runtime_supply_tools_over_mcp(tmp_path):
+    async def go(s):
+        names = {t.name for t in (await s.list_tools()).tools}
+        added = await s.call_tool("findings_add", {
+            "package": "com.example.app", "title": "MCP roundtrip finding",
+            "masvs": ["MASVS-STORAGE-1"], "severity": "low",
+        })
+        listed = await s.call_tool("findings_list", {"package": "com.example.app"})
+        reported = await s.call_tool("findings_report", {
+            "package": "com.example.app", "format": "sarif"})
+        bad = await s.call_tool("runtime_monitor", {
+            "package": "com.example.app", "script_name": "storage_monitor", "duration_s": 0})
+        return names, added, listed, reported, bad
+
+    names, added, listed, reported, bad = asyncio.run(_session_run(_env(tmp_path), go))
+    assert {
+        "vuln_sweep", "framework_strings", "findings_add", "findings_list",
+        "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",
+    } <= names
+    assert not added.isError and json.loads(added.content[0].text)["status"] == "ok"
+    assert not listed.isError and json.loads(listed.content[0].text)["output"]["total"] == 1
+    assert not reported.isError
+    sarif = json.loads(reported.content[0].text)["output"]["report"]
+    assert sarif["version"] == "2.1.0" and sarif["runs"][0]["results"]
+    assert bad.isError and "refused" in json.loads(bad.content[0].text)["error"]
+
+
 def test_stdio_stdout_is_protocol_only_and_logs_go_to_stderr(tmp_path):
     import subprocess
 

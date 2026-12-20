@@ -42,7 +42,7 @@ The server also carries short playbooks as MCP prompts, and it keeps per-app not
 HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [repository README's tool-set section](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 
 ## What is in it
-The server exposes **116 tools** (115 on a default install; `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The full table with every name is in the [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
+The server exposes **124 tools** (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` group tools until you enable that group). The full table with every name is in the [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 The main groups:
 
 | Group | Highlights | Needs |
@@ -57,6 +57,7 @@ The main groups:
 | APK/zip surgery | `apk_read_signature`, `zip_test`, `zip_extract`, `zip_update`, `resource_table_list`, `resource_read`, `apk_build_check` | apksigner, openssl, aapt2 |
 | Native | `native_strings`, `native_exports`, `native_disasm`, `so_xrefs`, `native_patch_string` | radare2, capstone |
 | Cross-platform frameworks | `flutter_version`, `blutter_extract` (Flutter), `hermes_decode` (React Native), `il2cpp_dump` (Unity) | Blutter, hermes-decomp or hermes-dec, Il2CppDumper + .NET 8 |
+| Sweep, findings and runtime | `vuln_sweep`, `framework_strings`, `findings_add`/`findings_list`/`findings_update`/`findings_report`, `runtime_monitor`, `supply_chain_audit` | androguard/apkid/apkleaks/quark/apksigner/openssl for full sweep; frida and adb for `runtime_monitor` |
 | Protections and workflow | `rasp_identify`, `rasp_bypass`, `memory_read`, `memory_write`, `check_tools` | none |
 
 Eleven hook scripts ship with the package (SSL pinning, multi-method unpinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner, a method tracer, a class tracer and a dex dumper); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.

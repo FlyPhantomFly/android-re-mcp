@@ -355,6 +355,131 @@ def _hex_in(text: str) -> int | None:
 
 # ── the handler ───────────────────────────────────────────────────────────
 
+_PT_GNU_STACK = 0x6474E551
+_PT_GNU_RELRO = 0x6474E552
+_PT_DYNAMIC = 2
+_DT_BIND_NOW = 24
+_DT_FLAGS = 30
+_DT_RPATH = 15
+_DT_RUNPATH = 29
+_DT_FLAGS_1 = 0x6FFFFFFB
+_DF_BIND_NOW = 0x8
+_DF_1_NOW = 0x1
+
+
+def checksec_data(name: str, data: bytes) -> dict:
+    """Compute checksec facts for one ELF byte blob; returns the output dict.
+
+    Raises ValueError with a concise message when the input is not a readable
+    little-endian ELF. Shared by elf_checksec and the sweep orchestrator so both
+    report identical facts.
+    """
+    if data[:4] != _ELF_MAGIC or len(data) < 0x34:
+        raise ValueError(f"'{name}' is not an ELF")
+    is64 = data[4] == 2
+    if data[5] != 1:
+        raise ValueError("big-endian ELF is not an Android ABI")
+    e_type = int.from_bytes(data[0x10:0x12], "little")
+    machine = _elf_machine(data) or 0
+
+    notes: list[str] = []
+    try:
+        if is64:
+            phoff = int.from_bytes(data[0x20:0x28], "little")
+            phentsize = int.from_bytes(data[0x36:0x38], "little")
+            phnum = int.from_bytes(data[0x38:0x3A], "little")
+        else:
+            phoff = int.from_bytes(data[0x1C:0x20], "little")
+            phentsize = int.from_bytes(data[0x2A:0x2C], "little")
+            phnum = int.from_bytes(data[0x2C:0x2E], "little")
+    except (IndexError, ValueError) as exc:
+        raise ValueError("truncated ELF header") from exc
+
+    gnu_stack_flags = None
+    has_relro = False
+    dyn_bytes = b""
+    if phoff and phnum and phoff + phnum * phentsize <= len(data):
+        for i in range(phnum):
+            base = phoff + i * phentsize
+            p_type = int.from_bytes(data[base:base + 4], "little")
+            if p_type == _PT_GNU_STACK:
+                flags_field = 0x4 if is64 else 0x18
+                gnu_stack_flags = int.from_bytes(data[base + flags_field:base + flags_field + 4], "little")
+            elif p_type == _PT_GNU_RELRO:
+                has_relro = True
+            elif p_type == _PT_DYNAMIC:
+                off_field = 0x8 if is64 else 0x4
+                size_field = 0x20 if is64 else 0x10
+                off = int.from_bytes(data[base + off_field:base + off_field + (8 if is64 else 4)], "little")
+                filesz = int.from_bytes(data[base + size_field:base + size_field + (8 if is64 else 4)], "little")
+                if off + filesz <= len(data):
+                    dyn_bytes = data[off:off + filesz]
+    else:
+        notes.append("program-header table unreadable — features degrade")
+
+    bind_now = False
+    runpath = False
+    rpath = False
+    w, es = (8, 16) if is64 else (4, 8)
+    for i in range(len(dyn_bytes) // es):
+        base = i * es
+        tag = int.from_bytes(dyn_bytes[base:base + w], "little")
+        val = int.from_bytes(dyn_bytes[base + w:base + 2 * w], "little")
+        if tag == _DT_BIND_NOW:
+            bind_now = True
+        elif tag == _DT_FLAGS and val & _DF_BIND_NOW:
+            bind_now = True
+        elif tag == _DT_FLAGS_1 and val & _DF_1_NOW:
+            bind_now = True
+        elif tag == _DT_RUNPATH:
+            runpath = True
+        elif tag == _DT_RPATH:
+            rpath = True
+
+    canary = b"__stack_chk_fail" in data or b"__stack_chk_guard" in data
+    chk_names = sorted({m.group(0) for m in re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,30}_chk\b", data)
+                        if not m.group(0).startswith(b"__stack_chk")})
+    fortify = bool(chk_names)
+
+    nx = None
+    nx_detail = "no PT_GNU_STACK segment (treated as executable stack)"
+    if gnu_stack_flags is not None:
+        nx = not (gnu_stack_flags & 0x1)
+        nx_detail = "PT_GNU_STACK is RW (no execute)" if nx else "PT_GNU_STACK is RWX (stack is executable)"
+
+    pie = e_type == 3
+    relro = "full" if (has_relro and bind_now) else ("partial" if has_relro else False)
+
+    def feature(value, detail):
+        return {"value": value, "detail": detail}
+
+    features = {
+        "pie": feature(pie, "ET_DYN (shared object or PIE)" if pie else "ET_EXEC — no PIE"),
+        "nx": feature(nx, nx_detail),
+        "relro": feature(relro,
+                         "PT_GNU_RELRO + BIND_NOW" if relro == "full"
+                         else "PT_GNU_RELRO without BIND_NOW" if relro == "partial"
+                         else "no PT_GNU_RELRO segment"),
+        "canary": feature(canary, "stack-protector symbols present" if canary else "no __stack_chk_* symbols"),
+        "fortify": feature(fortify, f"{len(chk_names)} fortified _chk symbols" + (f" (e.g. {chk_names[0].decode()})" if chk_names else "")),
+        "runpath": feature(bool(runpath or rpath),
+                           "DT_RUNPATH entry present" if runpath else "DT_RPATH entry present" if rpath else "no RUNPATH/RPATH"),
+    }
+    hardened = sum(1 for f in (features["pie"], features["nx"], features["canary"], features["fortify"]) if f["value"]) \
+        + (1 if features["relro"]["value"] == "full" else 0)
+    if chk_names:
+        notes.append("fortified names: " + ", ".join(n.decode() for n in chk_names[:10])
+                     + (f" (+{len(chk_names) - 10} more)" if len(chk_names) > 10 else ""))
+    return {
+        "lib": name,
+        "elf": f"ELF {'64' if is64 else '32'}-bit {_MACHINE_NAMES.get(machine, machine)}, "
+               f"{'DYN' if e_type == 3 else 'EXEC' if e_type == 2 else e_type}",
+        "features": features,
+        "hardened": f"{hardened}/5",
+        "notes": notes,
+    }
+
+
 class SoSecHandler:
     """Native-ELF security & code search (E-PY-16 cherry-pick)."""
 
@@ -522,117 +647,11 @@ class SoSecHandler:
         if isinstance(loaded, dict):
             return loaded
         name, data = loaded[:2]
-        tool = "elf_checksec"
-
-        if data[:4] != _ELF_MAGIC or len(data) < 0x34:
-            return {"status": "error", "tool": tool, "error": f"'{name}' is not an ELF"}
-        is64 = data[4] == 2
-        if data[5] != 1:
-            return {"status": "error", "tool": tool, "error": "big-endian ELF is not an Android ABI"}
-        e_type = int.from_bytes(data[0x10:0x12], "little")
-        machine = _elf_machine(data) or 0
-
-        notes: list[str] = []
-        # program headers
         try:
-            if is64:
-                phoff = int.from_bytes(data[0x20:0x28], "little")
-                phentsize = int.from_bytes(data[0x36:0x38], "little")
-                phnum = int.from_bytes(data[0x38:0x3A], "little")
-            else:
-                phoff = int.from_bytes(data[0x1C:0x20], "little")
-                phentsize = int.from_bytes(data[0x2A:0x2C], "little")
-                phnum = int.from_bytes(data[0x2C:0x2E], "little")
-        except (IndexError, ValueError):
-            return {"status": "error", "tool": tool, "error": "truncated ELF header"}
-
-        gnu_stack_flags = None
-        has_relro = False
-        dyn_bytes = b""
-        if phoff and phnum and phoff + phnum * phentsize <= len(data):
-            for i in range(phnum):
-                base = phoff + i * phentsize
-                p_type = int.from_bytes(data[base:base + 4], "little")
-                if p_type == self._PT_GNU_STACK:
-                    flags_field = 0x4 if is64 else 0x18
-                    gnu_stack_flags = int.from_bytes(data[base + flags_field:base + flags_field + 4], "little")
-                elif p_type == self._PT_GNU_RELRO:
-                    has_relro = True
-                elif p_type == self._PT_DYNAMIC:
-                    off_field = 0x8 if is64 else 0x4
-                    size_field = 0x20 if is64 else 0x10
-                    off = int.from_bytes(data[base + off_field:base + off_field + (8 if is64 else 4)], "little")
-                    filesz = int.from_bytes(data[base + size_field:base + size_field + (8 if is64 else 4)], "little")
-                    if off + filesz <= len(data):
-                        dyn_bytes = data[off:off + filesz]
-        else:
-            notes.append("program-header table unreadable — features degrade")
-
-        bind_now = False
-        runpath = False
-        rpath = False
-        w, es = (8, 16) if is64 else (4, 8)
-        for i in range(len(dyn_bytes) // es):
-            base = i * es
-            tag = int.from_bytes(dyn_bytes[base:base + w], "little")
-            val = int.from_bytes(dyn_bytes[base + w:base + 2 * w], "little")
-            if tag == self._DT_BIND_NOW:
-                bind_now = True
-            elif tag == self._DT_FLAGS and val & self._DF_BIND_NOW:
-                bind_now = True
-            elif tag == self._DT_FLAGS_1 and val & self._DF_1_NOW:
-                bind_now = True
-            elif tag == self._DT_RUNPATH:
-                runpath = True
-            elif tag == self._DT_RPATH:
-                rpath = True
-
-        canary = b"__stack_chk_fail" in data or b"__stack_chk_guard" in data
-        chk_names = sorted({m.group(0) for m in re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,30}_chk\b", data)
-                            if not m.group(0).startswith(b"__stack_chk")})
-        fortify = bool(chk_names)
-
-        nx = None
-        nx_detail = "no PT_GNU_STACK segment (treated as executable stack)"
-        if gnu_stack_flags is not None:
-            nx = not (gnu_stack_flags & 0x1)
-            nx_detail = "PT_GNU_STACK is RW (no execute)" if nx else "PT_GNU_STACK is RWX (stack is executable)"
-
-        pie = e_type == 3
-        relro = "full" if (has_relro and bind_now) else ("partial" if has_relro else False)
-
-        def feature(value, detail):
-            return {"value": value, "detail": detail}
-
-        features = {
-            "pie": feature(pie, "ET_DYN (shared object or PIE)" if pie else "ET_EXEC — no PIE"),
-            "nx": feature(nx, nx_detail),
-            "relro": feature(relro,
-                             "PT_GNU_RELRO + BIND_NOW" if relro == "full"
-                             else "PT_GNU_RELRO without BIND_NOW" if relro == "partial"
-                             else "no PT_GNU_RELRO segment"),
-            "canary": feature(canary, "stack-protector symbols present" if canary else "no __stack_chk_* symbols"),
-            "fortify": feature(fortify, f"{len(chk_names)} fortified _chk symbols" + (f" (e.g. {chk_names[0].decode()})" if chk_names else "")),
-            "runpath": feature(bool(runpath or rpath),
-                               "DT_RUNPATH entry present" if runpath else "DT_RPATH entry present" if rpath else "no RUNPATH/RPATH"),
-        }
-        hardened = sum(1 for f in (features["pie"], features["nx"], features["canary"], features["fortify"]) if f["value"]) \
-            + (1 if features["relro"]["value"] == "full" else 0)
-        if chk_names:
-            notes.append("fortified names: " + ", ".join(n.decode() for n in chk_names[:10])
-                         + (f" (+{len(chk_names) - 10} more)" if len(chk_names) > 10 else ""))
-        return {
-            "status": "ok",
-            "tool": tool,
-            "output": {
-                "lib": name,
-                "elf": f"ELF {'64' if is64 else '32'}-bit {_MACHINE_NAMES.get(machine, machine)}, "
-                       f"{'DYN' if e_type == 3 else 'EXEC' if e_type == 2 else e_type}",
-                "features": features,
-                "hardened": f"{hardened}/5",
-                "notes": notes,
-            },
-        }
+            output = checksec_data(name, data)
+        except ValueError as exc:
+            return {"status": "error", "tool": "elf_checksec", "error": str(exc)}
+        return {"status": "ok", "tool": "elf_checksec", "output": output}
 
     # ── native_crypto_constants ───────────────────────────────────────────
 

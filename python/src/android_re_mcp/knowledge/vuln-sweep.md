@@ -32,12 +32,15 @@ exploitability.
    validity/keys.
 5. `zip_test` — CRC, duplicate entries, bad entries, trailing bytes, archive
    anomalies, fake encryption, `structural_ok`.
-6. Optional baseline: `apk_analyze_full` runs apkid, `apk_scan_secrets`,
-   `manifest_parse` and `quark_scan` in one call and returns framework guess,
-   protection tier, top findings, per-stage `tool_statuses` and `errors`. It can
-   be `ok`, `degraded` or `error`; a degraded or `missing_tool` stage is
-   unknown, not clean. Re-run `manifest_parse` with `categorize_permissions:
-   true` for the permission split it does not add.
+6. Optional baseline: `vuln_sweep` runs the MAS-mapped fast checks with stage
+   statuses, a per-control coverage matrix and fused lead findings (add
+   `tier: "deep"` for quark behaviour rules and androguard crypto API usage,
+   `sbom_path` for a CycloneDX SBOM, or `record: true` to persist findings);
+   `apk_analyze_full` remains the older single-call protection-tier baseline
+   with apkid, `apk_scan_secrets`, `manifest_parse` and `quark_scan`. Both can
+   report `degraded`; a degraded or `missing_tool` stage is unknown, not clean.
+   Re-run `manifest_parse` with `categorize_permissions: true` for the
+   permission split `apk_analyze_full` does not add.
 
 Split deliveries (.apks/.xapk/.apkm) merge with `apk_merge_splits` first; the
 merged APK is unsigned, so sign it with `apk_sign`. For a protected target read
@@ -406,8 +409,13 @@ weakness they evaluate.
   test, or a truncated result is unknown — do not report the category clean.
 - **Dynamic runs:** record root grants, SELinux mode (Enforcing/Permissive),
   Frida version, spawn vs attach, and the app build. State-changing tools
-  (install, patch, `mitm_*`, signing) need approval first. Use `memory_write` to
-  keep confirmed findings, tried-and-failed attempts, the current hypothesis and
+  (install, patch, `mitm_*`, signing, `runtime_monitor`) need approval first;
+  `runtime_monitor` gives a bounded one-shot device-observed run (device state,
+  optional filtered logcat, one built-in Frida monitor script, normalized
+  observations, always detaches/stops). Use `findings_add` /
+  `findings_update` / `findings_report` for the structured per-target findings
+  store and JSON/SARIF/Markdown/CycloneDX exports, and `memory_write` to keep
+  confirmed findings, tried-and-failed attempts, the current hypothesis and
   unknowns for the target.
 - **Not established by this sweep:** backend authentication/authorization and
   business logic, dependency SBOM/CVE truth, exploitability from static matches
