@@ -2211,6 +2211,90 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["direction"],
         },
     },
+    {
+        "name": "adb_shell_start",
+        "description": (
+            "Run a long shell command in the background (tcpdump, logcat "
+            "variants, top, tracing): the command goes to adb as ONE argv "
+            "element and the device shell parses it (same contract as "
+            "adb_shell). No command blocklist or approval layer exists — "
+            "adb shell already runs as the shell user, so a gate here would "
+            "be theater; use ANDROID_RE_MCP_DISABLE_TOOLS=adb_shell_start "
+            "instead. Returns a `process_id`; output is paged with "
+            "adb_shell_output and the job ends with adb_shell_kill, its "
+            "`timeout_minutes` (1-120, default 30) or the server shutdown "
+            "(SIGKILL to the process group in every case). At most 8 jobs "
+            "run at once (shell_slot_limit); the last 8 finished jobs stay "
+            "listed. Each job keeps a 1 MiB head+tail ring buffer, so both "
+            "the start and the end of long output survive; bytes dropped "
+            "from the middle are counted. `serial` selects the device "
+            "(optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Device shell command (one argv element)"},
+                "timeout_minutes": {"type": "number", "description": "Hard timeout in minutes (1-120, default 30)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["command"],
+        },
+    },
+    {
+        "name": "adb_shell_output",
+        "description": (
+            "Page a background shell job's output (read-only): `output` is "
+            "UTF-8 cut at a complete codepoint boundary, never splitting a "
+            "character; `offset` is the absolute byte cursor, `next_offset` "
+            "the next read's cursor and `has_more_output` says whether "
+            "reading again returns more. A per-call read is capped at 64 KiB "
+            "by default (ANDROID_RE_MCP_MAX_SHELL_READ_KIB). "
+            "`output_total_bytes` is the stream's full length and "
+            "`output_dropped_bytes` counts bytes the ring buffer dropped "
+            "from the middle (a read whose range fell partly in the dropped "
+            "gap starts at the first retained byte, reported as "
+            "`output_offset`). `wait_seconds` (0-30, default 0) waits for "
+            "new output before answering. Finished jobs carry `done`, "
+            "`exit_code` and, when killed, a `failure`. `process_id` comes "
+            "from adb_shell_start."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "process_id": {"type": "integer", "description": "Job id from adb_shell_start"},
+                "offset": {"type": "integer", "description": "Absolute byte offset to read from (default 0)"},
+                "wait_seconds": {"type": "number", "description": "Wait for new output (0-30, default 0)"},
+            },
+            "required": ["process_id"],
+        },
+    },
+    {
+        "name": "adb_shell_kill",
+        "description": (
+            "Kill a running background shell job: SIGKILL to its process "
+            "group (the job was spawned with start_new_session). Killing "
+            "an already-finished job reports its final state instead. "
+            "`process_id` comes from adb_shell_start."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "process_id": {"type": "integer", "description": "Job id from adb_shell_start"},
+            },
+            "required": ["process_id"],
+        },
+    },
+    {
+        "name": "adb_shell_list",
+        "description": (
+            "List the background shell jobs (read-only): `process_id`, "
+            "`command`, `state` (running|exited|killed|timed_out), "
+            "`output_total_bytes`, and for finished jobs `exit_code` and "
+            "any `failure`. At most 8 running and the last 8 finished jobs "
+            "are kept."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+    },
     # ── Network ────────────────────────────────────────────────────────────
     {
         "name": "mitm_start",
@@ -2722,6 +2806,7 @@ def create_server() -> Server:
     device = DeviceHandler()
     hermes = HermesHandler(device)
     atexit.register(device.shutdown_ui_services)
+    atexit.register(device.shutdown_shell_jobs)
     network = NetworkHandler()
     proxypin = ProxyPinHandler()
     signing = SigningHandler()
@@ -2776,6 +2861,10 @@ def create_server() -> Server:
         "adb_transport": device.adb_transport,
         "adb_send_intent": device.adb_send_intent,
         "adb_shell": device.adb_shell,
+        "adb_shell_start": device._shell_start,
+        "adb_shell_output": device._shell_output,
+        "adb_shell_kill": device._shell_kill,
+        "adb_shell_list": device._shell_list,
         "adb_app_launch": device.adb_app_launch,
         "adb_app_stop": device.adb_app_stop,
         "adb_app_clear": device.adb_app_clear,

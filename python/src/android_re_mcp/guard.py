@@ -537,6 +537,14 @@ def validate(tool: str, args: Any) -> dict:
             raise GuardError("'timeout_s' is required")
         _int_arg(args, "match_percentage", 0, 100)
         _int_arg(args, "interval_ms", 100, 2000)
+    elif tool == "adb_shell_start":
+        _text_arg(args, "command", required=True)
+        _number_arg(args, "timeout_minutes", 1, 120)
+    elif tool in ("adb_shell_output", "adb_shell_kill"):
+        _int_arg(args, "process_id", 1, 2 ** 31, required=True)
+        if tool == "adb_shell_output":
+            _int_arg(args, "offset", 0, 2 ** 40)
+            _number_arg(args, "wait_seconds", 0, 30)
     for key in ("port",):
         if key in args and tool != "adb_transport":
             try:

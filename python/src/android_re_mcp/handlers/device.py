@@ -932,6 +932,9 @@ class DeviceHandler:
         self._clipboard_probe_cache: dict[str, tuple[bool, str, Optional[str]]] = {}
         # Per-serial `screen:` report line for adb_ui_dump (short TTL).
         self._screen_cache: dict[str, tuple[float, str]] = {}
+        # WP14 background shell jobs: process_id → job dict.
+        self._shell_jobs: dict[int, dict] = {}
+        self._shell_job_counter = 0
 
     @asynccontextmanager
     async def _ui_guard(self) -> AsyncIterator[None]:
@@ -987,6 +990,356 @@ class DeviceHandler:
             }
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "adb", "error": str(exc)}
+
+    # ── Background shell jobs (WP14) ─────────────────────────────────────
+
+    _SHELL_RING_TOTAL = 1 * 1024 * 1024        # per-job ring buffer (head+tail)
+    _SHELL_MAX_RUNNING = 8
+    _SHELL_MAX_FINISHED = 8
+    _SHELL_POLL_INTERVAL = 0.1
+
+    def _shell_read_cap_bytes(self) -> int:
+        """Per-call read cap: ANDROID_RE_MCP_MAX_SHELL_READ_KIB, default 64 KiB."""
+        raw = os.environ.get("ANDROID_RE_MCP_MAX_SHELL_READ_KIB", "")
+        try:
+            kib = int(raw)
+        except ValueError:
+            kib = 64
+        if kib <= 0:
+            kib = 64
+        return kib * 1024
+
+    def _shell_next_id(self) -> int:
+        self._shell_job_counter += 1
+        return self._shell_job_counter
+
+    def _shell_start(self, args: dict) -> dict:
+        if not _check_adb():
+            return _missing_adb()
+        command = args.get("command", "")
+        if not command or not command.strip():
+            return _ui_error(
+                "adb_shell_start",
+                "command is empty — adb shell with no command opens an "
+                "interactive shell (reason=invalid_argument)",
+                reason="invalid_argument",
+            )
+        timeout_minutes, error = _parse_number_arg(args.get("timeout_minutes", 30),
+                                                   "timeout_minutes", 1, 120)
+        if error:
+            return _ui_error("adb_shell_start", error, reason="invalid_argument")
+        serial = args.get("serial")
+        with self._sync_ui_lock:
+            running = [job for job in self._shell_jobs.values()
+                       if job["state"] == "running"]
+            if len(running) >= self._SHELL_MAX_RUNNING:
+                return _ui_error(
+                    "adb_shell_start",
+                    f"{len(running)} background shell jobs are already running "
+                    f"(limit {self._SHELL_MAX_RUNNING}); read or kill one first "
+                    "(reason=shell_slot_limit)",
+                    reason="shell_slot_limit",
+                    running=[job["process_id"] for job in running],
+                )
+            # One argv element: the device shell parses the command (adb_shell
+            # convention). No blocklists or approval layers — adb shell runs
+            # as the shell user regardless (a fake gate would be theater).
+            cmd = _adb_cmd("shell", command, serial=serial)
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    stdin=subprocess.DEVNULL,
+                    start_new_session=True,  # kill takes the whole group
+                )
+            except Exception as exc:  # noqa: BLE001
+                return _ui_error("adb_shell_start", f"could not start adb: {exc}",
+                                 reason="shell_start_failed")
+            half = self._SHELL_RING_TOTAL // 2
+            job = {
+                "process_id": self._shell_next_id(),
+                "command": command,
+                "serial": serial,
+                "proc": proc,
+                "state": "running",
+                "exit_code": None,
+                "failure": None,
+                "started": time.time(),
+                "deadline": time.monotonic() + timeout_minutes * 60,
+                "head": bytearray(),
+                "tail": bytearray(),
+                "half": half,
+                "total": 0,       # bytes written (absolute stream length)
+                "lock": threading.Lock(),
+            }
+            self._shell_jobs[job["process_id"]] = job
+            reader = threading.Thread(
+                target=self._shell_reader, args=(job,), daemon=True,
+            )
+            reader.start()
+            watchdog = threading.Thread(
+                target=self._shell_watchdog, args=(job,), daemon=True,
+            )
+            watchdog.start()
+            return {
+                "status": "ok",
+                "tool": "adb_shell_start",
+                "output": {
+                    "process_id": job["process_id"],
+                    "command": command,
+                    "note": "read with adb_shell_output(process_id); kill with "
+                            "adb_shell_kill; the job is reaped at its "
+                            f"{timeout_minutes:g}-minute timeout or with the server",
+                },
+            }
+
+    def _shell_append(self, job: dict, data: bytes) -> None:
+        """Append to the head+tail ring buffer, dropping the middle.
+
+        ``head`` holds the stream's beginning (up to half), ``tail`` the most
+        recent bytes (up to half); everything in between is dropped and
+        counted, so both the start and the end of a long output survive.
+        """
+        with job["lock"]:
+            head = job["head"]
+            tail = job["tail"]
+            half = job["half"]
+            job["total"] += len(data)
+            if len(head) < half:
+                room = half - len(head)
+                head.extend(data[:room])
+                data = data[room:]
+            if not data:
+                return
+            # Once head is full, everything streams into the tail (FIFO).
+            tail.extend(data)
+            excess = len(tail) - half
+            if excess > 0:
+                del tail[:excess]
+
+    def _shell_dropped_bytes(self, job: dict) -> int:
+        with job["lock"]:
+            return job["total"] - len(job["head"]) - len(job["tail"])
+
+    def _shell_reader(self, job: dict) -> None:
+        proc = job["proc"]
+        try:
+            fd = proc.stdout.fileno()  # type: ignore[union-attr]
+            while True:
+                # os.read returns whatever is available: a buffered
+                # .read(8192) would block until the buffer fills or the
+                # pipe closes, killing incremental paging.
+                chunk = os.read(fd, 8192)
+                if not chunk:
+                    break
+                self._shell_append(job, chunk)
+        except Exception:  # noqa: BLE001 — a killed pipe ends the reader
+            pass
+        finally:
+            code = proc.poll()
+            with job["lock"]:
+                if job["state"] == "running" and code is not None:
+                    job["state"] = "exited"
+                    job["exit_code"] = code
+            self._shell_prune_finished()
+
+    def _shell_watchdog(self, job: dict) -> None:
+        proc = job["proc"]
+        # Poll instead of one wait(): the deadline is re-read every tick, so
+        # tests (and a config reload) can shrink it.
+        while True:
+            code = proc.poll()
+            if code is not None:
+                with job["lock"]:
+                    if job["state"] == "running":
+                        job["state"] = "exited"
+                        job["exit_code"] = code
+                return
+            if time.monotonic() >= job["deadline"]:
+                with job["lock"]:
+                    if job["state"] != "running":
+                        return
+                    job["state"] = "timed_out"
+                    job["failure"] = (
+                        "the job exceeded its timeout and was killed (SIGKILL to "
+                        "the process group)"
+                    )
+                _kill_process_group(proc)
+                return
+            time.sleep(0.1)
+
+    def _shell_prune_finished(self) -> None:
+        finished = sorted(
+            (jid for jid, job in self._shell_jobs.items()
+             if job["state"] != "running"),
+            key=lambda jid: self._shell_jobs[jid]["started"],
+        )
+        excess = len(finished) - self._SHELL_MAX_FINISHED
+        for jid in finished[:max(0, excess)]:
+            self._shell_jobs.pop(jid, None)
+
+    def _shell_serve(self, job: dict, offset: int, cap: int) -> tuple[bytes, int]:
+        """The retained bytes for [offset, offset+cap): ``(output, start)``.
+
+        ``start`` is the absolute offset of the first returned byte (>= the
+        requested offset when the requested range fell partly into the
+        dropped middle). The output is cut at a complete UTF-8 boundary.
+        """
+        with job["lock"]:
+            head = bytes(job["head"])
+            tail = bytes(job["tail"])
+            total = job["total"]
+        head_end = len(head)
+        tail_start = total - len(tail)
+        pieces: list[bytes] = []
+        start = offset
+        if offset < head_end:
+            pieces.append(head[offset:min(offset + cap, head_end)])
+        if tail_start > head_end and offset + cap > tail_start:
+            lo = max(offset, tail_start)
+            hi = min(offset + cap, total)
+            if lo < hi:
+                pieces.append(tail[lo - tail_start:hi - tail_start])
+        data = b"".join(pieces)
+        if data and offset < head_end:
+            start = offset
+        elif data:
+            start = max(offset, tail_start)
+        # Never split a codepoint: back the cut off to a UTF-8 boundary.
+        for back in range(0, 4):
+            try:
+                data[:len(data) - back].decode("utf-8", "strict")
+                if back:
+                    data = data[:len(data) - back]
+                break
+            except UnicodeDecodeError:
+                continue
+        return data, start
+
+    def _shell_output(self, args: dict) -> dict:
+        if not _check_adb():
+            return _missing_adb()
+        process_id, error = _parse_int_arg(args.get("process_id"), "process_id",
+                                           1, 2 ** 31)
+        if error:
+            return _ui_error("adb_shell_output", error, reason="invalid_argument")
+        offset, error = _parse_int_arg(args.get("offset", 0), "offset", 0, 2 ** 40)
+        if error:
+            return _ui_error("adb_shell_output", error, reason="invalid_argument")
+        wait_seconds, error = _parse_number_arg(args.get("wait_seconds", 0),
+                                                "wait_seconds", 0, 30)
+        if error:
+            return _ui_error("adb_shell_output", error, reason="invalid_argument")
+        job = self._shell_jobs.get(process_id)
+        if job is None:
+            return _ui_error(
+                "adb_shell_output",
+                f"no background shell job {process_id} (finished jobs are "
+                "kept for the last 8; older ones are gone) "
+                "(reason=shell_job_not_found)",
+                reason="shell_job_not_found",
+            )
+        cap = self._shell_read_cap_bytes()
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            output, start = self._shell_serve(job, offset, cap)
+            with job["lock"]:
+                total = job["total"]
+                state = job["state"]
+                exit_code = job["exit_code"]
+                failure = job["failure"]
+            if (output or state != "running"
+                    or time.monotonic() >= deadline):
+                break
+            time.sleep(self._SHELL_POLL_INTERVAL)
+        next_offset = min(offset + cap, max(total, offset))
+        # More output exists beyond the window, or the job can still write
+        # (a running process may produce more after this read).
+        has_more = next_offset < total or (
+            state == "running" and next_offset >= total
+        )
+        output_dict = {
+            "process_id": process_id,
+            "state": state,
+            "output": output.decode("utf-8", "strict") if output else "",
+            "output_offset": start,
+            "next_offset": next_offset,
+            "output_total_bytes": total,
+            "output_dropped_bytes": self._shell_dropped_bytes(job),
+            "has_more_output": has_more,
+        }
+        if state != "running":
+            output_dict["done"] = True
+            if exit_code is not None:
+                output_dict["exit_code"] = exit_code
+            if failure:
+                output_dict["failure"] = failure
+        return {"status": "ok", "tool": "adb_shell_output", "output": output_dict}
+
+    def _shell_kill(self, args: dict) -> dict:
+        if not _check_adb():
+            return _missing_adb()
+        process_id, error = _parse_int_arg(args.get("process_id"), "process_id",
+                                           1, 2 ** 31)
+        if error:
+            return _ui_error("adb_shell_kill", error, reason="invalid_argument")
+        job = self._shell_jobs.get(process_id)
+        if job is None:
+            return _ui_error(
+                "adb_shell_kill",
+                f"no background shell job {process_id} (reason=shell_job_not_found)",
+                reason="shell_job_not_found",
+            )
+        with job["lock"]:
+            if job["state"] != "running":
+                return {
+                    "status": "ok",
+                    "tool": "adb_shell_kill",
+                    "output": {
+                        "process_id": process_id,
+                        "state": job["state"],
+                        "note": "the job had already finished",
+                    },
+                }
+            job["state"] = "killed"
+            job["failure"] = "killed via adb_shell_kill (SIGKILL to the process group)"
+        _kill_process_group(job["proc"])
+        return {
+            "status": "ok",
+            "tool": "adb_shell_kill",
+            "output": {"process_id": process_id, "state": "killed"},
+        }
+
+    def _shell_list(self, args: dict) -> dict:  # noqa: ARG002
+        jobs = []
+        for process_id in sorted(self._shell_jobs):
+            job = self._shell_jobs[process_id]
+            entry = {
+                "process_id": process_id,
+                "command": job["command"],
+                "state": job["state"],
+                "output_total_bytes": job["total"],
+            }
+            if job["exit_code"] is not None:
+                entry["exit_code"] = job["exit_code"]
+            if job["failure"]:
+                entry["failure"] = job["failure"]
+            jobs.append(entry)
+        return {
+            "status": "ok",
+            "tool": "adb_shell_list",
+            "output": {"jobs": jobs, "count": len(jobs)},
+        }
+
+    def shutdown_shell_jobs(self) -> None:
+        """Kill every running background shell job (server shutdown)."""
+        for job in list(self._shell_jobs.values()):
+            if job["state"] == "running":
+                with job["lock"]:
+                    job["state"] = "killed"
+                    job["failure"] = "the server shut down"
+                _kill_process_group(job["proc"])
 
     # ── adb_transport (WP5.3–5.6 folded) ──────────────────────────────────
 
