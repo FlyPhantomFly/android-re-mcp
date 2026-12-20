@@ -2,11 +2,13 @@ package com.androidremcp.uidump;
 
 import android.app.UiAutomation;
 import android.graphics.Point;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManagerGlobal;
+import android.os.Build;
 import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 
-import com.android.uiautomator.core.AccessibilityNodeInfoDumper;
 import com.android.uiautomator.core.UiAutomationShellWrapper;
 
 import java.io.BufferedReader;
@@ -19,19 +21,37 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.security.MessageDigest;
+import java.util.List;
 import java.util.concurrent.TimeoutException;
 
-/** Resident on-device uiautomator dump service for android-re-mcp. */
+/**
+ * Resident on-device uiautomator dump service for android-re-mcp (v2).
+ *
+ * v2 replaces the framework's AccessibilityNodeInfoDumper with an own
+ * traversal + XML emitter so that:
+ *   - every window is captured (permission dialogs, the IME, overlays) via
+ *     UiAutomation.getWindows(), not only the active window's root;
+ *   - virtual nodes (Chromium/Compose) are refreshed before their attributes
+ *     are read. Content-changed events are throttled, so the framework cache
+ *     can keep serving a stale tree; refresh() is the only way to re-fetch.
+ *
+ * UiAutomation exposes no equivalent of AccessibilityService.clearCache()
+ * (that is an AccessibilityService API), so the per-node refresh pass below
+ * is the freshness mitigation; a node whose refresh fails twice is dumped
+ * from its cached state and carries stale="true" (informational for the
+ * host parser, never an error).
+ */
 public final class UiDumpService {
     private static final int DEFAULT_PORT = 19876;
     // Owner-only directory: the device shell's umask is 000, and /data/local/tmp
     // is traversable by other uids, so a plain file there is readable by apps.
     private static final File DUMP_DIR = new File("/data/local/tmp/android_re_mcp_ui");
-    private static final File DUMP_FILE = new File(DUMP_DIR, "dump.xml");
     private static final String TOKEN_HEADER = "x-android-re-mcp-token";
+    private static final String SERVICE_NAME = "android-re-ui-resident";
     private static byte[] token;
+    // Window count of the last dump, reported by /health.
+    private static volatile int lastWindows = 0;
 
     private UiDumpService() {}
 
@@ -73,7 +93,7 @@ public final class UiDumpService {
         while (true) {
             Socket socket = server.accept();
             try {
-                socket.setSoTimeout(3000);
+                socket.setSoTimeout(10000);
                 handle(socket, automation);
             } catch (Exception exc) {
                 exc.printStackTrace(System.err);
@@ -116,8 +136,9 @@ public final class UiDumpService {
         String[] parts = requestLine.split(" ");
         String path = parts.length >= 2 ? parts[1] : "/";
         if ("/health".equals(path)) {
-            String body = "{\"status\":\"ok\",\"service\":\"android-re-ui-resident\",\"version\":1,\"pid\":"
-                    + android.os.Process.myPid() + "}\n";
+            String body = "{\"status\":\"ok\",\"service\":\"" + SERVICE_NAME
+                    + "\",\"version\":2,\"windows\":" + lastWindows
+                    + ",\"pid\":" + android.os.Process.myPid() + "}\n";
             writeResponse(socket, 200, "application/json",
                     body.getBytes(StandardCharsets.UTF_8));
             return;
@@ -131,40 +152,7 @@ public final class UiDumpService {
         }
         if ("/dump".equals(path)) {
             long started = System.currentTimeMillis();
-            try {
-                automation.waitForIdle(100L, 1000L);
-            } catch (TimeoutException ignored) {
-                // Dump the current hierarchy even when the UI is not idle.
-            }
-            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
-            if (root == null) {
-                writeResponse(socket, 503, "text/plain",
-                        "null root in active window\n".getBytes(StandardCharsets.UTF_8));
-                return;
-            }
-            Display display = DisplayManagerGlobal.getInstance().getRealDisplay(0);
-            int rotation = display.getRotation();
-            Point size = new Point();
-            display.getRealSize(size);
-            byte[] xml;
-            try {
-                preparePrivateDir();
-                if (DUMP_FILE.exists()) {
-                    DUMP_FILE.delete();
-                }
-                // Pre-create the file owner-only: dumpWindowToFile opens it with
-                // FileWriter, which truncates and keeps the existing mode.
-                if (!DUMP_FILE.createNewFile()) {
-                    throw new IOException("cannot create " + DUMP_FILE);
-                }
-                ownerOnly(DUMP_FILE, false);
-                AccessibilityNodeInfoDumper.dumpWindowToFile(
-                        root, DUMP_FILE, rotation, size.x, size.y);
-                xml = Files.readAllBytes(DUMP_FILE.toPath());
-            } finally {
-                root.recycle();
-                DUMP_FILE.delete();
-            }
+            byte[] xml = dumpAll(automation);
             long elapsed = System.currentTimeMillis() - started;
             writeResponse(socket, 200, "application/xml; charset=utf-8", xml,
                     "X-Dump-Ms", Long.toString(elapsed));
@@ -172,6 +160,226 @@ public final class UiDumpService {
         }
         writeResponse(socket, 404, "text/plain",
                 "not found\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static byte[] dumpAll(UiAutomation automation) throws Exception {
+        try {
+            automation.waitForIdle(100L, 1000L);
+        } catch (TimeoutException ignored) {
+            // Dump the current hierarchy even when the UI is not idle.
+        }
+        Display display = DisplayManagerGlobal.getInstance().getRealDisplay(0);
+        int rotation = display.getRotation();
+
+        List<AccessibilityWindowInfo> windows = null;
+        try {
+            windows = automation.getWindows();
+        } catch (Exception exc) {
+            // getWindows() can be refused in restricted setups; fall back to
+            // the single active window below.
+        }
+        StringBuilder windowChunks = new StringBuilder(1 << 16);
+        int emitted = 0;
+        if (windows != null && !windows.isEmpty()) {
+            // getWindows() lists windows top-most first; emit in that order so
+            // the host's document order matches on-screen z-order.
+            for (AccessibilityWindowInfo win : windows) {
+                if (win == null) {
+                    continue;
+                }
+                AccessibilityNodeInfo root = win.getRoot();
+                if (root == null) {
+                    continue;
+                }
+                emitted++;
+                appendWindow(windowChunks, win, root);
+                root.recycle();
+            }
+        }
+        if (emitted == 0) {
+            // Fallback: the single active window, marked degraded.
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            if (root == null) {
+                throw new IOException("null root in active window");
+            }
+            StringBuilder xml = new StringBuilder(1 << 16);
+            xml.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n");
+            xml.append("<hierarchy rotation=\"").append(rotation)
+                    .append("\" windows=\"1\" degraded=\"true\">");
+            appendWindow(xml, null, root);
+            root.recycle();
+            xml.append("</hierarchy>\n");
+            lastWindows = 1;
+            return xml.toString().getBytes(StandardCharsets.UTF_8);
+        }
+        StringBuilder xml = new StringBuilder(windowChunks.length() + 128);
+        xml.append("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n");
+        xml.append("<hierarchy rotation=\"").append(rotation)
+                .append("\" windows=\"").append(emitted).append("\">");
+        xml.append(windowChunks);
+        xml.append("</hierarchy>\n");
+        lastWindows = emitted;
+        return xml.toString().getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static void appendWindow(StringBuilder xml, AccessibilityWindowInfo win,
+                                     AccessibilityNodeInfo root) {
+        xml.append("<window id=\"").append(win != null ? win.getId() : 0)
+                .append("\" type=\"").append(win != null ? windowTypeName(win.getType()) : "APPLICATION")
+                // AccessibilityWindowInfo has no getPackageName(): the window's
+                // package is the root node's.
+                .append("\" pkg=\"").append(attr(windowRootPackage(root)))
+                .append("\" title=\"").append(attr(win != null ? windowTitle(win) : null))
+                .append("\" layer=\"").append(win != null ? win.getLayer() : 0)
+                .append("\" active=\"").append(win != null && win.isActive())
+                .append("\" focused=\"").append(win != null && win.isFocused())
+                .append("\">\n");
+        appendNode(xml, root, 0);
+        xml.append("</window>\n");
+    }
+
+    private static String windowRootPackage(AccessibilityNodeInfo root) {
+        if (root == null) {
+            return null;
+        }
+        CharSequence pkg = root.getPackageName();
+        return pkg != null ? pkg.toString() : null;
+    }
+
+    private static String windowTitle(AccessibilityWindowInfo win) {
+        if (Build.VERSION.SDK_INT >= 24) {
+            CharSequence title = win.getTitle();
+            return title != null ? title.toString() : null;
+        }
+        return null;
+    }
+
+    private static String windowTypeName(int type) {
+        switch (type) {
+            case 1: return "APPLICATION";
+            case 2: return "INPUT_METHOD";
+            case 3: return "SYSTEM";
+            case 4: return "ACCESSIBILITY_OVERLAY";
+            case 5: return "SPLIT_SCREEN_DIVIDER";
+            case 6: return "MAGNIFICATION_OVERLAY";
+            default: return Integer.toString(type);
+        }
+    }
+
+    private static void appendNode(StringBuilder xml, AccessibilityNodeInfo node, int index) {
+        // Freshness: a node without a view id is a virtual node (Chromium,
+        // Compose). Content-changed events are throttled, so the framework
+        // cache may still serve the old data; refresh() is the only re-fetch.
+        // (UiAutomation exposes no clearCache equivalent — this pass is the
+        // mitigation.) On a failed refresh, retry once, then dump the cached
+        // state and mark the node stale="true" (informational only).
+        boolean stale = false;
+        String viewIdEarly = node.getViewIdResourceName();
+        if (viewIdEarly == null || viewIdEarly.isEmpty()) {
+            boolean ok;
+            try {
+                ok = node.refresh();
+            } catch (Exception exc) {
+                ok = false;
+            }
+            if (!ok) {
+                try {
+                    ok = node.refresh();
+                } catch (Exception exc) {
+                    ok = false;
+                }
+                if (!ok) {
+                    stale = true;
+                }
+            }
+        }
+
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        CharSequence text = node.getText();
+        CharSequence desc = node.getContentDescription();
+        CharSequence cls = node.getClassName();
+        CharSequence pkg = node.getPackageName();
+
+        xml.append("<node index=\"").append(index)
+                .append("\" text=\"").append(attr(text != null ? text.toString() : null))
+                .append("\" class=\"").append(attr(cls != null ? cls.toString() : "android.view.View"))
+                .append("\" package=\"").append(attr(pkg != null ? pkg.toString() : null))
+                .append("\" content-desc=\"").append(attr(desc != null ? desc.toString() : null));
+        if (node.isClickable()) xml.append(" clickable=\"true\"");
+        if (node.isLongClickable()) xml.append(" long-clickable=\"true\"");
+        if (node.isCheckable()) xml.append(" checkable=\"true\"");
+        if (node.isChecked()) xml.append(" checked=\"true\"");
+        if (node.isScrollable()) xml.append(" scrollable=\"true\"");
+        if (node.isFocusable()) xml.append(" focusable=\"true\"");
+        if (node.isFocused()) xml.append(" focused=\"true\"");
+        if (node.isSelected()) xml.append(" selected=\"true\"");
+        if (node.isPassword()) xml.append(" password=\"true\"");
+        if (node.isEditable()) xml.append(" editable=\"true\"");
+        if (!node.isEnabled()) xml.append(" enabled=\"false\"");
+        if (stale) xml.append(" stale=\"true\"");
+        CharSequence hint = null;
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                hint = node.getHintText();
+            } catch (Throwable ignored) {
+                hint = null;
+            }
+        }
+        if (hint != null && hint.length() > 0) {
+            xml.append(" hint=\"").append(attr(hint.toString())).append("\"");
+        }
+        String viewId = node.getViewIdResourceName();
+        if (viewId != null && !viewId.isEmpty()) {
+            xml.append(" resource-id=\"").append(attr(viewId)).append("\"");
+        }
+        xml.append(" bounds=\"[").append(bounds.left).append(",").append(bounds.top)
+                .append("][").append(bounds.right).append(",").append(bounds.bottom)
+                .append("\"]");
+        int children = node.getChildCount();
+        if (children == 0) {
+            xml.append("/>\n");
+            return;
+        }
+        xml.append(">\n");
+        for (int i = 0; i < children; i++) {
+            AccessibilityNodeInfo child = null;
+            try {
+                child = node.getChild(i);
+            } catch (Exception exc) {
+                child = null;
+            }
+            if (child == null) {
+                continue;
+            }
+            appendNode(xml, child, i);
+        }
+        xml.append("</node>\n");
+    }
+
+    /** XML attribute escaping for &, <, >, " and '. */
+    private static String attr(String value) {
+        if (value == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '&': out.append("&amp;"); break;
+                case '<': out.append("&lt;"); break;
+                case '>': out.append("&gt;"); break;
+                case '"': out.append("&quot;"); break;
+                case '\'': out.append("&apos;"); break;
+                default:
+                    if (c < 0x20 && c != '\t') {
+                        out.append(' ');
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        return out.toString();
     }
 
     private static void preparePrivateDir() throws IOException {
