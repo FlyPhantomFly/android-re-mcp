@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import codecs
 import http.client
 import json
 import logging
@@ -53,6 +54,9 @@ from android_re_mcp.clitools import (
 from android_re_mcp.paths import scratch_dir
 
 _TIMEOUT = 120
+# `adb connect` to an unreachable host otherwise blocks until _TIMEOUT, and
+# device calls share one worker queue, so every other device tool waits too.
+_ADB_CONNECT_TIMEOUT = 15
 # Full-bundle decompile of large HBC bundles (e.g. IRS v99, 50k functions) takes >7 min;
 # give hermes-decomp a longer budget than the hbc-decompiler/hbctool fallbacks.
 _HERMES_DECOMP_TIMEOUT = 900
@@ -502,6 +506,21 @@ def _intent_extra_type(key: str, value, overrides: dict) -> "tuple[str | None, s
     """
     override = overrides.get(key)
     if override is not None:
+        # The override picks the am type; the value must still fit it, or
+        # `--ez k "false"` would send true and `--ei k abc` would raise.
+        fits = {
+            "string": isinstance(value, (str, int, float)) and not isinstance(value, bool),
+            "boolean": isinstance(value, bool),
+            "int": _whole_number(value, -2 ** 31, 2 ** 31 - 1),
+            "long": _whole_number(value, -2 ** 63, 2 ** 63 - 1),
+            "float": isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value),
+            "double": isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value),
+        }.get(override)
+        if not fits:
+            return None, (f"extras[{key!r}] = {value!r} does not fit extras_types "
+                          f"{override!r} (reason=invalid_argument)")
         return override, None
     if isinstance(value, bool):
         return "boolean", None
@@ -523,6 +542,15 @@ def _intent_extra_type(key: str, value, overrides: dict) -> "tuple[str | None, s
     if isinstance(value, list) and all(isinstance(item, str) for item in value):
         return "string_array", None
     return None, f"extras[{key!r}] must be a scalar or an array of strings"
+
+
+def _whole_number(value, lo: int, hi: int) -> bool:
+    """An int (not bool) or an integral float within [lo, hi]."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    if isinstance(value, float) and not (math.isfinite(value) and value.is_integer()):
+        return False
+    return lo <= value <= hi
 
 
 def _lowercase_uri_scheme(data: str) -> str:
@@ -1190,47 +1218,46 @@ class DeviceHandler:
         for jid in finished[:max(0, excess)]:
             self._shell_jobs.pop(jid, None)
 
-    def _shell_serve(self, job: dict, offset: int, cap: int) -> tuple[bytes, int]:
-        """The retained bytes for [offset, offset+cap): ``(output, start)``.
+    def _shell_serve(self, job: dict, offset: int, cap: int,
+                     final: bool = False) -> tuple[str, int, int]:
+        """The retained bytes for [offset, offset+cap) as ``(text, start, consumed)``.
 
         ``start`` is the absolute offset of the first returned byte (>= the
         requested offset when the requested range fell partly into the
-        dropped middle). The output is cut at a complete UTF-8 boundary.
+        dropped middle) and ``consumed`` the number of bytes ``text`` covers,
+        so the next read starts at ``start + consumed`` and nothing is
+        skipped. Only an incomplete UTF-8 sequence at the end of the window
+        is held back (it completes on the next read); bytes that are not
+        UTF-8 (Latin-1 logs, binary, a tail that starts mid-sequence after
+        the dropped middle) decode as U+FFFD instead of hiding the window.
+        With ``final`` (the job ended and the window reaches the end of the
+        stream) a trailing partial sequence is flushed as U+FFFD too.
         """
         with job["lock"]:
             head = bytes(job["head"])
             tail = bytes(job["tail"])
             total = job["total"]
         head_end = len(head)
-        tail_start = total - len(tail)
-        pieces: list[bytes] = []
+        tail_start = total - len(tail)  # == head_end until bytes are dropped
         start = offset
-        if offset < head_end:
-            pieces.append(head[offset:min(offset + cap, head_end)])
-        if tail_start > head_end and offset + cap > tail_start:
-            lo = max(offset, tail_start)
-            hi = min(offset + cap, total)
-            if lo < hi:
-                pieces.append(tail[lo - tail_start:hi - tail_start])
-        data = b"".join(pieces)
-        if data and offset < head_end:
-            start = offset
-        elif data:
-            start = max(offset, tail_start)
-        # Never split a codepoint: back the cut off to a UTF-8 boundary. An
-        # offset landing mid-sequence (the caller's cursor between bytes)
-        # can leave a continuation byte first, where no non-empty prefix
-        # decodes — serve nothing rather than split the codepoint.
-        served = b""
-        for back in range(0, min(4, len(data)) + 1):
-            candidate = data[:len(data) - back]
-            try:
-                candidate.decode("utf-8", "strict")
-                served = candidate
-                break
-            except UnicodeDecodeError:
-                continue
-        return served, start
+        if head_end <= start < tail_start:
+            start = tail_start  # the cursor is inside the dropped middle
+        end = min(start + cap, total)
+        # Serve one contiguous run: the head, or the tail, never both, so a
+        # read never silently joins the two sides of the dropped gap.
+        if start < head_end:
+            data = head[start:min(end, head_end)]
+        elif start < total:
+            data = tail[start - tail_start:end - tail_start]
+        else:
+            data = b""
+        if not data:
+            return "", start, 0
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        flush = final and start + len(data) >= total
+        text = decoder.decode(data, final=flush)
+        pending = len(decoder.getstate()[0])
+        return text, start, len(data) - pending
 
     def _shell_output(self, args: dict) -> dict:
         if not _check_adb():
@@ -1258,7 +1285,11 @@ class DeviceHandler:
         cap = self._shell_read_cap_bytes()
         deadline = time.monotonic() + wait_seconds
         while True:
-            output, start = self._shell_serve(job, offset, cap)
+            with job["lock"]:
+                state = job["state"]
+            output, start, consumed = self._shell_serve(
+                job, offset, cap, final=state != "running",
+            )
             with job["lock"]:
                 total = job["total"]
                 state = job["state"]
@@ -1268,7 +1299,9 @@ class DeviceHandler:
                     or time.monotonic() >= deadline):
                 break
             time.sleep(self._SHELL_POLL_INTERVAL)
-        next_offset = min(offset + cap, max(total, offset))
+        # `start` already skips a dropped gap; an incomplete codepoint at the
+        # cursor (consumed == 0) keeps the cursor there until it completes.
+        next_offset = start + consumed
         # More output exists beyond the window, or the job can still write
         # (a running process may produce more after this read).
         has_more = next_offset < total or (
@@ -1277,7 +1310,7 @@ class DeviceHandler:
         output_dict = {
             "process_id": process_id,
             "state": state,
-            "output": output.decode("utf-8", "strict") if output else "",
+            "output": output,
             "output_offset": start,
             "next_offset": next_offset,
             "output_total_bytes": total,
@@ -1387,6 +1420,7 @@ class DeviceHandler:
             return self._transport_to_usb(serial)
         except subprocess.TimeoutExpired:
             return _ui_error("adb_transport", f"adb timed out during {action} "
+                             "(is the host reachable and listening?) "
                              "(reason=adb_connect_failed)",
                              reason="adb_connect_failed")
         except Exception as exc:  # noqa: BLE001
@@ -1410,7 +1444,7 @@ class DeviceHandler:
                 },
             }
         normalized = address if address.rpartition(":")[2].isdigit() else f"{address}:5555"
-        proc = _adb("connect", normalized)
+        proc = _adb("connect", normalized, timeout=_ADB_CONNECT_TIMEOUT)
         lowered = (proc.stdout or "").strip().lower()
         if lowered.startswith("connected to") or lowered.startswith("already connected to"):
             return {
@@ -1503,7 +1537,7 @@ class DeviceHandler:
         failures: list[dict] = []
         connected: list[str] = []
         for peer in peers:
-            proc = _adb("connect", peer)
+            proc = _adb("connect", peer, timeout=_ADB_CONNECT_TIMEOUT)
             lowered = (proc.stdout or "").strip().lower()
             if lowered.startswith(("connected to", "already connected to")):
                 connected.append(peer)
@@ -1603,7 +1637,7 @@ class DeviceHandler:
         target = f"{addr}:{port}"
         last_output = ""
         for attempt in range(5):
-            proc = _adb("connect", target)
+            proc = _adb("connect", target, timeout=_ADB_CONNECT_TIMEOUT)
             lowered = (proc.stdout or "").strip().lower()
             last_output = (proc.stdout or "").strip()
             if lowered.startswith(("connected to", "already connected to")):
@@ -4461,7 +4495,10 @@ class DeviceHandler:
         if mime_type:
             argv += ["-t", _sh_quote(mime_type)]
         if flags_int:
-            argv += ["-f", str(flags_int)]
+            # `am -f` parses a signed 32-bit int (Integer.decode), so
+            # FLAG_RECEIVER_OFFLOAD (0x80000000) must go as its negative form.
+            signed = flags_int - 2 ** 32 if flags_int >= 2 ** 31 else flags_int
+            argv += ["-f", str(signed)]
         argv += extra_args
         try:
             proc = _adb(*argv, serial=serial, timeout=30)
@@ -4552,6 +4589,17 @@ class DeviceHandler:
                                  reason="clear_text_failed")
             output = ((proc.stdout or "") + (proc.stderr or ""))
             if proc.returncode == 0 and "unknown command" not in output.lower():
+                # Ctrl+A only selects; DEL removes the selection (verified on
+                # Android 16: without it the text stays, just highlighted).
+                try:
+                    proc = _adb("shell", "input", "keyevent", "67",
+                                serial=serial, timeout=30)
+                except subprocess.TimeoutExpired:
+                    proc = None
+                if proc is None or proc.returncode != 0:
+                    return _ui_error(tool, "the field was selected but DEL failed "
+                                     "(reason=clear_text_failed)",
+                                     reason="clear_text_failed")
                 return {
                     "status": "ok",
                     "tool": tool,
@@ -4604,6 +4652,16 @@ class DeviceHandler:
                                  reason="clear_text_failed")
             output = ((proc.stdout or "") + (proc.stderr or ""))
             if proc.returncode == 0 and "unknown command" not in output.lower():
+                # Ctrl+A only selects; DEL removes the selection.
+                try:
+                    proc = await _adb_async("shell", "input", "keyevent", "67",
+                                            serial=serial, timeout=30)
+                except asyncio.TimeoutError:
+                    proc = None
+                if proc is None or proc.returncode != 0:
+                    return _ui_error(tool, "the field was selected but DEL failed "
+                                     "(reason=clear_text_failed)",
+                                     reason="clear_text_failed")
                 return {
                     "status": "ok",
                     "tool": tool,
@@ -4639,6 +4697,32 @@ class DeviceHandler:
                 "output": {"cleared_via": "delete_pairs",
                            "serial": serial or "(auto)"},
             }
+
+    def _non_ascii_preflight_sync(self, serial: Optional[str]) -> "dict | None":
+        """The no-fallback error when neither ADBKeyboard nor the clipboard can
+        type non-ASCII text, else None. Runs before `clear` wipes a field."""
+        component, _active, adb_detail, _disabled = self._adbkeyboard_probe_sync(serial)
+        if component is not None:
+            return None
+        available, detail, probe_error = self._clipboard_probe_sync(serial)
+        if available:
+            return None
+        return self._non_ascii_no_fallback(
+            "ui_text", clipboard_available=False, clipboard_probe_error=probe_error,
+            detail=detail, adbkeyboard_failure=adb_detail,
+        )
+
+    async def _non_ascii_preflight_async(self, serial: Optional[str]) -> "dict | None":
+        component, _active, adb_detail, _disabled = await self._adbkeyboard_probe_async(serial)
+        if component is not None:
+            return None
+        available, detail, probe_error = await self._clipboard_probe_async(serial)
+        if available:
+            return None
+        return self._non_ascii_no_fallback(
+            "ui_text", clipboard_available=False, clipboard_probe_error=probe_error,
+            detail=detail, adbkeyboard_failure=adb_detail,
+        )
 
     def ui_clear_text(self, args: dict) -> dict:
         """Clear the focused editable field (Ctrl+A + delete fallback)."""
@@ -4696,6 +4780,11 @@ class DeviceHandler:
                         reason="percent_s_unrepresentable",
                     )
         if clear_requested:
+            if dead_key_text is None and _non_ascii(text):
+                # Only clear when something can type the text afterwards.
+                blocked = self._non_ascii_preflight_sync(serial)
+                if blocked is not None:
+                    return blocked
             cleared = self._clear_text_sync(serial, tool="ui_text")
             if cleared.get("status") != "ok":
                 return cleared
@@ -4760,6 +4849,10 @@ class DeviceHandler:
                         reason="percent_s_unrepresentable",
                     )
         if clear_requested:
+            if dead_key_text is None and _non_ascii(text):
+                blocked = await self._non_ascii_preflight_async(serial)
+                if blocked is not None:
+                    return blocked
             cleared = await self._clear_text_async(serial, tool="ui_text")
             if cleared.get("status") != "ok":
                 return cleared
@@ -5269,7 +5362,7 @@ class DeviceHandler:
         locale = args.get("locale")
         if locale:
             proc = _adb("shell", "cmd", "locale", "set-app-locales", package,
-                        "--locales", locale, serial=serial, timeout=30)
+                        "--locales", _sh_quote(locale), serial=serial, timeout=30)
             if proc.returncode != 0:
                 warnings.append(
                     "the locale could not be set "

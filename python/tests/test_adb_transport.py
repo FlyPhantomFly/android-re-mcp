@@ -198,6 +198,26 @@ def test_transport_connect_normalizes_host_to_5555(adb_script):
     assert ["connect", "192.168.1.10:5555"] in _calls(log)
 
 
+def test_transport_connect_to_a_silent_host_times_out_quickly(monkeypatch, tmp_path):
+    """adb connect to a host that never answers must not hold the device queue for 120 s."""
+    import time
+
+    bin_dir = tmp_path / "bin-slow"
+    bin_dir.mkdir()
+    adb = bin_dir / "adb"
+    adb.write_text('#!/bin/sh\nif [ "$1" = connect ]; then sleep 20; echo "connected to $2"; fi\nexit 0\n')
+    adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    monkeypatch.setattr(device_mod, "_ADB_CONNECT_TIMEOUT", 1)
+    start = time.monotonic()
+    result = device_mod.DeviceHandler().adb_transport(
+        {"action": "connect", "address": "192.0.2.1:5555"},
+    )
+    assert time.monotonic() - start < 10
+    assert result["status"] == "error", result
+    assert result["reason"] == "adb_connect_failed"
+
+
 def test_transport_connect_requires_the_connected_prefix(adb_script):
     adb_script({"connect 10.0.0.9:5555": "cannot connect to 10.0.0.9:5555: "
                 "Connection refused\n"})

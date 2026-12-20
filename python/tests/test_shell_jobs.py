@@ -124,6 +124,51 @@ def test_shell_output_utf8_boundary(sh_adb, handler):
         os.environ.pop(monkeypatch_env, None)
 
 
+def _read_all(handler, process_id) -> str:
+    """Page a finished job from offset 0 until has_more_output is False."""
+    assert _wait_for(lambda: handler._shell_output({"process_id": process_id})
+                     ["output"]["state"] != "running")
+    offset, parts = 0, []
+    for _ in range(100):
+        page = handler._shell_output({"process_id": process_id, "offset": offset})["output"]
+        parts.append(page["output"])
+        assert page["next_offset"] >= offset
+        offset = page["next_offset"]
+        if not page["has_more_output"]:
+            break
+    return "".join(parts)
+
+
+def test_shell_output_keeps_text_around_a_non_utf8_byte(sh_adb, handler):
+    """One Latin-1 byte used to blank the whole window (strict decode)."""
+    result = handler._shell_start({
+        "command": "printf 'before\\n'; printf 'latin1:\\351\\n'; printf 'after\\n'",
+    })
+    text = _read_all(handler, result["output"]["process_id"])
+    assert text == "before\nlatin1:\ufffd\nafter\n"
+
+
+def test_shell_output_paging_loses_no_codepoint(sh_adb, handler, monkeypatch):
+    """A codepoint straddling the read cap arrives whole on the next page."""
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_SHELL_READ_KIB", "1")
+    payload = "a" * 1023 + "é" + "ü" * 600 + "end"
+    result = handler._shell_start({"command": f"printf '{payload}'"})
+    assert _read_all(handler, result["output"]["process_id"]) == payload
+
+
+def test_shell_output_serves_the_tail_before_anything_is_dropped(sh_adb, handler, monkeypatch):
+    """Output past the head half but under the ring size is all readable."""
+    monkeypatch.setattr(device_mod.DeviceHandler, "_SHELL_RING_TOTAL", 4096)
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_SHELL_READ_KIB", "1")
+    payload = "".join(f"{i:04d}" for i in range(900))  # 3600 bytes, no drop
+    result = handler._shell_start({"command": f"printf '{payload}'"})
+    process_id = result["output"]["process_id"]
+    text = _read_all(handler, process_id)
+    final = handler._shell_output({"process_id": process_id})["output"]
+    assert final["output_dropped_bytes"] == 0
+    assert text == payload
+
+
 def test_shell_ring_buffer_drops_the_middle(sh_adb, handler, monkeypatch):
     """1 MiB ring: head keeps the start, tail keeps the end, middle counted."""
     monkeypatch.setenv("ANDROID_RE_MCP_MAX_SHELL_READ_KIB", "2048")

@@ -143,6 +143,35 @@ def test_app_launch_locale_failure_is_a_warning(adb_state_script):
     assert "warning" in result["output"]
 
 
+def test_app_launch_locale_travels_shell_quoted(adb_state_script):
+    """adb joins argv into one device-shell line: the locale must be quoted."""
+    log = adb_state_script({
+        "resolve-activity --brief": "com.example.app/.MainActivity\n",
+        "am start -n": "Starting: Intent\n",
+    })
+    result = device_mod.DeviceHandler().adb_app_launch({
+        "package": "com.example.app", "locale": "en-US,fr",
+    })
+    assert result["status"] == "ok", result
+    call = next(c for c in _calls(log) if "set-app-locales" in c)
+    assert call[call.index("--locales") + 1] == "'en-US,fr'"
+
+
+@pytest.mark.parametrize("locale", ["en-US;touch /data/local/tmp/x", "en US", "$(id)", "de-DE,", "-x"])
+def test_guard_refuses_a_locale_that_is_not_bcp47(locale):
+    from android_re_mcp import guard
+
+    with pytest.raises(guard.GuardError):
+        guard.validate("adb_app_launch", {"package": "com.example.app", "locale": locale})
+
+
+def test_guard_accepts_bcp47_locale_lists():
+    from android_re_mcp import guard
+
+    for locale in ("de-DE", "en-US,fr", "zh-Hans-CN", "sr-Latn"):
+        guard.validate("adb_app_launch", {"package": "com.example.app", "locale": locale})
+
+
 def test_app_stop_and_clear(adb_state_script):
     log = adb_state_script({"am force-stop": "", "pm clear": "Success\n"})
     result = device_mod.DeviceHandler().adb_app_stop({"package": "com.example.app"})

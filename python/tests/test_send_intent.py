@@ -199,6 +199,51 @@ def test_send_intent_extras_types_override(am_script):
     assert "--el 'n' 5" in " ".join(_am_call(log))
 
 
+def test_send_intent_high_bit_flag_is_sent_signed(am_script):
+    """am -f parses a signed int; 0x80000000 as 2147483648 is a NumberFormatException."""
+    log = am_script()
+    result = device_mod.DeviceHandler().adb_send_intent({
+        "type": "broadcast", "action": "com.example.SEND",
+        "flags": ["FLAG_RECEIVER_OFFLOAD", "FLAG_RECEIVER_FOREGROUND"],
+    })
+    assert result["status"] == "ok", result
+    call = _am_call(log)
+    assert call[call.index("-f") + 1] == str(0x80000000 + 0x10000000 - 2 ** 32)
+
+
+@pytest.mark.parametrize("value, override", [
+    ("false", "boolean"),   # a truthy string must not become --ez true
+    ("abc", "int"),         # used to raise ValueError inside the handler
+    (2 ** 40, "int"),       # does not fit int32
+    (1.5, "long"),
+    (True, "int"),
+    ([1], "string"),
+])
+def test_send_intent_override_must_fit_the_value(am_script, value, override):
+    log = am_script()
+    result = device_mod.DeviceHandler().adb_send_intent({
+        "type": "broadcast", "action": "com.example.SEND",
+        "extras": {"k": value}, "extras_types": {"k": override},
+    })
+    assert result["status"] == "error", result
+    assert result["reason"] == "invalid_argument"
+    assert not _calls(log)
+
+
+def test_send_intent_override_accepts_fitting_values(am_script):
+    log = am_script()
+    result = device_mod.DeviceHandler().adb_send_intent({
+        "type": "broadcast", "action": "com.example.SEND",
+        "extras": {"b": False, "f": 2, "s": 7},
+        "extras_types": {"b": "boolean", "f": "float", "s": "string"},
+    })
+    assert result["status"] == "ok", result
+    joined = " ".join(_am_call(log))
+    assert "--ez 'b' false" in joined
+    assert "--ef 'f' 2.0" in joined
+    assert "--es 's' '7'" in joined
+
+
 def test_send_intent_bad_extra_type_refused(am_script):
     log = am_script()
     result = device_mod.DeviceHandler().adb_send_intent({

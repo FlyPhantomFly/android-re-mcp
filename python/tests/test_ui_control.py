@@ -1708,7 +1708,8 @@ def test_ui_text_clear_flag_clears_before_typing(make_adb):
     assert out["output"]["cleared"] is True
     calls = _calls(log)
     assert calls[0] == ["shell", "input", "keycombination", "113", "29"]
-    assert calls[1] == ["shell", "input", "text", "'abc'"]
+    assert calls[1] == ["shell", "input", "keyevent", "67"]
+    assert calls[2] == ["shell", "input", "text", "'abc'"]
 
 
 def test_ui_text_clear_never_runs_when_the_text_is_untypeable(make_adb):
@@ -1729,13 +1730,16 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
     out = handler.ui_clear_text({})
     assert out["status"] == "ok"
     assert out["output"]["cleared_via"] == "ctrl_a"
-    assert _calls(log) == [["shell", "input", "keycombination", "113", "29"]]
+    # Ctrl+A only selects; the DEL that follows is what empties the field.
+    assert _calls(log) == [["shell", "input", "keycombination", "113", "29"],
+                           ["shell", "input", "keyevent", "67"]]
     # serial passthrough (WP3.6).
     log = make_adb()
     out = handler.ui_clear_text({"serial": "emu-9"})
     assert out["status"] == "ok", out
     assert _calls(log) == [["-s", "emu-9", "shell", "input",
-                            "keycombination", "113", "29"]]
+                            "keycombination", "113", "29"],
+                           ["-s", "emu-9", "shell", "input", "keyevent", "67"]]
 
     log = make_adb(body=(
         "#!/bin/sh\n"
@@ -1752,6 +1756,39 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
     assert len(delete_calls) == 1
     assert delete_calls[0][3:5] == ["67", "112"]
     assert len(delete_calls[0]) - 3 == 400
+
+
+def test_ui_clear_text_async_path_sends_del_after_ctrl_a(make_adb):
+    """The MCP path is async: it must also delete the selection."""
+    import asyncio
+
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = asyncio.run(handler.ui_clear_text_async({"serial": "emu-9"}))
+    assert out["status"] == "ok", out
+    assert _calls(log) == [["-s", "emu-9", "shell", "input", "keycombination", "113", "29"],
+                           ["-s", "emu-9", "shell", "input", "keyevent", "67"]]
+
+
+@pytest.mark.parametrize("path", ["sync", "mcp"])
+def test_ui_text_clear_never_wipes_a_field_it_cannot_retype(monkeypatch, tmp_path, path):
+    """Non-ASCII with no ADBKeyboard and no clipboard: refuse before clearing."""
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _non_ascii_fallback_body(probe_stdout="No shell command implementation.", probe_rc=255),
+        name=f"bin-noime-{path}",
+    )
+    if path == "sync":
+        body = device_mod.DeviceHandler().ui_text({"text": "日本", "clear": True})
+    else:
+        result = _mcp_result("ui_text", {"text": "日本", "clear": True})
+        assert result.isError is True
+        body = _body(result)
+    assert body["status"] == "error", body
+    assert body["reason"] == "non_ascii_no_fallback"
+    joined = [" ".join(c) for c in _calls(log)]
+    assert not any("keycombination" in c for c in joined), joined
+    assert not any(c.endswith("keyevent 67") for c in joined), joined
 
 
 def test_ui_wait_for_missing_adb_is_structured_error(monkeypatch, tmp_path):

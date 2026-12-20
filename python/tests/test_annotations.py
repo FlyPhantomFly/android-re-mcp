@@ -141,3 +141,47 @@ def test_server_instructions_cover_the_workflow():
                   "serial", "resident", "adb_send_intent", "adb_app",
                   "adb_shell_start", "rasp_identify"):
         assert token in instructions, token
+
+
+def test_list_tools_sends_the_annotations_to_the_client():
+    """The hints live in TOOL_SCHEMAS; tools/list must carry them on the wire."""
+    import asyncio
+
+    from mcp.types import ListToolsRequest
+
+    srv = server_mod.create_server()
+    handler = srv.request_handlers[ListToolsRequest]
+    result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
+    tools = {tool.name: tool for tool in result.root.tools}
+    assert tools, "tools/list returned nothing"
+    for name, tool in tools.items():
+        assert tool.annotations is not None, name
+        expected = _by_name(name)["annotations"]
+        assert tool.annotations.readOnlyHint is expected["readOnlyHint"], name
+        assert tool.annotations.destructiveHint is expected["destructiveHint"], name
+    assert tools["adb_app_clear"].annotations.destructiveHint is True
+    assert tools["adb_ui_dump"].annotations.readOnlyHint is True
+
+
+# scrcpy_screenshot writes its PNG but is read-only by the WP16 decision
+# (a screenshot is a read of the device).
+_READ_ONLY_WRITERS_ALLOWED = {"scrcpy_screenshot"}
+
+
+def test_tools_that_write_to_a_caller_path_are_not_read_only():
+    """Clients auto-approve readOnlyHint tools; a file writer must not claim it."""
+    offenders = []
+    for schema in TOOL_SCHEMAS:
+        props = schema["inputSchema"].get("properties", {})
+        writes = [k for k in props if k in ("output_path", "output_dir", "output_apk", "local")]
+        if writes and schema["annotations"]["readOnlyHint"] and schema["name"] not in _READ_ONLY_WRITERS_ALLOWED:
+            offenders.append(schema["name"])
+    assert not offenders, f"file-writing tools marked readOnlyHint: {offenders}"
+
+
+def test_patch_and_rewrite_tools_are_destructive():
+    for name in ("native_patch_string", "native_patch_instructions", "dex_patch",
+                 "dex_swap", "zip_update", "zip_extract"):
+        annotations = _by_name(name)["annotations"]
+        assert annotations["readOnlyHint"] is False, name
+        assert annotations["destructiveHint"] is True, name

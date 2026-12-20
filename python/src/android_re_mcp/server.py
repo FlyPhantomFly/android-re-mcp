@@ -36,6 +36,7 @@ from mcp.types import (
     Resource,
     TextContent,
     Tool,
+    ToolAnnotations,
 )
 
 from android_re_mcp import __version__, guard
@@ -89,7 +90,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["apk_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -111,7 +112,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["apk_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -627,7 +628,7 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -748,7 +749,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["apk_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -923,8 +924,8 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["expected_text", "replacement_text"],
         },
         "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
+            "readOnlyHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
             "openWorldHint": False,
         },
@@ -953,8 +954,8 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["address", "expected_hex", "replacement_assembly"],
         },
         "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
+            "readOnlyHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
             "openWorldHint": False,
         },
@@ -1005,7 +1006,7 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1052,7 +1053,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["in_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1093,8 +1094,8 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["dex_path", "ops"],
         },
         "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
+            "readOnlyHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
             "openWorldHint": False,
         },
@@ -1117,7 +1118,7 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1142,7 +1143,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["dex_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1168,8 +1169,8 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["apk_path", "dex_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
+            "readOnlyHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
             "openWorldHint": False,
         },
@@ -1300,7 +1301,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["dex_paths"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1367,8 +1368,8 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
+            "readOnlyHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
             "openWorldHint": False,
         },
@@ -1409,8 +1410,8 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["ops"],
         },
         "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
+            "readOnlyHint": False,
+            "destructiveHint": True,
             "idempotentHint": True,
             "openWorldHint": False,
         },
@@ -1554,7 +1555,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["input_path", "output_apk"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1732,7 +1733,7 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1833,7 +1834,7 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -1979,7 +1980,8 @@ TOOL_SCHEMAS: list[dict] = [
             "Manage adb's own transport state — not device data. Actions: "
             "`connect <address>` (host or host:port; a host without port "
             "becomes host:5555; success requires adb to answer `connected to`/"
-            "`already connected to` since it exits 0 on failure too; an mDNS "
+            "`already connected to` since it exits 0 on failure too, and a "
+            "host that never answers fails after 15 s; an mDNS "
             "service name is never connected and answers `already managed by "
             "wireless debugging`), `disconnect <address>` (adb's `no such "
             "peer`/`disconnected` shapes pass as ok; a hard failure is "
@@ -2080,7 +2082,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["remote", "local"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -2175,7 +2177,7 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -2340,10 +2342,11 @@ TOOL_SCHEMAS: list[dict] = [
             "adbkeyboard_available, clipboard_available, "
             "clipboard_probe_error, remedy}`. It never falls back to raw "
             "`input text` for non-ASCII. `clear: true` first clears the "
-            "focused field (Ctrl+A via `input keycombination 113 29`, or "
-            "200 delete/forward-delete pairs as fallback) — the text is "
-            "validated before the clear, so untypeable text never wipes a "
-            "field. `serial` selects the device (optional)."
+            "focused field (Ctrl+A then DEL, or 200 delete/forward-delete "
+            "pairs as fallback) — the text is validated before the clear, and "
+            "non-ASCII text is only cleared once ADBKeyboard or the clipboard "
+            "can type it, so untypeable text never wipes a field. `serial` "
+            "selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2371,11 +2374,11 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "ui_clear_text",
         "description": (
             "Clear the focused editable field: `input keycombination 113 29` "
-            "(Ctrl+A, Android 12+) and, when the device refuses that "
-            "command, 200 delete+forward-delete pairs instead (batched if "
-            "the build rejects the long argv). Read-only nothing: it wipes "
-            "whatever the focused field holds. `serial` selects the device "
-            "(optional)."
+            "(Ctrl+A, Android 12+) selects the text and `input keyevent 67` "
+            "(DEL) deletes it; when the device refuses keycombination, 200 "
+            "delete+forward-delete pairs instead (batched if the build rejects "
+            "the long argv). It wipes whatever the focused field holds. "
+            "`serial` selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2670,7 +2673,8 @@ TOOL_SCHEMAS: list[dict] = [
             "fails, fall back to `monkey -p <pkg> -c "
             "android.intent.category.LAUNCHER 1`; both failing is "
             "`no_launch_activity` with the raw output. Optional `locale` "
-            "(BCP47 list, e.g. 'de-DE') is applied first via `cmd locale "
+            "(BCP47 list such as 'de-DE' or 'en-US,fr'; anything else is "
+            "refused) is applied first via `cmd locale "
             "set-app-locales` (Android 13+; a failure is a non-fatal "
             "warning). `serial` selects the device (optional)."
         ),
@@ -2851,7 +2855,9 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Page a background shell job's output (read-only): `output` is "
             "UTF-8 cut at a complete codepoint boundary, never splitting a "
-            "character; `offset` is the absolute byte cursor, `next_offset` "
+            "character (an incomplete character waits for the next read; "
+            "bytes that are not UTF-8 appear as U+FFFD); `offset` is the "
+            "absolute byte cursor, `next_offset` "
             "the next read's cursor and `has_more_output` says whether "
             "reading again returns more. A per-call read is capped at 64 KiB "
             "by default (ANDROID_RE_MCP_MAX_SHELL_READ_KIB). "
@@ -3119,7 +3125,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["apk_path"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -3136,7 +3142,7 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["smali_dir"],
         },
         "annotations": {
-            "readOnlyHint": True,
+            "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": True,
             "openWorldHint": False,
@@ -3706,6 +3712,8 @@ def create_server() -> Server:
                 name=s["name"],
                 description=s["description"],
                 inputSchema=s["inputSchema"],
+                # WP16: the hints are only useful if clients receive them.
+                annotations=ToolAnnotations(**s["annotations"]),
             )
             for s in TOOL_SCHEMAS
             if s["name"] not in guard.disabled_tools()

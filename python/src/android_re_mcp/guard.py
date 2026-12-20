@@ -70,6 +70,10 @@ _MDNS_SERVICE_MARKERS = ("._adb-tls-connect._tcp", "._adb._tcp")
 # adb_send_intent's component and data-URI shapes.
 _INTENT_COMPONENT = re.compile(r"[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")
 _URI_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*:")
+# adb_app_launch's `locale`: a comma-separated BCP47 list (de-DE,fr).
+_LOCALE_LIST = re.compile(
+    r"[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*(?:,[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8})*)*"
+)
 _INTENT_EXTRA_TYPE_NAMES = frozenset(
     ("string", "int", "long", "float", "double", "boolean"),
 )
@@ -402,6 +406,9 @@ def validate(tool: str, args: Any) -> dict:
         _int_arg(args, "port", 1, 65535)
     if tool in ("adb_app_launch", "adb_app_stop", "adb_app_clear"):
         _match(args, "package", _PACKAGE, "an Android package name", required=True)
+    if tool == "adb_app_launch":
+        # The locale reaches the device shell; only a BCP47 list is accepted.
+        _match(args, "locale", _LOCALE_LIST, "a BCP47 locale list such as de-DE or en-US,fr")
     if tool == "adb_send_intent":
         if args.get("type") not in ("activity", "broadcast", "service"):
             raise GuardError("'type' must be one of activity, broadcast, service")
