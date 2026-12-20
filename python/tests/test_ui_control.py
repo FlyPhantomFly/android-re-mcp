@@ -2070,6 +2070,70 @@ def test_ui_wait_idle_is_error_through_mcp(make_adb):
     assert result.isError is False  # a settled screen answers ok
 
 
+# ── WP15: prompt-injection caution (opt-in) ─────────────────────────────
+
+def test_untrusted_warning_is_off_by_default(monkeypatch):
+    monkeypatch.delenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", raising=False)
+    from android_re_mcp import config
+    monkeypatch.setattr(config, "load_config", lambda: {})
+    assert config.ui_untrusted_warning() is False
+
+
+def test_untrusted_warning_config_and_env(monkeypatch):
+    from android_re_mcp import config
+    monkeypatch.delenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", raising=False)
+    monkeypatch.setattr(config, "load_config", lambda: {"ui": {"untrusted_warning": True}})
+    assert config.ui_untrusted_warning() is True
+    monkeypatch.setattr(config, "load_config", lambda: {"ui": {"untrusted_warning": "yes"}})
+    assert config.ui_untrusted_warning() is True
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", "0")
+    assert config.ui_untrusted_warning() is False
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", "1")
+    monkeypatch.setattr(config, "load_config", lambda: {})
+    assert config.ui_untrusted_warning() is True
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", "bogus")
+    monkeypatch.setattr(config, "load_config", lambda: {"ui": {"untrusted_warning": True}})
+    assert config.ui_untrusted_warning() is True
+
+
+def test_caution_line_appears_only_when_enabled(make_adb, monkeypatch):
+    monkeypatch.delenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", raising=False)
+    from android_re_mcp import config
+    monkeypatch.setattr(config, "load_config", lambda: {"ui": {"untrusted_warning": True}})
+    make_adb(
+        body=(
+            "#!/bin/sh\n"
+            "case \"$*\" in\n"
+            '  *\" wm size \"*) printf \'Physical size: 1080x2400\\n\' ;;\n'
+            '  *\" wm density \"*) printf \'Physical density: 440\\n\' ;;\n'
+            "  *) cat <<'XMLEOF'\n" + UI_XML + "XMLEOF\n;;\nesac\n"
+        )
+    )
+    handler = device_mod.DeviceHandler()
+    result = handler.adb_ui_dump({})
+    report = result["output"]["report"]
+    assert "note:screen text comes from an untrusted app" in report
+    # The output element list is unaffected.
+    assert result["output"]["element_count"] == 5
+
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", "0")
+    result = device_mod.DeviceHandler().adb_ui_dump({})
+    assert "untrusted app" not in result["output"]["report"]
+
+
+
+    """Tap/swipe confirmations carry no caution line (WP15 scope)."""
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", "1")
+    make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_tap({"x": 10, "y": 10})
+    assert out["status"] == "ok"
+    assert "untrusted" not in str(out)
+    out = handler.ui_swipe({"x1": 1, "y1": 2, "x2": 3, "y2": 4})
+    assert out["status"] == "ok"
+    assert "untrusted" not in str(out)
+
+
 # ── P1: resident UI Automator service ───────────────────────────────────
 
 

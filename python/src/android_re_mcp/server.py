@@ -88,6 +88,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "apk_decompile_java",
@@ -104,6 +110,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "apk_identify",
@@ -115,6 +127,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "apk_scan_secrets",
@@ -125,6 +143,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -139,6 +163,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -159,6 +189,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["old_path", "new_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -185,6 +221,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "android_google_services",
@@ -204,6 +246,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -239,6 +287,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "manifest_parse",
@@ -253,6 +307,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -273,6 +333,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["path", "pattern"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── Dynamic instrumentation ────────────────────────────────────────────
     {
@@ -290,6 +356,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_attach",
@@ -306,6 +378,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_inject",
@@ -321,6 +399,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["script"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_read_output",
@@ -330,11 +414,23 @@ TOOL_SCHEMAS: list[dict] = [
             "excess stays buffered for the next call."
         ),
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_detach",
         "description": "Detach the current Frida session.",
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_status",
@@ -345,6 +441,12 @@ TOOL_SCHEMAS: list[dict] = [
             "attach vs spawn'."
         ),
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "objection_run",
@@ -356,6 +458,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "command": {"type": "string"},
             },
             "required": ["package", "command"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     # ── Frida script library ───────────────────────────────────────────────
@@ -375,6 +483,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_get_script",
@@ -385,6 +499,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "name": {"type": "string", "description": "Script name from frida_list_scripts"},
             },
             "required": ["name"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -404,6 +524,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["package", "script_name"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     # ── Hluda / anti-detection spawn ──────────────────────────────────────
@@ -429,6 +555,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -463,6 +595,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     # ── Memory operations ─────────────────────────────────────────────────
     {
@@ -488,6 +626,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "frida_find_bytes",
@@ -505,6 +649,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
                 "max_results": {"type": "integer", "default": 20},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── Native library analysis — Gap #1 + #8 ────────────────────────────
@@ -527,6 +677,12 @@ TOOL_SCHEMAS: list[dict] = [
                                      "description": "Filter to URLs, keys, long class names"},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "native_exports",
@@ -541,6 +697,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -561,6 +723,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["so_path", "target"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "il2cpp_dump",
@@ -578,6 +746,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "output_dir": {"type": "string"},
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── Native ELF security & code search (E-PY-16) ───────────────────────
@@ -600,6 +774,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["address"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "rop_gadgets",
@@ -619,6 +799,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "filter": {"type": "string", "description": "Only gadgets containing this substring (e.g. 'pop')"},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "elf_checksec",
@@ -634,6 +820,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string", "description": "Absolute path to the APK (uses the largest lib/<abi>/*.so)"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -653,6 +845,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "abi": {"type": "string", "default": "arm64-v8a"},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "syscall_lookup",
@@ -668,6 +866,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "number": {"type": "integer", "description": "Exact lookup by syscall number"},
                 "name": {"type": "string", "description": "Substring search by name (e.g. 'openat')"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -688,6 +892,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "address_kind": {"type": "string", "enum": ["va", "file_offset"], "default": "va"},
             },
             "required": ["address"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -711,6 +921,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "output_path": {"type": "string", "description": "Default: in-place (.bak first)"},
             },
             "required": ["expected_text", "replacement_text"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -736,6 +952,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["address", "expected_hex", "replacement_assembly"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── DEX surgery (E-PY-17, dexfile-cli) ────────────────────────────────
     {
@@ -758,6 +980,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["dex_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "dex_extract",
@@ -775,6 +1003,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation on read and write (container parts too)"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read and write"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -817,6 +1051,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["in_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "dex_patch",
@@ -852,6 +1092,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["dex_path", "ops"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "dex_assemble",
@@ -869,6 +1115,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "api": {"type": "integer", "description": "Pin the target-API on write (era-pinned instructions like throw-verification-error need it)"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on write"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -889,6 +1141,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["dex_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "dex_swap",
@@ -908,6 +1166,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "output_apk": {"type": "string", "description": "Default: in-place (.apk.bak written first)"},
             },
             "required": ["apk_path", "dex_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -932,6 +1196,12 @@ TOOL_SCHEMAS: list[dict] = [
                                                 "class identity (outline members keep raw names)"},
             },
             "required": ["class_name"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -963,6 +1233,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path", "class_name"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "dex_validate",
@@ -986,6 +1262,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era for the read ladder"},
             },
             "required": ["dex_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1017,6 +1299,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["dex_paths"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── APK/zip surgery & checks (MT-MCP adoption) ────────────────────────
     {
@@ -1031,6 +1319,12 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {"apk_path": {"type": "string"}},
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1047,6 +1341,12 @@ TOOL_SCHEMAS: list[dict] = [
         "inputSchema": {
             "type": "object",
             "properties": {"zip_path": {"type": "string"}, "apk_path": {"type": "string"}},
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1065,6 +1365,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "output_dir": {"type": "string", "description": "Default: data dir /apkops/<stem>_extract"},
                 "overwrite": {"type": "boolean", "default": False},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1102,6 +1408,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["ops"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "apk_build_check",
@@ -1119,6 +1431,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "smali_dir": {"type": "string", "description": "An apktool decompile"},
                 "apk_path": {"type": "string", "description": "Or: an APK"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1138,6 +1456,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "resource_read",
@@ -1156,6 +1480,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["ids"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "resource_xref",
@@ -1172,6 +1502,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "smali_dir": {"type": "string", "description": "An apktool decompile"},
             },
             "required": ["resource_id", "smali_dir"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── APKEditor bridge — split-delivery merge (pinned jar, Apache-2.0) ───
@@ -1217,6 +1553,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["input_path", "output_apk"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── R8/ProGuard mapping application ───────────────────────────────────
     {
@@ -1260,6 +1602,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["mapping_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── JNI binding discovery (static, native) ────────────────────────────
     {
@@ -1302,6 +1650,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── Flutter / Dart — Gap #2 ────────────────────────────────────────────
     {
@@ -1325,6 +1679,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "abi": {"type": "string", "default": "arm64-v8a"},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "dart_snapshot_info",
@@ -1339,6 +1699,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1365,6 +1731,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── APK patching — Gap #6 ─────────────────────────────────────────────
     {
@@ -1388,6 +1760,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["smali_dir", "class_name", "search", "replace"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "inject_gadget",
@@ -1410,6 +1788,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     # ── Traffic reading — Gap #4 ──────────────────────────────────────────
     {
@@ -1428,6 +1812,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "max_flows": {"type": "integer", "default": 50},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "mitm_export_har",
@@ -1441,6 +1831,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "capture_path": {"type": "string"},
                 "output_path": {"type": "string"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── Deep androguard — Gap #7 ──────────────────────────────────────────
@@ -1462,6 +1858,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "find_crypto_usage",
@@ -1474,6 +1876,12 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {"apk_path": {"type": "string"}},
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1489,6 +1897,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "include_assets": {"type": "boolean", "default": True},
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── RASP assessment ────────────────────────────────────────────────────
@@ -1506,6 +1920,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1528,6 +1948,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["rasp_type", "protection"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     # ── Device control ─────────────────────────────────────────────────────
     {
@@ -1540,6 +1966,12 @@ TOOL_SCHEMAS: list[dict] = [
             "`adb_transport` action."
         ),
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_transport",
@@ -1586,6 +2018,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["action"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
+        },
     },
     {
         "name": "adb_shell",
@@ -1604,6 +2042,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["command"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_install",
@@ -1615,6 +2059,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string"},
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1629,6 +2079,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["remote", "local"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_push",
@@ -1641,6 +2097,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string"},
             },
             "required": ["local", "remote"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1657,6 +2119,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string"},
             },
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_logcat_read",
@@ -1671,6 +2139,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "lines": {"type": "integer", "default": 100},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_logcat_stop",
@@ -1680,6 +2154,12 @@ TOOL_SCHEMAS: list[dict] = [
             "remainder is counted honestly (it is unrecoverable after stop)."
         ),
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "hermes_decode",
@@ -1694,6 +2174,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "modules": {"type": "string", "description": "Decompile only these Metro module IDs/ranges, e.g. '100-150,200', via hermes-decomp (mutually exclusive with function)"},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "scrcpy_start",
@@ -1707,6 +2193,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "record_file": {"type": "string", "description": "Path to save .mp4 recording"},
                 "no_display": {"type": "boolean", "default": False},
             },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1723,6 +2215,12 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "serial": {"type": "string", "description": "Optional device serial"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -1750,6 +2248,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "ui_tap",
@@ -1765,6 +2269,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["x", "y"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1785,6 +2295,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["x1", "y1", "x2", "y2"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1844,6 +2360,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["text"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "ui_clear_text",
@@ -1860,6 +2382,12 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1902,6 +2430,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "ui_key",
@@ -1918,6 +2452,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["key"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1936,6 +2476,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["text"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1958,6 +2504,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["resource_id"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -1996,6 +2548,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "ui_wait_idle",
@@ -2027,6 +2585,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["timeout_s"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -2090,6 +2654,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["type"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_app_launch",
@@ -2113,6 +2683,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_app_stop",
@@ -2128,6 +2704,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -2148,6 +2730,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_app_foreground",
@@ -2163,6 +2751,12 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -2210,6 +2804,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["direction"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_shell_start",
@@ -2239,6 +2839,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["command"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_shell_output",
@@ -2267,6 +2873,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["process_id"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_shell_kill",
@@ -2283,6 +2895,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["process_id"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "adb_shell_list",
@@ -2294,6 +2912,12 @@ TOOL_SCHEMAS: list[dict] = [
             "are kept."
         ),
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     # ── Network ────────────────────────────────────────────────────────────
     {
@@ -2305,11 +2929,23 @@ TOOL_SCHEMAS: list[dict] = [
                 "port": {"type": "integer", "default": 8080},
             },
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "mitm_stop",
         "description": "Stop mitmproxy and return the capture file path.",
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "ssl_kill_switch",
@@ -2320,6 +2956,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "package": {"type": "string"},
             },
             "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
     {
@@ -2349,6 +2991,12 @@ TOOL_SCHEMAS: list[dict] = [
                                           "(default false: report reboot_required instead)"},
             },
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     # ── ProxyPin bridge (on-device capture app, MCP over loopback HTTP) ───
     {
@@ -2372,6 +3020,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "serial": {"type": "string", "description": "Device serial (adb -s)"},
             },
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "proxypin_status",
@@ -2387,6 +3041,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "port": {"type": "integer", "description": "MCP port, default 9127"},
                 "serial": {"type": "string", "description": "Device serial (adb -s)"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -2404,6 +3064,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "port": {"type": "integer", "description": "MCP port, default 9127"},
                 "serial": {"type": "string", "description": "Device serial (adb -s)"},
             },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -2434,6 +3100,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["tool"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     # ── Signing ────────────────────────────────────────────────────────────
     {
@@ -2446,6 +3118,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "apk_rebuild_sign",
@@ -2456,6 +3134,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "smali_dir": {"type": "string", "description": "apktool output directory"},
             },
             "required": ["smali_dir"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── Memory ─────────────────────────────────────────────────────────────
@@ -2469,6 +3153,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package"],
         },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "memory_write",
@@ -2481,12 +3171,24 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package", "content"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     # ── Setup ──────────────────────────────────────────────────────────────
     {
         "name": "check_tools",
         "description": "Check availability of all required tools; returns structured JSON.",
         "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "install_tool",
@@ -2497,6 +3199,12 @@ TOOL_SCHEMAS: list[dict] = [
                 "tool_name": {"type": "string"},
             },
             "required": ["tool_name"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
         },
     },
 ]
@@ -2690,6 +3398,22 @@ async def _run_tool(
         isError=is_error,
         structuredContent=structured,
     )
+
+
+# WP16: the server instructions a client sees at initialize. ≤150 words,
+# covering the workflow the tools are designed for.
+_SERVER_INSTRUCTIONS = (
+    "Android RE server for a real device or APK: start with adb_devices, "
+    "then check_tools. Drive the UI with adb_ui_dump or ui_tap_selector "
+    "(dry_run to inspect matches), act with ui_tap/ui_swipe/ui_text/ui_key, "
+    "and verify with a fresh dump; ui_wait_for/ui_wait_idle handle "
+    "transitions. Every tool takes an optional serial. The resident UI "
+    "service ([ui] resident_service) makes dumps sub-second. adb_send_intent "
+    "launches activities and deep links (VIEW recipe), adb_app_* manage an "
+    "app's lifecycle, adb_shell_start pages long-running commands. Static "
+    "work flows from apk_analyze_full to apktool/jadx/dex tools; dynamic "
+    "work needs rasp_identify before Frida."
+)
 
 
 def _bind_is_loopback(host: str) -> bool:
@@ -3057,12 +3781,14 @@ def create_server() -> Server:
     async def run_stdio() -> None:
         from mcp.server.stdio import stdio_server
 
+        options = server.create_initialization_options()
+        options = options.model_copy(update={"instructions": _SERVER_INSTRUCTIONS})
         try:
             async with stdio_server() as (read_stream, write_stream):
                 await server.run(
                     read_stream,
                     write_stream,
-                    server.create_initialization_options(),
+                    options,
                 )
         finally:
             await asyncio.to_thread(device.shutdown_ui_services)
@@ -3101,8 +3827,12 @@ def create_server() -> Server:
             async with sse.connect_sse(
                 request.scope, request.receive, request._send  # type: ignore[attr-defined]
             ) as streams:
+                options = server.create_initialization_options()
+                options = options.model_copy(
+                    update={"instructions": _SERVER_INSTRUCTIONS},
+                )
                 await server.run(
-                    streams[0], streams[1], server.create_initialization_options()
+                    streams[0], streams[1], options
                 )
             return Response()
 

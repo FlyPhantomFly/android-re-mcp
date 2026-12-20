@@ -53,6 +53,11 @@ ALLOWED_TOP = {
     "$ref",
 }
 
+# WP16: the keys a TOOL_SCHEMAS entry may carry, and the annotation shape.
+ALLOWED_TOOL_KEYS = {"name", "description", "inputSchema", "annotations"}
+ANNOTATION_KEYS = {"title", "readOnlyHint", "destructiveHint", "idempotentHint",
+                   "openWorldHint"}
+
 _COMBINATORS = ("oneOf", "anyOf", "allOf")
 JSON_TYPES = {"object", "array", "string", "number", "integer", "boolean", "null"}
 
@@ -306,6 +311,29 @@ def audit(repo: Path) -> dict[str, Any]:
         if name in seen:
             structural.append({"tool": name, "message": "duplicate tool name"})
         seen.add(name)
+
+        for key in sorted(set(schema) - ALLOWED_TOOL_KEYS):
+            structural.append({"tool": name, "message": f"stray tool key: {key}"})
+        annotations = schema.get("annotations")
+        if annotations is None:
+            structural.append({"tool": name, "message": "missing annotations (every tool must declare them)"})
+        elif not isinstance(annotations, dict):
+            structural.append({"tool": name, "message": "annotations is not an object"})
+        else:
+            for key in sorted(set(annotations) - ANNOTATION_KEYS):
+                structural.append(
+                    {"tool": name, "message": f"stray annotation key: {key}"}
+                )
+            for key in ("readOnlyHint", "destructiveHint", "idempotentHint",
+                        "openWorldHint"):
+                if key in annotations and not isinstance(annotations[key], bool):
+                    structural.append(
+                        {"tool": name, "message": f"annotation {key} is not a boolean"}
+                    )
+            if not isinstance(annotations.get("readOnlyHint"), bool):
+                structural.append(
+                    {"tool": name, "message": "annotations must declare readOnlyHint"}
+                )
 
         input_schema = schema.get("inputSchema")
         if not isinstance(input_schema, dict):

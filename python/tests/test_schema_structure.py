@@ -73,7 +73,9 @@ TOOL_SCHEMAS = [
 def test_checker_reports_handler_keys_absent_from_schema(tmp_path):
     schemas = """
 TOOL_SCHEMAS = [
-    {"name": "demo", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}}},
+    {"name": "demo", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                     "idempotentHint": True, "openWorldHint": False}},
 ]
 """
     handler = """
@@ -114,7 +116,9 @@ def test_checker_allows_list_form_object_with_properties(tmp_path):
 TOOL_SCHEMAS = [
     {"name": "demo", "inputSchema": {"type": "object", "properties": {
         "either": {"type": ["object", "null"], "properties": {"x": {"type": "string"}}},
-    }}},
+    }},
+     "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                     "idempotentHint": True, "openWorldHint": False}},
 ]
 """
     root = _synthetic_checkout(tmp_path, schemas, "class H:\n    def demo(self, args):\n        return {}\n")
@@ -127,7 +131,9 @@ def test_checker_resolves_keys_read_through_helpers(tmp_path):
     schemas = """
 TOOL_SCHEMAS = [
     {"name": "demo", "inputSchema": {"type": "object", "properties": {
-        "path": {"type": "string"}, "abi": {"type": "string"}}}},
+        "path": {"type": "string"}, "abi": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                     "idempotentHint": True, "openWorldHint": False}},
 ]
 """
     handler = """

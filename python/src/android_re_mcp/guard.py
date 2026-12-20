@@ -400,7 +400,11 @@ def validate(tool: str, args: Any) -> dict:
         if args.get("port") is not None and action != "to_wifi":
             raise GuardError("'port' is only meaningful for action 'to_wifi'")
         _int_arg(args, "port", 1, 65535)
+    if tool in ("adb_app_launch", "adb_app_stop", "adb_app_clear"):
+        _match(args, "package", _PACKAGE, "an Android package name", required=True)
     if tool == "adb_send_intent":
+        if args.get("type") not in ("activity", "broadcast", "service"):
+            raise GuardError("'type' must be one of activity, broadcast, service")
         for key in ("action", "data", "mime_type"):
             _text_arg(args, key)
         _match(args, "component", _INTENT_COMPONENT,
@@ -430,7 +434,7 @@ def validate(tool: str, args: Any) -> dict:
                 raise GuardError("'flags' must be an array of Intent.FLAG_* name strings")
     if tool == "ui_scroll_to":
         for key in ("text", "desc", "resource_id", "class_name"):
-            _text_arg(args, key)
+            _text_arg(args, key, single_line=True)
         if not any(key in args and args[key] is not None
                    for key in ("text", "desc", "resource_id", "class_name")):
             raise GuardError(
@@ -506,8 +510,10 @@ def validate(tool: str, args: Any) -> dict:
     elif tool == "ui_tap_selector":
         # `class_name` here is a view class (android.widget.Button or the
         # short Button form) — NOT the dotted-Java rule the dex tools use.
+        # Criteria are single-line: a uiautomator attribute never carries a
+        # newline, so a multiline criterion could never match anything.
         for key in ("text", "desc", "resource_id", "class_name"):
-            _text_arg(args, key)
+            _text_arg(args, key, single_line=True)
         if not any(key in args and args[key] is not None
                    for key in ("text", "desc", "resource_id", "class_name")):
             raise GuardError(
