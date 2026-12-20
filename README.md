@@ -109,7 +109,7 @@ Claude Desktop, in `claude_desktop_config.json`:
 }
 ```
 
-Use the full path to the command if it lives in a virtualenv. Any other client needs only the command, with no arguments. stdio is the default transport; `--transport sse --port 8765` also works, listens on 127.0.0.1 only, and any other `--host` needs `ANDROID_RE_MCP_TOKEN`, which clients send as a bearer token.
+Use the full path to the command if it lives in a virtualenv. Any other stdio client needs only the command, with no arguments; [USAGE.md](USAGE.md#connect-a-client) has config snippets for Codex CLI, Cursor, VS Code/Copilot Chat, Windsurf/Devin Desktop, Cline and Gemini CLI. stdio is the default transport and opens no network port; if you opt into SSE, `--transport sse` listens on 127.0.0.1:8765 by default (`--port` changes it), and any other `--host` needs `ANDROID_RE_MCP_TOKEN`, which clients send as a bearer token.
 
 Start with a check of what you have: ask "Run check_tools", and the assistant lists which tools it found (with versions) and which are missing, with install hints. On a set-up machine nearly everything reports available — only the optional extras you skipped show as missing.
 

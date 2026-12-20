@@ -32,6 +32,33 @@ UI_XML = textwrap.dedent("""\
         <node index="2" text="" resource-id="" class="android.widget.ScrollView"
               package="com.example.notes" content-desc="" scrollable="true"
               clickable="false" bounds="[0,200][1080,2100]" enabled="true"/>
+        <node index="3" text="" resource-id="com.example.notes:id/save"
+              class="android.widget.Button" package="com.example.notes"
+              content-desc="" clickable="true" enabled="false"
+              bounds="[10,2400][150,2450]"/>
+        <node index="4" text="" resource-id="" class="android.widget.CheckBox"
+              package="com.example.notes" content-desc="" checkable="true"
+              checked="false" bounds="[10,2500][60,2540]" enabled="true"/>
+        <node index="5" text="" resource-id="" class="android.view.View"
+              package="com.example.notes" content-desc="Long press me"
+              long-clickable="true" bounds="[0,2600][100,2650]" enabled="true"/>
+        <node index="6" text="" resource-id="com.example.notes:id/query"
+              class="android.widget.EditText" package="com.example.notes"
+              content-desc="" focused="true" focusable="true"
+              bounds="[0,2700][500,2760]" enabled="true"/>
+        <node index="7" text="Tab" resource-id="" class="android.view.View"
+              package="com.example.notes" content-desc="" selected="true"
+              bounds="[0,2800][200,2860]" enabled="true"/>
+        <node index="8" text="" resource-id="com.example.notes:id/pin"
+              class="android.widget.EditText" package="com.example.notes"
+              content-desc="" password="true" editable="true"
+              bounds="[0,2900][300,2960]" enabled="true"/>
+        <node index="9" text="" resource-id="" class="android.view.View"
+              package="com.example.notes" content-desc="" clickable="true"
+              bounds="[50,50][50,50]" enabled="true"/>
+        <node index="10" text="Offscreen" resource-id="" class="android.view.View"
+              package="com.example.notes" content-desc="" bounds="[-40,3000][40,3040]"
+              enabled="true"/>
       </node>
     </hierarchy>
 """)
@@ -57,13 +84,21 @@ def fake_adb_factory(monkeypatch, tmp_path):
     return install
 
 
+SCREEN_BODY = (
+    "case \" $* \" in\n"
+    "  *\" wm size \"*) printf 'Physical size: 1080x2400\\n' ;;\n"
+    "  *\" wm density \"*) printf 'Physical density: 440\\n' ;;\n"
+    "  *) cat <<'XMLEOF'\n{xml}XMLEOF\n;;\nesac\n"
+)
+
+
 def test_ui_dump_parses_elements(fake_adb_factory):
-    fake_adb_factory(f"cat <<'XMLEOF'\n{UI_XML}XMLEOF\n")
+    fake_adb_factory(SCREEN_BODY.format(xml=UI_XML))
     result = device_mod.DeviceHandler().adb_ui_dump({})
-    assert result["status"] == "ok"
+    assert result["status"] == "ok", result
     out = result["output"]
     assert out["package"] == "com.example.notes"
-    assert out["element_count"] == 3
+    assert out["element_count"] == 11
     by_label = {el.get("text") or el.get("desc"): el for el in out["elements"]}
     fab = by_label["Add note"]
     assert fab["class"] == "Button"
@@ -73,9 +108,59 @@ def test_ui_dump_parses_elements(fake_adb_factory):
     assert title["class"] == "TextView"
     assert title["id"] == "com.example.notes:id/title"
     report = out["report"]
-    assert '"Add note"' in report and "[clickable]" in report
-    # Plain containers (no text/click/scroll) are excluded from the list.
+    assert '"Add note"' in report and "[clk]" in report
+    assert "note:flags: clk=clickable lclk=long-clickable" in report
+    # Plain containers (no text/click/scroll/flags) are excluded from the list.
     assert "FrameLayout" not in report
+    # New per-element keys keep string values.
+    disabled = next(el for el in out["elements"] if el.get("enabled") == "false")
+    assert disabled["id"] == "com.example.notes:id/save"
+    assert disabled["clickable"] == "true"
+    # `enabled` is omitted when true (non-default convention).
+    assert "enabled" not in fab
+    checkbox = next(el for el in out["elements"] if el.get("checkable") == "true")
+    assert checkbox["class"] == "CheckBox"
+    assert "text" not in checkbox and "id" not in checkbox
+    long_click = by_label["Long press me"]
+    assert long_click["long_clickable"] == "true"
+    focused = next(el for el in out["elements"] if el.get("focused") == "true")
+    assert focused["class"] == "EditText"
+    selected = next(el for el in out["elements"] if el.get("selected") == "true")
+    assert selected["text"] == "Tab"
+    password = next(el for el in out["elements"] if el.get("password") == "true")
+    assert password["id"] == "com.example.notes:id/pin"
+    # Zero-area and negative-bounds nodes are listed when they carry state;
+    # bounds pass through verbatim.
+    zero_area = next(el for el in out["elements"] if el["bounds"] == "[50,50][50,50]")
+    assert zero_area["clickable"] == "true"
+    negative = next(el for el in out["elements"] if el["bounds"] == "[-40,3000][40,3040]")
+    assert negative["text"] == "Offscreen"
+    # Report decoration.
+    assert "screen:" in report
+    assert "note:DEGRADED" in report
+
+
+def test_ui_dump_report_truncates_long_labels(fake_adb_factory):
+    label = "x" * 250
+    xml = (
+        "<?xml version='1.0'?>\n<hierarchy rotation=\"0\">"
+        f"<node text=\"{label}\" class=\"android.widget.TextView\" "
+        "bounds=\"[0,0][10,10]\"/></hierarchy>"
+    )
+    fake_adb_factory(f"cat <<'XMLEOF'\n{xml}\nXMLEOF\n")
+    result = device_mod.DeviceHandler().adb_ui_dump({})
+    assert result["status"] == "ok"
+    # The full text stays in elements; only the report truncates.
+    assert result["output"]["elements"][0]["text"] == label
+    assert 'xxxxxxxxxx...truncated"' in result["output"]["report"]
+
+
+def test_ui_dump_omits_screen_line_when_wm_fails(fake_adb_factory):
+    fake_adb_factory(f"cat <<'XMLEOF'\n{UI_XML}XMLEOF\n")
+    result = device_mod.DeviceHandler().adb_ui_dump({})
+    assert result["status"] == "ok", result
+    # `wm size` answered with XML garbage → no screen line, no crash.
+    assert "screen:" not in result["output"]["report"]
 
 
 def test_ui_dump_ignores_trailing_tty_notice(fake_adb_factory):
@@ -84,7 +169,7 @@ def test_ui_dump_ignores_trailing_tty_notice(fake_adb_factory):
     result = device_mod.DeviceHandler().adb_ui_dump({})
     assert result["status"] == "ok", result
     assert result["output"]["package"] == "com.example.notes"
-    assert result["output"]["element_count"] == 3
+    assert result["output"]["element_count"] == 11
 
 
 def test_ui_dump_falls_back_to_two_step_when_tty_refused(fake_adb_factory):
