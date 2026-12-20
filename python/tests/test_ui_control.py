@@ -181,12 +181,113 @@ def test_ui_text_quotes_metacharacters_and_spends_spaces_as_percent_s(make_adb):
     assert _calls(log) == [["shell", "input", "text", "'it'\\''s%sok'"]]
 
 
-@pytest.mark.parametrize("text", ["", "line1\nline2", "line1\rline2", "nul\x00byte"])
-def test_ui_text_refuses_empty_multiline_and_nul(make_adb, text):
+@pytest.mark.parametrize("text", ["", "nul\x00byte", "esc\x1b[0m"])
+def test_ui_text_refuses_empty_nul_and_control_chars(make_adb, text):
     log = make_adb()
     out = device_mod.DeviceHandler().ui_text({"text": text})
     assert out["status"] == "error", out
     assert not _calls(log)
+
+
+def test_ui_text_names_offending_control_characters(make_adb):
+    log = make_adb()
+    out = device_mod.DeviceHandler().ui_text({"text": "a\x00b\x07c"})
+    assert out["status"] == "error"
+    assert "U+0000" in out["error"] and "U+0007" in out["error"]
+    assert not _calls(log)
+
+
+def test_ui_text_multiline_types_enter_and_tab(make_adb):
+    """WP3.5: newline → KEYCODE_ENTER, tab → KEYCODE_TAB, CRLF collapses."""
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_text({"text": "line1\nline2\tcol\r\nline3"})
+    assert out["status"] == "ok", out
+    assert _calls(log) == [
+        ["shell", "input", "text", "'line1'"],
+        ["shell", "input", "keyevent", "KEYCODE_ENTER"],
+        ["shell", "input", "text", "'line2'"],
+        ["shell", "input", "keyevent", "KEYCODE_TAB"],
+        ["shell", "input", "text", "'col'"],
+        ["shell", "input", "keyevent", "KEYCODE_ENTER"],
+        ["shell", "input", "text", "'line3'"],
+    ]
+
+
+def test_ui_text_dead_key_accents_travel_the_ascii_path(make_adb):
+    """WP3.2: é/ñ/ü type via `input text` as dead-key mark + base."""
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_text({"text": "café naïve"})
+    assert out["status"] == "ok", out
+    assert _calls(log) == [
+        ["shell", "input", "text", "'caf´e%sna¨ive'"],
+    ]
+    log = make_adb()
+    out = handler.ui_text({"text": "Ü"})
+    assert out["status"] == "ok", out
+    assert _calls(log) == [["shell", "input", "text", "'¨U'"]]
+
+
+def test_ui_text_dead_key_model_exhaustive():
+    """WP3.2: the payload plan decodes back to the exact requested text.
+
+    Every combination of %/space/accent chars for lengths 1-5, plus the
+    five accents, mirrors Android-MCP's device-model test.
+    """
+    import itertools
+
+    alphabet = ["%", "s", " ", "a", "´", "`", "^", "~", "¨", "e"]
+    for length in range(1, 6):
+        for combo in itertools.product(alphabet, repeat=length):
+            text = "".join(combo)
+            rewritten = device_mod._dead_key_rewrite(text)
+            if rewritten is None:
+                continue  # a non-compose-able char: the ADBKeyboard chain runs
+            # The rewrite can never create a literal %s that was not there.
+            plan = device_mod._text_plan(rewritten)
+            if plan is None:
+                continue  # unrepresentable %s: same refusal as before WP3
+            # The core invariant: each `input text` call decodes back to its
+            # segment of the rewrite, so the device composes mark+base into
+            # exactly the requested text.
+            decoded = "".join(
+                payload.replace("%s", " ") for payload in plan
+            )
+            assert decoded == rewritten
+
+
+def test_ui_text_dead_key_rewrite_never_creates_percent_s():
+    for char, mark in (("é", "´"), ("è", "`"), ("ê", "^"), ("ñ", "~"), ("ü", "¨")):
+        rewritten = device_mod._dead_key_rewrite(char)
+        assert rewritten is not None
+        assert rewritten == mark + rewritten[1]
+        assert "%s" not in rewritten
+
+
+def test_ui_text_non_ascii_still_needs_the_keyboard_for_cedilla(monkeypatch, tmp_path):
+    """ç/ß/å/ø/CJK/emoji are not compose-able: ADBKeyboard chain unchanged."""
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=False),
+        name="bin-adbk-missing-cedilla",
+    )
+    handler_result = _mcp_result("ui_text", {"text": "garçon"})
+    assert handler_result.isError is True
+    body = _body(handler_result)
+    assert body["reason"] == "non_ascii_no_fallback"
+    assert not _input_text_calls(_calls(log))
+
+
+def _script_adb_call(log_path: Path, body: str, name: str):
+    import stat as stat_mod
+
+    bin_dir = log_path.parent / name
+    bin_dir.mkdir(exist_ok=True)
+    adb = bin_dir / "adb"
+    adb.write_text("#!/bin/sh\n" + body)
+    adb.chmod(adb.stat().st_mode | stat_mod.S_IEXEC)
+    return bin_dir
 
 
 def test_ui_key_normalizes_names_and_accepts_numbers(make_adb):
@@ -675,39 +776,83 @@ def test_ui_text_percent_s_unrepresentable_is_structured_error(monkeypatch, tmp_
     assert _calls(log) == []
 
 
+# A state marker file the fake adb touches when it sees `ime enable`, so the
+# `ime list -s` poll observes the newly enabled IME (like a real device does).
+def _enable_marker(tmp_path: Path) -> str:
+    return str(tmp_path / "adbk-enabled-marker")
+
+
 def _adbkeyboard_body(
     *,
     installed: bool = True,
     enabled: bool = False,
     active: str = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
     broadcast_rc: int = 0,
+    broadcast_ack: bool = True,
     api: str | None = None,
+    enable_works: bool = True,
+    set_rc: int = 0,
+    disable_rc: int = 0,
+    connection: str | None = None,
+    enable_marker: str = "/nonexistent-adbk-marker",
 ) -> str:
-    ime_list = (
+    """A stateful fake adb for the ADBKeyboard flow (WP3).
+
+    `ime list -s -a` answers with every installed IME; `ime list -s` answers
+    with the enabled set, which grows once the fake saw `ime enable` (the
+    marker file, so the poll observes the change like a real device).
+    `am broadcast` prints the `Broadcast completed` ack unless
+    ``broadcast_ack=False``.
+    """
+    installed_list = (
+        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\n"
+        + ("com.android.adbkeyboard/.AdbIME\n" if installed else "")
+    )
+    enabled_list = (
+        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\n"
+        + ("com.android.adbkeyboard/.AdbIME\n" if enabled else "")
+    )
+    after_enable = (
         "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\n"
         "com.android.adbkeyboard/.AdbIME\n"
-        if enabled
-        else "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME\n"
     )
-    pm = "package:com.android.adbkeyboard\n" if installed else ""
+    if enable_works:
+        enable_effect = f'printf x >> "{enable_marker}"\n'
+    else:
+        enable_effect = "exit 1\n"
+    ack = "printf '%s\\n' 'Broadcast completed: result=0'\n" if broadcast_ack else ""
     api_branch = (
         f"  *\" getprop ro.build.version.sdk \"*) printf '%s\\n' '{api}' ;;\n"
         if api is not None else ""
     )
+    connection_lines = {
+        None: "",
+        "null": "    printf '%s\\n' '      mStartedInputConnection=null'\n",
+        "open": "    printf '%s\\n' '      mStartedInputConnection=IInputMethodWrapper@3'\n",
+    }[connection]
+    # The IME lists keep their real newlines: sh allows multi-line
+    # single-quoted arguments, and printf '%s' prints them verbatim.
     return (
         "case \" $* \" in\n"
-        f"  *\" ime list -s \"*) printf '%s' '{ime_list}' ;;\n"
-        f"  *\" pm list packages \"*) printf '%s' '{pm}' ;;\n"
-        f"  *\" settings get secure default_input_method \"*) printf '%s\\n' '{active}' ;;\n"
+        "  *\" ime list -s -a \"*) printf '%s' '" + installed_list + "' ;;\n"
+        "  *\" ime list -s \"*)\n"
+        f"    if [ -f \"{enable_marker}\" ]; then printf '%s' '{after_enable}'; "
+        f"else printf '%s' '{enabled_list}'; fi ;;\n"
+        "  *\" ime enable \"*) " + enable_effect + " exit 0 ;;\n"
+        "  *\" ime set \"*) exit " + str(set_rc) + " ;;\n"
+        "  *\" ime disable \"*) exit " + str(disable_rc) + " ;;\n"
+        "  *\" ime reset \"*) exit 0 ;;\n"
+        "  *\" settings get secure default_input_method \"*) printf '%s\\n' '"
+        + active + "' ;;\n"
         + api_branch
-        + "  *\" ime enable \"*) exit 0 ;;\n"
-        "  *\" ime set \"*) exit 0 ;;\n"
-        f"  *\" am broadcast \"*) exit {broadcast_rc} ;;\n"
+        + "  *\" am broadcast \"*) " + ack + "exit " + str(broadcast_rc) + " ;;\n"
         "  *\" dumpsys input_method \"*)\n"
         "    printf '%s\\n' '      mCurId=com.android.adbkeyboard/.AdbIME'\n"
         "    printf '%s\\n' '      mCurMethod=com.android.server.inputmethod.IInputMethodInvoker@1'\n"
         "    printf '%s\\n' '  mCurMethod=com.android.internal.inputmethod.IInputMethodSession$Stub$Proxy@2'\n"
-        "    printf '%s\\n' '      mInputShown=true' ;;\n"
+        "    printf '%s\\n' '      mInputShown=true'\n"
+        + connection_lines
+        + "    ;;\n"
         "  *) exit 0 ;;\n"
         "esac\n"
     )
@@ -720,10 +865,52 @@ def _input_text_calls(calls: list[list[str]]) -> list[list[str]]:
 def test_ui_text_non_ascii_uses_adbkeyboard_and_restores_ime(monkeypatch, tmp_path):
     log = _script_adb(
         monkeypatch, tmp_path,
-        _adbkeyboard_body(installed=True, enabled=True),
+        _adbkeyboard_body(installed=True, enabled=True,
+                          enable_marker=_enable_marker(tmp_path)),
         name="bin-adbk-enabled",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
+    assert result.isError is False, _body(result)
+    body = _body(result)
+    assert body["status"] == "ok"
+    assert body["output"]["via"] == "adbkeyboard"
+    assert body["output"]["chunks"] == 1
+    calls = _calls(log)
+    assert not _input_text_calls(calls)
+    # Already enabled: no ime enable, no ime disable afterwards.
+    assert not any(c[:3] == ["shell", "ime", "enable"] for c in calls)
+    assert not any(c[:3] == ["shell", "ime", "disable"] for c in calls)
+    set_idx = calls.index(
+        ["shell", "ime", "set", "com.android.adbkeyboard/.AdbIME"]
+    )
+    broadcast_idx = calls.index(
+        ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
+         "--es", "msg", "'ça'"]
+    )
+    restore_idx = calls.index([
+        "shell", "ime", "set",
+        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+    ])
+    assert set_idx < broadcast_idx < restore_idx
+    assert ["shell", "cmd", "clipboard", "set", "''"] not in calls
+    assert "clipboard_probe_error" not in body
+    assert "clipboard_probe_error" not in body["output"]
+    assert result.structuredContent is None
+
+
+def test_ui_text_non_ascii_disabled_adbkeyboard_is_enabled_and_restored(
+    monkeypatch, tmp_path
+):
+    """WP3.3: an installed-but-disabled ADBKeyboard is enabled, used, undone."""
+    previous = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+    marker = _enable_marker(tmp_path)
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=False, active=previous,
+                          enable_marker=marker),
+        name="bin-adbk-disabled",
+    )
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
@@ -737,47 +924,37 @@ def test_ui_text_non_ascii_uses_adbkeyboard_and_restores_ime(monkeypatch, tmp_pa
         ["shell", "ime", "set", "com.android.adbkeyboard/.AdbIME"]
     )
     broadcast_idx = calls.index(
-        ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
-         "--es", "msg", "'café'"]
+        ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT", "--es", "msg", "'ça'"]
     )
-    restore_idx = calls.index([
-        "shell", "ime", "set",
-        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
-    ])
-    assert enable_idx < set_idx < broadcast_idx < restore_idx
-    assert ["shell", "cmd", "clipboard", "set", "''"] not in calls
-    assert "clipboard_probe_error" not in body
-    assert "clipboard_probe_error" not in body["output"]
-    assert result.structuredContent is None
+    restore_idx = calls.index(["shell", "ime", "set", previous])
+    disable_idx = calls.index(["shell", "ime", "disable", "com.android.adbkeyboard/.AdbIME"])
+    assert enable_idx < set_idx < broadcast_idx < restore_idx < disable_idx
+    assert "warning" not in body["output"]
 
 
-def test_ui_text_non_ascii_disabled_adbkeyboard_reports_no_fallback(
+def test_ui_text_non_ascii_disabled_adbkeyboard_enable_failure_falls_back(
     monkeypatch, tmp_path
 ):
-    """A disabled IME is absent from `ime list -s` and must not be auto-enabled."""
+    """A failing `ime enable` falls through to the clipboard chain."""
     previous = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
     log = _script_adb(
         monkeypatch, tmp_path,
-        _adbkeyboard_body(installed=True, enabled=False, active=previous),
-        name="bin-adbk-disabled",
+        _adbkeyboard_body(installed=True, enabled=False, active=previous,
+                          enable_works=False),
+        name="bin-adbk-enable-fail",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
-    assert body["adbkeyboard_available"] is False
+    assert body["adbkeyboard_available"] is True
     assert body["clipboard_available"] is False
     assert body["clipboard_probe_error"] == "unknown"
-    assert body["remedy"] == "install_adbkeyboard"
-    # installed but disabled: the message must not claim it is missing outright
-    assert "ADBKeyboard is not installed or not enabled" in body["error"]
-    assert result.structuredContent == _structured_no_fallback()
     calls = _calls(log)
     assert not _input_text_calls(calls)
-    assert not any(c[:3] == ["shell", "ime", "enable"] for c in calls)
-    assert not any(c[:3] == ["shell", "ime", "set"] for c in calls)
-    assert not any("broadcast" in c for c in calls)
-    assert not any(c[:3] == ["shell", "pm", "list"] for c in calls)
+    assert ["shell", "ime", "enable", "com.android.adbkeyboard/.AdbIME"] in calls
+    # The IME was never selected and nothing was disabled afterwards.
+    assert not any(c[:3] == ["shell", "ime", "disable"] for c in calls)
 
 
 def test_ui_text_non_ascii_risky_characters_use_b64_broadcast(monkeypatch, tmp_path):
@@ -786,7 +963,7 @@ def test_ui_text_non_ascii_risky_characters_use_b64_broadcast(monkeypatch, tmp_p
         _adbkeyboard_body(installed=True, enabled=True),
         name="bin-adbk-b64",
     )
-    text = "café; it's"
+    text = "ça; it's"
     result = _mcp_result("ui_text", {"text": text})
     assert result.isError is False, _body(result)
     calls = _calls(log)
@@ -806,15 +983,15 @@ def test_ui_text_non_ascii_oreo_pie_uses_b64_broadcast(
         _adbkeyboard_body(installed=True, enabled=True, api=api),
         name=f"bin-adbk-api{api}",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is False, _body(result)
     calls = _calls(log)
-    encoded = base64.b64encode("café".encode("utf-8")).decode("ascii")
+    encoded = base64.b64encode("ça".encode("utf-8")).decode("ascii")
     assert ["shell", "getprop", "ro.build.version.sdk"] in calls
     assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_B64",
             "--es", "msg", f"'{encoded}'"] in calls
     assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
-            "--es", "msg", "'café'"] not in calls
+            "--es", "msg", "'ça'"] not in calls
 
 
 @pytest.mark.parametrize("api", ["29", "30"])
@@ -826,12 +1003,12 @@ def test_ui_text_non_ascii_modern_api_uses_text_broadcast(
         _adbkeyboard_body(installed=True, enabled=True, api=api),
         name=f"bin-adbk-api{api}",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is False, _body(result)
     calls = _calls(log)
     assert ["shell", "getprop", "ro.build.version.sdk"] in calls
     assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
-            "--es", "msg", "'café'"] in calls
+            "--es", "msg", "'ça'"] in calls
 
 
 def _structured_no_fallback(
@@ -859,7 +1036,7 @@ def test_ui_text_non_ascii_without_adbkeyboard_never_falls_back_to_input_text(
         _adbkeyboard_body(installed=False, enabled=False),
         name="bin-adbk-missing",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["status"] == "error"
@@ -876,7 +1053,7 @@ def test_ui_text_non_ascii_without_adbkeyboard_never_falls_back_to_input_text(
     # The clipboard probe ran (empty response => unavailable), but no text was
     # pushed there and KEYCODE_PASTE was not sent.
     assert ["shell", "cmd", "clipboard", "set", "''"] in calls
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] not in calls
     assert ["shell", "input", "keyevent", "279"] not in calls
 
 
@@ -890,7 +1067,7 @@ def test_ui_text_non_ascii_probe_transport_error_is_structured(
         raise asyncio.TimeoutError()
 
     monkeypatch.setattr(device_mod, "_adb_async", boom)
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["status"] == "error"
@@ -912,7 +1089,7 @@ def test_ui_text_non_ascii_sync_probe_timeout_is_structured(monkeypatch, tmp_pat
         raise device_mod.subprocess.TimeoutExpired("adb", 30)
 
     monkeypatch.setattr(device_mod, "_adb", boom)
-    out = device_mod.DeviceHandler().ui_text({"text": "café"})
+    out = device_mod.DeviceHandler().ui_text({"text": "ça"})
     assert out["status"] == "error"
     assert out["reason"] == "non_ascii_no_fallback"
     assert out["attempted"] == ["adbkeyboard", "clipboard"]
@@ -964,7 +1141,7 @@ def test_ui_text_non_ascii_clipboard_probe_works_below_api_29(monkeypatch, tmp_p
         _non_ascii_fallback_body(api="28", probe_stdout="clipboard set ok"),
         name="bin-api28-clipboard-ok",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
@@ -980,7 +1157,7 @@ def test_ui_text_non_ascii_clipboard_probe_works_below_api_29(monkeypatch, tmp_p
     assert not _input_text_calls(calls)
     assert not any("getprop" in c for c in calls)
     probe = ["shell", "cmd", "clipboard", "set", "''"]
-    set_text = ["shell", "cmd", "clipboard", "set", "'café'"]
+    set_text = ["shell", "cmd", "clipboard", "set", "'ça'"]
     paste = ["shell", "input", "keyevent", "279"]
     assert probe in calls
     assert set_text in calls
@@ -1012,7 +1189,7 @@ def test_ui_text_non_ascii_clipboard_probe_failures_report_no_fallback(
         ),
         name=f"bin-clipboard-probe-fail-{probe_rc}-{safe_name}",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["status"] == "error"
@@ -1043,7 +1220,7 @@ def test_ui_text_non_ascii_clipboard_probe_failures_report_no_fallback(
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert ["shell", "cmd", "clipboard", "set", "''"] in calls
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] not in calls
     assert ["shell", "input", "keyevent", "279"] not in calls
 
 
@@ -1057,7 +1234,7 @@ def test_ui_text_clipboard_probe_not_implemented_is_distinct(
         ),
         name="bin-clipboard-probe-not-impl",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert result.structuredContent == _structured_no_fallback(
@@ -1068,7 +1245,7 @@ def test_ui_text_clipboard_probe_not_implemented_is_distinct(
     assert "transport" not in body["error"]
     calls = _calls(log)
     assert ["shell", "cmd", "clipboard", "set", "''"] in calls
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] not in calls
 
 
 def test_ui_text_clipboard_probe_transport_failure_is_distinct(
@@ -1082,7 +1259,7 @@ def test_ui_text_clipboard_probe_transport_failure_is_distinct(
         ),
         name="bin-clipboard-probe-transport",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert result.structuredContent == _structured_no_fallback(
@@ -1095,7 +1272,7 @@ def test_ui_text_clipboard_probe_transport_failure_is_distinct(
     assert "clipboard-paste is not available" not in body["error"]
     calls = _calls(log)
     assert ["shell", "cmd", "clipboard", "set", "''"] in calls
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] not in calls
 
 
 def test_ui_text_non_ascii_clipboard_command_failure_does_not_paste(
@@ -1107,7 +1284,7 @@ def test_ui_text_non_ascii_clipboard_command_failure_does_not_paste(
                                  set_stderr="clipboard write failed"),
         name="bin-clipboard-set-fail",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
@@ -1132,7 +1309,7 @@ def test_ui_text_clipboard_set_unsupported_output_is_unavailable(
         ),
         name="bin-clipboard-set-unsupported",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
@@ -1147,7 +1324,7 @@ def test_ui_text_clipboard_set_unsupported_output_is_unavailable(
     )
     calls = _calls(log)
     assert not _input_text_calls(calls)
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] in calls
     assert ["shell", "input", "keyevent", "279"] not in calls
 
 
@@ -1175,11 +1352,11 @@ def test_ui_text_clipboard_probe_cached_per_serial_through_one_server(
         )
         return asyncio.run(caller(request)).root
 
-    assert call("serial-a", "café").isError is False
-    assert call("serial-a", "résumé").isError is False
-    assert call("serial-b", "naïve").isError is False
+    assert call("serial-a", "ça").isError is False
+    assert call("serial-a", "garçon").isError is False
+    assert call("serial-b", "garçonnet").isError is False
     # Switching back to serial-a reuses its cached probe for the session.
-    assert call("serial-a", "piñata").isError is False
+    assert call("serial-a", "garçonnet").isError is False
     calls = _calls(log)
 
     def probes(serial: str) -> list[list[str]]:
@@ -1195,15 +1372,15 @@ def test_ui_text_clipboard_probe_cached_per_serial_through_one_server(
     # sets the clipboard and pastes.
     assert len([
         c for c in calls
-        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'café'"]
+        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'ça'"]
     ]) == 1
     assert len([
         c for c in calls
-        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'résumé'"]
+        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'garçon'"]
     ]) == 1
     assert len([
         c for c in calls
-        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'piñata'"]
+        if c[:2] == ["-s", "serial-a"] and c[-3:] == ["clipboard", "set", "'garçonnet'"]
     ]) == 1
 
 
@@ -1227,8 +1404,8 @@ def test_ui_text_clipboard_probe_cache_invalidated_on_disconnect(
     )
     log = _script_adb(monkeypatch, tmp_path, body, name="bin-cache-disconnect")
     handler = device_mod.DeviceHandler()
-    assert handler.ui_text({"text": "café", "serial": "dev-1"})["status"] == "ok"
-    assert handler.ui_text({"text": "résumé", "serial": "dev-1"})["status"] == "ok"
+    assert handler.ui_text({"text": "ça", "serial": "dev-1"})["status"] == "ok"
+    assert handler.ui_text({"text": "garçon", "serial": "dev-1"})["status"] == "ok"
 
     def probes() -> int:
         return sum(
@@ -1238,7 +1415,7 @@ def test_ui_text_clipboard_probe_cache_invalidated_on_disconnect(
     assert probes() == 1
     state.write_text("List of devices attached\n\n")
     assert handler.adb_devices({})["status"] == "ok"
-    assert handler.ui_text({"text": "naïve", "serial": "dev-1"})["status"] == "ok"
+    assert handler.ui_text({"text": "garçonnet", "serial": "dev-1"})["status"] == "ok"
     assert probes() == 2
 
 
@@ -1263,13 +1440,13 @@ def test_ui_text_clipboard_probe_cache_invalidated_on_transport_error(
     )
     log = _script_adb(monkeypatch, tmp_path, body, name="bin-cache-transport")
     handler = device_mod.DeviceHandler()
-    assert handler.ui_text({"text": "café", "serial": "dev-1"})["status"] == "ok"
+    assert handler.ui_text({"text": "ça", "serial": "dev-1"})["status"] == "ok"
     fail_flag.write_text("1")
-    failed = handler.ui_text({"text": "résumé", "serial": "dev-1"})
+    failed = handler.ui_text({"text": "garçon", "serial": "dev-1"})
     assert failed["status"] == "error"
     assert failed["reason"] == "non_ascii_no_fallback"
     fail_flag.unlink()
-    assert handler.ui_text({"text": "naïve", "serial": "dev-1"})["status"] == "ok"
+    assert handler.ui_text({"text": "garçonnet", "serial": "dev-1"})["status"] == "ok"
     probes = [
         c for c in _calls(log) if c[-3:] == ["clipboard", "set", "''"]
     ]
@@ -1286,7 +1463,7 @@ def test_ui_text_adbkeyboard_broadcast_failure_restores_ime_and_reports(
                           broadcast_rc=1),
         name="bin-adbk-bcast-fail",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is True
     body = _body(result)
     assert body["status"] == "error"
@@ -1307,7 +1484,7 @@ def test_ui_text_adbkeyboard_broadcast_failure_restores_ime_and_reports(
     assert calls.index(["shell", "ime", "set", previous]) < calls.index(
         ["shell", "cmd", "clipboard", "set", "''"]
     )
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] not in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] not in calls
 
 
 def test_ui_text_adbkeyboard_broadcast_failure_falls_back_to_clipboard(
@@ -1339,7 +1516,7 @@ def test_ui_text_adbkeyboard_broadcast_failure_falls_back_to_clipboard(
         "esac\n",
         name="bin-adbk-bcast-fallback-clipboard",
     )
-    result = _mcp_result("ui_text", {"text": "café"})
+    result = _mcp_result("ui_text", {"text": "ça"})
     assert result.isError is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
@@ -1352,7 +1529,7 @@ def test_ui_text_adbkeyboard_broadcast_failure_falls_back_to_clipboard(
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert ["shell", "ime", "set", previous] in calls
-    assert ["shell", "cmd", "clipboard", "set", "'café'"] in calls
+    assert ["shell", "cmd", "clipboard", "set", "'ça'"] in calls
     assert ["shell", "input", "keyevent", "279"] in calls
 
 
@@ -1384,7 +1561,7 @@ def test_ui_text_non_ascii_cancellation_restores_ime_promptly(monkeypatch, tmp_p
 
     async def go():
         task = asyncio.create_task(
-            _run_tool("ui_text", {"text": "café"}, {"ui_text": handler.ui_text_async}, {})
+            _run_tool("ui_text", {"text": "ça"}, {"ui_text": handler.ui_text_async}, {})
         )
         await asyncio.sleep(0.25)
         started = time.monotonic()
@@ -1400,6 +1577,173 @@ def test_ui_text_non_ascii_cancellation_restores_ime_promptly(monkeypatch, tmp_p
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert ["shell", "ime", "set", previous] in calls
+
+
+def test_ui_text_long_text_is_broadcast_in_chunks(monkeypatch, tmp_path):
+    """WP3.3: a 1200-char text sends 3 ≤500-codepoint broadcasts, all acked."""
+    marker = _enable_marker(tmp_path)
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True, enable_marker=marker),
+        name="bin-adbk-chunks",
+    )
+    text = "ç" * 1200
+    result = _mcp_result("ui_text", {"text": text})
+    assert result.isError is False, _body(result)
+    body = _body(result)
+    assert body["output"]["chunks"] == 3
+    calls = _calls(log)
+    broadcasts = [c for c in calls if "broadcast" in c]
+    assert len(broadcasts) == 3
+    # 'ç' has no shell-risky characters and the API is unknown here, so the
+    # chunks travel as plain ADB_INPUT_TEXT payloads.
+    assert all(call[4] == "ADB_INPUT_TEXT" for call in broadcasts)
+    decoded = [c[-1].strip("'") for c in broadcasts]
+    assert "".join(decoded) == text
+    assert all(len(part) <= 500 for part in decoded)
+    # The IME is restored exactly once, after the last chunk.
+    restore_idx = calls.index([
+        "shell", "ime", "set",
+        "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME",
+    ])
+    assert restore_idx > calls.index(broadcasts[-1])
+
+
+def test_ui_text_broadcast_without_ack_is_a_failure(monkeypatch, tmp_path):
+    """WP3.3: adb exits 0 without `Broadcast completed` → the fallback chain."""
+    marker = _enable_marker(tmp_path)
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True, broadcast_ack=False,
+                          enable_marker=marker),
+        name="bin-adbk-noack",
+    )
+    result = _mcp_result("ui_text", {"text": "ça"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["reason"] == "non_ascii_no_fallback"
+    # The IME was still restored before the fallback ran.
+    calls = _calls(log)
+    assert ["shell", "ime", "set",
+            "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"] in calls
+
+
+def test_ui_text_no_previous_ime_restores_with_ime_reset(monkeypatch, tmp_path):
+    """WP3.3: with no previous IME the restore is `ime reset`, not `ime set`."""
+    marker = _enable_marker(tmp_path)
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=False, active="",
+                          enable_marker=marker),
+        name="bin-adbk-no-previous",
+    )
+    result = _mcp_result("ui_text", {"text": "ça"})
+    assert result.isError is False, _body(result)
+    calls = _calls(log)
+    assert ["shell", "ime", "reset"] in calls
+    assert not any(
+        c[:4] == ["shell", "ime", "set", "com.google"] for c in calls
+    )
+
+
+def test_ui_text_restore_failure_is_a_non_fatal_warning(monkeypatch, tmp_path):
+    """WP3: a failed IME restore is a `warning`, naming the manual fix."""
+    marker = _enable_marker(tmp_path)
+    body = _adbkeyboard_body(installed=True, enabled=True,
+                             enable_marker=marker)
+    body = body.replace("  *\" ime set \"*) exit 0 ;;",
+                        "  *\" ime set \"*) exit 1 ;;")
+    _script_adb(monkeypatch, tmp_path, body, name="bin-adbk-restore-fail")
+    result = _mcp_result("ui_text", {"text": "ça"})
+    # The set failure also failed typing → clipboard fallback; the restore
+    # warning must still surface in the result.
+    assert result.isError is True
+    body_json = _body(result)
+    assert "warning" in body_json
+    assert "ime set com.google.android.inputmethod.latin" in body_json["warning"]
+
+
+def test_ui_text_started_input_connection_null_is_not_ready(monkeypatch, tmp_path):
+    """WP3.4: mStartedInputConnection=null keeps polling; broadcast never sent."""
+    marker = _enable_marker(tmp_path)
+    log = _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True, connection="null",
+                          enable_marker=marker),
+        name="bin-adbk-conn-null",
+    )
+    result = _mcp_result("ui_text", {"text": "ça"})
+    assert result.isError is True
+    body = _body(result)
+    assert body["reason"] == "non_ascii_no_fallback"
+    calls = _calls(log)
+    assert not any("broadcast" in c for c in calls)
+    assert calls.count(["shell", "dumpsys", "input_method"]) > 1
+
+
+def test_ui_text_started_input_connection_absent_keeps_grace_path(
+    monkeypatch, tmp_path,
+):
+    """WP3.4: no mStartedInputConnection line at all → current behavior."""
+    marker = _enable_marker(tmp_path)
+    _script_adb(
+        monkeypatch, tmp_path,
+        _adbkeyboard_body(installed=True, enabled=True,
+                          enable_marker=marker),
+        name="bin-adbk-conn-absent",
+    )
+    result = _mcp_result("ui_text", {"text": "ça"})
+    assert result.isError is False, _body(result)
+    assert _body(result)["output"]["via"] == "adbkeyboard"
+
+
+def test_ui_text_clear_flag_clears_before_typing(make_adb):
+    """WP3.6: clear:true runs Ctrl+A (keycombination 113 29) before typing."""
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_text({"text": "abc", "clear": True})
+    assert out["status"] == "ok", out
+    assert out["output"]["cleared"] is True
+    calls = _calls(log)
+    assert calls[0] == ["shell", "input", "keycombination", "113", "29"]
+    assert calls[1] == ["shell", "input", "text", "'abc'"]
+
+
+def test_ui_text_clear_never_runs_when_the_text_is_untypeable(make_adb):
+    """WP3.6 ordering: validation happens before the clear."""
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    # %s splitting refuses this text via the guard; the direct call exercises
+    # the handler's own plan check. Either way the clear must not run first.
+    out = handler.ui_text({"text": "a\x00b", "clear": True})
+    assert out["status"] == "error"
+    assert ["shell", "input", "keycombination", "113", "29"] not in _calls(log)
+
+
+def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
+    """WP3.6: ui_clear_text; a keycombination refusal falls back to pairs."""
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    out = handler.ui_clear_text({})
+    assert out["status"] == "ok"
+    assert out["output"]["cleared_via"] == "ctrl_a"
+    assert _calls(log) == [["shell", "input", "keycombination", "113", "29"]]
+
+    log = make_adb(body=(
+        "#!/bin/sh\n"
+        f'for a in "$@"; do printf \'%s\\n\' "$a" >> "{log}"; done\n'
+        f'printf \'%s\\n\' __END__ >> "{log}"\n'
+        "if [ \"$3\" = keycombination ]; then echo 'Unknown command'; exit 0; fi\n"
+        "exit 0\n"
+    ))
+    out = handler.ui_clear_text({})
+    assert out["status"] == "ok"
+    assert out["output"]["cleared_via"] == "delete_pairs"
+    calls = _calls(log)
+    delete_calls = [c for c in calls if "keyevent" in c]
+    assert len(delete_calls) == 1
+    assert delete_calls[0][3:5] == ["67", "112"]
+    assert len(delete_calls[0]) - 3 == 400
 
 
 def test_ui_wait_for_missing_adb_is_structured_error(monkeypatch, tmp_path):

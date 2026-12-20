@@ -1723,44 +1723,76 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "ui_text",
         "description": (
-            "Type single-line text. Newlines/NUL are refused (use ui_key "
-            "KEYCODE_ENTER); spaces are sent as %s and the text is shell-quoted "
-            "so metacharacters stay literal. A literal `%s` in `text` is split "
-            "across separate `input text` calls so it is not turned into a space "
-            "(status error reason `percent_s_unrepresentable` if it cannot be "
-            "represented exactly). Pure ASCII uses `input text` only, with no "
-            "ADBKeyboard or clipboard probe. Non-ASCII fallback chain: (1) if "
+            "Type text into the focused field. ASCII text goes through "
+            "shell-quoted `input text`, spaces as %s; a literal `%s` is split "
+            "across separate `input text` calls so it is not turned into a "
+            "space (status error reason `percent_s_unrepresentable` if it "
+            "cannot be represented exactly). A newline types KEYCODE_ENTER "
+            "and a tab types KEYCODE_TAB (CRLF collapses to one Enter); "
+            "NUL and other control characters are refused, with the "
+            "offending codepoints named (reason `invalid_argument`). "
+            "Accented Latin that a keyboard dead key can compose (é è ê ñ ü "
+            "and their uppercase forms) is typed on the ASCII path as "
+            "mark+base; other non-ASCII text needs ADBKeyboard: (1) if "
             "ADBKeyboard (https://github.com/senzhk/ADBKeyBoard, package "
-            "com.android.adbkeyboard/.AdbIME) is installed and enabled it switches "
-            "to it, waits for the IME, broadcasts ADB_INPUT_TEXT (ADB_INPUT_B64 "
-            "on Oreo/Pie, API 26-28, or for shell-risky characters) and restores "
-            "the previous IME; (2) if ADBKeyboard is absent or its broadcast fails, "
-            "it probes `cmd clipboard set` on the device (never assumes support "
-            "from the API level; exit status and output are checked, and the "
-            "per-serial result is cached for the server session) and, only if the "
-            "probe succeeds, runs `cmd clipboard set` followed by `input keyevent "
-            "279` (KEYCODE_PASTE), overwriting the device clipboard and requiring "
-            "a focused editable field; (3) if neither is viable the call returns "
-            "isError with reason `non_ascii_no_fallback` and structuredContent "
-            "`{status, reason, attempted, adbkeyboard_available, "
-            "clipboard_available, clipboard_probe_error, remedy}` (the "
-            "`clipboard_probe_error` field is only present when clipboard-paste "
-            "is unavailable and the probe was attempted: `not_implemented` for "
-            "`No shell command implementation.`/unknown/not found-style output, "
-            "`transport` for an adb transport/timeout failure with remedy "
-            "`check_adb_connection_then_install_adbkeyboard`, and `unknown` for "
-            "any other probe failure; it is omitted when clipboard-paste works or "
-            "ADBKeyboard succeeds), naming only remedies that are "
-            "available. It never falls back to raw `input text` for non-ASCII. "
-            "`serial` selects the device (optional)."
+            "com.android.adbkeyboard/.AdbIME) is installed it is enabled if "
+            "needed and switched to, readiness is checked (including "
+            "mStartedInputConnection), the text is broadcast in chunks of at "
+            "most 500 code points (ADB_INPUT_TEXT, or ADB_INPUT_B64 on "
+            "Oreo/Pie, API 26-28, or for shell-risky characters; each "
+            "broadcast must answer `Broadcast completed`), and afterwards "
+            "the previous IME is restored (or `ime reset` when there was "
+            "none) and ADBKeyboard is disabled again if this call enabled "
+            "it — a failed restore is a non-fatal `warning` naming the "
+            "manual fix; (2) if ADBKeyboard is absent or its broadcast "
+            "fails, it probes `cmd clipboard set` on the device (never "
+            "assumes support from the API level; exit status and output "
+            "are checked, and the per-serial result is cached for the "
+            "server session) and, only if the probe succeeds, runs `cmd "
+            "clipboard set` followed by `input keyevent 279` "
+            "(KEYCODE_PASTE), overwriting the device clipboard and "
+            "requiring a focused editable field; (3) if neither is viable "
+            "the call returns isError with reason `non_ascii_no_fallback` "
+            "and structuredContent `{status, reason, attempted, "
+            "adbkeyboard_available, clipboard_available, "
+            "clipboard_probe_error, remedy}`. It never falls back to raw "
+            "`input text` for non-ASCII. `clear: true` first clears the "
+            "focused field (Ctrl+A via `input keycombination 113 29`, or "
+            "200 delete/forward-delete pairs as fallback) — the text is "
+            "validated before the clear, so untypeable text never wipes a "
+            "field. `serial` selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "text": {"type": "string", "description": "Text to type (single line)"},
+                "text": {
+                    "type": "string",
+                    "description": "Text to type; newlines type Enter, tabs type Tab",
+                },
+                "clear": {
+                    "type": "boolean",
+                    "description": "Clear the focused field before typing (default false)",
+                },
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["text"],
+        },
+    },
+    {
+        "name": "ui_clear_text",
+        "description": (
+            "Clear the focused editable field: `input keycombination 113 29` "
+            "(Ctrl+A, Android 12+) and, when the device refuses that "
+            "command, 200 delete+forward-delete pairs instead (batched if "
+            "the build rejects the long argv). Read-only nothing: it wipes "
+            "whatever the focused field holds. `serial` selects the device "
+            "(optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
         },
     },
     {
@@ -2420,6 +2452,7 @@ def create_server() -> Server:
         "ui_tap": device.ui_tap,
         "ui_swipe": device.ui_swipe,
         "ui_text": device.ui_text_async,
+        "ui_clear_text": device.ui_clear_text_async,
         "ui_key": device.ui_key,
         "ui_tap_text": device.ui_tap_text,
         "ui_tap_id": device.ui_tap_id,

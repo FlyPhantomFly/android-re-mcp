@@ -11,6 +11,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import unicodedata
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -377,7 +378,8 @@ def validate(tool: str, args: Any) -> dict:
             _int_arg(args, key, 0, UI_COORD_MAX, required=True)
         _int_arg(args, "duration_ms", 1, 60000)
     elif tool == "ui_text":
-        _text_arg(args, "text", required=True, single_line=True)
+        _text_arg(args, "text", required=True, control_chars=True)
+        _bool_arg(args, "clear")
     elif tool == "ui_key":
         _match(args, "key", _UI_KEYCODE, "KEYCODE_HOME, a bare key name like HOME, or a numeric keycode", required=True)
         key = args["key"]
@@ -434,7 +436,15 @@ def _number_arg(args: dict, key: str, lo: float, hi: float,
         raise GuardError(f"'{key}' must be {op} {lo} and <= {hi}")
 
 
-def _text_arg(args: dict, key: str, required: bool = False, single_line: bool = False) -> None:
+def _bool_arg(args: dict, key: str) -> None:
+    if key not in args or args[key] is None:
+        return
+    if not isinstance(args[key], bool):
+        raise GuardError(f"'{key}' must be a boolean")
+
+
+def _text_arg(args: dict, key: str, required: bool = False, single_line: bool = False,
+              control_chars: bool = False) -> None:
     if key not in args:
         if required:
             raise GuardError(f"'{key}' is required")
@@ -446,6 +456,41 @@ def _text_arg(args: dict, key: str, required: bool = False, single_line: bool = 
         raise GuardError(f"'{key}' must be a non-empty string")
     if "\x00" in value or (single_line and ("\n" in value or "\r" in value)):
         raise GuardError(f"'{key}' must not contain NUL" + (", newline or carriage return" if single_line else ""))
+    if control_chars:
+        report = control_char_report(value, allowed=("\n", "\t"))
+        if report is not None:
+            raise GuardError(
+                f"'{key}' contains control characters that cannot be typed "
+                f"through the keyboard: {report}. Use ui_key for Enter and Tab."
+            )
+
+
+def control_char_report(value: str, allowed: tuple[str, ...] = ()) -> "str | None":
+    """Name every Unicode Cc/Cs codepoint outside ``allowed``, deduplicated.
+
+    Lone surrogates (Cs) are refused before any encode — they cannot travel
+    through adb's argv as valid UTF-8. The report names at most 8 distinct
+    codepoints so one bad string cannot flood the error channel.
+    """
+    seen: list[str] = []
+    for ch in value:
+        if ch in allowed:
+            continue
+        if ch in seen:
+            continue
+        if unicodedata.category(ch) in ("Cc", "Cs"):
+            seen.append(ch)
+            if len(seen) >= 8:
+                break
+    if not seen:
+        return None
+    names = []
+    for ch in seen:
+        name = unicodedata.name(ch, "")
+        names.append(f"U+{ord(ch):04X} ({name.lower()})" if name else f"U+{ord(ch):04X}")
+    if len(seen) >= 8:
+        names.append("…")
+    return ", ".join(names)
 
 
 def _match(args: dict, key: str, pattern: re.Pattern, what: str, required: bool = False) -> None:

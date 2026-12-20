@@ -36,7 +36,8 @@ logger = logging.getLogger(__name__)
 
 from android_re_mcp.config import ui_resident_service, ui_untrusted_warning
 from android_re_mcp.guard import (
-    HBC_MODULES_PATTERN, UI_COORD_MAX, UI_KEYCODE_PATTERN, ui_key_name,
+    HBC_MODULES_PATTERN, UI_COORD_MAX, UI_KEYCODE_PATTERN, control_char_report,
+    ui_key_name,
 )
 from android_re_mcp.keycodes import KEYCODE_NAMES
 from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
@@ -3213,7 +3214,7 @@ class DeviceHandler:
                     try:
                         await self._adb_restore_ime_async(
                             serial, component, previous,
-                            enabled_by_us, was_disabled,
+                            switched or enabled_by_us, enabled_by_us,
                         )
                     except BaseException:  # noqa: BLE001 — keep original cancel
                         pass
@@ -3438,7 +3439,14 @@ class DeviceHandler:
         return await self._clear_text_async(args.get("serial"))
 
     def ui_text(self, args: dict) -> dict:
-        """Type single-line text via `adb shell input text`, ADBKeyboard, or clipboard paste."""
+        """Type text via `adb shell input text`, ADBKeyboard, or clipboard paste.
+
+        Newlines become KEYCODE_ENTER and tabs KEYCODE_TAB; control characters
+        are refused. Dead-key-compose-able accents travel the ASCII path as
+        mark+base; other non-ASCII text uses the ADBKeyboard/clipboard chain.
+        With `clear: true` the focused field is cleared first — validation
+        runs before anything is cleared, so untypeable text never wipes a field.
+        """
         if not _check_adb():
             return _missing_adb()
         serial = args.get("serial")
@@ -3446,31 +3454,61 @@ class DeviceHandler:
         if not isinstance(text, str) or not text:
             return _ui_error("ui_text", "'text' must be a non-empty string",
                              reason="invalid_argument")
-        if any(ch in text for ch in ("\x00", "\n", "\r")):
+        clear_requested = args.get("clear") is True
+        # WP3.5: CRLF (and a lone CR) collapse to one newline before the
+        # control-character check, so a Windows line ending types one ENTER.
+        normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
+        control = control_char_report(normalized_text, allowed=("\n", "\t"))
+        if control is not None:
             return _ui_error(
                 "ui_text",
-                "'text' must be a single line without NUL; use ui_key KEYCODE_ENTER for Enter",
+                "'text' contains control characters that cannot be typed "
+                f"through the keyboard: {control}",
                 reason="invalid_argument",
             )
-        if _non_ascii(text):
-            return self._adbkeyboard_type_sync(text, serial)
-        plan = _text_plan(text)
-        if plan is None:
-            return _ui_error(
-                "ui_text",
-                "text contains a literal %s sequence that cannot be represented "
-                "exactly by input text (reason=percent_s_unrepresentable)",
-                reason="percent_s_unrepresentable",
-            )
+        dead_key_text = _dead_key_rewrite(normalized_text)
+        if dead_key_text is not None:
+            plan_text = dead_key_text
+        else:
+            plan_text = normalized_text
+        # Validate the whole plan (including the %s split) before clearing:
+        # an untypeable text must never wipe a field (WP3.6 ordering).
+        for step_kind, value in _type_steps(plan_text):
+            if step_kind == "text":
+                if _text_plan(value) is None:
+                    return _ui_error(
+                        "ui_text",
+                        "text contains a literal %s sequence that cannot be represented "
+                        "exactly by input text (reason=percent_s_unrepresentable)",
+                        reason="percent_s_unrepresentable",
+                    )
+        if clear_requested:
+            cleared = self._clear_text_sync(serial, tool="ui_text")
+            if cleared.get("status") != "ok":
+                return cleared
+        if dead_key_text is None and _non_ascii(text):
+            return self._adbkeyboard_type_sync(normalized_text, serial)
         with self._sync_ui_lock:
-            for payload in plan:
-                result = self._input("text", _sh_quote(payload), serial=serial, tool="ui_text")
-                if result.get("status") != "ok":
-                    return result
+            calls = 0
+            for step_kind, value in _type_steps(plan_text):
+                if step_kind == "key":
+                    result = self._input("keyevent", value, serial=serial, tool="ui_text")
+                    if result.get("status") != "ok":
+                        return result
+                    continue
+                for payload in _text_plan(value):
+                    result = self._input("text", _sh_quote(payload), serial=serial,
+                                         tool="ui_text")
+                    if result.get("status") != "ok":
+                        return result
+                    calls += 1
+        output = {"text": text, "serial": serial or "(auto)", "calls": calls}
+        if clear_requested:
+            output["cleared"] = True
         return {
             "status": "ok",
             "tool": "ui_text",
-            "output": {"text": text, "serial": serial or "(auto)", "calls": len(plan)},
+            "output": output,
         }
 
     async def ui_text_async(self, args: dict) -> dict:
@@ -3482,33 +3520,62 @@ class DeviceHandler:
         if not isinstance(text, str) or not text:
             return _ui_error("ui_text", "'text' must be a non-empty string",
                              reason="invalid_argument")
-        if any(ch in text for ch in ("\x00", "\n", "\r")):
+        clear_requested = args.get("clear") is True
+        # WP3.5: CRLF (and a lone CR) collapse to one newline before the
+        # control-character check, so a Windows line ending types one ENTER.
+        normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
+        control = control_char_report(normalized_text, allowed=("\n", "\t"))
+        if control is not None:
             return _ui_error(
                 "ui_text",
-                "'text' must be a single line without NUL; use ui_key KEYCODE_ENTER for Enter",
+                "'text' contains control characters that cannot be typed "
+                f"through the keyboard: {control}",
                 reason="invalid_argument",
             )
-        if _non_ascii(text):
-            return await self._adbkeyboard_type_async(text, serial)
-        plan = _text_plan(text)
-        if plan is None:
-            return _ui_error(
-                "ui_text",
-                "text contains a literal %s sequence that cannot be represented "
-                "exactly by input text (reason=percent_s_unrepresentable)",
-                reason="percent_s_unrepresentable",
-            )
+        dead_key_text = _dead_key_rewrite(normalized_text)
+        if dead_key_text is not None:
+            plan_text = dead_key_text
+        else:
+            plan_text = normalized_text
+        for step_kind, value in _type_steps(plan_text):
+            if step_kind == "text":
+                if _text_plan(value) is None:
+                    return _ui_error(
+                        "ui_text",
+                        "text contains a literal %s sequence that cannot be represented "
+                        "exactly by input text (reason=percent_s_unrepresentable)",
+                        reason="percent_s_unrepresentable",
+                    )
+        if clear_requested:
+            cleared = await self._clear_text_async(serial, tool="ui_text")
+            if cleared.get("status") != "ok":
+                return cleared
+        if dead_key_text is None and _non_ascii(text):
+            return await self._adbkeyboard_type_async(normalized_text, serial)
         async with self._ui_guard():
-            for payload in plan:
-                result = await self._input_unlocked_async(
-                    "text", _sh_quote(payload), serial=serial, tool="ui_text",
-                )
-                if result.get("status") != "ok":
-                    return result
+            calls = 0
+            for step_kind, value in _type_steps(plan_text):
+                if step_kind == "key":
+                    result = await self._input_unlocked_async(
+                        "keyevent", value, serial=serial, tool="ui_text",
+                    )
+                    if result.get("status") != "ok":
+                        return result
+                    continue
+                for payload in _text_plan(value):
+                    result = await self._input_unlocked_async(
+                        "text", _sh_quote(payload), serial=serial, tool="ui_text",
+                    )
+                    if result.get("status") != "ok":
+                        return result
+                    calls += 1
+        output = {"text": text, "serial": serial or "(auto)", "calls": calls}
+        if clear_requested:
+            output["cleared"] = True
         return {
             "status": "ok",
             "tool": "ui_text",
-            "output": {"text": text, "serial": serial or "(auto)", "calls": len(plan)},
+            "output": output,
         }
 
     def ui_key(self, args: dict) -> dict:
