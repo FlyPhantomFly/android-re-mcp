@@ -1730,6 +1730,12 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
     assert out["status"] == "ok"
     assert out["output"]["cleared_via"] == "ctrl_a"
     assert _calls(log) == [["shell", "input", "keycombination", "113", "29"]]
+    # serial passthrough (WP3.6).
+    log = make_adb()
+    out = handler.ui_clear_text({"serial": "emu-9"})
+    assert out["status"] == "ok", out
+    assert _calls(log) == [["-s", "emu-9", "shell", "input",
+                            "keycombination", "113", "29"]]
 
     log = make_adb(body=(
         "#!/bin/sh\n"
