@@ -371,7 +371,7 @@ def node_matches(
     class_name: Optional[str] = None,
     exact: bool = True,
 ) -> bool:
-    """Selector matching shared by ui_find / ui_tap_selector / ui_scroll_to.
+    """Selector matching shared by ui_tap_selector / ui_scroll_to.
 
     `text` keeps the legacy meaning of ui_tap_text/ui_wait_for: it matches
     the node's text OR its content-desc. Every given criterion ANDs; any
@@ -443,7 +443,7 @@ def find_nodes(
 
 
 def element_name(node: UiNode) -> str:
-    """A human label for a node (ui_find's `name` field).
+    """A human label for a node (ui_tap_selector's `name` field).
 
     The node's own text or desc wins; otherwise the joined text/desc/hint of
     its descendants, first skipping nested actionable subtrees (a button's
@@ -538,11 +538,11 @@ def is_tappable(root: UiNode, node: UiNode) -> bool:
 # ── dead-key accent composition (WP3.2) ──────────────────────────────────
 
 _DEAD_KEY_MARKS = {
-    0x0300: "`",   # grave
-    0x0301: "´",   # acute
-    0x0302: "^",   # circumflex
-    0x0303: "~",   # tilde
-    0x0308: "¨",   # umlaut/diaeresis
+    0x0300: "\u0300",   # combining grave (dead-key grave)
+    0x0301: "\u0301",   # combining acute (dead-key acute)
+    0x0302: "\u0302",   # combining circumflex
+    0x0303: "\u0303",   # combining tilde
+    0x0308: "\u0308",   # combining diaeresis
 }
 
 
@@ -550,9 +550,13 @@ def compose_dead_key(char: str) -> Optional[str]:
     """Rewrite one character as `mark + base` for the dead-key input path.
 
     A char is compose-able when its NFD form is exactly one ASCII letter
-    plus one of the five marks Android keyboard dead keys produce
-    (grave, acute, circumflex, tilde, diaeresis). Returns the `mark + base`
-    string, or None when the char cannot be typed that way.
+    plus one of the five marks Android's virtual keyboard dead keys produce
+    (combining grave, acute, circumflex, tilde, diaeresis). Returns the
+    `mark + base` string — the COMBINING character first, the base letter
+    second: Android 16's `input text` composes that pair (verified live)
+    and crashes on the accent SIGN characters (U+00B4 etc. are not in the
+    virtual keyboard's key character map). None when the char cannot be
+    typed that way.
     """
     if ord(char) < 128:
         return None  # ASCII never needs composing
@@ -566,5 +570,5 @@ def compose_dead_key(char: str) -> Optional[str]:
     if code not in _DEAD_KEY_MARKS:
         return None
     # The rewrite must never create the `%s` two-char sequence that
-    # `input text` turns into a space; a mark is never "%".
+    # `input text` turns into a space; a combining mark is never "%".
     return _DEAD_KEY_MARKS[code] + base

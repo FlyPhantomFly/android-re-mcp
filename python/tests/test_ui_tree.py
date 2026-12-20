@@ -221,6 +221,14 @@ def test_multi_window_xml_parses_windows_and_elements():
     assert roots[1].window["pkg"] == "com.google.android.inputmethod.latin"
 
 
+def test_package_key_comes_from_the_focused_window():
+    """WP2 compat: `package` stays the focused window's when windows exist."""
+    result, roots = _parse_ui_xml(MULTI_WINDOW_XML, "test")
+    # MULTI_WINDOW_XML's focused window is com.example.notes; the systemui
+    # window parses later (its nodes would otherwise win "first package").
+    assert result["package"] == "com.example.notes"
+
+
 def test_degraded_xml_reports_a_single_window():
     result, roots = _parse_ui_xml(DEGRADED_XML, "test")
     assert result["degraded"] is True

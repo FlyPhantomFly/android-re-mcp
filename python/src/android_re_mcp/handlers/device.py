@@ -861,9 +861,20 @@ def _parse_ui_xml(xml_text: str, tool: str) -> tuple[dict, "uitree.UiNode | None
             if node_el.tag == "node":
                 roots.append(uitree.build_nodes(node_el, None, None, nodes))
 
-    package = next(
-        (node.package for node in nodes if node.package), None,
-    )
+    package = None
+    if windows_meta:
+        # WP2 compat: the old single-window `package` key comes from the
+        # focused window (its window comes first in z-order for overlays,
+        # so the first parsed node may belong to systemui).
+        focused = next(
+            (w for w in windows_meta if w.get("focused")), None,
+        ) or next((w for w in windows_meta if w.get("active")), None)
+        if focused and focused.get("pkg"):
+            package = focused["pkg"]
+    if package is None:
+        package = next(
+            (node.package for node in nodes if node.package), None,
+        )
     elements = [node.element() for node in nodes if uitree.interesting(node)]
 
     result = {
@@ -1206,16 +1217,20 @@ class DeviceHandler:
             start = offset
         elif data:
             start = max(offset, tail_start)
-        # Never split a codepoint: back the cut off to a UTF-8 boundary.
-        for back in range(0, 4):
+        # Never split a codepoint: back the cut off to a UTF-8 boundary. An
+        # offset landing mid-sequence (the caller's cursor between bytes)
+        # can leave a continuation byte first, where no non-empty prefix
+        # decodes — serve nothing rather than split the codepoint.
+        served = b""
+        for back in range(0, min(4, len(data)) + 1):
+            candidate = data[:len(data) - back]
             try:
-                data[:len(data) - back].decode("utf-8", "strict")
-                if back:
-                    data = data[:len(data) - back]
+                candidate.decode("utf-8", "strict")
+                served = candidate
                 break
             except UnicodeDecodeError:
                 continue
-        return data, start
+        return served, start
 
     def _shell_output(self, args: dict) -> dict:
         if not _check_adb():
@@ -1418,15 +1433,20 @@ class DeviceHandler:
         proc = _adb("disconnect", address)
         raw = ((proc.stdout or "") + (proc.stderr or "")).strip()
         lowered = raw.lower()
-        # Absence of the peer is not an error: adb's shapes pass through.
+        # Absence of the peer is not an error: adb's shapes pass through
+        # (`no such peer` on most builds, `no such device` on this one —
+        # which exits 1). A zero exit or a known absence shape is ok;
+        # `adb_disconnect_failed` fires on non-zero exit with an
+        # unrecognized output.
         known_shapes = (
             lowered.startswith("disconnected"),
             "no such peer" in lowered,
+            "no such device" in lowered,
             lowered.startswith("cannot connect to"),
             lowered.startswith("already disconnected"),
             raw == "",
         )
-        if proc.returncode == 0 and known_shapes:
+        if proc.returncode == 0 or any(known_shapes):
             return {
                 "status": "ok",
                 "tool": "adb_transport",
@@ -3277,14 +3297,11 @@ class DeviceHandler:
         return info
 
     def _screen_rect(self, serial: Optional[str]) -> "tuple[int, int, int, int] | None":
-        """(0, 0, W, H) from `wm size` for visible_only filtering, or None."""
-        try:
-            proc = _adb("shell", "wm", "size", serial=serial, timeout=10)
-            size = _parse_wm_size(proc.stdout)
-        except Exception:  # noqa: BLE001 — filtering is best-effort
+        """(0, 0, W, H) from the cached screen info, for visibility checks."""
+        info = self._screen_info(serial)
+        if not info:
             return None
-        if not size:
-            return None
+        size = info.split(" ")[0]
         width, _, height = size.partition("x")
         try:
             return (0, 0, int(width), int(height))
@@ -4526,8 +4543,13 @@ class DeviceHandler:
     def _clear_text_sync(self, serial: Optional[str], tool: str = "ui_clear_text") -> dict:
         """Clear the focused field: Ctrl+A, then the delete-pair fallback."""
         with self._sync_ui_lock:
-            proc = _adb("shell", "input", "keycombination", "113", "29",
-                        serial=serial, timeout=30)
+            try:
+                proc = _adb("shell", "input", "keycombination", "113", "29",
+                            serial=serial, timeout=30)
+            except subprocess.TimeoutExpired:
+                return _ui_error(tool, "adb timed out while clearing the field "
+                                 "(reason=clear_text_failed)",
+                                 reason="clear_text_failed")
             output = ((proc.stdout or "") + (proc.stderr or ""))
             if proc.returncode == 0 and "unknown command" not in output.lower():
                 return {
@@ -4573,8 +4595,13 @@ class DeviceHandler:
     async def _clear_text_async(self, serial: Optional[str],
                                 tool: str = "ui_clear_text") -> dict:
         async with self._ui_guard():
-            proc = await _adb_async("shell", "input", "keycombination", "113", "29",
-                                    serial=serial, timeout=30)
+            try:
+                proc = await _adb_async("shell", "input", "keycombination",
+                                        "113", "29", serial=serial, timeout=30)
+            except asyncio.TimeoutError:
+                return _ui_error(tool, "adb timed out while clearing the field "
+                                 "(reason=clear_text_failed)",
+                                 reason="clear_text_failed")
             output = ((proc.stdout or "") + (proc.stderr or ""))
             if proc.returncode == 0 and "unknown command" not in output.lower():
                 return {
@@ -5488,7 +5515,6 @@ class DeviceHandler:
                 class_name=class_name, exact=exact,
             )
             if not nodes:
-                scrolls += 0  # nothing found yet: keep the counter for swipes
                 found = None
             else:
                 # A match whose bounds reach the screen is the goal;

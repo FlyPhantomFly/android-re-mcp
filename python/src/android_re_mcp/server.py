@@ -3297,6 +3297,11 @@ _STRUCTURED_RESULT_KEYS = (
     "clipboard_available",
     "clipboard_probe_error",
     "remedy",
+    # ui_tap_selector's ambiguity candidates and the shell-slot list.
+    "candidates",
+    "match_count",
+    "running",
+    "scrolls",
 )
 
 

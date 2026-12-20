@@ -221,12 +221,12 @@ def test_ui_text_dead_key_accents_travel_the_ascii_path(make_adb):
     out = handler.ui_text({"text": "café naïve"})
     assert out["status"] == "ok", out
     assert _calls(log) == [
-        ["shell", "input", "text", "'caf´e%sna¨ive'"],
+        ["shell", "input", "text", "'caf\u0301e%sna\u0308ive'"],
     ]
     log = make_adb()
     out = handler.ui_text({"text": "Ü"})
     assert out["status"] == "ok", out
-    assert _calls(log) == [["shell", "input", "text", "'¨U'"]]
+    assert _calls(log) == [["shell", "input", "text", "'\u0308U'"]]
 
 
 def test_ui_text_dead_key_model_exhaustive():
@@ -237,7 +237,8 @@ def test_ui_text_dead_key_model_exhaustive():
     """
     import itertools
 
-    alphabet = ["%", "s", " ", "a", "´", "`", "^", "~", "¨", "e"]
+    alphabet = ["%", "s", " ", "a", "\u0301", "\u0300", "\u0302", "\u0303",
+                "\u0308", "e"]
     for length in range(1, 6):
         for combo in itertools.product(alphabet, repeat=length):
             text = "".join(combo)
@@ -258,7 +259,8 @@ def test_ui_text_dead_key_model_exhaustive():
 
 
 def test_ui_text_dead_key_rewrite_never_creates_percent_s():
-    for char, mark in (("é", "´"), ("è", "`"), ("ê", "^"), ("ñ", "~"), ("ü", "¨")):
+    for char, mark in (("é", "\u0301"), ("è", "\u0300"), ("ê", "\u0302"),
+                       ("ñ", "\u0303"), ("ü", "\u0308")):
         rewritten = device_mod._dead_key_rewrite(char)
         assert rewritten is not None
         assert rewritten == mark + rewritten[1]
@@ -1778,6 +1780,11 @@ def test_ui_tap_selector_ambiguity_lists_candidates(make_adb):
     assert len(out["candidates"]) == 2
     assert out["candidates"][0]["text"] == "Item"
     assert all("bounds" in c and "name" in c for c in out["candidates"])
+    # structuredContent carries the candidates through _run_tool.
+    result = _mcp_result("ui_tap_selector", {"text": "Item"})
+    assert result.isError is True
+    assert result.structuredContent.get("reason") == "ui_element_ambiguous"
+    assert len(result.structuredContent.get("candidates", [])) == 2
 
 
 def test_ui_tap_selector_zero_matches_is_not_found(make_adb):

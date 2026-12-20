@@ -228,6 +228,28 @@ def test_transport_disconnect_absence_is_ok(adb_script):
     assert result["output"]["raw"].startswith("error: no such peer")
 
 
+def test_transport_disconnect_no_such_device_shape_is_ok(adb_script):
+    """This build's absence shape is `error: no such device` (seen live)."""
+    adb_script({"disconnect 10.255.255.9:5555":
+                "error: no such device '10.255.255.9:5555'\n"})
+    result = device_mod.DeviceHandler().adb_transport(
+        {"action": "disconnect", "address": "10.255.255.9:5555"},
+    )
+    assert result["status"] == "ok"
+    assert result["output"]["raw"].startswith("error: no such device")
+
+
+def test_transport_disconnect_absence_with_nonzero_exit_is_ok(adb_script):
+    """This build exits 1 on `no such device` — still an absence shape."""
+    adb_script({"disconnect 10.255.255.9:5555":
+                "error: no such device '10.255.255.9:5555'\n"},
+               rc={"disconnect 10.255.255.9:5555": 1})
+    result = device_mod.DeviceHandler().adb_transport(
+        {"action": "disconnect", "address": "10.255.255.9:5555"},
+    )
+    assert result["status"] == "ok"
+
+
 def test_transport_disconnect_unknown_output_is_an_error(adb_script):
     adb_script({"disconnect 10.0.0.9:5555": "something unrecognized\n"}, rc={"disconnect 10.0.0.9:5555": 1})
     result = device_mod.DeviceHandler().adb_transport(

@@ -89,6 +89,33 @@ public final class UiDumpService {
             }
         });
         UiAutomation automation = wrapper.getUiAutomation();
+        // Window enumeration (getWindows) only answers when the service
+        // info carries FLAG_RETRIEVE_INTERACTIVE_WINDOWS; the shell wrapper
+        // connects without it, so re-set the service info with the flag
+        // added (the real class lives in android.accessibilityservice and
+        // has no copy constructor at API 36, so the fields are copied).
+        try {
+            android.accessibilityservice.AccessibilityServiceInfo info =
+                    automation.getServiceInfo();
+            if (info == null) {
+                info = new android.accessibilityservice.AccessibilityServiceInfo();
+                info.eventTypes = android.view.accessibility.AccessibilityEvent
+                        .TYPE_WINDOW_STATE_CHANGED
+                        | android.view.accessibility.AccessibilityEvent
+                                .TYPE_WINDOW_CONTENT_CHANGED;
+                info.feedbackType = android.accessibilityservice
+                        .AccessibilityServiceInfo.FEEDBACK_GENERIC;
+                info.notificationTimeout = 100;
+            }
+            info.flags |= android.accessibilityservice.AccessibilityServiceInfo
+                    .FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            // FLAG_INCLUDE_NOT_IMPORTANT_VIEWS is deliberately NOT added:
+            // the wrapper's own service info keeps the v1 view population
+            // (adding it tripled Settings' node count and the warm latency).
+            automation.setServiceInfo(info);
+        } catch (Throwable exc) {
+            // Window enumeration degrades to the single active window.
+        }
 
         while (true) {
             Socket socket = server.accept();
@@ -267,15 +294,21 @@ public final class UiDumpService {
     }
 
     private static void appendNode(StringBuilder xml, AccessibilityNodeInfo node, int index) {
-        // Freshness: a node without a view id is a virtual node (Chromium,
+        // Freshness: nodes without a view id are virtual nodes (Chromium,
         // Compose). Content-changed events are throttled, so the framework
-        // cache may still serve the old data; refresh() is the only re-fetch.
+        // cache may still serve stale text; refresh() is the only re-fetch.
         // (UiAutomation exposes no clearCache equivalent — this pass is the
-        // mitigation.) On a failed refresh, retry once, then dump the cached
-        // state and mark the node stale="true" (informational only).
+        // mitigation.) The refresh targets nodes with no view id AND no
+        // children: content lives on virtual leaves, while container
+        // structure changes arrive as window-content events the next dump
+        // reflects anyway — and a binder round trip per container node put
+        // the warm dump past the latency budget. On a failed refresh, retry
+        // once, then dump the cached state and mark the node stale="true"
+        // (informational only).
         boolean stale = false;
         String viewIdEarly = node.getViewIdResourceName();
-        if (viewIdEarly == null || viewIdEarly.isEmpty()) {
+        if ((viewIdEarly == null || viewIdEarly.isEmpty())
+                && node.getChildCount() == 0) {
             boolean ok;
             try {
                 ok = node.refresh();
@@ -305,7 +338,8 @@ public final class UiDumpService {
                 .append("\" text=\"").append(attr(text != null ? text.toString() : null))
                 .append("\" class=\"").append(attr(cls != null ? cls.toString() : "android.view.View"))
                 .append("\" package=\"").append(attr(pkg != null ? pkg.toString() : null))
-                .append("\" content-desc=\"").append(attr(desc != null ? desc.toString() : null));
+                .append("\" content-desc=\"").append(attr(desc != null ? desc.toString() : null))
+                .append("\"");
         if (node.isClickable()) xml.append(" clickable=\"true\"");
         if (node.isLongClickable()) xml.append(" long-clickable=\"true\"");
         if (node.isCheckable()) xml.append(" checkable=\"true\"");
@@ -335,7 +369,7 @@ public final class UiDumpService {
         }
         xml.append(" bounds=\"[").append(bounds.left).append(",").append(bounds.top)
                 .append("][").append(bounds.right).append(",").append(bounds.bottom)
-                .append("\"]");
+                .append("]\"");
         int children = node.getChildCount();
         if (children == 0) {
             xml.append("/>\n");
