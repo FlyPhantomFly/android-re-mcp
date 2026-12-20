@@ -259,10 +259,14 @@ def test_ui_tool_arguments():
     refused("ui_swipe", {"x1": "0", "y1": 0, "x2": 1, "y2": 1})
 
     guard.validate("ui_text", {"text": "hello world"})
-    refused("ui_text", {"text": ""})
-    refused("ui_text", {"text": "a\nb"})
-    refused("ui_text", {"text": "a\rb"})
+    guard.validate("ui_text", {"text": "a\nb"})  # D1: newline types Enter
+    guard.validate("ui_text", {"text": "a\tb"})
+    guard.validate("ui_text", {"text": "a\r\nb"})  # CRLF collapses to one Enter
+    guard.validate("ui_text", {"text": "a\rb"})  # a lone CR collapses too
     refused("ui_text", {"text": "a\x00b"})
+    refused("ui_text", {"text": "a\x07b"})  # other control characters refused
+    refused("ui_text", {"clear": "yes"})
+    guard.validate("ui_text", {"text": "x", "clear": True})
 
     for key in ("KEYCODE_HOME", "HOME", "4", "KEYCODE_VOLUME_UP"):
         guard.validate("ui_key", {"key": key})

@@ -31,6 +31,13 @@ _SUBPROCESS_CALLS = {"run", "call", "check_call", "check_output", "Popen"}
 
 # (tool, argument, value, argv fragment) — a list fragment must appear as an
 # exact subsequence; a string fragment must be a substring of one element.
+# A minimal valid PNG for scrcpy_screenshot's fake capture (IHDR 4x3).
+_MIN_PNG = (
+    b"\x89PNG\r\n\x1a\n"
+    + b"\x00\x00\x00\x0dIHDR\x00\x00\x00\x04\x00\x00\x00\x03\x08\x02\x00\x00\x00"
+    + b"\x00\x00\x00\x00IEND\xaeB`\x82"
+)
+
 CASES = [
     ("adb_shell", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("adb_install", "serial", "emulator-5", ["-s", "emulator-5"]),
@@ -45,6 +52,7 @@ CASES = [
     ("scrcpy_start", "record_file", "/x/rec.mp4", ["--record", "/x/rec.mp4"]),
     ("scrcpy_start", "no_display", True, ["--no-display"]),
     ("scrcpy_screenshot", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("scrcpy_screenshot", "display_id", 2, ["exec-out", "screencap", "-d", "2", "-p"]),
     ("ui_tap", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("ui_swipe", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("ui_swipe", "duration_ms", 150,
@@ -54,6 +62,7 @@ CASES = [
     ("ui_tap_text", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("ui_tap_id", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("ui_wait_for", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("ui_text", "clear", True, ["input", "keycombination", "113", "29"]),
     ("native_disasm", "n_instructions", 7, "pd 7 @ sym.main"),
     ("native_disasm", "mode", "graph", "agf @ sym.main"),
     ("native_disasm", "mode", "pseudocode", "pdg @ sym.main"),
@@ -101,6 +110,7 @@ PROP_EXEMPT = {
     "apk_path", "command", "remote", "local", "so_path", "target", "output_path", "pem_path",
     "x", "y", "x1", "y1", "x2", "y2", "text", "key", "resource_id",
     "nth", "timeout_s", "interval_ms",
+    "desc", "class_name",  # ui match criteria: they select dumps, not argv
 }
 
 # Other tools whose handler path reaches subprocess, each with the reason it
@@ -131,6 +141,17 @@ EXEMPT_ARGV = {
     "proxypin_status": "same bridge: adb pidof/dumpsys + MCP over HTTP (test_proxypin)",
     "proxypin_tools": "same bridge: MCP tools/list over HTTP (test_proxypin)",
     "proxypin_call": "same bridge: arguments validated against the live schema, then MCP over HTTP (test_proxypin)",
+    "adb_transport": "adb argv per action (connect/disconnect/tcpip/usb/devices/mdns) is proven by "
+                     "the argv-log assertions in test_adb_transport.py",
+    "ui_clear_text": "the keycombination argv is proven by test_ui_control.py::test_ui_clear_text_*",
+    "ui_tap_selector": "dump+tap argv proven by test_ui_control.py::test_ui_tap_selector_*; "
+                       "criteria args select tree matches, not argv",
+    "ui_wait_idle": "no argv beyond the shared dump command; timeout_s/match_percentage/interval_ms "
+                    "pace the poll loop (behavior tests in test_ui_control.py)",
+    "ui_wait_for": "the dump argv is shared with adb_ui_dump's CASE row; the new desc/class_name/nth "
+                   "criteria select matches in the parsed tree (test_ui_control.py)",
+    "adb_send_intent": "the am argv (quoting, extras typing, flag combining) is proven by the argv-log "
+                       "assertions in test_send_intent.py",
     "rasp_identify": "positional only",
     "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
                         "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "
@@ -233,7 +254,10 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
 
         def fake_adb(*args, serial=None, timeout=120):  # noqa: ARG001
             cmd = ["adb"] + (["-s", serial] if serial else []) + list(args)
-            calls["argv"] = cmd
+            # Multi-call flows (ui_text clear, the two-step dump fallback)
+            # concatenate: every fragment check still finds its own
+            # contiguous call.
+            calls["argv"] = calls.get("argv", []) + cmd
             if "dump" in args or "cat" in args:
                 return SimpleNamespace(returncode=0, stdout=_UI_XML, stderr="")
             return SimpleNamespace(returncode=0, stdout="Success", stderr="")
@@ -263,7 +287,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
 
         def fake_run(cmd, **kwargs):
             calls["argv"] = cmd
-            return SimpleNamespace(returncode=0, stdout=b"\x89PNG-fake", stderr=b"")
+            return SimpleNamespace(returncode=0, stdout=_MIN_PNG, stderr=b"")
 
         monkeypatch.setattr(device_mod.subprocess, "run", fake_run)
     elif tool == "native_disasm":
@@ -356,8 +380,11 @@ def pem_file(tmp_path):
 def _call(tool: str, args: dict, monkeypatch, so_file, pem_file) -> tuple[dict, list]:
     calls: dict = {}
     _prepare(tool, monkeypatch, calls)
-    resolved = {key: str(value).replace("{SO}", str(so_file)).replace("{PEM}", str(pem_file))
-                for key, value in args.items()}
+    resolved = {
+        key: (value.replace("{SO}", str(so_file)).replace("{PEM}", str(pem_file))
+              if isinstance(value, str) else value)
+        for key, value in args.items()
+    }
     result = getattr(_CLASSES[tool](), tool)(resolved)
     return result, calls.get("argv", [])
 
@@ -411,7 +438,7 @@ def test_adb_shell_command_arrives_as_one_argument(monkeypatch):
 
     result = handler.adb_shell({"command": "echo a; b"})
     assert result["status"] == "ok", result
-    assert calls["argv"][2] == "echo a; b"  # the operator survives as data, not as syntax
+    assert calls["argv"][-1] == "echo a; b"  # the operator survives as data, not as syntax
 
 
 # ── guards ────────────────────────────────────────────────────────────────

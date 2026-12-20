@@ -198,7 +198,9 @@ def test_ui_dump_survives_malformed_xml(fake_adb_factory):
 
 
 def test_ui_dump_missing_adb(monkeypatch, tmp_path):
-    monkeypatch.setenv("PATH", str(tmp_path))  # no adb anywhere
+    # Simulate a host with no adb at all (the SDK fallback would find one).
+    monkeypatch.setattr(device_mod, "adb_resolution", lambda: (None, "missing"))
+    monkeypatch.setattr(device_mod, "find_adb", lambda: None)
     result = device_mod.DeviceHandler().adb_ui_dump({})
     assert result["status"] == "missing_tool"
 

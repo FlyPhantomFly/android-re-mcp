@@ -67,6 +67,12 @@ _ADDRESS = re.compile(
     r"(?:[A-Za-z0-9._\-]+:[0-9]{1,5})"
 )
 _MDNS_SERVICE_MARKERS = ("._adb-tls-connect._tcp", "._adb._tcp")
+# adb_send_intent's component and data-URI shapes.
+_INTENT_COMPONENT = re.compile(r"[A-Za-z0-9_.$]+/[A-Za-z0-9_.$]+")
+_URI_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*:")
+_INTENT_EXTRA_TYPE_NAMES = frozenset(
+    ("string", "int", "long", "float", "double", "boolean"),
+)
 _REMOTE_PATH = re.compile(r"/[A-Za-z0-9._/\-]{1,200}")
 # UI control: KEYCODE_HOME / HOME / numeric keycode; pixel coordinates cap.
 UI_KEYCODE_PATTERN = r"(?:[A-Z][A-Z0-9_]{0,63}|[0-9]{1,5})"
@@ -374,6 +380,10 @@ def validate(tool: str, args: Any) -> dict:
     _match(args, "serial", _SERIAL, "a device serial")
     if isinstance(args.get("serial"), str) and len(args["serial"]) > _SERIAL_MAX_LENGTH:
         raise GuardError(f"'serial' must be at most {_SERIAL_MAX_LENGTH} characters")
+    if isinstance(args.get("serial"), str) and args["serial"].startswith("-"):
+        # Never an adb flag (a serial is one argv element, but adb's own
+        # -s parsing is the last thing that should see a leading dash).
+        raise GuardError("'serial' must not start with '-'")
     _match(args, "package", _PACKAGE, "an Android package name")
     if tool == "adb_transport":
         action = args.get("action")
@@ -390,6 +400,34 @@ def validate(tool: str, args: Any) -> dict:
         if args.get("port") is not None and action != "to_wifi":
             raise GuardError("'port' is only meaningful for action 'to_wifi'")
         _int_arg(args, "port", 1, 65535)
+    if tool == "adb_send_intent":
+        for key in ("action", "data", "mime_type"):
+            _text_arg(args, key)
+        _match(args, "component", _INTENT_COMPONENT,
+               "a component as package/class (com.example/.MainActivity)", required=False)
+        if args.get("data") is not None and not _URI_SCHEME.match(str(args["data"])):
+            raise GuardError("'data' must be a URI with a scheme (https://…, content://…)")
+        for key in ("extras", "extras_types"):
+            value = args.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, dict) or not all(
+                isinstance(k, str) and k and "\x00" not in k for k in value
+            ):
+                raise GuardError(f"'{key}' must be an object of non-empty string keys")
+        if args.get("extras_types") is not None:
+            for type_name in args["extras_types"].values():
+                if type_name not in _INTENT_EXTRA_TYPE_NAMES:
+                    raise GuardError(
+                        "'extras_types' values must be one of "
+                        + ", ".join(sorted(_INTENT_EXTRA_TYPE_NAMES))
+                    )
+        if args.get("flags") is not None:
+            flag_values = args["flags"]
+            if not isinstance(flag_values, list) or not all(
+                isinstance(name, str) and name for name in flag_values
+            ):
+                raise GuardError("'flags' must be an array of Intent.FLAG_* name strings")
     if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch"):
         _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":
@@ -437,7 +475,10 @@ def validate(tool: str, args: Any) -> dict:
             _int_arg(args, key, 0, UI_COORD_MAX, required=True)
         _int_arg(args, "duration_ms", 1, 60000)
     elif tool == "ui_text":
-        _text_arg(args, "text", required=True, control_chars=True)
+        # \r is allowed by the guard because the handler collapses CRLF
+        # (and a lone CR) to one newline before typing.
+        _text_arg(args, "text", required=True, control_chars=True,
+                  control_allowed=("\n", "\t", "\r"))
         _bool_arg(args, "clear")
     elif tool == "ui_key":
         _match(args, "key", _UI_KEYCODE, "KEYCODE_HOME, a bare key name like HOME, or a numeric keycode", required=True)
@@ -478,6 +519,12 @@ def validate(tool: str, args: Any) -> dict:
         _int_arg(args, "nth", 0, 1000)
         _number_arg(args, "timeout_s", 0, 120, exclusive_min=True)
         _int_arg(args, "interval_ms", 50, 10000)
+    elif tool == "ui_wait_idle":
+        _number_arg(args, "timeout_s", 1, 30)
+        if args.get("timeout_s") is None:
+            raise GuardError("'timeout_s' is required")
+        _int_arg(args, "match_percentage", 0, 100)
+        _int_arg(args, "interval_ms", 100, 2000)
     for key in ("port",):
         if key in args and tool != "adb_transport":
             try:
@@ -524,7 +571,8 @@ def _bool_arg(args: dict, key: str) -> None:
 
 
 def _text_arg(args: dict, key: str, required: bool = False, single_line: bool = False,
-              control_chars: bool = False) -> None:
+              control_chars: bool = False,
+              control_allowed: "tuple[str, ...]" = ("\n", "\t")) -> None:
     if key not in args:
         if required:
             raise GuardError(f"'{key}' is required")
@@ -537,7 +585,7 @@ def _text_arg(args: dict, key: str, required: bool = False, single_line: bool = 
     if "\x00" in value or (single_line and ("\n" in value or "\r" in value)):
         raise GuardError(f"'{key}' must not contain NUL" + (", newline or carriage return" if single_line else ""))
     if control_chars:
-        report = control_char_report(value, allowed=("\n", "\t"))
+        report = control_char_report(value, allowed=control_allowed)
         if report is not None:
             raise GuardError(
                 f"'{key}' contains control characters that cannot be typed "

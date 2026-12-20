@@ -493,6 +493,51 @@ def _parse_wifi_ip(stdout: str) -> "str | None":
     return None
 
 
+def _intent_extra_type(key: str, value, overrides: dict) -> "tuple[str | None, str | None]":
+    """(am extra-type name, error) for one extra (Appendix B).
+
+    Inference: JSON string → string; bool → boolean; a number with no
+    fractional part → int when it fits int32, long when it fits int64,
+    otherwise double; a fractional number → double. `extras_types` overrides.
+    """
+    override = overrides.get(key)
+    if override is not None:
+        return override, None
+    if isinstance(value, bool):
+        return "boolean", None
+    if isinstance(value, int):
+        if -2147483648 <= value <= 2147483647:
+            return "int", None
+        if -(2 ** 63) <= value <= 2 ** 63 - 1:
+            return "long", None
+        return "double", None
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer():
+            if -2147483648 <= value <= 2147483647:
+                return "int", None
+            if -(2 ** 63) <= value <= 2 ** 63 - 1:
+                return "long", None
+        return "double", None
+    if isinstance(value, str):
+        return "string", None
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return "string_array", None
+    return None, f"extras[{key!r}] must be a scalar or an array of strings"
+
+
+def _lowercase_uri_scheme(data: str) -> str:
+    """Lowercase the scheme of a URI (Android resolves schemes case-sensitively)."""
+    head, sep, rest = data.partition(":")
+    if not sep or not head or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9+.\-]*", head):
+        return data
+    return head.lower() + sep + rest
+
+
+_AM_FAILURE_MARKERS = ("Error:", "SecurityException", "java.lang.")
+_AM_TYPE_COMMANDS = {"activity": "start", "broadcast": "broadcast",
+                     "service": "start-service"}
+
+
 def _sh_quote(value: str) -> str:
     """Single-quote for the device sh, escaping embedded single quotes."""
     return "'" + value.replace("'", "'\\''") + "'"
@@ -501,6 +546,48 @@ def _sh_quote(value: str) -> str:
 # WP3.3: ADBKeyboard broadcasts are chunked so one oversized `am broadcast`
 # can never fail silently on a long text; 500 code points per chunk.
 _BROADCAST_CHUNK_CODEPOINTS = 500
+
+
+# Appendix A: the intent `flags` names adb_send_intent validates against.
+# Values verified against the android-36 platform jar (javap -constants)
+# and AOSP main core/java/android/content/Intent.java (the receiver
+# background/offload flags are @SystemApi/@hide there).
+_INTENT_FLAG_VALUES = {
+    "FLAG_ACTIVITY_BROUGHT_TO_FRONT": 0x00400000,
+    "FLAG_ACTIVITY_CLEAR_TOP": 0x04000000,
+    "FLAG_ACTIVITY_CLEAR_WHEN_TASK_RESET": 0x00080000,
+    "FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS": 0x00800000,
+    "FLAG_ACTIVITY_FORWARD_RESULT": 0x02000000,
+    "FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY": 0x00100000,
+    "FLAG_ACTIVITY_MULTIPLE_TASK": 0x08000000,
+    "FLAG_ACTIVITY_NEW_DOCUMENT": 0x00080000,
+    "FLAG_ACTIVITY_NEW_TASK": 0x10000000,
+    "FLAG_ACTIVITY_NO_ANIMATION": 0x00010000,
+    "FLAG_ACTIVITY_NO_HISTORY": 0x40000000,
+    "FLAG_ACTIVITY_NO_USER_ACTION": 0x00040000,
+    "FLAG_ACTIVITY_PREVIOUS_IS_TOP": 0x01000000,
+    "FLAG_ACTIVITY_REORDER_TO_FRONT": 0x00020000,
+    "FLAG_ACTIVITY_RESET_TASK_IF_NEEDED": 0x00200000,
+    "FLAG_ACTIVITY_SINGLE_TOP": 0x20000000,
+    "FLAG_ACTIVITY_TASK_ON_HOME": 0x00004000,
+    "FLAG_DEBUG_LOG_RESOLUTION": 0x00000008,
+    "FLAG_FROM_BACKGROUND": 0x00000004,
+    "FLAG_GRANT_READ_URI_PERMISSION": 0x00000001,
+    "FLAG_GRANT_WRITE_URI_PERMISSION": 0x00000002,
+    "FLAG_GRANT_PERSISTABLE_URI_PERMISSION": 0x00000040,
+    "FLAG_GRANT_PREFIX_URI_PERMISSION": 0x00000080,
+    "FLAG_RECEIVER_REGISTERED_ONLY": 0x40000000,
+    "FLAG_RECEIVER_REPLACE_PENDING": 0x20000000,
+    "FLAG_RECEIVER_FOREGROUND": 0x10000000,
+    "FLAG_RECEIVER_NO_ABORT": 0x08000000,
+    "FLAG_RECEIVER_EXCLUDE_BACKGROUND": 0x00800000,
+    "FLAG_RECEIVER_INCLUDE_BACKGROUND": 0x01000000,
+    "FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS": 0x00200000,
+    "FLAG_RECEIVER_OFFLOAD": 0x80000000,
+}
+_DEPRECATED_INTENT_FLAGS = {"FLAG_ACTIVITY_CLEAR_WHEN_TASK_RESET"}
+# Appendix B: JSON value shape → am extra-type argument.
+_INTENT_EXTRA_TYPES = ("string", "int", "long", "float", "double", "boolean")
 
 
 def _broadcast_chunks(text: str) -> list[str]:
@@ -3918,6 +4005,134 @@ class DeviceHandler:
                     )
             return " ".join(warnings) or None
 
+    def adb_send_intent(self, args: dict) -> dict:
+        """Send an activity/broadcast/service intent via `am` (WP9)."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        intent_type = args.get("type")
+        action = args.get("action")
+        data = args.get("data")
+        component = args.get("component")
+        package = args.get("package")
+        mime_type = args.get("mime_type")
+        extras = args.get("extras") or {}
+        extras_types = args.get("extras_types") or {}
+        flags = args.get("flags") or []
+        if not any((action, data, component, package)):
+            return _ui_error(
+                "adb_send_intent",
+                "an intent with no target is meaningless — pass at least one "
+                "of action, data, component, package (reason=invalid_argument)",
+                reason="invalid_argument",
+            )
+        flags_int = 0
+        if intent_type == "activity":
+            # Activities started from a non-activity context need NEW_TASK.
+            flags_int |= _INTENT_FLAG_VALUES["FLAG_ACTIVITY_NEW_TASK"]
+        notes: list[str] = []
+        for name in flags:
+            value = _INTENT_FLAG_VALUES.get(name)
+            if value is None:
+                return _ui_error(
+                    "adb_send_intent",
+                    f"unknown intent flag {name!r} — see the schema's flag "
+                    "list (reason=invalid_argument)",
+                    reason="invalid_argument",
+                )
+            flags_int |= value
+            if name in _DEPRECATED_INTENT_FLAGS:
+                notes.append(
+                    f"{name} is deprecated (same value as FLAG_ACTIVITY_NEW_DOCUMENT)"
+                )
+        extra_args: list[str] = []
+        for key, value in extras.items():
+            type_name, error = _intent_extra_type(key, value, extras_types)
+            if error:
+                return _ui_error("adb_send_intent", error,
+                                 reason="invalid_argument")
+            if type_name == "string":
+                extra_args += ["--es", _sh_quote(key), _sh_quote(str(value))]
+            elif type_name == "string_array":
+                escaped = [
+                    item.replace("\\", "\\\\").replace(",", "\\,")
+                    for item in value
+                ]
+                extra_args += ["--esa", _sh_quote(key), _sh_quote(",".join(escaped))]
+            elif type_name == "int":
+                extra_args += ["--ei", _sh_quote(key), str(int(value))]
+            elif type_name == "long":
+                extra_args += ["--el", _sh_quote(key), str(int(value))]
+            elif type_name == "float":
+                extra_args += ["--ef", _sh_quote(key), repr(float(value))]
+            elif type_name == "double":
+                extra_args += ["--ed", _sh_quote(key), repr(float(value))]
+            elif type_name == "boolean":
+                extra_args += ["--ez", _sh_quote(key), "true" if value else "false"]
+            else:  # pragma: no cover — the type set is closed above
+                return _ui_error(
+                    "adb_send_intent",
+                    f"extras[{key!r}] does not fit type {type_name!r}",
+                    reason="invalid_argument",
+                )
+        if data:
+            data = _lowercase_uri_scheme(data)
+        argv = [
+            "shell", "am", _AM_TYPE_COMMANDS[intent_type],
+        ]
+        if action:
+            argv += ["-a", _sh_quote(action)]
+        if data:
+            argv += ["-d", _sh_quote(data)]
+        if component:
+            argv += ["-n", _sh_quote(component)]
+        if package:
+            argv += ["-p", _sh_quote(package)]
+        if mime_type:
+            argv += ["-t", _sh_quote(mime_type)]
+        if flags_int:
+            argv += ["-f", str(flags_int)]
+        argv += extra_args
+        try:
+            proc = _adb(*argv, serial=serial, timeout=30)
+        except subprocess.TimeoutExpired:
+            return _ui_error("adb_send_intent", "am timed out after 30s",
+                             reason="am_failed")
+        combined = ((proc.stdout or "") + "\n" + (proc.stderr or ""))
+        if proc.returncode == 0 and not any(
+            marker in combined for marker in _AM_FAILURE_MARKERS
+        ):
+            output = {
+                "type": intent_type,
+                "raw": combined.strip() or "(no output)",
+                "flags_int": flags_int,
+            }
+            if notes:
+                output["notes"] = notes
+            return {"status": "ok", "tool": "adb_send_intent", "output": output}
+        lowered = combined.lower()
+        if "permission denial" in lowered or "securityexception" in lowered:
+            requires = next(
+                (line.strip() for line in combined.splitlines()
+                 if "requires" in line.lower()),
+                "",
+            )
+            return _ui_error(
+                "adb_send_intent",
+                "the intent was refused by the system: "
+                + (requires or combined.strip()[:300])
+                + " (reason=am_permission_denied)",
+                reason="am_permission_denied",
+                raw=combined.strip()[:500],
+            )
+        return _ui_error(
+            "adb_send_intent",
+            "am failed: " + combined.strip()[:300]
+            + f" (exited {proc.returncode}) (reason=am_failed)",
+            reason="am_failed",
+            raw=combined.strip()[:500],
+        )
+
     def _adbkeyboard_restore_sync(
         self, serial: Optional[str], component: str, previous: str,
         restore_ime: bool, disable_ime: bool,
@@ -4569,6 +4784,169 @@ class DeviceHandler:
                     last_count, last_package, last_error,
                 )
             time.sleep(min(interval_ms / 1000.0, max(0.0, deadline - now)))
+
+    def ui_wait_idle(self, args: dict) -> dict:
+        """Poll dumps until two consecutive ones stop changing (WP7)."""
+        serial = args.get("serial")
+        raw_timeout = args.get("timeout_s")
+        if raw_timeout is None:
+            return _ui_error("ui_wait_idle", "'timeout_s' is required",
+                             reason="invalid_argument")
+        timeout_s, error = _parse_number_arg(raw_timeout, "timeout_s", 1, 30)
+        if error:
+            return _ui_error("ui_wait_idle", error, reason="invalid_argument")
+        match_percentage, error = _parse_int_arg(args.get("match_percentage", 100),
+                                                 "match_percentage", 0, 100)
+        if error:
+            return _ui_error("ui_wait_idle", error, reason="invalid_argument")
+        interval_ms, error = _parse_int_arg(args.get("interval_ms", 250),
+                                            "interval_ms", 100, 2000)
+        if error:
+            return _ui_error("ui_wait_idle", error, reason="invalid_argument")
+
+        start = time.monotonic()
+        deadline = start + timeout_s
+        previous: "list[int] | None" = None
+        last_similarity: Optional[int] = None
+        checks = 0
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                return self._idle_timeout_result(
+                    timeout_s, start, last_similarity, checks, serial,
+                )
+            dumped = self._dump_ui(
+                serial, "ui_wait_idle",
+                timeout=max(0.0, deadline - now), deadline=deadline,
+            )
+            status = dumped.get("status")
+            if status == "missing_tool":
+                return dumped
+            if status == "error" and dumped.get("reason") == "timeout_dump_killed":
+                return dumped
+            if status == "ok":
+                tree = dumped.get("_tree") or []
+                nodes: list[uitree.UiNode] = []
+                for root in tree:
+                    nodes.extend(uitree.iter_nodes(root))
+                hist = uitree.histogram(nodes)
+                checks += 1
+                if previous is not None:
+                    similarity = uitree.histogram_similarity(previous, hist)
+                    last_similarity = similarity
+                    if similarity >= match_percentage:
+                        return {
+                            "status": "ok",
+                            "tool": "ui_wait_idle",
+                            "output": {
+                                "idle": True,
+                                "elapsed_s": round(time.monotonic() - start, 3),
+                                "similarity": similarity,
+                                "checks": checks,
+                                "serial": serial or "(auto)",
+                            },
+                        }
+                # A failing comparison resets the streak: the next
+                # comparison runs against this dump, not an older one.
+                previous = hist
+            else:
+                # A transient dump error resets the streak and keeps polling.
+                previous = None
+            now = time.monotonic()
+            if now >= deadline:
+                return self._idle_timeout_result(
+                    timeout_s, start, last_similarity, checks, serial,
+                )
+            time.sleep(min(interval_ms / 1000.0, max(0.0, deadline - now)))
+
+    @staticmethod
+    def _idle_timeout_result(timeout_s: float, start: float,
+                             last_similarity: Optional[int], checks: int,
+                             serial: Optional[str]) -> dict:
+        return _ui_error(
+            "ui_wait_idle",
+            f"the UI did not settle within {timeout_s:g}s "
+            "(reason=timeout_idle)",
+            reason="timeout_idle",
+            output={
+                "idle": False,
+                "elapsed_s": round(max(0.0, time.monotonic() - start), 3),
+                "last_similarity": last_similarity,
+                "checks": checks,
+                "serial": serial or "(auto)",
+            },
+        )
+
+    async def ui_wait_idle_async(self, args: dict) -> dict:
+        """Async MCP path for ui_wait_idle (awaitable dumps, same deadlines)."""
+        serial = args.get("serial")
+        raw_timeout = args.get("timeout_s")
+        if raw_timeout is None:
+            return _ui_error("ui_wait_idle", "'timeout_s' is required",
+                             reason="invalid_argument")
+        timeout_s, error = _parse_number_arg(raw_timeout, "timeout_s", 1, 30)
+        if error:
+            return _ui_error("ui_wait_idle", error, reason="invalid_argument")
+        match_percentage, error = _parse_int_arg(args.get("match_percentage", 100),
+                                                 "match_percentage", 0, 100)
+        if error:
+            return _ui_error("ui_wait_idle", error, reason="invalid_argument")
+        interval_ms, error = _parse_int_arg(args.get("interval_ms", 250),
+                                            "interval_ms", 100, 2000)
+        if error:
+            return _ui_error("ui_wait_idle", error, reason="invalid_argument")
+
+        start = time.monotonic()
+        deadline = start + timeout_s
+        previous: "list[int] | None" = None
+        last_similarity: Optional[int] = None
+        checks = 0
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                return self._idle_timeout_result(
+                    timeout_s, start, last_similarity, checks, serial,
+                )
+            dumped = await self._dump_ui_async(
+                serial, "ui_wait_idle",
+                timeout=max(0.0, deadline - now), deadline=deadline,
+            )
+            status = dumped.get("status")
+            if status == "missing_tool":
+                return dumped
+            if status == "error" and dumped.get("reason") == "timeout_dump_killed":
+                return dumped
+            if status == "ok":
+                tree = dumped.get("_tree") or []
+                nodes: list[uitree.UiNode] = []
+                for root in tree:
+                    nodes.extend(uitree.iter_nodes(root))
+                hist = uitree.histogram(nodes)
+                checks += 1
+                if previous is not None:
+                    similarity = uitree.histogram_similarity(previous, hist)
+                    last_similarity = similarity
+                    if similarity >= match_percentage:
+                        return {
+                            "status": "ok",
+                            "tool": "ui_wait_idle",
+                            "output": {
+                                "idle": True,
+                                "elapsed_s": round(time.monotonic() - start, 3),
+                                "similarity": similarity,
+                                "checks": checks,
+                                "serial": serial or "(auto)",
+                            },
+                        }
+                previous = hist
+            else:
+                previous = None
+            now = time.monotonic()
+            if now >= deadline:
+                return self._idle_timeout_result(
+                    timeout_s, start, last_similarity, checks, serial,
+                )
+            await asyncio.sleep(min(interval_ms / 1000.0, max(0.0, deadline - now)))
 
     async def ui_wait_for_async(self, args: dict) -> dict:
         """Async MCP path for ui_wait_for: hard deadline, no event-loop blocking.

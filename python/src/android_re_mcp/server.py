@@ -1997,6 +1997,100 @@ TOOL_SCHEMAS: list[dict] = [
             },
         },
     },
+    {
+        "name": "ui_wait_idle",
+        "description": (
+            "Poll the UI dump until it stops changing: two consecutive "
+            "dumps whose node histograms score at least `match_percentage` "
+            "similar (ARC's scheme, reimplemented: a 256-bin histogram over "
+            "every retained node, hashed with the stable Java-String-style "
+            "31-chain over class, text, bounds and child count, similarity "
+            "= 100 - Σ|Δbins|·100 / (2·max Σ)). A failing comparison resets "
+            "the streak; a transient dump error resets it and keeps "
+            "polling; a killed dump returns `timeout_dump_killed` "
+            "unchanged; missing adb aborts. `timeout_s` (1-30, required) is "
+            "the hard deadline for the whole call and the expiry answer is "
+            "isError with reason `timeout_idle`, carrying `elapsed_s`, "
+            "`last_similarity` and `checks`; on success the ok result "
+            "carries `idle: true`, `elapsed_s`, the last `similarity` and "
+            "`checks`. `match_percentage` defaults to 100 (0-100) — use a "
+            "lower value on screens with a ticking clock; `interval_ms` "
+            "defaults to 250 (100-2000). Useful after launching an app to "
+            "wait out its splash. `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "timeout_s": {"type": "number", "description": "Hard deadline in seconds (1-30, required)"},
+                "match_percentage": {"type": "integer", "description": "Similarity two consecutive dumps must reach (0-100, default 100)"},
+                "interval_ms": {"type": "integer", "description": "Poll interval in ms (100-2000, default 250)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["timeout_s"],
+        },
+    },
+    {
+        "name": "adb_send_intent",
+        "description": (
+            "Send an intent via `am start`/`am broadcast`/`am start-service`: "
+            "`type` (activity|broadcast|service, required) plus at least one "
+            "of `action`, `data` (URI), `component` (`package/class`) and "
+            "`package` — an intent with no target is refused "
+            "(invalid_argument). `extras` carries scalars or string arrays; "
+            "their am type is inferred (string/--es, string array/--esa, "
+            "bool/--ez, whole numbers/--ei then --el, fractional/--ed; "
+            "float/--ef via `extras_types`) and `extras_types` maps "
+            "key→string|int|long|float|double|boolean to override it. "
+            "`flags` are validated against the Intent.FLAG_* table (an "
+            "unknown name is invalid_argument, never ignored; the "
+            "deprecated FLAG_ACTIVITY_CLEAR_WHEN_TASK_RESET is accepted "
+            "with a note) and passed to `am -f` as the OR-combined integer; "
+            "activity invocations always add FLAG_ACTIVITY_NEW_TASK. Every "
+            "caller-supplied value is shell-quoted because adb joins argv "
+            "into one device-shell line. Success requires exit 0 AND no "
+            "`Error:`/`SecurityException`/`java.lang.` line in the output "
+            "(adb exits 0 on refusals); a Permission Denial/SecurityException "
+            "answers `am_permission_denied` with the `requires …` line, "
+            "anything else `am_failed` with the raw output. VIEW/deep-link "
+            "recipe: `type=\"activity\", action=\"android.intent.action.VIEW\", "
+            "data=\"<uri>\"` opens the URI — http(s) URLs open the browser, "
+            "custom schemes (tel:, geo:, content://, app deep links) work by "
+            "design because the data URI's scheme is lowercased before the "
+            "call (Android resolves schemes case-sensitively). `mime_type` "
+            "and `package` are optional passthroughs for it. `serial` "
+            "selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "type": {
+                    "type": "string",
+                    "enum": ["activity", "broadcast", "service"],
+                    "description": "Intent kind (required)",
+                },
+                "action": {"type": "string", "description": "Intent action, e.g. android.intent.action.VIEW"},
+                "data": {"type": "string", "description": "Data URI (scheme required; the scheme is lowercased)"},
+                "component": {"type": "string", "description": "Component as package/class, e.g. com.example/.MainActivity"},
+                "package": {"type": "string", "description": "Package restriction (-p)"},
+                "mime_type": {"type": "string", "description": "MIME type (-t)"},
+                "extras": {
+                    "type": "object",
+                    "description": "Extra values: scalars or arrays of strings; am type inferred or set by extras_types",
+                },
+                "extras_types": {
+                    "type": "object",
+                    "description": "key → string|int|long|float|double|boolean, overriding inference",
+                },
+                "flags": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Intent.FLAG_* names (see the flag table in the description)",
+                },
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["type"],
+        },
+    },
     # ── Network ────────────────────────────────────────────────────────────
     {
         "name": "mitm_start",
@@ -2560,6 +2654,7 @@ def create_server() -> Server:
         # device
         "adb_devices": device.adb_devices,
         "adb_transport": device.adb_transport,
+        "adb_send_intent": device.adb_send_intent,
         "adb_shell": device.adb_shell,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
@@ -2579,6 +2674,7 @@ def create_server() -> Server:
         "ui_tap_text": device.ui_tap_text,
         "ui_tap_id": device.ui_tap_id,
         "ui_tap_selector": device.ui_tap_selector,
+        "ui_wait_idle": device.ui_wait_idle_async,
         "ui_wait_for": device.ui_wait_for_async,
         # network
         "mitm_start": network.mitm_start,

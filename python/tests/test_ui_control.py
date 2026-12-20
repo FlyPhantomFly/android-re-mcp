@@ -1917,6 +1917,159 @@ def test_ui_wait_for_nth_selects_among_matches(make_adb):
     assert matches[1]["bounds"] == "[10,400][110,440]"
 
 
+# ── WP7: ui_wait_idle ────────────────────────────────────────────────────
+
+IDLE_XML_A = UI_XML
+IDLE_XML_B = UI_XML.replace('layout-inst="7"', 'layout-inst="8"')
+IDLE_XML_CHANGED = UI_XML.replace('text="Notes"', 'text="Notes!"')
+
+
+def test_ui_wait_idle_returns_idle_when_two_dumps_match(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().ui_wait_idle({"timeout_s": 5})
+    assert out["status"] == "ok", out
+    out2 = device_mod.DeviceHandler().ui_wait_idle({"timeout_s": 5})
+    # The same dump twice: the second call's first two dumps already match.
+    assert out2["status"] == "ok", out2
+    assert out2["output"]["idle"] is True
+    assert out2["output"]["similarity"] == 100
+
+
+def test_ui_wait_idle_times_out_when_the_screen_keeps_changing(
+    monkeypatch, tmp_path,
+):
+    """Alternating dumps never settle → timeout_idle with the counters."""
+    bin_dir = tmp_path / "bin-idle-changing"
+    bin_dir.mkdir()
+    adb = bin_dir / "adb"
+    seq = tmp_path / "seq"
+    seq.write_text("0")
+    (tmp_path / "a.xml").write_text(IDLE_XML_A)
+    (tmp_path / "b.xml").write_text(IDLE_XML_CHANGED)
+    script = (
+        "#!/bin/sh\n"
+        "if [ \"$1\" = exec-out ]; then\n"
+        f"  n=$(cat {seq} 2>/dev/null || echo 0)\n"
+        "  if [ $((n % 2)) = 0 ]; then\n"
+        f"    cat {tmp_path / 'a.xml'}\n"
+        "  else\n"
+        f"    cat {tmp_path / 'b.xml'}\n"
+        "  fi\n"
+        f"  echo $((n+1)) > {seq}\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    adb.write_text(script)
+    adb.chmod(adb.stat().st_mode | 0o111)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    _fake_clock(monkeypatch)
+    out = device_mod.DeviceHandler().ui_wait_idle({"timeout_s": 2, "interval_ms": 100})
+    assert out["status"] == "error", out
+    assert out["reason"] == "timeout_idle"
+    assert out["output"]["idle"] is False
+    assert out["output"]["checks"] >= 2
+    assert out["output"]["last_similarity"] is not None
+    assert out["output"]["last_similarity"] < 100
+
+
+def test_ui_wait_idle_low_match_percentage_tolerates_drift(
+    monkeypatch, tmp_path,
+):
+    """match_percentage=70 accepts the slightly-changed dump pair."""
+    bin_dir = tmp_path / "bin-idle-drift"
+    bin_dir.mkdir()
+    adb = bin_dir / "adb"
+    seq = tmp_path / "seq"
+    seq.write_text("0")
+    (tmp_path / "a.xml").write_text(IDLE_XML_A)
+    (tmp_path / "b.xml").write_text(IDLE_XML_CHANGED)
+    script = (
+        "#!/bin/sh\n"
+        "if [ \"$1\" = exec-out ]; then\n"
+        f"  n=$(cat {seq} 2>/dev/null || echo 0)\n"
+        "  if [ \"$n\" = 0 ]; then\n"
+        f"    cat {tmp_path / 'a.xml'}\n"
+        "  else\n"
+        f"    cat {tmp_path / 'b.xml'}\n"
+        "  fi\n"
+        f"  echo $((n+1)) > {seq}\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    adb.write_text(script)
+    adb.chmod(adb.stat().st_mode | 0o111)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    _fake_clock(monkeypatch)
+    out = device_mod.DeviceHandler().ui_wait_idle(
+        {"timeout_s": 5, "match_percentage": 70, "interval_ms": 100},
+    )
+    assert out["status"] == "ok", out
+    assert out["output"]["idle"] is True
+
+
+def test_ui_wait_idle_requires_timeout(make_adb):
+    make_adb()
+    out = device_mod.DeviceHandler().ui_wait_idle({})
+    assert out["status"] == "error"
+    assert out["reason"] == "invalid_argument"
+
+
+def test_ui_wait_idle_refuses_out_of_range(make_adb):
+    make_adb()
+    for args in ({"timeout_s": 0}, {"timeout_s": 31}, {"timeout_s": 5, "match_percentage": 101},
+                 {"timeout_s": 5, "interval_ms": 50}):
+        out = device_mod.DeviceHandler().ui_wait_idle(args)
+        assert out["status"] == "error", args
+
+
+def test_ui_wait_idle_transient_dump_error_resets_the_streak(
+    monkeypatch, tmp_path,
+):
+    """error → error → ok dumps: the streak starts after the errors."""
+    bin_dir = tmp_path / "bin-idle-transient"
+    bin_dir.mkdir()
+    adb = bin_dir / "adb"
+    seq = tmp_path / "seq"
+    seq.write_text("0")
+    (tmp_path / "a.xml").write_text(IDLE_XML_A)
+    script = (
+        "#!/bin/sh\n"
+        "if [ \"$1\" = exec-out ]; then\n"
+        f"  n=$(cat {seq} 2>/dev/null || echo 0)\n"
+        "  echo $((n+1)) > " + str(seq) + "\n"
+        "  if [ \"$n\" -lt 2 ]; then\n"
+        "    echo 'ERROR: could not get idle state.' >&2; exit 1\n"
+        "  fi\n"
+        f"  cat {tmp_path / 'a.xml'}\n"
+        "  exit 0\n"
+        "fi\n"
+        "exit 0\n"
+    )
+    adb.write_text(script)
+    adb.chmod(adb.stat().st_mode | 0o111)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    _fake_clock(monkeypatch)
+    out = device_mod.DeviceHandler().ui_wait_idle(
+        {"timeout_s": 5, "interval_ms": 100},
+    )
+    assert out["status"] == "ok", out
+    # checks counts the two successful dumps only.
+    assert out["output"]["checks"] == 2
+
+
+def test_ui_wait_idle_is_error_through_mcp(make_adb):
+    make_adb()
+    from android_re_mcp.server import _run_tool
+
+    result = asyncio.run(_run_tool(
+        "ui_wait_idle", {"timeout_s": 1},
+        {"ui_wait_idle": device_mod.DeviceHandler().ui_wait_idle_async}, {},
+    ))
+    assert result.isError is False  # a settled screen answers ok
+
+
 # ── P1: resident UI Automator service ───────────────────────────────────
 
 
