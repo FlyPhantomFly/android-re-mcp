@@ -1,0 +1,60 @@
+"""Tests for scripts/count_tool_tokens.py (the tool-definition token counter)."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "count_tool_tokens.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("count_tool_tokens", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+SOURCE = '''
+TOOL_SCHEMAS = [
+    {"name": "a", "description": "aaaa", "inputSchema": {"type": "object"},
+     "annotations": {"readOnlyHint": True}},
+    {"name": "install_tool", "description": "x", "inputSchema": {"type": "object"}},
+]
+_SERVER_INSTRUCTIONS = ("hello " "world")
+'''
+
+
+def test_parse_server_reads_schemas_and_instructions():
+    m = _load()
+    schemas, instr = m.parse_server(SOURCE)
+    assert [s["name"] for s in schemas] == ["a", "install_tool"]
+    assert instr == "hello world"
+
+
+def test_wire_tool_drops_annotations_and_adds_prefix():
+    m = _load()
+    schemas, _ = m.parse_server(SOURCE)
+    assert m.wire_tool(schemas[0], "mcp__x__") == {
+        "name": "mcp__x__a", "description": "aaaa", "input_schema": {"type": "object"},
+    }
+
+
+def test_measure_hides_install_tool_by_default():
+    m = _load()
+    schemas, _ = m.parse_server(SOURCE)
+
+    def count(tools):
+        return sum(len(t["description"]) for t in tools)
+
+    assert m.measure(schemas, count, "", include_install=False) == {"a": 4}
+    assert m.measure(schemas, count, "", include_install=True) == {"a": 4, "install_tool": 1}
+
+
+def test_real_server_parses_and_every_tool_counts():
+    m = _load()
+    schemas, instr = m.parse_server(m.load_source(REPO, None))
+    out = m.measure(schemas, lambda tools: 1, "", include_install=True)
+    assert len(out) == len(schemas) and "install_tool" in out
+    assert isinstance(instr, str)
