@@ -502,6 +502,8 @@ def validate(tool: str, args: Any) -> dict:
         # (and a lone CR) to one newline before typing.
         _bool_arg(args, "clear")
         # An empty text with clear: true only clears the field.
+        if args.get("text") == "" and args.get("clear") is not True:
+            raise GuardError("'text' must be a non-empty string (an empty string only with clear: true)")
         if not (args.get("text") == "" and args.get("clear") is True):
             _text_arg(args, "text", required=True, control_chars=True,
                       control_allowed=("\n", "\t", "\r"))

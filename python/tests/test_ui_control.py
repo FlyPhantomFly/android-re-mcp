@@ -2721,7 +2721,8 @@ def test_ui_text_empty_text_needs_clear(make_adb):
     log = make_adb()
     handler = device_mod.DeviceHandler()
     for args in ({"text": ""}, {"text": "", "clear": False}):
-        with pytest.raises(guard.GuardError):
+        # The guard answers first over MCP, so it must name the clear form too.
+        with pytest.raises(guard.GuardError, match="only with clear: true"):
             guard.validate("ui_text", args)
         out = handler.ui_text(args)
         assert out["status"] == "error"
