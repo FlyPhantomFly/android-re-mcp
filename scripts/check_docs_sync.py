@@ -9,6 +9,9 @@ Hard failures (exit 1):
     every property with ``--all-properties``)
   * the [Unreleased] changelog block does not name a property added since
     the last tag
+  * USAGE.md (when present) names a tool, Frida script, ANDROID_RE_MCP_*
+    variable or knowledge:// resource that does not exist, or README.md
+    does not link it
 
 Review items (exit 0 unless --strict-review):
   * an "optional" clause runs into the preceding text ("counts optional")
@@ -103,6 +106,60 @@ def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
                                     "the package (...)) not found"})
 
 
+USAGE_TOKEN_RE = re.compile(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)*_?\*?)`")
+ENV_RE = re.compile(r"\bANDROID_RE_MCP_[A-Z0-9_]*[A-Z0-9]\b")
+KNOWLEDGE_RE = re.compile(r"knowledge://[a-z0-9-]+")
+SCRIPT_NAME_RE = re.compile(r'"name":\s*"([a-z0-9_]+)"')
+
+
+def check_usage_guide(repo: Path, schemas: list[dict], failures: list) -> None:
+    """USAGE.md must not name tools, scripts, settings or resources that do not exist.
+
+    It is a walkthrough, not a reference, so it need not mention every tool;
+    the check only catches stale or misspelt names. A backticked token is
+    treated as a tool name when its first word is a tool family (``adb``,
+    ``frida``, ...) and it is not a schema property or a Frida script.
+    """
+    usage = repo / "USAGE.md"
+    if not usage.is_file():
+        return
+    text = usage.read_text(encoding="utf-8")
+    readme = repo / "README.md"
+    if readme.is_file() and "(USAGE.md)" not in readme.read_text(encoding="utf-8"):
+        failures.append({"file": "USAGE", "message": "README.md does not link USAGE.md"})
+    tools = {s["name"] for s in schemas}
+    families = {name.split("_")[0] for name in tools}
+    props = {p for s in schemas for p in s["inputSchema"].get("properties", {})}
+    index = repo / "python/src/android_re_mcp/frida_scripts/index.py"
+    scripts = set(SCRIPT_NAME_RE.findall(index.read_text(encoding="utf-8"))) if index.is_file() else set()
+    src = "\n".join(
+        f.read_text(encoding="utf-8", errors="replace")
+        for f in sorted((repo / "python/src/android_re_mcp").rglob("*.py"))
+    )
+    for lineno, line in enumerate(text.splitlines(), 1):
+        for token in USAGE_TOKEN_RE.findall(line):
+            if token.endswith("*"):
+                stem = token.rstrip("*")
+                if not stem.endswith("_") or not any(t.startswith(stem) for t in tools):
+                    failures.append({"file": "USAGE", "line": lineno,
+                                     "message": f"no tool matches `{token}`"})
+                continue
+            if "_" not in token or token.split("_")[0] not in families:
+                continue
+            if token in tools or token in props or token in scripts:
+                continue
+            failures.append({"file": "USAGE", "line": lineno,
+                             "message": f"names `{token}`, which is not a tool, property or Frida script"})
+        for var in ENV_RE.findall(line):
+            if var not in src:
+                failures.append({"file": "USAGE", "line": lineno,
+                                 "message": f"names `{var}`, which the server never reads"})
+        for uri in KNOWLEDGE_RE.findall(line):
+            if f'"{uri}"' not in src:
+                failures.append({"file": "USAGE", "line": lineno,
+                                 "message": f"names `{uri}`, which the server does not expose"})
+
+
 def find_repo(start: Path) -> Path:
     current = start.resolve()
     for candidate in (current, *current.parents):
@@ -189,7 +246,7 @@ def failure_key(item: dict) -> str:
         return f"{tool}:{prop.group(1)}"
     if tool:
         return f"{tool}:{message}"
-    return f"README:{item.get('line', '?')}:{message}"
+    return f"{item.get('file', 'README')}:{item.get('line', '?')}:{message}"
 
 
 def ratchet_unexpected(failures: list[dict], allowed: set[str]) -> list[dict]:
@@ -399,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
                         )
 
     check_frida_script_count(repo, failures, reviews)
+    check_usage_guide(repo, schemas, failures)
 
     ratchet_allowed = 0
     if args.ratchet:
@@ -428,7 +486,7 @@ def main(argv: list[str] | None = None) -> int:
             f"compared-to: {tag_or_error}"
         )
         for item in failures:
-            where = item.get("tool") or f"README:{item.get('line', '?')}"
+            where = item.get("tool") or f"{item.get('file', 'README')}:{item.get('line', '?')}"
             if item.get("line") and item.get("tool"):
                 where = f"{item['tool']} (README:{item['line']})"
             print(f"FAIL {where}: {item['message']}")

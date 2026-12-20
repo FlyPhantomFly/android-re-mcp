@@ -135,6 +135,8 @@ Ask in plain language, and the assistant picks the tools. Some prompts and what 
 
 The server also carries seven guided prompts (`master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`) and keeps per-app notes so a later session can pick up where the last one stopped (`memory_read`, `memory_write`).
 
+For a longer walkthrough, from install to patching, with a worked example on one app, see [USAGE.md](USAGE.md).
+
 ### The tool set
 
 Every tool returns structured JSON with a `status` field — `ok`, `error` or `missing_tool`, plus `warning` from `dex_patch` when no op matched, `degraded` from `check_tools` when some tools are missing, and `manual_required` from `install_tool` — so your assistant can chain calls. A result whose status is `error` or `missing_tool` also sets the MCP `isError` flag and carries `structuredContent` with `status` and a machine-readable `reason` (`guard_refused`, `unknown_tool`, `tool_exception`, or one the tool gives), so clients can branch without parsing the text. File arguments are absolute paths validated by the guard. `apk_decompile` and `apk_decompile_java` land next to the APK (`<name>_apktool/`, `<name>_jadx/`); dumps and captures go to the private data folder.

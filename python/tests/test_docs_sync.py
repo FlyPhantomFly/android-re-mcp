@@ -269,3 +269,72 @@ def test_tag_failure_is_a_hard_error_on_ci(tmp_path, monkeypatch):
         checker.added_properties(repo, current, _schemas().load_schemas_source)
     message = str(excinfo.value)
     assert "::error::" in message and "cannot compare" in message
+
+
+def _usage_repo(tmp_path: Path, usage: str, readme: str = "See [USAGE.md](USAGE.md).\n") -> Path:
+    """A repo with USAGE.md, README.md, a Frida catalogue and a source file for the usage check."""
+    repo = tmp_path / "repo"
+    pkg = repo / "python" / "src" / "android_re_mcp"
+    (pkg / "frida_scripts").mkdir(parents=True)
+    (pkg / "frida_scripts" / "index.py").write_text('SCRIPT_CATALOGUE = [{"name": "memory_scan"}]\n')
+    (pkg / "server.py").write_text(
+        'RESOURCE_DEFS = [("knowledge://crypto-patterns", "f.md", "d")]\n'
+        'X = os.environ.get("ANDROID_RE_MCP_HOME")\n'
+    )
+    (repo / "README.md").write_text(readme, encoding="utf-8")
+    (repo / "USAGE.md").write_text(usage, encoding="utf-8")
+    return repo
+
+
+_USAGE_SCHEMAS = [
+    {"name": "frida_memdump", "inputSchema": {"properties": {"output_dir": {}}}},
+    {"name": "mitm_start", "inputSchema": {"properties": {}}},
+    {"name": "mitm_stop", "inputSchema": {"properties": {}}},
+]
+
+
+def _usage_failures(repo: Path) -> list[str]:
+    failures: list = []
+    _checker().check_usage_guide(repo, _USAGE_SCHEMAS, failures)
+    return [f["message"] for f in failures]
+
+
+def test_usage_guide_accepts_real_names(tmp_path):
+    repo = _usage_repo(tmp_path, (
+        "Call `frida_memdump` with `output_dir`, or load `memory_scan`. "
+        "Approve `mitm_*` tools. Set `ANDROID_RE_MCP_HOME`. Read `knowledge://crypto-patterns`.\n"
+    ))
+    assert _usage_failures(repo) == []
+
+
+def test_usage_guide_flags_stale_names(tmp_path):
+    repo = _usage_repo(tmp_path, (
+        "Call `frida_memdmp`. Approve `ui_*` and `mitm*`. Set `ANDROID_RE_MCP_GHOST`. "
+        "Read `knowledge://ghost-pack`.\n"
+    ))
+    messages = _usage_failures(repo)
+    assert any("`frida_memdmp`" in m for m in messages), messages
+    assert any("`ui_*`" in m for m in messages), messages
+    assert any("`mitm*`" in m for m in messages), messages
+    assert any("`ANDROID_RE_MCP_GHOST`" in m for m in messages), messages
+    assert any("`knowledge://ghost-pack`" in m for m in messages), messages
+    assert len(messages) == 5, messages
+
+
+def test_usage_guide_must_be_linked_from_readme(tmp_path):
+    repo = _usage_repo(tmp_path, "Nothing to check.\n", readme="No link here.\n")
+    assert _usage_failures(repo) == ["README.md does not link USAGE.md"]
+
+
+def test_usage_guide_is_optional(tmp_path):
+    repo = _usage_repo(tmp_path, "")
+    (repo / "USAGE.md").unlink()
+    assert _usage_failures(repo) == []
+
+
+def test_shipped_usage_guide_is_in_sync():
+    checker = _checker()
+    schemas = _schemas().load_schemas(REPO_ROOT / "python/src/android_re_mcp/server.py")
+    failures: list = []
+    checker.check_usage_guide(REPO_ROOT, schemas, failures)
+    assert failures == []

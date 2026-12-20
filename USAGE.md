@@ -1,0 +1,304 @@
+# Using android-re-mcp
+
+This guide walks through a typical android-re-mcp session: installing the server and its tools, connecting a client, doing static analysis, using a device, and patching an app. The complete tool reference and all settings are in [README.md](README.md). For agent-focused routing rules, see [.agents/skills/android-re-mcp/SKILL.md](.agents/skills/android-re-mcp/SKILL.md).
+
+## What you need
+
+The server itself needs Python 3.11 or newer. Everything else depends on what you plan to do.
+
+- Static APK work needs `apktool` and `jadx` for decompilation, `apktool` and Java for rebuilding and signing, `apksigner` and `openssl` for signature details, and `aapt2` for resource table queries. The Python extras add `androguard`, `apkid`, `apkleaks`, and `quark-engine`.
+- Native work uses `radare2`, `readelf`, `nm`, `strings`, and the optional `capstone` and `keystone-engine` extras. Flutter work can use Blutter. Unity IL2CPP work needs Il2CppDumper and a .NET 8 or newer runtime.
+- Device work needs `adb`. Taking screenshots or mirroring with scrcpy is optional. Frida work needs a rooted test device, or an app repackaged with a Frida gadget, and the Frida Python package.
+- Intercepting HTTPS needs `mitmproxy` and a rooted device. The ProxyPin bridge needs the ProxyPin app installed on the phone.
+
+You do not need a phone to use the static tools. You do need a test device you are authorized to modify for anything involving Frida, installing apps, UI automation, or network interception.
+
+## Install and check the toolchain
+
+Install the package with the extras you want:
+
+```bash
+pip install "android-re-mcp[all]"
+```
+
+`[all]` adds Frida, androguard, apkid, apkleaks, mitmproxy, quark-engine, capstone, and keystone-engine. You can install only the parts you need with `frida`, `static`, `network`, `analysis`, and `native`. If Frida is already pinned in your environment, install the base package without the `frida` extra so the server does not replace it.
+
+Next, download the pinned command-line tools. Preview the downloads and paths first if you want to see exactly what will happen:
+
+```bash
+android-re-mcp --setup --plan
+```
+
+Then run the setup:
+
+```bash
+android-re-mcp --setup
+```
+
+This installs apktool, jadx, uber-apk-signer, Il2CppDumper, dexfile-cli, and APKEditor into `~/tools`, and scrcpy on Windows. It prints the plan before applying it and verifies the pinned SHA-256 hashes. Setup does not install Java, a .NET runtime, adb, an Android SDK, or an emulator, so install those separately. On Linux and macOS, install adb, scrcpy, and radare2 with your package manager.
+
+Once the server is connected to a client, ask it to run `check_tools`. It reports each dependency with its version and path, says which MCP tools use it, and gives an install hint when one is missing. The `install_tool` tool is not exposed by default. If you want the assistant to install missing tools over MCP, set `ANDROID_RE_MCP_ALLOW_INSTALL=1` before starting the server. Otherwise use the setup command or install the named file yourself.
+
+## Connect a client
+
+For Claude Code:
+
+```bash
+claude mcp add android-re -- android-re-mcp
+```
+
+For opencode, add this to `~/.config/opencode/opencode.json`:
+
+```json
+{
+  "mcp": {
+    "android-re": {
+      "type": "local",
+      "command": ["/path/to/venv/bin/android-re-mcp"],
+      "enabled": true
+    }
+  }
+}
+```
+
+For Claude Desktop, add this to `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "android-re": {
+      "command": "/path/to/venv/bin/android-re-mcp"
+    }
+  }
+}
+```
+
+Use the full path to the command when the server is in a virtual environment. Standard input/output is the default transport. Server-sent events also work with `--transport sse --port 8765`, listening on 127.0.0.1 by default. Binding another host with `--host` requires `ANDROID_RE_MCP_TOKEN`, which clients send as a bearer token.
+
+## How a session is structured
+
+The server is built around one Android target at a time. Start with a new APK or an existing app package, then use the tools that match the question. Most tools return JSON with a `status` field. Normal status values are `ok`, `error`, and `missing_tool`; a few tools add `warning`, `degraded`, or `manual_required` for specific situations. When a tool returns `error` or `missing_tool`, the MCP result is marked as an error and includes a machine-readable `reason` in its structured content.
+
+The server keeps per-app notes. Before starting a new session on an app that may have been reviewed already, ask the assistant to call `memory_read` for the package. Save progress, findings, and dead ends with `memory_write` so the next session does not repeat the same work.
+
+Every tool call passes through an argument guard before it runs. Pass absolute paths; a relative path resolves against the server's working directory, which is rarely what you want. Leading dashes, NUL bytes, protected home files, and writes into `/etc` are refused. When `ANDROID_RE_MCP_ALLOWED_DIRS` is set, file paths must stay inside those directories. A refusal starts with `refused:` and carries the reason `guard_refused`; fix the request rather than working around the guard with a shell command.
+
+Large list outputs are capped by default at 200 lines. The result keeps the full total, marks itself as truncated, and tells you how to narrow the query. You can change the cap with `ANDROID_RE_MCP_MAX_OUTPUT_LINES`; setting it to `0` turns capping off.
+
+## A worked example
+
+Say you have `/home/me/apks/shop.apk` and a rooted test phone. A session on it might go like this.
+
+1. "Read the notes for com.example.shop, then give me a first look at /home/me/apks/shop.apk." The assistant calls `memory_read`, then `apk_analyze_full`. Read the stage list before the findings: a `degraded` result means part of the picture is missing.
+2. "Which protection is it, and what should I expect?" `rasp_identify` names the product. Do this before attaching anything, because some products kill the app or flag the device on the first hook.
+3. "Get frida-server running." `adb_devices` confirms the phone, `frida_server_push` copies the server over, and you run the start command it returns. `frida_status` confirms the connection.
+4. "Bypass pinning and capture the login traffic." `mitm_start`, then `adb reverse tcp:8080 tcp:8080` and the device proxy, then `frida_run_script` with `ssl_pinning_universal`. Log in on the phone and ask for `mitm_read_flows` filtered to the login host.
+5. If the app closes on spawn, ask for the `stuck` prompt, or try `frida_spawn_hluda` if the app is detecting Frida itself.
+6. "Find where the auth header is built." `apk_decompile_java` and `search_strings` find the class; `dex_read_pseudocode` with `method` shows just that method.
+7. "Save what we found." `memory_write` stores the endpoints, the bypass that worked, the dead ends, and the device state (root, SELinux mode, Frida version, spawn or attach, app build), so the next session starts from there.
+
+## A first pass over an APK
+
+Start with the packaged tool that gives you an overview, then open up the parts that need attention.
+
+- `apk_identify` checks for packers, obfuscators, compilers, and anti-tamper products using apkid.
+- `apk_analyze_full` runs apkid, `apk_scan_secrets`, `manifest_parse`, and `quark_scan` in one call, then reports the framework guess, protection tier, top findings, and the status of each stage. If some stages fail or their tool is missing, the result is `degraded` and says which.
+- `manifest_parse` with `categorize_permissions: true` splits permissions into dangerous and normal, with reasons and a risk summary.
+- `apk_read_signature` shows the signing scheme matrix when apksigner is available, along with signer digests and certificate details read from the META-INF certificate files. It reports facts about the signature; it is not a trust verdict.
+- `zip_test` checks every zip entry, duplicate names, archive anomalies, fake encryption, and structural problems.
+- `apk_build_check` is useful before rebuilding a decompiled app. It checks the manifest, resources, dex files, pending edits, and signing notes.
+
+If the file is a split delivery such as `.apks`, `.xapk`, or `.apkm`, merge it first with `apk_merge_splits`. The merged APK is unsigned, so sign it with `apk_sign` before installing it. A merged APK can be analyzed without signing if you only need static results.
+
+For secrets, run `apk_scan_secrets` and follow up with `search_strings` on the decompiled tree when you need to know where a match sits in the code. `find_urls` pulls URLs and hostnames from the dex string table and assets, and groups likely API and authentication endpoints. `android_api_extractor` extracts Retrofit annotations, URL constants, and OkHttp client fields from smali; `android_google_services` extracts Google and Firebase configuration from bundled files, `strings.xml`, or `resources.arsc`.
+
+Quark rules are not bundled with the package. Run `freshquark` once to download the rule set, or pass a `rules_dir` to `quark_scan`.
+
+## Reading code and resources
+
+`apk_decompile` runs apktool and writes the resources, decoded manifest, and smali tree next to the APK in a `_apktool` folder. `apk_decompile_java` runs jadx and writes Java source to a `_jadx` folder.
+
+If jadx is not installed, `apk_decompile_java` still returns success with `engine: "apktool"` and a note explaining that the output is smali, not Java. Check the `engine` field when you need Java source so you do not mistake smali for decompiled Java.
+
+For focused reading without decompiling an entire app:
+
+- `dex_read_class_outline` shows a class's superclass, interfaces, fields, and method signatures straight from the dex file. It is useful when a decompiler disagrees with the bytecode.
+- `dex_read_pseudocode` returns Java pseudocode for one class through a cached jadx run. Use `method` for a single method slice and `offset_lines` or `max_lines` for paging. If class names collide, pass `descriptor` to disambiguate.
+- `search_strings` runs ripgrep over a decompiled folder, dump, or capture directory and returns JSON matches with the full total.
+- `analyze_code` finds callers and callees for classes or methods using androguard. It builds an analysis of the whole APK, so it can be slow and memory heavy on large apps.
+- `find_crypto_usage` lists javax.crypto and java.security call sites with the API used. It uses the same whole-APK analysis as `analyze_code`.
+
+For R8 or ProGuard builds, get the build's `mapping.txt`. `mapping_lookup` resolves an obfuscated class, method, or field name back to its original name. You can also pass `mapping_path` to `dex_read_pseudocode` or `dex_read_class_outline` to attach a clearly marked mapping block while keeping the raw names in the code text.
+
+`jni_bindings` links native Java method declarations in the dex files to JNI export candidates and JNINativeMethod table rows in bundled native libraries. Treat `matched` as candidate presence: it does not prove registration or execution. A partial scan reports unknown instead of unmatched.
+
+Resources can be queried directly with `resource_table_list`, `resource_read`, and `resource_xref`. Use `resource_table_list` to find ids and names, `resource_read` to resolve concrete values and follow reference chains, and `resource_xref` to find where a resource id appears in smali and XML.
+
+`apk_diff` compares two builds of the same app: identity and SDK levels, security flags, permissions, exported components, native library hashes, archive inventory, and optional secret deltas. Use `skip_secrets: true` when you do not need the slower secret comparison.
+
+## Native libraries and non-Java frameworks
+
+For native libraries:
+
+- `native_strings` and `native_exports` work on a `.so` file or on all libraries in an APK for a chosen ABI.
+- `native_disasm` disassembles a function or offset with radare2.
+- `elf_checksec` reports PIE, NX, RELRO, stack canary, fortify, and RUNPATH.
+- `so_xrefs` and `rop_gadgets` scan executable sections with capstone. They are explicitly limited: ARM32 is decoded in ARM mode only, and indirect references are not all followed.
+- `native_crypto_constants` finds known AES, hash, CRC, TEA, Base64, and Blowfish tables and reports file offsets and virtual addresses.
+- `syscall_lookup` maps syscall numbers to names for arm64 and x86_64.
+- `native_map_address` converts between virtual addresses and file offsets using the ELF program headers.
+
+To change a native string or instruction, use `native_patch_string` or `native_patch_instructions`. Both require a guard value such as `expected_text` or `expected_hex` so a stale offset does not patch the wrong bytes. Patching an APK source requires an `output_path`; patching a loose `.so` writes a `.bak` file first.
+
+For Flutter, start with `flutter_version` and `dart_snapshot_info`. `blutter_extract` runs Blutter to recover Dart symbols and object pools. For React Native, `hermes_decode` extracts and decodes a Hermes bytecode bundle, with optional `function` or `modules` selectors when using hermes-decomp. For Unity IL2CPP, `il2cpp_dump` produces `dump.cs` and `script.json` with Il2CppDumper.
+
+## Device setup and UI control
+
+Ask the assistant to call `adb_devices` first. Device tools accept an optional `serial` when more than one device is connected.
+
+Common device tools:
+
+- `adb_shell` runs one command on the device. The device's shell parses the string, so pipes, semicolons, and quotes work as they would in a device shell. Treat it as a full shell tool.
+- `adb_install` installs an APK with `install -r -t`.
+- `adb_pull` and `adb_push` move files between host and device.
+- `adb_logcat_start`, `adb_logcat_read`, and `adb_logcat_stop` capture logcat in the background. Use `filter` to narrow the capture.
+- `scrcpy_start` mirrors the device; `scrcpy_screenshot` captures a PNG using adb alone.
+
+For UI work, call `adb_ui_dump` to get the current screen as structured elements. Use `ui_tap_text` or `ui_tap_id` to tap an element by label or resource id, or `ui_tap` with coordinates from the dump. Use `ui_swipe`, `ui_text`, and `ui_key` for input. `ui_wait_for` polls until a label or resource id appears; its `timeout_s` is a hard deadline. A one-shot UI dump takes about two seconds on a current phone.
+
+If you want faster UI dumps, enable the resident UI Automator service with `[ui] resident_service = true` in the config file or `ANDROID_RE_MCP_UI_RESIDENT_SERVICE=1`. Warm dumps take tens of milliseconds instead of about two seconds. Any failure falls back to the one-shot dump. The service is off by default.
+
+`ui_text` types one line at a time. Non-ASCII text needs an enabled ADBKeyboard; without it, the tool tries a clipboard-paste fallback only where the device supports the needed command, and otherwise returns `non_ascii_no_fallback` with a remedy. Newlines are refused; send `ui_key ENTER` instead.
+
+## Frida and runtime hooks
+
+The Frida tools are stealth-first. They try the server at `127.0.0.1:31337` first and fall back to normal USB discovery on port 27042 when it is not answering. `frida_status` is a cheap check of server state and the current session.
+
+To get a server onto a test device, call `frida_server_push`. Setup does not download frida-server: put the release binary for the device ABI and your installed frida-tools version in `~/tools` or `/opt/frida` first. The tool pushes it under a stealth name and returns a root start command for port 31337 plus the adb forward. Pushing does not start the server. Run the returned start command and keep it alive.
+
+For a normal session:
+
+- `frida_spawn` starts an app with Frida and optionally loads a script and posts a config object after the script loads.
+- `frida_attach` attaches to an already running process.
+- `frida_inject` loads another script into the current session.
+- `frida_read_output` drains script messages in bounded chunks.
+- `frida_detach` ends the session.
+
+`objection_run` runs a single objection command against a package if you prefer objection's helpers.
+
+`frida_list_scripts` shows the built-in scripts and their categories. `frida_get_script` prints a script's source. `frida_run_script` spawns an app and injects a named script in one call. The shipped scripts cover SSL pinning, root detection bypass, Frida detection bypass, crypto monitoring, memory scanning, method tracing, class tracing, storage monitoring, network monitoring, and dex dumping. All accept a config object posted as `{"type": "config", ...}` after load. You can put your own scripts in `~/.local/share/android-re-mcp/frida_scripts` using a catalogue filename; your file overrides the shipped one.
+
+For memory work:
+
+- `frida_memdump` writes read-write memory regions to disk with bounds on range size and total dump size.
+- `frida_find_bytes` searches process memory by text or hex pattern and returns addresses.
+- `memory_scan` is the built-in script for searching memory from inside a session.
+
+If a target detects the standard Frida server, `frida_spawn_hluda` tries a renamed StrongR-Frida server on port 27043. StrongR-Frida publishes binaries only through 16.1.11; its 17.x tags are source-only, so a Frida 17 client needs a locally built server. When no hluda server is running, the tool says the hluda bypass is not active and falls back to the default stealth endpoint.
+
+Record the device state with every dynamic capture: root state, SELinux mode, Frida version, whether you spawned or attached, and the app build you used. `adb_shell` can read `id`, `getenforce`, and Android version properties when you need them.
+
+## RASP and anti-tampering
+
+If the target may use a commercial protection product, run `rasp_identify` before attaching anything. It fingerprints Guardsquare, Arxan, Promon, Zimperium, and custom protections from APK entries, apkid, and the native library inventory.
+
+When a target blocks a hook or refuses to start under instrumentation, use `rasp_bypass` to get a script recipe for the detected vendor and protection category, and follow the escalation ladders in the `knowledge://bypass-playbooks` resource. The `bypass-ssl`, `bypass-root`, and `bypass-frida` prompts walk through the standard escalation steps. The `stuck` prompt covers what to try when a bypass attempt fails. The `knowledge://detection-patterns` resource lists common checks and counters.
+
+## Network capture
+
+The network tools start mitmproxy on the host and read its capture file.
+
+1. Call `mitm_start` with a port (default 8080). It binds to 127.0.0.1 and writes a `.mitm` capture file.
+2. Run `adb reverse tcp:8080 tcp:8080` on the host and set the device's HTTP proxy to `127.0.0.1:8080`.
+3. Use the app, then call `mitm_read_flows` to read structured flows. Use `filter_url`, `filter_method`, and `max_flows` to narrow large captures.
+4. Call `mitm_export_har` if you want a HAR for Chrome DevTools or Burp. Call `mitm_stop` when finished and note the capture path it reports.
+
+Plain HTTP works as soon as the proxy is set. HTTPS needs the mitmproxy CA trusted by the app as a system CA. `mitm_start` creates the CA in `~/.mitmproxy` under the server's HOME. On a rooted KernelSU device with the system CA module installed, `mitm_install_ca` stages the PEM file into the module and verifies its hash. It refuses a missing module, an unparseable PEM file, and private key paths. Without `reboot: true` it reports `reboot_required`; with `reboot: true` it reboots, waits for boot, and verifies the merged store. See the HTTPS interception section in [README.md](README.md) for the module setup. Certificate pinning in the app still needs `ssl_kill_switch` or a pinning bypass script.
+
+On-device capture is available through ProxyPin if the ProxyPin app is installed. `proxypin_connect` reaches its built-in MCP server through an adb forward, starting the app if needed. `proxypin_status` checks the endpoint and app state, `proxypin_tools` lists its live tools, and `proxypin_call` invokes one with a validated arguments object. The pinned build is ProxyPin 1.4.1. A running copy with a different version is reported as a pin mismatch.
+
+## Patching, rebuilding, and installing
+
+Static edits and device installation are separate steps. Check the output of each before moving on.
+
+For smali edits:
+
+1. Run `apk_decompile` to get the apktool tree.
+2. Edit with `smali_patch`. It replaces literal text or a regex in one class and keeps a `.bak` file. Use `method_name` to narrow a replacement to one method.
+3. Run `apk_build_check` before building to catch manifest, resource, dex, and pending-edit problems.
+4. Run `apk_rebuild_sign` to rebuild and sign with your configured keystore or the debug keystore.
+5. Install with `adb_install` when the device is ready for it.
+
+For edits inside an existing dex, use the dex-only path instead of rebuilding resources:
+
+1. `dex_extract` pulls the dex files from the APK.
+2. `dex_patch` applies edits such as `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, or `replace-method-body`. It keeps a `.bak` on the first in-place write and reports per-op matched counts. `dex_assemble` builds a dex from smali when you need a replacement class; `dex_split` and `dex_merge` handle sharding and merging; `dex_convert` handles dex version and container conversion; `dex_validate` runs dex-level diagnostics.
+3. `dex_swap` puts the patched dex back into an APK copy. Other entries stay byte identical.
+4. Sign the result with `apk_sign`, then install it with `adb_install`.
+
+`apk_sign` reads keystore settings from `[signing]` in `~/.config/android-re-mcp/config.toml`. If you do not configure a keystore, it uses the debug keystore. `inject_gadget` combines decompilation, copying a Frida gadget for a chosen ABI, writing the gadget config, patching the library load into the app's entry point, rebuilding, and signing. It reports `signed: true` only when the signer produced exactly one existing output.
+
+`zip_update` changes individual APK entries with add, replace, patch, rename, and delete operations. Replace and patch operations support an `expected_sha256` guard. `zip_extract` extracts named entries to explicit paths and refuses path traversal.
+
+For native patches, see `native_patch_string` and `native_patch_instructions` in the native section above.
+
+Before installing, run `zip_test` on the archive, `apk_read_signature` on the signature, and `dex_validate` on any patched dex.
+
+## Knowledge packs and prompts
+
+The server exposes five knowledge resources that your client can read by URI:
+
+- `knowledge://detection-patterns` covers root, Frida, emulator, and integrity detection checks and their counters.
+- `knowledge://bypass-playbooks` contains escalation ladders for SSL pinning, root detection, Frida detection, and RASP products.
+- `knowledge://framework-fingerprints` explains how to identify React Native, Flutter, Unity, and Xamarin from APK files.
+- `knowledge://crypto-patterns` lists hardcoded keys, weak IVs, and insecure cipher patterns with search expressions.
+- `knowledge://common-mistakes` collects traps that show up on Android assessments.
+
+Seven guided prompts wrap the same material: `master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, and `stuck`. If your client has a prompt picker, these show up there. You can also ask the assistant to read the relevant resource or prompt by name when you start work on an unfamiliar target.
+
+## Useful settings and files
+
+Data written by the server lives in `~/.local/share/android-re-mcp`. Set `ANDROID_RE_MCP_HOME` to move it. The directory is created with owner-only permissions. Per-target notes and captures live inside it. Logs written on the server's behalf go in `logs/` inside that folder unless `ANDROID_RE_MCP_LOG_DIR` points elsewhere.
+
+User settings live in `~/.config/android-re-mcp/config.toml`, or the path in `ANDROID_RE_MCP_CONFIG`. Sections include `[signing]` for keystore paths and passwords, `[frida]` for an endpoint override, `[proxypin]` for its port and token, and `[ui]` for the resident UI service. Signing passwords in that file are plain text; keep it readable only by your user. The server warns at startup if the file is group or world readable.
+
+Downloaded tools live in `~/tools` by default. Set `ANDROID_RE_MCP_TOOLS_DIR` to use another folder. The server adds common tool subfolders to its PATH lookup.
+
+The most useful environment settings during a session are:
+
+- `ANDROID_RE_MCP_ALLOWED_DIRS`: folders separated by `:` (`;` on Windows) that file arguments must stay inside. It is empty by default. Set it to the folders you actually use.
+- `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`.
+- `ANDROID_RE_MCP_MAX_OUTPUT_LINES`: per-call line cap for heavy list output (default 200; 0 disables).
+- `ANDROID_RE_MCP_MAX_FILE_MB` and `ANDROID_RE_MCP_MAX_ENTRY_MB`: input file and zip entry size limits used by the zip and scan tools.
+- `ANDROID_RE_MCP_FRIDA_ENDPOINT`: force Frida tools to a specific endpoint such as `127.0.0.1:31337` instead of automatic discovery.
+- `ANDROID_RE_MCP_UI_RESIDENT_SERVICE`: set to `1` to use the resident UI Automator service.
+- `ANDROID_RE_MCP_ALLOW_INSTALL`: set to `1` to expose the `install_tool` MCP tool.
+
+## When something is missing or fails
+
+If a tool returns `missing_tool`, run `check_tools` to see the full inventory. Its `used_by` list usually shows which capability needs the missing piece. Fix the named tool with `android-re-mcp --setup`, `android-re-mcp --setup --plan` to inspect the download plan, or install the file yourself. Do not repeat the same failing call without changing what is missing.
+
+If a call is refused by the guard, read the message. It names the bad argument, such as a path outside `ANDROID_RE_MCP_ALLOWED_DIRS`, a protected home file, a symbol with disallowed characters, or a path that starts with a dash. Fix the argument. Do not route around the guard with `adb_shell` unless you genuinely need a shell command and say so.
+
+If no device is found, call `adb_devices` first. A wireless device has to be paired and connected with `adb connect` before it shows up. Check the cable, the USB debugging prompt on the phone, or the serial if more than one device is attached. Traffic capture also needs the `adb reverse` forward and the device proxy setting for each session; both are gone after a reboot.
+
+If a client times out during a long operation, the server may still be working. Full jadx decompiles, dex surgery, APKEditor merges, and CA reboots can take minutes. Check the output folder or capture file before repeating the call, and raise the client timeout for long jobs. For a Frida failure, call `frida_status`, check that the server was actually started, and check whether the target detected the server. `frida_memdump` and `frida_find_bytes` need an active session.
+
+If a port is already in use for mitmproxy or ProxyPin, the tool reports the listener and stderr tail. Stop the old process with `mitm_stop` or pick another port. Do not kill processes you do not recognize.
+
+## Safety habits
+
+- Keep `ANDROID_RE_MCP_ALLOWED_DIRS` set to the folders you use for APKs and analysis output.
+- Configure your client to ask for approval before tools that change the device, including `adb_shell`, `adb_install`, `frida_spawn`, `mitm_*`, signing tools, UI taps, and `reboot: true` on `mitm_install_ca`.
+- `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`, and `ui_tap_*` act on a real screen. `ui_text` can switch the device keyboard to ADBKeyboard and back, and its clipboard fallback overwrites the clipboard.
+- `mitm_start` binds to loopback only. Keep the bearer token set if you use SSE on a shared host.
+- Installed and patched apps are modified copies. Keep the originals and note which build you tested.
+- An untrusted APK can contain strings or symbol names intended to steer an assistant. Analyze hostile samples in a disposable environment and keep auto-approval off for tools that touch the device.
+
+## Where to look next
+
+- [README.md](README.md) has the complete tool tables, every argument, install extras, settings, and companion MCP servers.
+- [python/README.md](python/README.md) is the shorter package README shown on PyPI.
+- [.agents/skills/android-re-mcp/SKILL.md](.agents/skills/android-re-mcp/SKILL.md) has the agent routing rules, recovery ladder, and honesty boundaries. The two reference files beside it go deeper into application artifacts and connection recovery.
+- [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add a tool or detection pattern and how to run the checks.
+- [CHANGELOG.md](CHANGELOG.md) records releases and verification details.
