@@ -428,6 +428,18 @@ def validate(tool: str, args: Any) -> dict:
                 isinstance(name, str) and name for name in flag_values
             ):
                 raise GuardError("'flags' must be an array of Intent.FLAG_* name strings")
+    if tool == "ui_scroll_to":
+        for key in ("text", "desc", "resource_id", "class_name"):
+            _text_arg(args, key)
+        if not any(key in args and args[key] is not None
+                   for key in ("text", "desc", "resource_id", "class_name")):
+            raise GuardError(
+                "ui_scroll_to requires at least one of text, desc, "
+                "resource_id, class_name"
+            )
+        _bool_arg(args, "exact")
+        _int_arg(args, "max_scrolls", 1, 10)
+        _number_arg(args, "timeout_s", 1, 30)
     if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch"):
         _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":

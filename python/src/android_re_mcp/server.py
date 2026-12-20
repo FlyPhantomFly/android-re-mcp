@@ -2091,6 +2091,126 @@ TOOL_SCHEMAS: list[dict] = [
             "required": ["type"],
         },
     },
+    {
+        "name": "adb_app_launch",
+        "description": (
+            "Launch an app: resolve its launcher via `cmd package "
+            "resolve-activity --brief -c android.intent.category.LAUNCHER` "
+            "and start that component with `am start -n`; when resolution "
+            "fails, fall back to `monkey -p <pkg> -c "
+            "android.intent.category.LAUNCHER 1`; both failing is "
+            "`no_launch_activity` with the raw output. Optional `locale` "
+            "(BCP47 list, e.g. 'de-DE') is applied first via `cmd locale "
+            "set-app-locales` (Android 13+; a failure is a non-fatal "
+            "warning). `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Package to launch"},
+                "locale": {"type": "string", "description": "BCP47 locale list applied before launching (Android 13+)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["package"],
+        },
+    },
+    {
+        "name": "adb_app_stop",
+        "description": (
+            "`am force-stop <package>` — kills every process and clears "
+            "saved state (stronger than a background kill; intended for "
+            "RE state resets). `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["package"],
+        },
+    },
+    {
+        "name": "adb_app_clear",
+        "description": (
+            "`pm clear <package>` — wipes the app's data (settings, "
+            "databases, files), stops its processes and clears granted "
+            "runtime permissions. This changes device state. Success "
+            "requires `Success` in pm's output; anything else is "
+            "`pm_failed` with the raw output. `serial` selects the device "
+            "(optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["package"],
+        },
+    },
+    {
+        "name": "adb_app_foreground",
+        "description": (
+            "The foreground app and activity, read-only: prefers "
+            "`dumpsys activity activities`'s `topResumedActivity`/"
+            "`mResumedActivity` record and falls back to `dumpsys window`'s "
+            "`mCurrentFocus` (then `activity_source` is `window_focus`). "
+            "`serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+    },
+    {
+        "name": "ui_scroll_to",
+        "description": (
+            "Scroll a container until the target becomes visible. Criteria: "
+            "at least one of `text`/`desc`/`resource_id` (full or short id)/"
+            "`class_name` (ANDed; `exact: false` = case-insensitive "
+            "substring); offscreen nodes count — uiautomator often binds "
+            "them under a scrollable ancestor — and the goal is bounds "
+            "intersecting the screen. `direction` is required and names "
+            "where the content goes, not where the finger goes (ARC's "
+            "mapping): `up` reveals content above — the finger swipes "
+            "downward, `(cx, cy-d) → (cx, cy+d)`, y1 < y2; `down` reveals "
+            "below — finger upward, `(cx, cy+d) → (cx, cy-d)`, y1 > y2; "
+            "`left` reveals to the left — finger rightward, `(cx-d, cy) → "
+            "(cx+d, cy)`, x1 < x2; `right` reveals to the right — finger "
+            "leftward, `(cx+d, cy) → (cx-d, cy)`, x1 > x2 (raw coordinates "
+            "are what `ui_swipe` takes). The container is the nearest "
+            "scrollable ancestor of a match, else the deepest scrollable "
+            "node; the swipe runs inside it (75% of its cross dimension "
+            "from the centre, so both endpoints sit 12.5% from the edges). "
+            "A container whose subtree fingerprint stops changing between "
+            "scrolls is `container_exhausted`; a target that leaves the "
+            "tree is `target_gone`-adjacent (the loop keeps going until the "
+            "budget: `max_scrolls` 1-10, default 5, `timeout_s` 1-30 "
+            "default 20 hard deadline); nothing found after the budget is "
+            "`ui_element_not_found` with `scrolls`; no container at all is "
+            "`no_scrollable_container`. Success returns the element, its "
+            "`bounds`, `name` and `scrolls`. `serial` selects the device "
+            "(optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "Exact text or content-desc to scroll to"},
+                "desc": {"type": "string", "description": "Exact content-desc (ANDed)"},
+                "resource_id": {"type": "string", "description": "Full or short resource-id (ANDed)"},
+                "class_name": {"type": "string", "description": "View class, full or short form (ANDed)"},
+                "exact": {"type": "boolean", "description": "Exact equality (default true); false = case-insensitive substring"},
+                "direction": {"type": "string", "enum": ["up", "down", "left", "right"], "description": "Where the content should move (required)"},
+                "max_scrolls": {"type": "integer", "description": "Maximum swipes (1-10, default 5)"},
+                "timeout_s": {"type": "number", "description": "Hard deadline in seconds (1-30, default 20)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["direction"],
+        },
+    },
     # ── Network ────────────────────────────────────────────────────────────
     {
         "name": "mitm_start",
@@ -2656,6 +2776,11 @@ def create_server() -> Server:
         "adb_transport": device.adb_transport,
         "adb_send_intent": device.adb_send_intent,
         "adb_shell": device.adb_shell,
+        "adb_app_launch": device.adb_app_launch,
+        "adb_app_stop": device.adb_app_stop,
+        "adb_app_clear": device.adb_app_clear,
+        "adb_app_foreground": device.adb_app_foreground,
+        "ui_scroll_to": device.ui_scroll_to,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
         "adb_push": device.adb_push,

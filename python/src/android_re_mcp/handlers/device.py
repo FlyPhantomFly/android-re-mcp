@@ -4877,6 +4877,413 @@ class DeviceHandler:
             },
         )
 
+    # ── App lifecycle (WP10) ─────────────────────────────────────────────
+
+    def adb_app_launch(self, args: dict) -> dict:
+        """Resolve the launcher activity and start it (WP10)."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        package = args["package"]
+        warnings: list[str] = []
+        locale = args.get("locale")
+        if locale:
+            proc = _adb("shell", "cmd", "locale", "set-app-locales", package,
+                        "--locales", locale, serial=serial, timeout=30)
+            if proc.returncode != 0:
+                warnings.append(
+                    "the locale could not be set "
+                    f"({((proc.stdout or '') + (proc.stderr or '')).strip()[:200]}) — "
+                    "cmd locale needs Android 13+"
+                )
+        resolve = _adb("shell", "cmd", "package", "resolve-activity", "--brief",
+                       "-c", "android.intent.category.LAUNCHER", package,
+                       serial=serial, timeout=30)
+        component = None
+        for line in reversed((resolve.stdout or "").splitlines()):
+            line = line.strip()
+            if line.startswith(package + "/") and line.count("/") >= 1:
+                component = line
+                break
+        if component:
+            proc = _adb("shell", "am", "start", "-n", component,
+                        serial=serial, timeout=30)
+            combined = (proc.stdout or "") + (proc.stderr or "")
+            if proc.returncode == 0 and not any(
+                marker in combined for marker in _AM_FAILURE_MARKERS
+            ):
+                output = {
+                    "component": component,
+                    "via": "resolve-activity",
+                    "raw": combined.strip()[:300],
+                }
+                if warnings:
+                    output["warning"] = " ".join(warnings)
+                return {"status": "ok", "tool": "adb_app_launch", "output": output}
+        # Fallback: monkey fires the launcher category intent.
+        proc = _adb("shell", "monkey", "-p", package, "-c",
+                    "android.intent.category.LAUNCHER", "1",
+                    serial=serial, timeout=30)
+        combined = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 0 and "** Error" not in combined \
+                and "error" not in combined.lower():
+            output = {
+                "package": package,
+                "via": "monkey",
+                "raw": combined.strip()[:300],
+            }
+            if warnings:
+                output["warning"] = " ".join(warnings)
+            return {"status": "ok", "tool": "adb_app_launch", "output": output}
+        return _ui_error(
+            "adb_app_launch",
+            f"no launch activity could be started for {package!r} "
+            f"(resolve: {(resolve.stdout or '').strip()[:200] or 'no component'}; "
+            f"monkey: {combined.strip()[:200]}) (reason=no_launch_activity)",
+            reason="no_launch_activity",
+        )
+
+    def adb_app_stop(self, args: dict) -> dict:
+        """`am force-stop` — stronger than a background kill (RE state resets)."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        package = args["package"]
+        proc = _adb("shell", "am", "force-stop", package, serial=serial, timeout=30)
+        if proc.returncode != 0:
+            detail = ((proc.stdout or "") + (proc.stderr or "")).strip()[:200]
+            return _ui_error(
+                "adb_app_stop",
+                f"am force-stop {package} failed: {detail or f'exited {proc.returncode}'} "
+                "(reason=am_failed)",
+                reason="am_failed",
+            )
+        return {
+            "status": "ok",
+            "tool": "adb_app_stop",
+            "output": {
+                "package": package,
+                "note": "force-stop kills every process and clears saved state — "
+                        "stronger than a background kill; the app starts cold next launch",
+            },
+        }
+
+    def adb_app_clear(self, args: dict) -> dict:
+        """`pm clear` — wipes app data; changes device state."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        package = args["package"]
+        proc = _adb("shell", "pm", "clear", package, serial=serial, timeout=30)
+        combined = (proc.stdout or "") + (proc.stderr or "")
+        if proc.returncode == 0 and "Success" in combined:
+            return {
+                "status": "ok",
+                "tool": "adb_app_clear",
+                "output": {
+                    "package": package,
+                    "note": "pm clear wiped the app's data (settings, databases, "
+                            "files) and stopped its processes — device state changed",
+                },
+            }
+        return _ui_error(
+            "adb_app_clear",
+            f"pm clear {package} failed: {combined.strip()[:200] or f'exited {proc.returncode}'} "
+            "(reason=pm_failed)",
+            reason="pm_failed",
+        )
+
+    def adb_app_foreground(self, args: dict) -> dict:
+        """The foreground app/activity, read-only (WP10)."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        activities = _adb("shell", "dumpsys", "activity", "activities",
+                          serial=serial, timeout=30)
+        text = activities.stdout or ""
+        for pattern, source in (
+            (r"topResumedActivity=ActivityRecord\{[^}]*\s(u0|u\d+)\s+([\w.$]+)/([\w.$~]+)", "top_resumed"),
+            (r"mResumedActivity=ActivityRecord\{[^}]*\s(u0|u\d+)\s+([\w.$]+)/([\w.$~]+)", "resumed"),
+        ):
+            match = re.search(pattern, text)
+            if match:
+                return {
+                    "status": "ok",
+                    "tool": "adb_app_foreground",
+                    "output": {
+                        "package": match.group(2),
+                        "activity": match.group(3),
+                        "activity_source": source,
+                    },
+                }
+        window = _adb("shell", "dumpsys", "window", serial=serial, timeout=30)
+        match = re.search(
+            r"mCurrentFocus=Window\{[^}]*\s(u0|u\d+)\s+([\w.$]+)/([\w.$~]+)",
+            window.stdout or "",
+        )
+        if match:
+            return {
+                "status": "ok",
+                "tool": "adb_app_foreground",
+                "output": {
+                    "package": match.group(2),
+                    "activity": match.group(3),
+                    "activity_source": "window_focus",
+                },
+            }
+        return _ui_error(
+            "adb_app_foreground",
+            "no resumed activity or focused window found in dumpsys "
+            "(the device may be showing the keyguard or an overlay) "
+            "(reason=foreground_not_found)",
+            reason="foreground_not_found",
+        )
+
+    # ── ui_scroll_to (WP11) ──────────────────────────────────────────────
+
+    def _swipe_argv_for_direction(
+        self, direction: str, cx: int, cy: int, distance: int,
+    ) -> "tuple[str, str, str, str] | None":
+        """The swipe start/end for a ui_scroll direction (WP11 formulas).
+
+        `direction` names where the content goes, not where the finger goes:
+        up reveals content above (finger swipes downward, y1 < y2), down
+        reveals below (finger upward, y1 > y2), left reveals to the left
+        (finger rightward, x1 < x2), right reveals to the right (finger
+        leftward, x1 > x2). Verified against ARC's dispatchScrollSwipe.
+        """
+        if direction == "up":
+            return str(cx), str(cy - distance), str(cx), str(cy + distance)
+        if direction == "down":
+            return str(cx), str(cy + distance), str(cx), str(cy - distance)
+        if direction == "left":
+            return str(cx - distance), str(cy), str(cx + distance), str(cy)
+        if direction == "right":
+            return str(cx + distance), str(cy), str(cx - distance), str(cy)
+        return None
+
+    def ui_scroll_to(self, args: dict) -> dict:
+        """Scroll a container until the target becomes visible (WP11)."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        text = args.get("text")
+        desc = args.get("desc")
+        resource_id = args.get("resource_id")
+        class_name = args.get("class_name")
+        if not any(v is not None for v in (text, desc, resource_id, class_name)):
+            return _ui_error(
+                "ui_scroll_to",
+                "at least one of text, desc, resource_id, class_name is required",
+                reason="invalid_argument",
+            )
+        direction = args.get("direction")
+        if direction not in ("up", "down", "left", "right"):
+            return _ui_error(
+                "ui_scroll_to", "'direction' must be one of up, down, left, right",
+                reason="invalid_argument",
+            )
+        exact = args.get("exact") is not False
+        max_scrolls, error = _parse_int_arg(args.get("max_scrolls", 5),
+                                            "max_scrolls", 1, 10)
+        if error:
+            return _ui_error("ui_scroll_to", error, reason="invalid_argument")
+        timeout_s, error = _parse_number_arg(args.get("timeout_s", 20),
+                                             "timeout_s", 1, 30)
+        if error:
+            return _ui_error("ui_scroll_to", error, reason="invalid_argument")
+
+        start = time.monotonic()
+        deadline = start + timeout_s
+        screen = self._screen_rect(serial)
+        previous_fingerprint: "tuple[int, ...] | None" = None
+        scrolls = 0
+        last_error: "str | None" = None
+        while True:
+            now = time.monotonic()
+            if now >= deadline:
+                return _ui_error(
+                    "ui_scroll_to",
+                    f"the target did not become visible within {timeout_s:g}s "
+                    f"after {scrolls} scroll(s) "
+                    + (f"(last dump: {last_error}) " if last_error else "")
+                    + "(reason=timeout_condition)",
+                    reason="timeout_condition",
+                    output={"scrolls": scrolls,
+                            "elapsed_s": round(now - start, 3)},
+                )
+            dumped = self._dump_ui(
+                serial, "ui_scroll_to",
+                timeout=max(0.0, deadline - now), deadline=deadline,
+            )
+            status = dumped.get("status")
+            if status == "missing_tool":
+                return dumped
+            if status == "error" and dumped.get("reason") == "timeout_dump_killed":
+                return dumped
+            if status != "ok":
+                # A transient dump error keeps the loop alive within budget.
+                last_error = dumped.get("error")
+                now = time.monotonic()
+                if now >= deadline:
+                    continue
+                time.sleep(0.2)
+                continue
+            tree = dumped.get("_tree") or []
+            nodes = uitree.find_nodes(
+                tree, text=text, desc=desc, resource_id=resource_id,
+                class_name=class_name, exact=exact,
+            )
+            if not nodes:
+                scrolls += 0  # nothing found yet: keep the counter for swipes
+                found = None
+            else:
+                # A match whose bounds reach the screen is the goal;
+                # offscreen nodes (uiautomator often binds them) are not.
+                if screen is not None:
+                    visible = [n for n in nodes if n.intersects(screen)]
+                else:
+                    visible = []
+                found = visible[0] if visible else None
+            if found is not None:
+                return {
+                    "status": "ok",
+                    "tool": "ui_scroll_to",
+                    "output": {
+                        "element": found.element(),
+                        "name": uitree.element_name(found),
+                        "bounds": found.bounds_str,
+                        "scrolls": scrolls,
+                        "elapsed_s": round(time.monotonic() - start, 3),
+                        "serial": serial or "(auto)",
+                    },
+                }
+            if nodes and screen is None:
+                # No screen rect (wm size refused): accept any match rather
+                # than guessing visibility.
+                found = nodes[0]
+                return {
+                    "status": "ok",
+                    "tool": "ui_scroll_to",
+                    "output": {
+                        "element": found.element(),
+                        "name": uitree.element_name(found),
+                        "bounds": found.bounds_str,
+                        "scrolls": scrolls,
+                        "elapsed_s": round(time.monotonic() - start, 3),
+                        "serial": serial or "(auto)",
+                    },
+                }
+            if scrolls >= max_scrolls:
+                return _ui_error(
+                    "ui_scroll_to",
+                    f"the target never appeared after {scrolls} scroll(s) "
+                    "(reason=ui_element_not_found)",
+                    reason="ui_element_not_found",
+                    output={"scrolls": scrolls,
+                            "element_count": dumped["element_count"]},
+                )
+            # Find the nearest scrollable ancestor of any match, else of the
+            # deepest scrollable node (the target may not be bound yet —
+            # scroll whatever container exists).
+            container = self._nearest_scrollable(
+                tree, nodes if nodes else None,
+            )
+            if container is None:
+                return _ui_error(
+                    "ui_scroll_to",
+                    "no scrollable container found on this screen "
+                    "(reason=no_scrollable_container)",
+                    reason="no_scrollable_container",
+                    output={"scrolls": scrolls},
+                )
+            fingerprint = tuple(
+                uitree.node_fingerprint_hash(node)
+                for node in uitree.iter_nodes(container)
+            )
+            if previous_fingerprint is not None and fingerprint == previous_fingerprint:
+                return _ui_error(
+                    "ui_scroll_to",
+                    "the scroll container stopped changing before the target "
+                    "appeared — it is likely exhausted "
+                    "(reason=container_exhausted)",
+                    reason="container_exhausted",
+                    output={"scrolls": scrolls},
+                )
+            previous_fingerprint = fingerprint
+            if not self._swipe_container(direction, container, serial):
+                return _ui_error(
+                    "ui_scroll_to",
+                    "the container's bounds are too small to scroll "
+                    "(reason=ui_element_bounds_invalid)",
+                    reason="ui_element_bounds_invalid",
+                    output={"scrolls": scrolls},
+                )
+            scrolls += 1
+            if nodes and screen is not None and not visible:
+                # The target exists in the tree but is offscreen: keep
+                # scrolling; if it leaves the tree entirely mid-scroll the
+                # next dump reports it and the caller retries plainly.
+                pass
+
+    @staticmethod
+    def _nearest_scrollable(tree, candidates) -> "uitree.UiNode | None":
+        """The nearest scrollable ancestor of the candidates, else the
+        deepest scrollable node in the tree (uiautomator usually exposes
+        the list container even before a target binds)."""
+        if candidates:
+            for node in candidates:
+                walker = node
+                while walker is not None:
+                    if walker.scrollable:
+                        return walker
+                    walker = walker.parent
+        scrollables = [
+            n for root in tree for n in uitree.iter_nodes(root) if n.scrollable
+        ]
+        if not scrollables:
+            return None
+        # Deepest (largest child depth) and largest area first.
+        def depth(node) -> int:
+            d = 0
+            walker = node
+            while walker.parent is not None:
+                d += 1
+                walker = walker.parent
+            return d
+        scrollables.sort(key=lambda n: (depth(n), n.area), reverse=True)
+        return scrollables[0]
+
+    def _swipe_container(self, direction: str, container: "uitree.UiNode",
+                         serial: Optional[str]) -> bool:
+        """One swipe inside the container (WP11 geometry).
+
+        Distance = 75% of the container's cross dimension from the centre,
+        so both endpoints sit 12.5% from the edges — the 10% inset the
+        recipe asks for, without a second computation.
+        """
+        l, t, r, b = container.bounds
+        width = r - l
+        height = b - t
+        if width <= 0 or height <= 0:
+            return False
+        cx = (l + r) // 2
+        cy = (t + b) // 2
+        if direction in ("up", "down"):
+            span = height
+            half = max(1, int(height * 0.375))  # total travel = 75% of the container
+        else:
+            span = width
+            half = max(1, int(width * 0.375))
+        if half * 2 >= span:
+            return False
+        argv = self._swipe_argv_for_direction(direction, cx, cy, half)
+        if argv is None:
+            return False
+        result = self._input("swipe", *argv, "350", serial=serial,
+                             tool="ui_scroll_to")
+        return result.get("status") == "ok"
+
     async def ui_wait_idle_async(self, args: dict) -> dict:
         """Async MCP path for ui_wait_idle (awaitable dumps, same deadlines)."""
         serial = args.get("serial")
