@@ -399,8 +399,7 @@ def test_adb_ui_dump_lists_resource_id_only_nodes(make_adb):
     make_adb()
     out = device_mod.DeviceHandler().adb_ui_dump({})
     assert out["status"] == "ok"
-    ids = [el.get("id") for el in out["output"]["elements"]]
-    assert "com.example.notes:id/nameless" in ids
+    assert "id=com.example.notes:id/nameless" in out["output"]["report"]
 
 
 # ── ui_wait_for ───────────────────────────────────────────────────────────
@@ -1723,11 +1722,11 @@ def test_ui_text_clear_never_runs_when_the_text_is_untypeable(make_adb):
     assert ["shell", "input", "keycombination", "113", "29"] not in _calls(log)
 
 
-def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
-    """WP3.6: ui_clear_text; a keycombination refusal falls back to pairs."""
+def test_ui_text_clear_only_uses_ctrl_a_then_delete_fallback(make_adb):
+    """WP3.6: ui_text(text="", clear=true) only clears; a keycombination refusal falls back to pairs."""
     log = make_adb()
     handler = device_mod.DeviceHandler()
-    out = handler.ui_clear_text({})
+    out = handler.ui_text({"text": "", "clear": True})
     assert out["status"] == "ok"
     assert out["output"]["cleared_via"] == "ctrl_a"
     # Ctrl+A only selects; the DEL that follows is what empties the field.
@@ -1735,8 +1734,10 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
                            ["shell", "input", "keyevent", "67"]]
     # serial passthrough (WP3.6).
     log = make_adb()
-    out = handler.ui_clear_text({"serial": "emu-9"})
+    out = handler.ui_text({"text": "", "clear": True, "serial": "emu-9"})
     assert out["status"] == "ok", out
+    assert out["output"] == {"text": "", "serial": "emu-9", "calls": 0, "cleared": True,
+                             "cleared_via": "ctrl_a"}
     assert _calls(log) == [["-s", "emu-9", "shell", "input",
                             "keycombination", "113", "29"],
                            ["-s", "emu-9", "shell", "input", "keyevent", "67"]]
@@ -1748,8 +1749,8 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
         "if [ \"$3\" = keycombination ]; then echo 'Unknown command'; exit 0; fi\n"
         "exit 0\n"
     ))
-    out = handler.ui_clear_text({})
-    assert out["status"] == "ok"
+    out = handler.ui_text({"text": "", "clear": True})
+    assert out["status"] == "ok", out
     assert out["output"]["cleared_via"] == "delete_pairs"
     calls = _calls(log)
     delete_calls = [c for c in calls if "keyevent" in c]
@@ -1758,13 +1759,13 @@ def test_ui_clear_text_uses_ctrl_a_then_delete_fallback(make_adb):
     assert len(delete_calls[0]) - 3 == 400
 
 
-def test_ui_clear_text_async_path_sends_del_after_ctrl_a(make_adb):
+def test_ui_text_clear_only_async_path_sends_del_after_ctrl_a(make_adb):
     """The MCP path is async: it must also delete the selection."""
     import asyncio
 
     log = make_adb()
     handler = device_mod.DeviceHandler()
-    out = asyncio.run(handler.ui_clear_text_async({"serial": "emu-9"}))
+    out = asyncio.run(handler.ui_text_async({"text": "", "clear": True, "serial": "emu-9"}))
     assert out["status"] == "ok", out
     assert _calls(log) == [["-s", "emu-9", "shell", "input", "keycombination", "113", "29"],
                            ["-s", "emu-9", "shell", "input", "keyevent", "67"]]
@@ -2711,3 +2712,27 @@ def test_ui_key_accepts_known_names_and_numbers(monkeypatch, tmp_path, key, sent
     guard.validate("ui_key", {"key": key})
     assert device_mod.DeviceHandler().ui_key({"key": key})["status"] == "ok"
     assert ["shell", "input", "keyevent", sent] in _calls(log)
+
+
+def test_ui_text_empty_text_needs_clear(make_adb):
+    """An empty text only means "clear the field" with clear: true."""
+    from android_re_mcp import guard
+
+    log = make_adb()
+    handler = device_mod.DeviceHandler()
+    for args in ({"text": ""}, {"text": "", "clear": False}):
+        with pytest.raises(guard.GuardError):
+            guard.validate("ui_text", args)
+        out = handler.ui_text(args)
+        assert out["status"] == "error"
+        assert out["reason"] == "invalid_argument"
+    assert _calls(log) == []
+    guard.validate("ui_text", {"text": "", "clear": True})
+
+
+def test_ui_tap_selector_has_no_nth(make_adb):
+    """Strict mode taps only a unique match, so nth is not offered."""
+    from android_re_mcp.server import TOOL_SCHEMAS
+
+    schema = next(s for s in TOOL_SCHEMAS if s["name"] == "ui_tap_selector")
+    assert "nth" not in schema["inputSchema"]["properties"]

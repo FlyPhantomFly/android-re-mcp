@@ -500,9 +500,11 @@ def validate(tool: str, args: Any) -> dict:
     elif tool == "ui_text":
         # \r is allowed by the guard because the handler collapses CRLF
         # (and a lone CR) to one newline before typing.
-        _text_arg(args, "text", required=True, control_chars=True,
-                  control_allowed=("\n", "\t", "\r"))
         _bool_arg(args, "clear")
+        # An empty text with clear: true only clears the field.
+        if not (args.get("text") == "" and args.get("clear") is True):
+            _text_arg(args, "text", required=True, control_chars=True,
+                      control_allowed=("\n", "\t", "\r"))
     elif tool == "ui_key":
         _match(args, "key", _UI_KEYCODE, "KEYCODE_HOME, a bare key name like HOME, or a numeric keycode", required=True)
         key = args["key"]
@@ -530,7 +532,6 @@ def validate(tool: str, args: Any) -> dict:
         _bool_arg(args, "exact")
         _bool_arg(args, "dry_run")
         _bool_arg(args, "visible_only")
-        _int_arg(args, "nth", 0, 1000)
         _int_arg(args, "max_results", 1, 200)
     elif tool == "ui_wait_for":
         _text_arg(args, "text")
@@ -554,7 +555,8 @@ def validate(tool: str, args: Any) -> dict:
         _text_arg(args, "command", required=True)
         _number_arg(args, "timeout_minutes", 1, 120)
     elif tool in ("adb_shell_output", "adb_shell_kill"):
-        _int_arg(args, "process_id", 1, 2 ** 31, required=True)
+        # adb_shell_output without a process_id lists the jobs.
+        _int_arg(args, "process_id", 1, 2 ** 31, required=tool == "adb_shell_kill")
         if tool == "adb_shell_output":
             _int_arg(args, "offset", 0, 2 ** 40)
             _number_arg(args, "wait_seconds", 0, 30)

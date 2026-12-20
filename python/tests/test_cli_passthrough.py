@@ -143,7 +143,6 @@ EXEMPT_ARGV = {
     "proxypin_call": "same bridge: arguments validated against the live schema, then MCP over HTTP (test_proxypin)",
     "adb_transport": "adb argv per action (connect/disconnect/tcpip/usb/devices/mdns) is proven by "
                      "the argv-log assertions in test_adb_transport.py",
-    "ui_clear_text": "the keycombination argv is proven by test_ui_control.py::test_ui_clear_text_*",
     "ui_tap_selector": "dump+tap argv proven by test_ui_control.py::test_ui_tap_selector_*; "
                        "criteria args select tree matches, not argv",
     "ui_wait_idle": "no argv beyond the shared dump command; timeout_s/match_percentage/interval_ms "

@@ -15,10 +15,10 @@ from android_re_mcp import guard
 from android_re_mcp.server import TOOL_SCHEMAS
 
 NEW_TOOLS = (
-    "ui_clear_text", "adb_transport", "ui_tap_selector", "ui_wait_idle",
+    "adb_transport", "ui_tap_selector", "ui_wait_idle",
     "adb_send_intent", "adb_app_launch", "adb_app_stop", "adb_app_clear",
     "adb_app_foreground", "ui_scroll_to", "adb_shell_start",
-    "adb_shell_output", "adb_shell_kill", "adb_shell_list",
+    "adb_shell_output", "adb_shell_kill",
 )
 
 # Arguments whose value is arbitrary content (never split into flags).
@@ -101,12 +101,14 @@ def test_sweep_range_and_enum_surfaces():
         ("adb_shell_output", {"process_id": 1, "offset": -1}),
         ("adb_shell_output", {"process_id": 1, "wait_seconds": 31}),
         ("ui_tap_selector", {"text": "x", "max_results": 0}),
-        ("ui_tap_selector", {"text": "x", "nth": 1001}),
         ("ui_tap_selector", {"text": "a\nb"}),
         ("adb_app_launch", {"package": "bad;package"}),
         ("adb_app_stop", {}),
         ("adb_app_clear", {"package": ""}),
-        ("ui_clear_text", {"serial": "-s evil"}),
+        ("ui_text", {"text": "", "clear": True, "serial": "-s evil"}),
+        ("ui_text", {"text": ""}),
+        ("ui_text", {"text": "", "clear": False}),
+        ("adb_shell_kill", {}),
     )
     for tool, args in combos:
         with pytest.raises(guard.GuardError):
@@ -119,7 +121,5 @@ def test_nul_is_always_refused():
         for argument, spec in _props(tool).items():
             if spec.get("type") != "string":
                 continue
-            if argument == "serial" and tool == "ui_clear_text":
-                pass  # serial: still refused for NUL
             with pytest.raises(guard.GuardError):
                 guard.validate(tool, {argument: "a\x00b"})

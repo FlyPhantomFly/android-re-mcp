@@ -34,7 +34,7 @@ def test_every_tool_declares_annotations():
 
 def test_matrix_read_only_tools():
     for name in ("adb_ui_dump", "scrcpy_screenshot", "adb_devices",
-                 "adb_app_foreground", "adb_shell_output", "adb_shell_list",
+                 "adb_app_foreground", "adb_shell_output",
                  "ui_wait_for", "ui_wait_idle", "mitm_read_flows",
                  "adb_logcat_read", "memory_read", "check_tools"):
         annotations = _by_name(name)["annotations"]
@@ -44,7 +44,7 @@ def test_matrix_read_only_tools():
 
 def test_matrix_action_tools():
     for name in ("adb_shell", "ui_tap", "ui_swipe", "ui_text", "ui_key",
-                 "ui_tap_text", "ui_tap_id", "ui_clear_text", "ui_scroll_to",
+                 "ui_tap_text", "ui_tap_id", "ui_scroll_to",
                  "adb_send_intent", "adb_app_launch", "adb_shell_start",
                  "adb_shell_kill", "mitm_start", "mitm_stop", "frida_spawn",
                  "objection_run", "rasp_bypass", "memory_write",

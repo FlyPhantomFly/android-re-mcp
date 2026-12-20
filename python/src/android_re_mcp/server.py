@@ -1977,28 +1977,17 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "adb_transport",
         "description": (
-            "Manage adb's own transport state — not device data. Actions: "
-            "`connect <address>` (host or host:port; a host without port "
-            "becomes host:5555; success requires adb to answer `connected to`/"
-            "`already connected to` since it exits 0 on failure too, and a "
-            "host that never answers fails after 15 s; an mDNS "
-            "service name is never connected and answers `already managed by "
-            "wireless debugging`), `disconnect <address>` (adb's `no such "
-            "peer`/`disconnected` shapes pass as ok; a hard failure is "
-            "`adb_disconnect_failed`), `mdns` (list `_adb-tls-connect._tcp` "
-            "peers via `adb mdns services` and connect them; a no-op when "
-            "devices are attached; per-peer failures are reported, never "
-            "fatal), `to_wifi` (switch the USB device to TCP/IP mode: read "
-            "the device's Wi-Fi IPv4 with `ip -f inet addr` — refused with "
-            "`no_wifi_address` without one — then `adb tcpip <port>` "
-            "(default 5555, 1-65535) and up to 5 one-second `adb connect` "
-            "retries; the new `host:port` serial comes back) and `to_usb` "
-            "(switch a `host:port` device back: `getprop ro.serialno`, "
-            "`adb usb`, poll for the hardware serial, then best-effort "
-            "disconnect of the stale entry; Wireless-debugging (mDNS) peers "
-            "are refused — disable the setting on the device instead). "
-            "Changing transports drops existing device connections briefly. "
-            "`serial` selects the device for to_wifi/to_usb."
+            "Manage adb's transports, not device data. `action`: `connect` or "
+            "`disconnect` an `address` (host or host:port, default port 5555; "
+            "mDNS service names are left to adb; a host that never answers "
+            "fails after 15 s), `mdns` (connect the wireless-debugging peers "
+            "`adb mdns services` finds; a no-op while a device is attached), "
+            "`to_wifi` (switch the USB device to TCP/IP on `port`, default "
+            "5555, and connect to its Wi-Fi address) and `to_usb` (switch a "
+            "host:port device back to USB). Errors: `adb_connect_failed`, "
+            "`adb_disconnect_failed`, `adb_tcpip_failed`, `adb_switch_timeout`, "
+            "`switch_not_applicable`, `no_wifi_address`. Switching drops "
+            "connections briefly. `serial` picks the device for to_wifi/to_usb."
         ),
         "inputSchema": {
             "type": "object",
@@ -2206,9 +2195,11 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "adb_ui_dump",
         "description": (
-            "Dump the current device UI as structured elements "
-            "(class, text, resource-id, bounds, clickable) via "
-            "uiautomator — the read-only complement to scrcpy_screenshot. "
+            "Dump the current device UI via uiautomator as a compact `report`: "
+            "one line per interesting element (class, text, desc, id, hint, "
+            "bounds, flag tokens), grouped per window, up to 150 per window, "
+            "plus `package`, `element_count` and `windows`. For structured "
+            "element dicts use ui_tap_selector with dry_run. "
             "Uses the resident UI Automator service when [ui] resident_service "
             "is enabled (falling back to one-shot uiautomator dump)."
         ),
@@ -2308,52 +2299,30 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "ui_text",
         "description": (
-            "Type text into the focused field. ASCII text goes through "
-            "shell-quoted `input text`, spaces as %s; a literal `%s` is split "
-            "across separate `input text` calls so it is not turned into a "
-            "space (status error reason `percent_s_unrepresentable` if it "
-            "cannot be represented exactly). A newline types KEYCODE_ENTER "
-            "and a tab types KEYCODE_TAB (CRLF collapses to one Enter); "
-            "NUL and other control characters are refused, with the "
-            "offending codepoints named (reason `invalid_argument`). "
-            "Accented Latin that a keyboard dead key can compose (é è ê ñ ü "
-            "and their uppercase forms) is typed on the ASCII path as "
-            "mark+base; other non-ASCII text needs ADBKeyboard: (1) if "
-            "ADBKeyboard (https://github.com/senzhk/ADBKeyBoard, package "
-            "com.android.adbkeyboard/.AdbIME) is installed it is enabled if "
-            "needed and switched to, readiness is checked (including "
-            "mStartedInputConnection), the text is broadcast in chunks of at "
-            "most 500 code points (ADB_INPUT_TEXT, or ADB_INPUT_B64 on "
-            "Oreo/Pie, API 26-28, or for shell-risky characters; each "
-            "broadcast must answer `Broadcast completed`), and afterwards "
-            "the previous IME is restored (or `ime reset` when there was "
-            "none) and ADBKeyboard is disabled again if this call enabled "
-            "it — a failed restore is a non-fatal `warning` naming the "
-            "manual fix; (2) if ADBKeyboard is absent or its broadcast "
-            "fails, it probes `cmd clipboard set` on the device (never "
-            "assumes support from the API level; exit status and output "
-            "are checked, and the per-serial result is cached for the "
-            "server session) and, only if the probe succeeds, runs `cmd "
-            "clipboard set` followed by `input keyevent 279` "
-            "(KEYCODE_PASTE), overwriting the device clipboard and "
-            "requiring a focused editable field; (3) if neither is viable "
-            "the call returns isError with reason `non_ascii_no_fallback` "
-            "and structuredContent `{status, reason, attempted, "
-            "adbkeyboard_available, clipboard_available, "
-            "clipboard_probe_error, remedy}`. It never falls back to raw "
-            "`input text` for non-ASCII. `clear: true` first clears the "
-            "focused field (Ctrl+A then DEL, or 200 delete/forward-delete "
-            "pairs as fallback) — the text is validated before the clear, and "
-            "non-ASCII text is only cleared once ADBKeyboard or the clipboard "
-            "can type it, so untypeable text never wipes a field. `serial` "
-            "selects the device (optional)."
+            "Type text into the focused field. ASCII goes through `input text` "
+            "(shell-quoted, spaces as %s; a literal `%s` that cannot be typed "
+            "exactly is `percent_s_unrepresentable`). A newline types Enter and "
+            "a tab types Tab (CRLF is one Enter); other control characters are "
+            "refused (`invalid_argument`). Accented Latin that a dead key "
+            "composes (é ñ ü ...) is typed as mark+base. Other non-ASCII needs "
+            "ADBKeyboard (https://github.com/senzhk/ADBKeyBoard, "
+            "com.android.adbkeyboard/.AdbIME): it is enabled and selected if "
+            "needed, the text goes in broadcasts of at most 500 code points, "
+            "and the previous IME is restored (a failed restore is a non-fatal "
+            "`warning`). Without ADBKeyboard it tries `cmd clipboard set` plus "
+            "paste, which overwrites the clipboard; if neither works the result "
+            "is `non_ascii_no_fallback` with a `remedy`. `clear: true` empties "
+            "the field first (Ctrl+A then DEL, or delete pairs on old Android), "
+            "and `text` may then be empty to only clear; the clear runs only "
+            "once the text is known to be typeable. `serial` selects the device "
+            "(optional)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {
                     "type": "string",
-                    "description": "Text to type; newlines type Enter, tabs type Tab",
+                    "description": "Text to type; newlines type Enter, tabs type Tab; may be empty with clear",
                 },
                 "clear": {
                     "type": "boolean",
@@ -2371,52 +2340,19 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
-        "name": "ui_clear_text",
-        "description": (
-            "Clear the focused editable field: `input keycombination 113 29` "
-            "(Ctrl+A, Android 12+) selects the text and `input keyevent 67` "
-            "(DEL) deletes it; when the device refuses keycombination, 200 "
-            "delete+forward-delete pairs instead (batched if the build rejects "
-            "the long argv). It wipes whatever the focused field holds. "
-            "`serial` selects the device (optional)."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "serial": {"type": "string", "description": "Device serial (optional)"},
-            },
-        },
-        "annotations": {
-            "readOnlyHint": False,
-            "destructiveHint": False,
-            "idempotentHint": False,
-            "openWorldHint": False,
-        },
-    },
-    {
         "name": "ui_tap_selector",
         "description": (
-            "Dump the UI and tap the one element matching the selector "
-            "criteria (at least one of `text`, `desc`, `resource_id`, "
-            "`class_name` is required; criteria AND; `resource_id` matches "
-            "the full id or the short form after the last `/`; `class_name` "
-            "takes the full view class or the short form). Strict: zero "
-            "matches is `ui_element_not_found`, more than one is "
-            "`ui_element_ambiguous` with up to 5 candidates (class, text, "
-            "desc, id, bounds, name) in structuredContent — never a silent "
-            "first-match; a zero-area match is refused "
-            "(`ui_element_bounds_invalid`) instead of tapping a corner, and "
-            "when the tap centre reaches neither the element nor one of its "
-            "children the ok result carries a non-fatal `tappable: false`. "
-            "`exact: false` switches to case-insensitive substring matching "
-            "for every criterion. `dry_run: true` is read-only: it returns "
-            "`matches` (the adb_ui_dump element shape plus `tappable` and "
-            "`name`), `match_count` and `total_matches` when capped by "
-            "`max_results` (default 50, 1-200) — it never taps; ambiguity "
-            "still errors with the candidate list. `nth` (0-1000, default 0) "
-            "is only meaningful when `dry_run` narrows to exactly one "
-            "reportable match; the strict tap always requires exactly one "
-            "match. `serial` selects the device (optional)."
+            "Tap the one element matching a selector: `text` (text or desc), "
+            "`desc`, `resource_id` (full or short) and `class_name` (full or "
+            "short), at least one, ANDed; `exact: false` = case-insensitive "
+            "substring; `visible_only` keeps elements whose bounds reach the "
+            "screen. Strict: no match is `ui_element_not_found`, several are "
+            "`ui_element_ambiguous` with up to 5 candidates, a zero-area match "
+            "is `ui_element_bounds_invalid`, and `tappable: false` warns when "
+            "the centre lands on another element. `dry_run: true` taps nothing "
+            "and returns every match as `matches` (element dicts plus "
+            "`tappable` and `name`), capped by `max_results` (1-200, default "
+            "50). `serial` selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2427,7 +2363,6 @@ TOOL_SCHEMAS: list[dict] = [
                 "class_name": {"type": "string", "description": "View class (android.widget.Button or Button)"},
                 "exact": {"type": "boolean", "description": "Exact equality (default true); false = case-insensitive substring"},
                 "dry_run": {"type": "boolean", "description": "Report matches without tapping (default false)"},
-                "nth": {"type": "integer", "description": "Match index for dry_run reports (0-1000, default 0)"},
                 "max_results": {"type": "integer", "description": "Dry-run report cap (1-200, default 50)"},
                 "visible_only": {"type": "boolean", "description": "Only elements whose bounds intersect the screen (default false)"},
                 "serial": {"type": "string", "description": "Device serial (optional)"},
@@ -2561,23 +2496,14 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "ui_wait_idle",
         "description": (
-            "Poll the UI dump until it stops changing: two consecutive "
-            "dumps whose node histograms score at least `match_percentage` "
-            "similar (ARC's scheme, reimplemented: a 256-bin histogram over "
-            "every retained node, hashed with the stable Java-String-style "
-            "31-chain over class, text, bounds and child count, similarity "
-            "= 100 - Σ|Δbins|·100 / (2·max Σ)). A failing comparison resets "
-            "the streak; a transient dump error resets it and keeps "
-            "polling; a killed dump returns `timeout_dump_killed` "
-            "unchanged; missing adb aborts. `timeout_s` (1-30, required) is "
-            "the hard deadline for the whole call and the expiry answer is "
-            "isError with reason `timeout_idle`, carrying `elapsed_s`, "
-            "`last_similarity` and `checks`; on success the ok result "
-            "carries `idle: true`, `elapsed_s`, the last `similarity` and "
-            "`checks`. `match_percentage` defaults to 100 (0-100) — use a "
-            "lower value on screens with a ticking clock; `interval_ms` "
-            "defaults to 250 (100-2000). Useful after launching an app to "
-            "wait out its splash. `serial` selects the device (optional)."
+            "Wait until the screen stops changing: dumps every `interval_ms` "
+            "(100-2000, default 250) until two in a row are at least "
+            "`match_percentage` similar (0-100, default 100; lower it on "
+            "screens with a clock or animation). `timeout_s` (1-30) is required "
+            "and a hard deadline; expiry is `timeout_idle` with "
+            "`last_similarity` and `checks`. Returns `idle`, `similarity`, "
+            "`checks` and `elapsed_s`. Useful after a launch or a tap. `serial` "
+            "selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2599,33 +2525,19 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "adb_send_intent",
         "description": (
-            "Send an intent via `am start`/`am broadcast`/`am start-service`: "
-            "`type` (activity|broadcast|service, required) plus at least one "
-            "of `action`, `data` (URI), `component` (`package/class`) and "
-            "`package` — an intent with no target is refused "
-            "(invalid_argument). `extras` carries scalars or string arrays; "
-            "their am type is inferred (string/--es, string array/--esa, "
-            "bool/--ez, whole numbers/--ei then --el, fractional/--ed; "
-            "float/--ef via `extras_types`) and `extras_types` maps "
-            "key→string|int|long|float|double|boolean to override it. "
-            "`flags` are validated against the Intent.FLAG_* table (an "
-            "unknown name is invalid_argument, never ignored; the "
-            "deprecated FLAG_ACTIVITY_CLEAR_WHEN_TASK_RESET is accepted "
-            "with a note) and passed to `am -f` as the OR-combined integer; "
-            "activity invocations always add FLAG_ACTIVITY_NEW_TASK. Every "
-            "caller-supplied value is shell-quoted because adb joins argv "
-            "into one device-shell line. Success requires exit 0 AND no "
-            "`Error:`/`SecurityException`/`java.lang.` line in the output "
-            "(adb exits 0 on refusals); a Permission Denial/SecurityException "
-            "answers `am_permission_denied` with the `requires …` line, "
-            "anything else `am_failed` with the raw output. VIEW/deep-link "
-            "recipe: `type=\"activity\", action=\"android.intent.action.VIEW\", "
-            "data=\"<uri>\"` opens the URI — http(s) URLs open the browser, "
-            "custom schemes (tel:, geo:, content://, app deep links) work by "
-            "design because the data URI's scheme is lowercased before the "
-            "call (Android resolves schemes case-sensitively). `mime_type` "
-            "and `package` are optional passthroughs for it. `serial` "
-            "selects the device (optional)."
+            "Send an intent with `am start`/`am broadcast`/`am start-service` "
+            "(`type` activity|broadcast|service). Needs at least one of "
+            "`action`, `data` (a URI; its scheme is lowercased), `component` "
+            "(package/class) and `package`; `mime_type` is optional. `extras` "
+            "takes scalars or string arrays with the am type inferred; "
+            "`extras_types` maps key to string|int|long|float|double|boolean to "
+            "override it (the value must fit). `flags` are Intent.FLAG_* names "
+            "(unknown names are refused); activities always get "
+            "FLAG_ACTIVITY_NEW_TASK. Errors: `am_permission_denied` (with the "
+            "required permission) or `am_failed` with am's output. To open a "
+            "URL or deep link: type=activity, "
+            "action=android.intent.action.VIEW, data=<uri>. `serial` selects "
+            "the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2766,32 +2678,19 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "ui_scroll_to",
         "description": (
-            "Scroll a container until the target becomes visible. Criteria: "
-            "at least one of `text`/`desc`/`resource_id` (full or short id)/"
-            "`class_name` (ANDed; `exact: false` = case-insensitive "
-            "substring); offscreen nodes count — uiautomator often binds "
-            "them under a scrollable ancestor — and the goal is bounds "
-            "intersecting the screen. `direction` is required and names "
-            "where the content goes, not where the finger goes (ARC's "
-            "mapping): `up` reveals content above — the finger swipes "
-            "downward, `(cx, cy-d) → (cx, cy+d)`, y1 < y2; `down` reveals "
-            "below — finger upward, `(cx, cy+d) → (cx, cy-d)`, y1 > y2; "
-            "`left` reveals to the left — finger rightward, `(cx-d, cy) → "
-            "(cx+d, cy)`, x1 < x2; `right` reveals to the right — finger "
-            "leftward, `(cx+d, cy) → (cx-d, cy)`, x1 > x2 (raw coordinates "
-            "are what `ui_swipe` takes). The container is the nearest "
-            "scrollable ancestor of a match, else the deepest scrollable "
-            "node; the swipe runs inside it (75% of its cross dimension "
-            "from the centre, so both endpoints sit 12.5% from the edges). "
-            "A container whose subtree fingerprint stops changing between "
-            "scrolls is `container_exhausted`; a target that leaves the "
-            "tree is `target_gone`-adjacent (the loop keeps going until the "
-            "budget: `max_scrolls` 1-10, default 5, `timeout_s` 1-30 "
-            "default 20 hard deadline); nothing found after the budget is "
-            "`ui_element_not_found` with `scrolls`; no container at all is "
-            "`no_scrollable_container`. Success returns the element, its "
-            "`bounds`, `name` and `scrolls`. `serial` selects the device "
-            "(optional)."
+            "Scroll until an element matching the selector is on screen. "
+            "Criteria `text` (text or desc), `desc`, `resource_id` (full or "
+            "short) and `class_name` (full or short) AND together, at least one "
+            "required; `exact: false` = case-insensitive substring. `direction` "
+            "names where the content moves: `down` reveals content below (the "
+            "finger swipes up), `up` content above, `left`/`right` likewise. "
+            "Swipes run inside the nearest scrollable ancestor of a match, else "
+            "the deepest scrollable node. It stops with `container_exhausted` "
+            "when the container stops changing, `ui_element_not_found` after "
+            "`max_scrolls` (1-10, default 5), `no_scrollable_container`, or "
+            "`timeout_condition` at `timeout_s` (1-30, default 20). Returns the "
+            "element, `bounds`, `name` and `scrolls`. `serial` selects the "
+            "device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2818,21 +2717,15 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "adb_shell_start",
         "description": (
-            "Run a long shell command in the background (tcpdump, logcat "
-            "variants, top, tracing): the command goes to adb as ONE argv "
-            "element and the device shell parses it (same contract as "
-            "adb_shell). No command blocklist or approval layer exists — "
-            "adb shell already runs as the shell user, so a gate here would "
-            "be theater; use ANDROID_RE_MCP_DISABLE_TOOLS=adb_shell_start "
-            "instead. Returns a `process_id`; output is paged with "
-            "adb_shell_output and the job ends with adb_shell_kill, its "
-            "`timeout_minutes` (1-120, default 30) or the server shutdown "
-            "(SIGKILL to the process group in every case). At most 8 jobs "
-            "run at once (shell_slot_limit); the last 8 finished jobs stay "
-            "listed. Each job keeps a 1 MiB head+tail ring buffer, so both "
-            "the start and the end of long output survive; bytes dropped "
-            "from the middle are counted. `serial` selects the device "
-            "(optional)."
+            "Run a long shell command in the background (tcpdump, logcat, top). "
+            "`command` is one argv element parsed by the device shell, as in "
+            "adb_shell. Returns a `process_id` for adb_shell_output and "
+            "adb_shell_kill. The job is killed at `timeout_minutes` (1-120, "
+            "default 30) or when the server stops; at most 8 run at once "
+            "(`shell_slot_limit`). Each job keeps the first and last 512 KiB of "
+            "output and counts what it drops between them. There is no command "
+            "filter: hide the tool with ANDROID_RE_MCP_DISABLE_TOOLS if needed. "
+            "`serial` selects the device (optional)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2853,31 +2746,25 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "adb_shell_output",
         "description": (
-            "Page a background shell job's output (read-only): `output` is "
-            "UTF-8 cut at a complete codepoint boundary, never splitting a "
-            "character (an incomplete character waits for the next read; "
-            "bytes that are not UTF-8 appear as U+FFFD); `offset` is the "
-            "absolute byte cursor, `next_offset` "
-            "the next read's cursor and `has_more_output` says whether "
-            "reading again returns more. A per-call read is capped at 64 KiB "
-            "by default (ANDROID_RE_MCP_MAX_SHELL_READ_KIB). "
-            "`output_total_bytes` is the stream's full length and "
-            "`output_dropped_bytes` counts bytes the ring buffer dropped "
-            "from the middle (a read whose range fell partly in the dropped "
-            "gap starts at the first retained byte, reported as "
-            "`output_offset`). `wait_seconds` (0-30, default 0) waits for "
-            "new output before answering. Finished jobs carry `done`, "
-            "`exit_code` and, when killed, a `failure`. `process_id` comes "
-            "from adb_shell_start."
+            "Read a background shell job's output, or list the jobs when "
+            "`process_id` is omitted (`state` running|exited|killed|timed_out, "
+            "`exit_code`, `failure`; the last 8 finished jobs are kept). A read "
+            "starts at byte `offset` (default 0) and returns at most 64 KiB "
+            "(ANDROID_RE_MCP_MAX_SHELL_READ_KIB) as UTF-8, never splitting a "
+            "character (bytes that are not UTF-8 appear as U+FFFD); continue "
+            "from `next_offset` while `has_more_output` is true. "
+            "`output_offset` is where the read really started when `offset` "
+            "fell in the dropped middle, and `output_dropped_bytes` counts the "
+            "dropped bytes. `wait_seconds` (0-30) waits for new output. "
+            "Finished jobs add `done`, `exit_code` and `failure`."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "process_id": {"type": "integer", "description": "Job id from adb_shell_start"},
+                "process_id": {"type": "integer", "description": "Job id from adb_shell_start; omit to list the jobs"},
                 "offset": {"type": "integer", "description": "Absolute byte offset to read from (default 0)"},
                 "wait_seconds": {"type": "number", "description": "Wait for new output (0-30, default 0)"},
             },
-            "required": ["process_id"],
         },
         "annotations": {
             "readOnlyHint": True,
@@ -2905,23 +2792,6 @@ TOOL_SCHEMAS: list[dict] = [
             "readOnlyHint": False,
             "destructiveHint": False,
             "idempotentHint": False,
-            "openWorldHint": False,
-        },
-    },
-    {
-        "name": "adb_shell_list",
-        "description": (
-            "List the background shell jobs (read-only): `process_id`, "
-            "`command`, `state` (running|exited|killed|timed_out), "
-            "`output_total_bytes`, and for finished jobs `exit_code` and "
-            "any `failure`. At most 8 running and the last 8 finished jobs "
-            "are kept."
-        ),
-        "inputSchema": {"type": "object", "properties": {}},
-        "annotations": {
-            "readOnlyHint": True,
-            "destructiveHint": False,
-            "idempotentHint": True,
             "openWorldHint": False,
         },
     },
@@ -3599,7 +3469,6 @@ def create_server() -> Server:
         "adb_shell_start": device._shell_start,
         "adb_shell_output": device._shell_output,
         "adb_shell_kill": device._shell_kill,
-        "adb_shell_list": device._shell_list,
         "adb_app_launch": device.adb_app_launch,
         "adb_app_stop": device.adb_app_stop,
         "adb_app_clear": device.adb_app_clear,
@@ -3618,7 +3487,6 @@ def create_server() -> Server:
         "ui_tap": device.ui_tap,
         "ui_swipe": device.ui_swipe,
         "ui_text": device.ui_text_async,
-        "ui_clear_text": device.ui_clear_text_async,
         "ui_key": device.ui_key,
         "ui_tap_text": device.ui_tap_text,
         "ui_tap_id": device.ui_tap_id,

@@ -671,9 +671,19 @@ def _dead_key_rewrite(text: str) -> "str | None":
     return "".join(out)
 
 
+# adb_ui_dump lists at most this many elements per window in its report.
+_UI_DUMP_REPORT_CAP = 150
+
 # The report's `screen:` line is decorative and `wm size`/`wm density` cost two
 # adb spawns, so a per-serial answer is reused for a few minutes.
 _SCREEN_INFO_TTL = 300.0
+
+
+def _report_label(value: str) -> str:
+    """A quoted report label, cut at 100 characters."""
+    if len(value) > 100:
+        value = value[:100] + "...truncated"
+    return f'"{value}"'
 
 
 def _element_flag_tokens(element: dict) -> list[str]:
@@ -1262,6 +1272,9 @@ class DeviceHandler:
     def _shell_output(self, args: dict) -> dict:
         if not _check_adb():
             return _missing_adb()
+        if args.get("process_id") is None:
+            # No job named: list the jobs.
+            return self._shell_list(args)
         process_id, error = _parse_int_arg(args.get("process_id"), "process_id",
                                            1, 2 ** 31)
         if error:
@@ -1360,6 +1373,7 @@ class DeviceHandler:
         }
 
     def _shell_list(self, args: dict) -> dict:  # noqa: ARG002
+        """adb_shell_output without a process_id: every kept job."""
         jobs = []
         for process_id in sorted(self._shell_jobs):
             job = self._shell_jobs[process_id]
@@ -1376,7 +1390,7 @@ class DeviceHandler:
             jobs.append(entry)
         return {
             "status": "ok",
-            "tool": "adb_shell_list",
+            "tool": "adb_shell_output",
             "output": {"jobs": jobs, "count": len(jobs)},
         }
 
@@ -3190,7 +3204,13 @@ class DeviceHandler:
         return parsed
 
     def adb_ui_dump(self, args: dict) -> dict:
-        """Dump the current UI as a structured element list (read-only)."""
+        """Dump the current UI as a compact text report (read-only).
+
+        The element list travels once, as the report's element lines: the
+        old JSON `elements` copy of the same data doubled every dump's token
+        cost. Structured element dicts stay available per selector through
+        ui_tap_selector's dry_run.
+        """
         serial = args.get("serial")
         dumped = self._dump_ui(serial, "adb_ui_dump")
         if dumped.get("status") != "ok":
@@ -3227,9 +3247,10 @@ class DeviceHandler:
             )
         lines.append(
             "note:flags: clk=clickable lclk=long-clickable chk=checkable chked=checked "
-            "scr=scrollable focable=focusable foc=focused sel=selected pwd=password dis=disabled"
+            "scr=scrollable focable=focusable foc=focused sel=selected pwd=password dis=disabled "
+            "edit=editable stale=not refreshed"
         )
-        shown = elements[:80]
+        shown = elements[:_UI_DUMP_REPORT_CAP]
         if windows:
             # Group the flat elements per window: the parser walked windows in
             # order, so the per-root interesting counts slice the flat list.
@@ -3263,7 +3284,8 @@ class DeviceHandler:
                              + (f" {pkg}" if pkg else "")
                              + (f", title {title!r}" if title else "")
                              + f"{mark_text})")
-                self._ui_dump_lines(lines, window_elements[:80], len(window_elements))
+                self._ui_dump_lines(lines, window_elements[:_UI_DUMP_REPORT_CAP],
+                                    len(window_elements))
         elif shown:
             lines.append("")
             lines.append("--- Elements (text / desc / id / bounds / flags) ---")
@@ -3276,7 +3298,6 @@ class DeviceHandler:
                 "package": package,
                 "rotation": rotation,
                 "element_count": len(elements),
-                "elements": elements,
                 "windows": windows,
                 "degraded": degraded,
                 "report": "\n".join(lines),
@@ -3290,18 +3311,29 @@ class DeviceHandler:
             what = f"{el.get('class', 'Node')}  "
             label = el.get("text") or el.get("desc") or ""
             if label:
-                if len(label) > 100:
-                    label = label[:100] + "...truncated"
-                what += f'"{label}"  '
+                what += f"{_report_label(label)}  "
+            # The report is the only copy of the elements, so a desc next to
+            # a text and a hint both travel too.
+            desc = el.get("desc")
+            if desc and el.get("text") and desc != el.get("text"):
+                what += f"desc={_report_label(desc)}  "
             if el.get("id"):
                 what += f"id={el['id']}  "
+            hint = el.get("hint")
+            if hint and hint != (el.get("text") or el.get("desc")):
+                what += f"hint={_report_label(hint)}  "
             what += f"bounds={el.get('bounds', '')}"
             tokens = _element_flag_tokens(el)
+            if el.get("editable") == "true":
+                tokens.append("edit")
+            if el.get("stale") == "true":
+                tokens.append("stale")
             if tokens:
                 what += f"  [{','.join(tokens)}]"
             lines.append(f"  {what}")
         if total > len(shown):
-            lines.append(f"  … +{total - len(shown)} more")
+            lines.append(f"  … +{total - len(shown)} more (find them with "
+                         "ui_tap_selector dry_run)")
 
     def _screen_info(self, serial: Optional[str]) -> str:
         """`1080x2400 @ 440dpi` for the report, cached briefly per serial.
@@ -4577,7 +4609,7 @@ class DeviceHandler:
                 )
         return " ".join(warnings) or None
 
-    def _clear_text_sync(self, serial: Optional[str], tool: str = "ui_clear_text") -> dict:
+    def _clear_text_sync(self, serial: Optional[str], tool: str = "ui_text") -> dict:
         """Clear the focused field: Ctrl+A, then the delete-pair fallback."""
         with self._sync_ui_lock:
             try:
@@ -4641,7 +4673,7 @@ class DeviceHandler:
             }
 
     async def _clear_text_async(self, serial: Optional[str],
-                                tool: str = "ui_clear_text") -> dict:
+                                tool: str = "ui_text") -> dict:
         async with self._ui_guard():
             try:
                 proc = await _adb_async("shell", "input", "keycombination",
@@ -4724,17 +4756,6 @@ class DeviceHandler:
             detail=detail, adbkeyboard_failure=adb_detail,
         )
 
-    def ui_clear_text(self, args: dict) -> dict:
-        """Clear the focused editable field (Ctrl+A + delete fallback)."""
-        if not _check_adb():
-            return _missing_adb()
-        return self._clear_text_sync(args.get("serial"))
-
-    async def ui_clear_text_async(self, args: dict) -> dict:
-        if not _check_adb():
-            return _missing_adb()
-        return await self._clear_text_async(args.get("serial"))
-
     def ui_text(self, args: dict) -> dict:
         """Type text via `adb shell input text`, ADBKeyboard, or clipboard paste.
 
@@ -4748,10 +4769,20 @@ class DeviceHandler:
             return _missing_adb()
         serial = args.get("serial")
         text = args.get("text")
-        if not isinstance(text, str) or not text:
-            return _ui_error("ui_text", "'text' must be a non-empty string",
-                             reason="invalid_argument")
         clear_requested = args.get("clear") is True
+        if text == "" and clear_requested:
+            # An empty text with clear: true only clears the field.
+            cleared = self._clear_text_sync(serial, tool="ui_text")
+            if cleared.get("status") != "ok":
+                return cleared
+            return {"status": "ok", "tool": "ui_text",
+                    "output": {"text": "", "serial": serial or "(auto)",
+                               "calls": 0, "cleared": True,
+                               "cleared_via": (cleared.get("output") or {}).get("cleared_via")}}
+        if not isinstance(text, str) or not text:
+            return _ui_error("ui_text", "'text' must be a non-empty string "
+                             "(an empty string only with clear: true)",
+                             reason="invalid_argument")
         # WP3.5: CRLF (and a lone CR) collapse to one newline before the
         # control-character check, so a Windows line ending types one ENTER.
         normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -4819,10 +4850,20 @@ class DeviceHandler:
             return _missing_adb()
         serial = args.get("serial")
         text = args.get("text")
-        if not isinstance(text, str) or not text:
-            return _ui_error("ui_text", "'text' must be a non-empty string",
-                             reason="invalid_argument")
         clear_requested = args.get("clear") is True
+        if text == "" and clear_requested:
+            # An empty text with clear: true only clears the field.
+            cleared = await self._clear_text_async(serial, tool="ui_text")
+            if cleared.get("status") != "ok":
+                return cleared
+            return {"status": "ok", "tool": "ui_text",
+                    "output": {"text": "", "serial": serial or "(auto)",
+                               "calls": 0, "cleared": True,
+                               "cleared_via": (cleared.get("output") or {}).get("cleared_via")}}
+        if not isinstance(text, str) or not text:
+            return _ui_error("ui_text", "'text' must be a non-empty string "
+                             "(an empty string only with clear: true)",
+                             reason="invalid_argument")
         # WP3.5: CRLF (and a lone CR) collapse to one newline before the
         # control-character check, so a Windows line ending types one ENTER.
         normalized_text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -5001,12 +5042,6 @@ class DeviceHandler:
         exact = args.get("exact") is not False
         dry_run = args.get("dry_run") is True
         visible_only = args.get("visible_only") is True
-        raw_nth = args.get("nth")
-        if raw_nth is None:
-            raw_nth = 0
-        nth, error = _parse_int_arg(raw_nth, "nth", 0, 1000)
-        if error:
-            return _ui_error("ui_tap_selector", error, reason="invalid_argument")
         max_results, error = _parse_int_arg(args.get("max_results", 50),
                                             "max_results", 1, 200)
         if error:
@@ -5073,14 +5108,7 @@ class DeviceHandler:
                 candidates=candidates,
                 match_count=total,
             )
-        node = nodes[0]
-        if nth > 0:
-            return _ui_error(
-                "ui_tap_selector",
-                f"nth {nth} is out of range (1 matching element(s))",
-                reason="ui_element_nth_out_of_range",
-            )
-        element = node.element()
+        element = nodes[0].element()
         return self._tap_element(element, match_count=1, serial=serial,
                                  tool="ui_tap_selector", tree=tree)
 

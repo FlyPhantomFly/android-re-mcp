@@ -94,11 +94,16 @@ SCREEN_BODY = (
 
 def test_ui_dump_parses_elements(fake_adb_factory):
     fake_adb_factory(SCREEN_BODY.format(xml=UI_XML))
-    result = device_mod.DeviceHandler().adb_ui_dump({})
+    handler = device_mod.DeviceHandler()
+    result = handler.adb_ui_dump({})
     assert result["status"] == "ok", result
     out = result["output"]
     assert out["package"] == "com.example.notes"
     assert out["element_count"] == 11
+    # The parser's element dicts back the selector tools; the tool output
+    # carries them once, as report lines.
+    parsed = handler._dump_ui(None, "adb_ui_dump")
+    out["elements"] = parsed["elements"]
     by_label = {el.get("text") or el.get("desc"): el for el in out["elements"]}
     fab = by_label["Add note"]
     assert fab["class"] == "Button"
@@ -138,6 +143,10 @@ def test_ui_dump_parses_elements(fake_adb_factory):
     # Report decoration.
     assert "screen:" in report
     assert "note:DEGRADED" in report
+    # Every flag the dicts carry also reaches the report.
+    for token in ("[clk]", "dis", "chk", "lclk", "foc", "sel", "pwd"):
+        assert token in report, token
+    assert "id=com.example.notes:id/save" in report
 
 
 def test_ui_dump_report_truncates_long_labels(fake_adb_factory):
@@ -148,10 +157,11 @@ def test_ui_dump_report_truncates_long_labels(fake_adb_factory):
         "bounds=\"[0,0][10,10]\"/></hierarchy>"
     )
     fake_adb_factory(f"cat <<'XMLEOF'\n{xml}\nXMLEOF\n")
-    result = device_mod.DeviceHandler().adb_ui_dump({})
+    handler = device_mod.DeviceHandler()
+    result = handler.adb_ui_dump({})
     assert result["status"] == "ok"
-    # The full text stays in elements; only the report truncates.
-    assert result["output"]["elements"][0]["text"] == label
+    # The parser keeps the full text (selectors match on it); the report truncates.
+    assert handler._dump_ui(None, "adb_ui_dump")["elements"][0]["text"] == label
     assert 'xxxxxxxxxx...truncated"' in result["output"]["report"]
 
 
@@ -255,3 +265,44 @@ def test_adb_shell_unbalanced_quote_no_longer_raises(fake_adb):
     out = device_mod.DeviceHandler().adb_shell({"command": "echo 'unbalanced"})
     assert out["status"] == "ok"  # adb received the raw string; the device shell answers
     assert _argv(fake_adb) == ["shell", "echo 'unbalanced"]
+
+
+def test_ui_dump_output_does_not_repeat_the_elements_as_json(fake_adb_factory):
+    """The element list travels once, as report lines (the JSON copy doubled the cost)."""
+    fake_adb_factory(SCREEN_BODY.format(xml=UI_XML))
+    out = device_mod.DeviceHandler().adb_ui_dump({})["output"]
+    assert "elements" not in out
+    assert set(out) == {"package", "rotation", "element_count", "windows", "degraded", "report"}
+    assert out["report"].count("bounds=") == out["element_count"]
+
+
+def test_ui_dump_report_carries_what_the_json_did(fake_adb_factory):
+    """Hint, a desc next to a text, editable and stale all reach the report."""
+    xml = (
+        "<?xml version='1.0'?>\n<hierarchy rotation=\"0\">"
+        "<node class=\"android.widget.EditText\" hint=\"Search settings\" "
+        "focusable=\"true\" editable=\"true\" bounds=\"[0,0][100,50]\"/>"
+        "<node class=\"android.view.View\" text=\"Live\" stale=\"true\" "
+        "bounds=\"[0,60][100,90]\"/>"
+        "<node class=\"android.widget.Button\" text=\"OK\" content-desc=\"Confirm order\" "
+        "clickable=\"true\" bounds=\"[0,100][100,150]\"/></hierarchy>"
+    )
+    fake_adb_factory(f"cat <<'XMLEOF'\n{xml}\nXMLEOF\n")
+    report = device_mod.DeviceHandler().adb_ui_dump({})["output"]["report"]
+    assert 'hint="Search settings"' in report
+    assert "[focable,edit]" in report
+    assert "[stale]" in report
+    assert '"OK"  desc="Confirm order"' in report
+    assert "edit=editable stale=not refreshed" in report
+
+
+def test_ui_dump_report_lists_up_to_150_elements(fake_adb_factory):
+    nodes = "".join(
+        f"<node class=\"android.widget.TextView\" text=\"row{i}\" bounds=\"[0,{i}][10,{i + 1}]\"/>"
+        for i in range(160)
+    )
+    xml = f"<?xml version='1.0'?>\n<hierarchy rotation=\"0\">{nodes}</hierarchy>"
+    fake_adb_factory(f"cat <<'XMLEOF'\n{xml}\nXMLEOF\n")
+    report = device_mod.DeviceHandler().adb_ui_dump({})["output"]["report"]
+    assert '"row149"' in report and '"row150"' not in report
+    assert "+10 more (find them with ui_tap_selector dry_run)" in report

@@ -299,7 +299,7 @@ def test_shell_guard_rules():
         ("adb_shell_start", {"command": ""}),
         ("adb_shell_start", {"command": "top", "timeout_minutes": 0}),
         ("adb_shell_start", {"command": "top", "timeout_minutes": 121}),
-        ("adb_shell_output", {}),
+        ("adb_shell_output", {"process_id": 0}),
         ("adb_shell_output", {"process_id": 1, "wait_seconds": 31}),
         ("adb_shell_output", {"process_id": 1, "offset": -1}),
         ("adb_shell_kill", {}),
@@ -320,3 +320,21 @@ def test_shell_list_reports_states(sh_adb, handler):
     assert entry["state"] == "exited"
     assert entry["exit_code"] == 0
     assert "failure" not in entry
+
+
+def test_shell_output_without_a_process_id_lists_the_jobs(sh_adb, handler):
+    """adb_shell_output with no process_id is the job list (no separate list tool)."""
+    from android_re_mcp import guard
+
+    result = handler._shell_start({"command": "echo quick"})
+    process_id = result["output"]["process_id"]
+    guard.validate("adb_shell_output", {})
+    listing = handler._shell_output({})
+    assert listing["status"] == "ok", listing
+    assert listing["tool"] == "adb_shell_output"
+    assert process_id in [job["process_id"] for job in listing["output"]["jobs"]]
+    assert listing["output"]["count"] == len(listing["output"]["jobs"])
+    # adb_shell_kill still needs a job id.
+    import pytest
+    with pytest.raises(guard.GuardError):
+        guard.validate("adb_shell_kill", {})

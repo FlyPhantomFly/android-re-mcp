@@ -33,7 +33,8 @@ jar_path = ""
 [apktool]
 jar_path = ""
 
-# UI hierarchy dumps (adb_ui_dump, ui_tap_text, ui_tap_id, ui_wait_for).
+# UI hierarchy dumps (adb_ui_dump and the tools that read the screen:
+# ui_tap_text, ui_tap_id, ui_tap_selector, ui_wait_for, ui_wait_idle, ui_scroll_to).
 # true reuses a lazily started resident on-device UI Automator service over
 # adb forward (fast reads, falls back to one-shot uiautomator dump on failure);
 # false always runs one-shot `uiautomator dump`. The environment variable

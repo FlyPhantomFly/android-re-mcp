@@ -126,7 +126,7 @@ class UiNode:
         return len(self.children)
 
     def element(self) -> dict:
-        """The flat element dict for the tool-facing `elements` list.
+        """The flat element dict (ui_tap_selector dry_run matches, the dump report).
 
         String values, and every flag is emitted only when it is the
         non-default value: `enabled: "false"` appears only on a disabled
