@@ -1,6 +1,6 @@
 ---
 name: android-re-mcp-audit
-description: Independent, read-only audit of the android-re-mcp repository. Use whenever the user asks to audit, review, verify, sanity-check, or "check the claims" of android-re-mcp, especially after a batch of changes to dexfile-cli integration, the tool registry, guard, setup, or tests — including the newer dex_validate, dex_merge, and cdex opt-in tools. Also use when the user asks whether dexfile-cli works, wants an audit log produced, or says "review everything" / "make sure there are no mistakes" without naming an audit. Produces a dated audit-Mon.Day.log with evidence-backed findings and adds it to .gitignore; never edits product code.
+description: Independent, read-only audit of the android-re-mcp repository. Use whenever the user asks to audit, review, verify, sanity-check, or "check the claims" of android-re-mcp, especially after a batch of changes to dexfile-cli integration, the tool registry, guard, setup, or tests — including the newer dex_validate, dex_merge, and cdex opt-in tools. Also use when the user asks whether dexfile-cli works, wants an audit log produced, or says "review everything" / "make sure there are no mistakes" without naming an audit. Produces a dated reports/audit-Mon.Day.log with evidence-backed findings; never edits product code.
 ---
 
 # Android RE MCP Audit
@@ -9,11 +9,11 @@ Turn "audit android-re-mcp" into a repeatable, evidence-first review. The delive
 
 ## What a good audit output looks like
 
-- A log at the repository root named `audit-<Mon>.<Day>.log` (for example `audit-Nov.18.log`).
+- A log in the ignored `reports/` folder named `audit-<Mon>.<Day>.log` (for example `reports/audit-Nov.18.log`); nothing new at the repository root.
 - Every finding has a file path and line, the command that exposed it, and a severity plus confidence.
 - Pass/fail counts come from real commands, not impressions.
 - Code defects, test-harness issues, and missing-environment issues are separated explicitly.
-- `.gitignore` contains the log filename, and no product source changed.
+- No tracked file changed.
 
 ## Workflow
 
@@ -55,8 +55,8 @@ PYTHONPATH="$repo/python/src" python -m pytest "$repo/python/tests/test_schema_s
 ```
 
 This catches schema entries with no dispatch target, plus structural schema
-strays and handler/argv drift (the new checks; see `android-re-mcp-schema-check`
-and `android-re-mcp-passthrough-tests`)., dispatch targets with no schema, duplicate names, dex-handler methods that do not exist, `used_by` references to unknown tools, and guard suffix rules naming unknown tools. Treat any nonzero exit as a finding, not a nuisance.
+strays and handler/argv drift (see `android-re-mcp-schema-check`
+and `android-re-mcp-passthrough-tests`), dispatch targets with no schema, duplicate names, dex-handler methods that do not exist, `used_by` references to unknown tools, and guard suffix rules naming unknown tools. Treat any nonzero exit as a finding, not a nuisance.
 
 Also check test hygiene:
 
@@ -87,7 +87,7 @@ The helper sets `PYTHONPATH=python/src` and runs pytest from `python/`. Run test
 
 ### 4.5 Verify the live MCP surface (when available)
 
-If the `android-re` MCP namespace is connected, call `check_tools` through it and confirm the dexfile-cli entry is available. Compare the exposed tool count with `TOOL_SCHEMAS` minus `guard.disabled_tools()` — `install_tool` is off by default, so the live count is one lower. Read both numbers from the code and the live session; a running server can be older than HEAD. This proves the running server matches the source; a clean pytest run alone does not. If the namespace is not connected, skip this step and say so in the log.
+If the `android-re` MCP namespace is connected, call `check_tools` through it and confirm the dexfile-cli entry is available. Compare the exposed tool count with `TOOL_SCHEMAS` minus `guard.disabled_tools()` — `install_tool` and the `ui`, `vuln` and `device-extra` groups are off by default, so the live count is much lower unless `ANDROID_RE_MCP_TOOL_GROUPS` turns them on. Read both numbers from the code and the live session; a running server can be older than HEAD. This proves the running server matches the source; a clean pytest run alone does not. If the namespace is not connected, skip this step and say so in the log.
 
 ### 5. Dexfile-cli deep dive
 
@@ -104,23 +104,18 @@ Follow `references/dexfile-cli.md`. At minimum, prove:
 
 Tool and test counts change across releases. Read them from `TOOL_SCHEMAS`, the live session and the test run; never carry a number from an older audit into a new one.
 
-### 6. Write the log and ignore it
+### 6. Write the log
 
-Use `references/audit-log-template.md` as the skeleton. Put the log at the repo root with today's date:
+Use `references/audit-log-template.md` as the skeleton and write it to the ignored `reports/` folder with today's date, then confirm the tree is unchanged:
 
 ```bash
 repo=$(git rev-parse --show-toplevel)
-python "$repo/.opencode/skills/android-re-mcp-audit/scripts/register_audit_log.py" --repo "$repo" audit-Nov.18.log
+mkdir -p "$repo/reports"   # write reports/audit-Nov.18.log here
+git -C "$repo" check-ignore -v reports/audit-Nov.18.log
+git -C "$repo" status --short
 ```
 
-Then verify:
-
-```bash
-git status --short
-git check-ignore -v audit-Nov.18.log
-```
-
-Only `.gitignore` should be modified. If the user wants source fixes, propose them separately after the audit is delivered.
+If the user wants source fixes, propose them separately after the audit is delivered.
 
 ## Severity and confidence
 
@@ -149,7 +144,7 @@ Label confidence as **confirmed** (a command proves it), **inferred** (code read
 - `test_server.py` drives a real MCP stdio session; a mismatch between the installed `mcp` package and the test expectations shows up as client/pydantic errors, not a handler crash.
 - `check_tools` probes many binaries and is slow; that is normal, not a hang.
 - The log date in the existing convention is `Mon.Day` with no zero padding (`Nov.18`), not an ISO timestamp.
-- Adding the log to `.gitignore` is allowed; changing product code is not.
+- The log goes in `reports/`; changing product code is not part of an audit.
 
 ## References
 
@@ -160,6 +155,4 @@ Label confidence as **confirmed** (a command proves it), **inferred** (code read
 - `scripts/check_tool_registry.py` — AST checks for schema/dispatch/`used_by` drift.
 - `scripts/check_test_hygiene.py` — finds module-level skips that hide unrelated coverage.
 - `scripts/run_audit_tests.py` — targeted and full pytest runs with JSON summaries.
-- `scripts/register_audit_log.py` — adds the log filename to `.gitignore` without duplication.
-  **This writes the tracked `.gitignore`**: the audit's only allowed repo change is that
-  one line — say so in the log, and expect the `.gitignore` diff to be part of the run.
+- `scripts/register_audit_log.py` — only for a log the user explicitly wants outside `reports/`: adds its name to the tracked `.gitignore` without duplication.

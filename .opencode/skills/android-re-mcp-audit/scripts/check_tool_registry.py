@@ -83,22 +83,28 @@ def dispatch_entries(server_tree: ast.AST) -> dict[str, str]:
             entries[name] = "<lambda>"
         else:
             entries[name] = f"<{type(val).__name__}>"
+    # Tools the server handles itself are added later: _dispatch["ui_batch"] = ui_batch
+    for node in ast.walk(server_tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if (isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)
+                    and target.value.id == "_dispatch"):
+                name = const_str(target.slice)
+                if name:
+                    entries[name] = f"<{getattr(node.value, 'id', type(node.value).__name__)}>"
     return entries
 
 
-def _calls_self(node: ast.AST, attrs: set[str]) -> bool:
-    for child in ast.walk(node):
-        if not isinstance(child, ast.Call):
-            continue
-        func = child.func
-        if (
-            isinstance(func, ast.Attribute)
-            and func.attr in attrs
-            and isinstance(func.value, ast.Name)
-            and func.value.id == "self"
-        ):
-            return True
-    return False
+def _self_calls(node: ast.AST) -> set[str]:
+    return {
+        child.func.attr
+        for child in ast.walk(node)
+        if isinstance(child, ast.Call)
+        and isinstance(child.func, ast.Attribute)
+        and isinstance(child.func.value, ast.Name)
+        and child.func.value.id == "self"
+    }
 
 
 def dex_handler_methods(repo: Path) -> tuple[set[str], set[str]]:
@@ -110,17 +116,16 @@ def dex_handler_methods(repo: Path) -> tuple[set[str], set[str]]:
         return set(), set()
     for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == "DexHandler":
-            methods = {
-                n.name for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-            }
-            jar_methods = {
-                n.name
+            calls = {
+                n.name: _self_calls(n)
                 for n in node.body
                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                and not n.name.startswith("_")
-                and _calls_self(n, {"_require", "_run"})
             }
-            return methods, jar_methods
+            # Through helpers too: dex_xrefs reaches the jar as _read -> _run.
+            needs = {"_require", "_run"}
+            while more := {name for name, called in calls.items() if called & needs} - needs:
+                needs |= more
+            return set(calls), {name for name in needs if not name.startswith("_")}
     return set(), set()
 
 
@@ -287,8 +292,9 @@ def main() -> int:
                      "detail": f"{func} used_by references a tool absent from TOOL_SCHEMAS"}
                 )
 
-    # Every DexHandler method that calls self._require/self._run needs the jar.
+    # Every tool method that reaches self._require/self._run needs the jar.
     # The check_tools entry must name all of them, and nothing that does not.
+    dex_jar_methods &= schema_set
     declared = set(jar_used_by.get("dexfile-cli", []))
     for name in sorted(dex_jar_methods - declared):
         issues.append(

@@ -1,9 +1,11 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (104; `install_tool` is
-hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`). The "call" column is a
-representative safe input, not the only valid one. Work by family: later calls
-reuse earlier artifacts.
+Every tool in `TOOL_SCHEMAS` at the time of writing (148). `install_tool` is
+hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
+`device-extra` tools are hidden until the group is on: run the matrix with
+`ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
+input, not the only valid one. Work by family: later calls reuse earlier
+artifacts.
 
 Fixtures used below:
 
@@ -40,6 +42,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `ui_wait_idle` | `{"timeout_s":10,"serial":"<serial>"}` | `ok` with `similarity` and `checks`; `timeout_idle` on an animated screen (lower `match_percentage`) |
 | `ui_scroll_to` | `{"text":"<label below the fold>","direction":"down","serial":"<serial>"}` | `ok` with `scrolls`; `container_exhausted` when the list ends first |
 | `ui_text` (clear) | `{"text":"","clear":true,"serial":"<serial>"}` with a filled field focused | `ok`, `cleared_via` `ctrl_a`; the field is empty |
+| `adb_app_clear` | `{"package":"<a throwaway test app>","serial":"<serial>"}` | `ok`; wipes the app's data, so never a real app |
 | `adb_app_foreground` | `{"serial":"<serial>"}` | `ok` with `package` and `activity` |
 | `adb_app_launch` / `adb_app_stop` | `{"package":"com.android.settings","serial":"<serial>"}` | `ok`; check with `adb_app_foreground` |
 | `adb_send_intent` | `{"type":"activity","action":"android.intent.action.VIEW","data":"https://example.com","serial":"<serial>"}` | `ok`; the browser opens |
@@ -51,6 +54,34 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `install_tool` | `{"tool_name":"smali"}` | refused by default (off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1`) |
 | `memory_write` / `memory_read` | a package name + text | `ok`; bytes_written is UTF-8 |
 | `objection_run` | `{"package":"<pkg>","command":"env"}` with `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` on a stealth-only device | `ok` when the endpoint is reachable; a jailed-device failure carries the endpoint remedy |
+
+## Opt-in groups (`ANDROID_RE_MCP_TOOL_GROUPS=all`)
+
+| Tool | Representative call | Notes / expected gaps |
+| --- | --- | --- |
+| `tool_groups` | `{}` | `ok`; lists the groups and which are on |
+| `ui_long_press` / `ui_double_tap` | `{"x":1,"y":1,"serial":"<serial>"}` | `ok` (real input) |
+| `ui_drag` | `{"x1":2,"y1":2,"x2":2,"y2":2,"serial":"<serial>"}` | `ok`; `draganddrop_unsupported` before Android 8 |
+| `ui_open_panel` | `{"panel":"notifications"}` then `{"panel":"collapse"}` | `ok`; `statusbar_unsupported` on builds without it |
+| `ui_dismiss_keyboard` | `{"serial":"<serial>"}` | `ok`; `dismissed` false when no keyboard shows |
+| `ui_batch` | `{"steps":[{"tool":"ui_key","args":{"key":"KEYCODE_WAKEUP"}},{"tool":"delay","args":{"milliseconds":100}}]}` | `ok`; one result per step |
+| `ui_find` | `{"class_name":"TextView","max_results":3}` | `ok`; an empty list is not an error |
+| `ui_screenshot_annotated` | `{"max_size":1080}` | `ok` with `marks`; `missing_tool` without Pillow |
+| `ui_node_screenshot` | `{"bounds":"[0,0][100,100]","output_path":".../node.png"}` | `ok`; needs Pillow |
+| `ui_node_info` / `ui_node_action` | `{"text":"<label>"}` / add `"action":"focus"` | `resident_required` without `[ui] resident_service` |
+| `adb_apps` | `{"filter":"user","name_query":"settings"}` | `ok` |
+| `adb_open_uri` | `{"uri":"https://example.com"}` | `ok`; the browser opens; other schemes are `scheme_not_allowed` |
+| `adb_power` | `{"action":"wake"}` | `ok` with `keyguard` and `screen_on` |
+| `adb_connect` / `adb_disconnect` | `{"address":"192.0.2.1"}` | `adb_connect_failed` after about 15 s (test address); disconnect is `ok` |
+| `adb_mdns_connect` | `{}` | `ok`; a no-op while a device is attached |
+| `adb_switch_transport` | `{"to":"wifi"}` | drops USB: only with the user's say-so |
+| `vuln_sweep` | `{"apk_path":".../notesdemo.apk"}` | `ok`; per-stage statuses and a coverage matrix |
+| `framework_strings` | `{"apk_path":...,"pattern":"http"}` | `ok` |
+| `supply_chain_audit` | `{"apk_path":...}` | `ok` |
+| `findings_add` / `findings_list` | `{"package":"com.example.armcp","title":"matrix probe"}` / `{"package":...}` | `ok`; writes under the data folder |
+| `findings_update` | `{"package":...,"finding_id":"<id from add>","status":"dismissed"}` | `ok` |
+| `findings_report` | `{"package":...,"format":"sarif","include_dismissed":true}` | `ok` |
+| `runtime_monitor` | `{"package":"<pkg>","script_name":"storage_monitor","duration_s":5}` | `ok`; spawns the app; needs a Frida server |
 
 ## Static APK, resources and archive
 
@@ -145,7 +176,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `frida_memdump` | `{"package":...,"max_range_mb":1,"output_dir":...}` | `ok`; 562 ranges on a real app |
 | `frida_find_bytes` | `{"search_string":"something"}` | `ok`; empty matches are valid |
 | `frida_spawn_hluda` | `{"package":...}` | `ok` only when a locally built hluda server answers on 27043; StrongR-Frida has no published 17.x binaries, so the result says the hluda-level bypass is NOT active and falls back to the stealth default |
-| `ssl_kill_switch` | `{"package":...}` | `ok`; note is native-only when frida 17 has no Java bridge |
+| `ssl_kill_switch` | `{"package":...}` | `ok` with the TrustManager message on a Java process (the server supplies the bridge); `error` `no_hook_installed` when nothing hooked |
 | `objection_run` | `{"package":...,"command":"env"}` with the stealth endpoint set | `ok`; a jailed-device failure carries the endpoint remedy |
 
 ## Network
@@ -156,6 +187,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `mitm_read_flows` | `{}` after real traffic through the proxy | `ok`; empty before the first flow |
 | `mitm_export_har` | `{"output_path":".../flows.har"}` | `ok` after flows |
 | `mitm_stop` | `{}` | `ok` |
+| `traffic_diagnose` | `{"serial":"<serial>"}` | `ok`; read-only, `next_steps` lists the fixes |
 | `mitm_install_ca` | `{"module_dir":"/data/adb/modules/mitm-ca-system"}` | `ok` when the module exists; cert-only PEM |
 | `proxypin_status` | `{"serial":"<serial>"}` | `ok`; `mcp_up:false` is honest when the app's MCP toggle is off |
 | `proxypin_connect` | `{"start_app":false}` | `ok` only with the app's MCP endpoint up |

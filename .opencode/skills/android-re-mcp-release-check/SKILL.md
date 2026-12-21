@@ -24,7 +24,7 @@ For each issue, open the file and line the checker names. Do not fix code; repor
 
 ### 3. Report
 
-Use the structure in `references/release-report-template.md`. Keep it short: a verdict, a checks table, the issues, and caveats. Do not create a log file unless the user asks; if they do, name it `release-check-<Mon>.<Day>.log` and add it to `.gitignore`.
+Use the structure in `references/release-report-template.md`. Keep it short: a verdict, a checks table, the issues, and caveats. Do not create a log file unless the user asks; if they do, name it `reports/release-check-<Mon>.<Day>.log` (`reports/` is ignored).
 
 ## Verdicts
 

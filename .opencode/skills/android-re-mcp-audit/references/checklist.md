@@ -4,7 +4,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 
 ## 1. Repository and claims
 
-- [ ] `python/pyproject.toml`: version, `requires-python`, runtime dependency pins, extras (`frida`, `static`, `network`, `analysis`, `native`, `all`, `dev`), console script, ruff/pytest config.
+- [ ] `python/pyproject.toml`: version, `requires-python`, runtime dependency pins, extras (`frida`, `static`, `network`, `analysis`, `native`, `ui`, `all`, `dev`), console script, ruff/pytest config.
 - [ ] `README.md`: installed tool counts match `TOOL_SCHEMAS`; every documented extra maps to a handler that needs it; setup claims (pins, versions) match the installer.
 - [ ] `CHANGELOG.md`: newest entry describes the code that exists; no "fixed" claim is contradicted by the current source.
 - [ ] `CONTRIBUTING.md` conventions (structured JSON, `missing_tool` honesty, guard on every path, tests/fixtures) are followed by the modules under review.

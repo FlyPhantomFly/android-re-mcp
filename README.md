@@ -24,8 +24,8 @@ One package, on PyPI as `android-re-mcp`.
   - [The tool set](#the-tool-set)
     - Static: [Static analysis](#static-analysis-11) · [Bytecode deep-dive](#bytecode-deep-dive-3) · [Deobfuscation & JNI binding](#deobfuscation--jni-binding-2)
     - Frida: [Frida sessions](#frida-sessions-7) · [Frida script library](#frida-script-library-3) · [Anti-detection](#anti-detection-2) · [Process memory](#process-memory-2)
-    - Device and traffic: [Device control](#device-control-24) · [UI automation](#ui-automation-6) · [Device extras](#device-extras-19) · [Network](#network-6) · [ProxyPin](#proxypin-4)
-    - Patching: [Patching and signing](#patching-and-signing-4) · [DEX surgery](#dex-surgery-11) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
+    - Device and traffic: [Device control](#device-control-24) · [UI automation](#ui-automation-6) · [Device extras](#device-extras-19) · [Network](#network-7) · [ProxyPin](#proxypin-4)
+    - Patching: [Patching and signing](#patching-and-signing-4) · [DEX reading and surgery](#dex-reading-and-surgery-14) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
     - Native: [Native libraries](#native-libraries-3) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Cross-platform frameworks](#cross-platform-frameworks-5)
     - Workflow: [Sweep, findings and runtime](#sweep-findings-and-runtime-8) · [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-3)
   - [Knowledge packs and prompts](#knowledge-packs-and-prompts)
@@ -168,7 +168,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `android_google_services` | Google/Firebase config: bundled `google-services.json`, ten known keys from `res/values/strings.xml` (`smali_dir`), or a Google-pattern scan of `resources.arsc` | stdlib (`smali_dir` for the strings.xml path) |
 | `quark_scan` | quark-engine behaviour rules: scored matches like "send SMS" or "load dex from external source"; `keywords` filters, `min_score`/`max_results` bound the report, the rule set comes from `freshquark` or `rules_dir` | quark-engine |
 | `manifest_parse` | androguard: package, versions, SDK levels, exported components, permissions, debuggable/allowBackup flags; `categorize_permissions` adds a dangerous/normal split with per-permission reasons and a risk summary | androguard |
-| `search_strings` | ripgrep with JSON output over any folder (a decompile, a dump, a HAR); capped per call with the honest total kept | ripgrep |
+| `search_strings` | ripgrep with JSON output over any folder (a decompile, a dump, a HAR), hidden and `.gitignore`d files included; capped per call with the honest total kept | ripgrep |
 
 #### Bytecode deep-dive (3)
 
@@ -198,7 +198,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | `frida_get_script` | read the JS source of a named script (`name`; 11 ship with the package; yours override) | nothing |
 | `frida_run_script` | spawn + inject a named built-in `script_name` for `package`, with `config` sent as `{'type':'config', …}` after load | frida |
 
-The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the stealth endpoint (`127.0.0.1:31337`, where the root start command `frida_server_push` returns runs the server) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
+The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in, and a plain script that uses `Java` (from `rasp_bypass`, or your own in `frida_spawn`/`frida_attach`/`frida_inject`) is evaluated inside a bundled copy of the bridge — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the stealth endpoint (`127.0.0.1:31337`, where the root start command `frida_server_push` returns runs the server) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
 
 #### Anti-detection (2)
 
@@ -211,7 +211,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write failed) and caps the `ranges` list | active session |
+| `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write or the dump script failed) and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
 #### Device control (24)
@@ -235,7 +235,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `adb_app_clear` | `pm clear <package>` — wipes app data, stops processes and clears runtime permissions (device state changes); success requires `Success` in the output, otherwise `pm_failed`; `serial` selects the device | adb |
 | `adb_app_foreground` | the foreground `package` and `activity` (read-only): `topResumedActivity` → `mResumedActivity` → `mCurrentFocus` (`activity_source: window_focus`); `serial` selects the device | adb |
 | `adb_shell_start` / `adb_shell_output` / `adb_shell_kill` | run a long shell command in the background (tcpdump, logcat variants, `top`, tracing) with paged output: `adb_shell_start` (`command`, `timeout_minutes` 1–120 default 30, at most 8 running jobs — `shell_slot_limit` beyond) returns a `process_id`; `adb_shell_output` (`process_id`, `offset`, `wait_seconds` 0–30) pages UTF-8 output cut at a codepoint boundary, with bytes that are not UTF-8 shown as U+FFFD (per-call cap `ANDROID_RE_MCP_MAX_SHELL_READ_KIB`, default 64 KiB; each job keeps a 1 MiB head+tail ring so the start and the end survive and the dropped middle is counted); `adb_shell_output` without `process_id` lists the jobs with their state (running, exited, killed or timed_out; the last 8 finished jobs are kept); `adb_shell_kill` SIGKILLs the process group. The command travels as one argv element (device shell parses it) and there is deliberately no blocklist or approval layer — adb shell already runs as the shell user, so use `ANDROID_RE_MCP_DISABLE_TOOLS` instead; `serial` selects the device | adb |
-| `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
+| `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`), optionally recording to `record_file`; `no_display` runs without a window or audio playback; a scrcpy that exits at startup is an error with its last output | scrcpy |
 | `scrcpy_screenshot` | capture a PNG of the current screen from `serial` (`display_id` targets one display; omitted on a multi-display device the first ON display is auto-selected, and parse failures degrade to a plain capture with a note). The PNG is signature-searched in adb's output, header-validated and written atomically. With the `device-extra` group on, `max_size` (320–4096) scales the longer side down and answers the coordinate ratio, a `.jpg`/`.jpeg` `output_path` saves JPEG at `quality` (1–100, default 90), and `annotate` draws a numbered box per element and returns the legend, as `ui_screenshot_annotated` does (all Pillow; `annotate` leaves out `display_id`); without them the bytes are adb's PNG unchanged | adb only (Pillow for `max_size`/JPEG) |
 
 ##### Device recipes
@@ -298,7 +298,7 @@ These are the opt-in `device-extra` tool group: shortcuts that an existing tool 
 | `mitm_stop` | stop it, report the capture path | — |
 | `mitm_read_flows` | parse the capture into JSON: method, URL, bodies, status; `max_flows`, `filter_url` and `filter_method` narrow it | mitmproxy |
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
-| `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` | frida |
+| `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package`; the Java hooks need a Java process (the server supplies `frida-java-bridge`), and a run that installs no hook is an error (`no_hook_installed`) | frida |
 | `mitm_install_ca` | stage `pem_path` (default: the server HOME's `~/.mitmproxy/mitmproxy-ca-cert.pem`) into the KernelSU system-CA module at `module_dir` (default `/data/adb/modules/mitm-ca-system`) under its openssl `subject_hash_old` name, sha256-verified, scratch copy removed; refuses a missing module, an unparseable PEM and private-key paths; `reboot: true` reboots, waits for boot and verifies the merged apex store, otherwise it reports `reboot_required`; `serial` selects the device | adb, openssl, root |
 | `traffic_diagnose` | read-only check of why traffic would not reach the proxy, each check pass/warn/fail/skip with a fix in `next_steps`: the global `http_proxy` setting, what receives it (an `adb reverse` to a host listener, or an on-device proxy app found in `/proc/net/tcp`), the CA from `pem_path` (default the mitmproxy CA; skipped when absent) byte-compared against the system store, so a stale CA with the same subject fails, a staged-but-not-booted CA, and an active VPN; `port` is the host proxy's port (default: this server's running mitmdump); `serial` selects the device; it changes nothing and does not detect pinning | adb; openssl for the CA check; root only to see a staged CA |
 
@@ -351,7 +351,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 
 #### DEX reading and surgery (14)
 
-Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.8.0; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035). `dex_disassemble`, `dex_xrefs`, `dex_strings`, `apk_path` on `dex_patch` and `dex_validate`, and `dry_run` need dexfile-cli 0.8.0 or newer and answer `missing_tool` with an older jar
+Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.8.0; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035). `dex_disassemble`, `dex_xrefs`, `dex_strings`, `apk_path` on `dex_patch` and `dex_validate`, and `dry_run` need dexfile-cli 0.8.0 or newer and answer `missing_tool` with an older jar.
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -430,7 +430,7 @@ These are the opt-in `vuln` tool group: they are listed and callable once the gr
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `rasp_identify` | vendor fingerprinting (Guardsquare, Arxan, Promon, Zimperium, custom) from APK entry names and apkid, plus a full native-library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime identification, stripped/packed section-table signals | optional apkid |
+| `rasp_identify` | vendor fingerprinting (Guardsquare, Arxan, Promon, Zimperium, custom) from native library names and apkid, plus a full native-library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime identification, stripped/packed section-table signals | optional apkid |
 | `rasp_bypass` | returns a ready Frida script for a vendor (`rasp_type`: guardsquare/arxan/promon/zimperium/custom) and a protection (`protection`: root_detection, ssl_pinning, frida_detection, integrity, emulator) | nothing |
 
 #### Per-target notes (2)

@@ -1,6 +1,6 @@
 # Audit log template
 
-Copy this skeleton into `audit-<Mon>.<Day>.log` at the repository root. Delete sections that genuinely do not apply and say why, rather than filling them with filler.
+Copy this skeleton into `reports/audit-<Mon>.<Day>.log`. Delete sections that genuinely do not apply and say why, rather than filling them with filler.
 
 ```
 ANDROID RE MCP — Independent Code Audit (Full)
