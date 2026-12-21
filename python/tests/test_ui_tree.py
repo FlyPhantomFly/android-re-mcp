@@ -179,7 +179,7 @@ MULTI_WINDOW_XML = textwrap.dedent("""\
       </window>
       <window id="57" type="INPUT_METHOD" pkg="com.google.android.inputmethod.latin"
               title="" layer="101100" active="false" focused="false">
-        <node index="0" text="" class="android.inputmethodservice.InputMethodService\$InputView"
+        <node index="0" text="" class="android.inputmethodservice.InputMethodService$InputView"
               package="com.google.android.inputmethod.latin" bounds="[0,1900][1080,2400]"
               enabled="true"/>
       </window>
