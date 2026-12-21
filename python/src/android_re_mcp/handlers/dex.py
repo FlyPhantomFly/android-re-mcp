@@ -1188,7 +1188,7 @@ class DexHandler:
         tmp = Path(str(out_path) + ".tmp")
         replaced = False
         try:
-            with zipfile.ZipFile(apk_path) as src, \
+            with open_apk(apk_path) as src, \
                     zipfile.ZipFile(tmp, "w") as dst:
                 for info in src.infolist():
                     if info.filename == entry:
@@ -1251,12 +1251,9 @@ class DexHandler:
                     continue
                 if hashlib.sha256(data).hexdigest() == dex_sha:
                     return name
-            for name in dexes:
-                data = _read_entry(z, z.getinfo(name), cap)
-                if data is None:
-                    continue
-                if len(data) == dex_size:
-                    return name
+            same_size = [n for n in dexes if z.getinfo(n).file_size == dex_size]
+            if len(same_size) == 1:
+                return same_size[0]
             if len(dexes) == 1:
                 return dexes[0]
             return ""

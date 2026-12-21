@@ -50,7 +50,7 @@ CASES = [
     ("scrcpy_start", "bitrate", 8, ["--video-bit-rate=8M"]),
     ("scrcpy_start", "max_fps", 60, ["--max-fps=60"]),
     ("scrcpy_start", "record_file", "/x/rec.mp4", ["--record", "/x/rec.mp4"]),
-    ("scrcpy_start", "no_display", True, ["--no-display"]),
+    ("scrcpy_start", "no_display", True, ["--no-window", "--no-audio-playback"]),
     ("scrcpy_screenshot", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("scrcpy_screenshot", "display_id", 2, ["exec-out", "screencap", "-d", "2", "-p"]),
     ("ui_tap", "serial", "emulator-5", ["-s", "emulator-5"]),

@@ -22,10 +22,25 @@
 - `find_crypto_usage` never reported `SecretKeySpec`: it looked for `javax.crypto.SecretKeySpec`, and the class is `javax.crypto.spec.SecretKeySpec`.
 - `dex_patch` refuses class renames that swap, chain or keep a name when dexfile-cli is older than 0.6.3, which hung on them or sent calls to the wrong class, and warns on any class rename with such a jar.
 - `dex_info` told you to run `dexfile-cli --setup`; the command is `android-re-mcp --setup`.
+- `rasp_bypass` scripts, and any plain script given to `frida_spawn`/`frida_attach`/`frida_inject` that uses `Java`, died with `ReferenceError: 'Java' is not defined` on Frida 17 while the call answered `ok`; they are now evaluated inside a bundled `frida-java-bridge` (`frida_scripts/java_bridge.js`), and so is `ssl_kill_switch`, whose Java hooks never ran on Frida 17.
+- The custom root-detection bypass in `rasp_bypass` and the knowledge snippets blocked every path containing `su`; `root_detection_bypass`'s native hook also treated every one-character path as `su`. Both now match `su` as a file name.
+- `apk_analyze_full` derived the framework and protection tier from words in file paths, not only apkid's matches; `protector` matches now count.
+- `search_strings` skipped hidden files and files ignored by a `.gitignore` in the searched tree.
+- An APK without `targetSdkVersion` was read as targeting SDK 0, not its `minSdkVersion`, which reported unexported providers as exported (`manifest_parse`, `vuln_sweep`).
+- `vuln_sweep` missed a permission set on `<application>` when judging components, and did not report cleartext allowed by default under a network security config for `targetSdkVersion` below 28.
+- `rasp_identify` matched native-library signatures against any APK entry, so `ic_guard.png` read as Arxan.
+- `dex_swap` could overwrite the wrong dex when two entries had the same size.
+- `zip_update` and `dex_swap` failed with `password required` on APKs with fake zip encryption, which `zip_test` reports and `zip_extract` reads; both now read them as Android does.
+- `inject_gadget` replaced a `gadget_path` that does not exist with an auto-detected gadget, `apk_rebuild_sign` accepted a `smali_dir` that is not a folder, and `hermes_decode` fell back to the APK when `bundle_path` was wrong; each is now an error naming the path.
+- `android_api_extractor` reported Retrofit `@HTTP` annotations as the verb `HTTP` without their method and path.
+- `frida_memdump` ignored errors from its dump script, and `ssl_kill_switch` reported success when no hook was installed (now `no_hook_installed`).
+- `mitm_export_har` wrote `"postData": null` for requests without a body, which is not valid HAR.
+- `scrcpy_start` with `no_display` passed `--no-display`, which current scrcpy rejects (now `--no-window --no-audio-playback`), and a scrcpy that exited at startup was reported as started; its output goes to `log_file`.
 
 ### Verification
 - 2026-12-21 on `f982678d` (Android 16, SELinux Enforcing), through an MCP stdio session with the released dexfile-cli 0.8.0: a two-dex test app showed `paid premium=false`, and after `dex_patch` with `apk_path` (a method and a class rename across dexes, `return-constant`, a static string), `dex_swap`, `apk_sign` and `adb_install` it showed `gold vip=true`. Limelight, with a method added, a class renamed and an edited `dex_disassemble` body put back, started and logged from the added method. Both apps were uninstalled afterwards.
 - dexfile-cli 0.8.0 was rebuilt from its tag and by its own CI with the pinned sha256, and the installer downloaded and verified the published jar.
+- 2026-12-21 on `f982678d` (Android 16, KernelSU, SELinux Enforcing, Frida 17.32.1): a spawned Settings ran the `rasp_bypass` root hooks, took a posted config and returned script errors through the bridge. `Java.registerClass` segfaults Settings on this phone, in the shipped `ssl_pinning_universal` bundle too, so the TrustManager replacement is not verified there.
 
 ## [1.17.1] - 2026-12-21
 

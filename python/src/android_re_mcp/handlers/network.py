@@ -211,7 +211,7 @@ def _is_host_address(host: str) -> Optional[bool]:
 # killed the whole script, and the native hook below never installed. The
 # native hook now runs first and the Java leg degrades with a clear note.
 _SSL_KILL_SWITCH_SCRIPT = """\
-// Native OpenSSL / BoringSSL bypass (no Java bridge needed).
+// Native OpenSSL / BoringSSL bypass (no Java needed).
 // R8-U3, from the live run: frida 17 removed Module.findExportByName, its
 // getGlobalExportByName replacement does NOT see Conscrypt's /apex libssl
 // ("unable to find global export" — thrown), but the PER-MODULE instance
@@ -243,7 +243,7 @@ if (SSL_CTX_set_verify) {
     console.log("[SSL-KS] no native SSL_CTX_set_verify export in this process (yet)");
 }
 
-if (typeof Java !== "undefined" && Java.perform) {
+if (typeof Java !== "undefined" && Java.available) {
     Java.perform(function() {
         // OkHttp v3/v4
         try {
@@ -280,9 +280,8 @@ if (typeof Java !== "undefined" && Java.perform) {
         console.log("[SSL-KS] TrustManager replaced");
     });
 } else {
-    console.log("[SSL-KS] no Java bridge in this runtime (frida 17 removed the bundled "
-        + "bridges): only native-layer pinning is bypassed; Java-layer pinning "
-        + "needs a script bundled with frida-java-bridge");
+    console.log("[SSL-KS] no Java runtime in this process: only native-layer pinning "
+        + "is bypassed");
 }
 """
 
@@ -832,6 +831,7 @@ class NetworkHandler:
                 _get_frida_device,
                 attach_log_handler,
                 attach_with_pid_fallback,
+                create_agent,
                 quiet_log_handler,
             )
 
@@ -842,8 +842,9 @@ class NetworkHandler:
             # garbage-collected mid-session.
             device = _get_frida_device(timeout=10)
             session = attach_with_pid_fallback(device, package)
-            script = attach_log_handler(session.create_script(_SSL_KILL_SWITCH_SCRIPT))
+            script = attach_log_handler(create_agent(session, _SSL_KILL_SWITCH_SCRIPT))
             messages: list[str] = []
+            script_errors: list[str] = []
 
             class _ListQueue:
                 """Adapts a list to the log handler's queue.put protocol, so
@@ -864,6 +865,8 @@ class NetworkHandler:
             def on_message(msg: dict, _data):  # noqa: ANN001
                 if msg.get("type") == "send":
                     messages.append(str(msg.get("payload", "")))
+                elif msg.get("type") == "error":
+                    script_errors.append(str(msg.get("description") or msg))
 
             script.on("message", on_message)
             script.load()
@@ -873,6 +876,13 @@ class NetworkHandler:
             time.sleep(1.5)
 
             native_only = any("only native-layer pinning is bypassed" in m for m in messages)
+            hooked = any("SSL_CTX_set_verify patched" in m or "TrustManager replaced" in m for m in messages)
+            if not hooked and (script_errors or native_only):
+                why = script_errors[0] if script_errors else (
+                    "no native SSL_CTX_set_verify export and no Java runtime in this process")
+                return {"status": "error", "tool": "ssl_kill_switch", "reason": "no_hook_installed",
+                        "error": f"no pinning hook was installed: {why} (reason=no_hook_installed)",
+                        "output": {"package": package, "messages": messages}}
             return {
                 "status": "ok",
                 "tool": "ssl_kill_switch",
@@ -880,9 +890,10 @@ class NetworkHandler:
                     "package": package,
                     "injected": True,
                     "messages": messages,
+                    **({"script_errors": script_errors} if script_errors else {}),
                     "note": (
-                        "Native-layer SSL pinning bypass active; the Java bridge is "
-                        "absent in this runtime, so Java-layer pinning is unchanged."
+                        "Native-layer SSL pinning bypass active; this process has no "
+                        "Java runtime, so there was no Java-layer pinning to hook."
                         if native_only else
                         "SSL pinning bypass active for this session."
                     ),
@@ -1066,7 +1077,7 @@ class NetworkHandler:
             "                'cookies': [],\n"
             "                'headersSize': -1,\n"
             "                'bodySize': len(f.request.raw_content or b''),\n"
-            "                'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': req_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(req_text) > 4000 else ''} if f.request.raw_content else None,\n"
+            "                **({'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': req_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(req_text) > 4000 else ''}} if f.request.raw_content else {}),\n"
             "            },\n"
             "            'response': {\n"
             "                'status': f.response.status_code,\n"

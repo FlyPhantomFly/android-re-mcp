@@ -184,7 +184,7 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
             "detail": str(exc),
         }
     try:
-        from android_re_mcp.handlers.dynamic import _get_frida_device, attach_log_handler
+        from android_re_mcp.handlers.dynamic import _get_frida_device, attach_log_handler, create_agent
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "error": f"cannot import frida device helper: {exc}"}
 
@@ -242,7 +242,7 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
         result["pid"] = pid
         session = device.attach(pid)
         result["attached"] = True
-        script = attach_log_handler(session.create_script(content), log_sink)
+        script = attach_log_handler(create_agent(session, content), log_sink)
         script.on("message", on_message)
         script.load()
         result["script_loaded"] = True

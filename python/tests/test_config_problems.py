@@ -131,6 +131,7 @@ def test_apk_rebuild_sign_inherits_the_refusal(tmp_path, monkeypatch):
     _signer_env(tmp_path, monkeypatch, BROKEN)
     monkeypatch.setattr(apktoolbin, "resolve_apktool", lambda *a, **k: (["apktool"], "2.12.1"))
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, "", ""))  # apktool b "succeeds"
+    (tmp_path / "smali").mkdir()
     out = SigningHandler().apk_rebuild_sign({"smali_dir": str(tmp_path / "smali")})
     assert out["status"] == "error" and "Refusing to sign" in out["error"], out
 

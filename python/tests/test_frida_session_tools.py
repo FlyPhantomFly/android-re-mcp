@@ -287,6 +287,8 @@ def test_ssl_kill_switch_console_lines_land_in_messages(monkeypatch):
         def __init__(self, src):  # noqa: ANN001
             self.handler = None
 
+        exports_sync = types.SimpleNamespace(run=lambda source: None)
+
         def set_log_handler(self, handler):  # noqa: ANN001
             self.handler = handler
 
@@ -328,6 +330,8 @@ def test_ssl_kill_switch_note_is_native_only_when_java_bridge_is_absent(monkeypa
         def __init__(self, src):  # noqa: ANN001
             self.handler = None
 
+        exports_sync = types.SimpleNamespace(run=lambda source: None)
+
         def set_log_handler(self, handler):  # noqa: ANN001
             self.handler = handler
 
@@ -335,11 +339,11 @@ def test_ssl_kill_switch_note_is_native_only_when_java_bridge_is_absent(monkeypa
             pass
 
         def load(self):
+            self.handler("info", "[SSL-KS] SSL_CTX_set_verify patched")
             self.handler(
                 "info",
-                "[SSL-KS] no Java bridge in this runtime (frida 17 removed the "
-                "bundled bridges): only native-layer pinning is bypassed; Java-layer "
-                "pinning needs a script bundled with frida-java-bridge",
+                "[SSL-KS] no Java runtime in this process: only native-layer pinning "
+                "is bypassed",
             )
 
         def post(self, msg):  # noqa: ANN001
@@ -359,7 +363,7 @@ def test_ssl_kill_switch_note_is_native_only_when_java_bridge_is_absent(monkeypa
 
     out = NetworkHandler.ssl_kill_switch(Rec(), {"package": "com.example.app"})
     assert "Native-layer" in out["output"]["note"], out
-    assert "Java-layer pinning is unchanged" in out["output"]["note"]
+    assert "no Java-layer pinning to hook" in out["output"]["note"]
 
 
 # ── R8-U3: the script survives frida 17 (native first, Java guarded) ────
@@ -377,8 +381,8 @@ def test_ssl_script_native_hook_runs_before_the_java_block():
 
     assert 'typeof Java !== "undefined"' in _SSL_KILL_SWITCH_SCRIPT, (
         "the Java block is unguarded — a runtime without the bridge kills the script")
-    assert "frida-java-bridge" in _SSL_KILL_SWITCH_SCRIPT, (
-        "the degraded path must say what is needed for Java-layer pinning")
+    assert "only native-layer pinning" in _SSL_KILL_SWITCH_SCRIPT, (
+        "the degraded path must say that Java-layer pinning was not touched")
 
 
 def test_ssl_script_resolves_the_export_per_module():

@@ -320,6 +320,9 @@ class PatcherHandler:
                     "error": f"APK not found: {apk_path}"}
 
         # 1. Find or verify gadget .so
+        if gadget_path_arg and not Path(gadget_path_arg).is_file():
+            return {"status": "error", "tool": "inject_gadget",
+                    "error": f"gadget_path '{gadget_path_arg}' not found"}
         gadget_so = self._find_gadget(gadget_path_arg, abi)
         if gadget_so is None:
             return {
@@ -469,8 +472,8 @@ class PatcherHandler:
 
     def _find_gadget(self, explicit_path: str, abi: str) -> Optional[Path]:
         """Find the frida-gadget .so for the given ABI."""
-        if explicit_path and Path(explicit_path).exists():
-            return Path(explicit_path)
+        if explicit_path:
+            return Path(explicit_path) if Path(explicit_path).is_file() else None
 
         abi_map = {
             "arm64-v8a": "android-arm64",

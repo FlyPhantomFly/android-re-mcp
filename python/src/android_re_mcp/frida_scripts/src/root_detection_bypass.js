@@ -116,7 +116,7 @@ Java.perform(function () {
                 onEnter: function (args) {
                     var value = args[0].readCString() || "";
                     var lowered = value.toLowerCase();
-                    if (lowered.indexOf("su") === (lowered.length - 2) || lowered.indexOf("magisk") >= 0) {
+                    if (lowered === "su" || lowered.endsWith("/su") || lowered.indexOf("magisk") >= 0) {
                         this._blocked = true;
                     }
                 },

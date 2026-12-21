@@ -170,6 +170,52 @@ def attach_log_handler(script, queue=None):
     return script
 
 
+# frida 17 removed the built-in `Java` global, so a plain script that uses it
+# (rasp_bypass, a caller's own hook) is evaluated inside a bundle that carries
+# frida-java-bridge. Compiled agents already carry their own copy.
+_JAVA_USE_RE = re.compile(r"(?<![\w.$])Java\s*[.\[]")
+_JAVA_BRIDGE_PATH = Path(__file__).resolve().parent.parent / "frida_scripts" / "java_bridge.js"
+
+
+def _needs_java_bridge(source: str) -> bool:
+    if source.startswith("\U0001F4E6") or "frida-java-bridge" in source:
+        return False
+    return bool(_JAVA_USE_RE.search(source))
+
+
+class _BridgedScript:
+    """The bridge bundle plus a caller's source, with the Script methods the
+    handlers use. ``load`` loads the bundle and evaluates the source in it."""
+
+    def __init__(self, script: Any, source: str) -> None:
+        self._script = script
+        self._source = source
+
+    def load(self) -> None:
+        self._script.load()
+        try:
+            self._script.exports_sync.run(self._source)
+        except Exception:
+            try:
+                self._script.unload()
+            except Exception:  # noqa: BLE001 — the run error is the one to report
+                pass
+            raise
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._script, name)
+
+
+def create_agent(session: Any, source: str) -> Any:
+    """``session.create_script`` for caller-facing sources: supplies the Java
+    bridge when the source needs it. Logs go to stderr until the caller sets
+    its own handler."""
+    if not _needs_java_bridge(source):
+        return attach_log_handler(session.create_script(source))
+    bridge = _JAVA_BRIDGE_PATH.read_text(encoding="utf-8")
+    return _BridgedScript(attach_log_handler(session.create_script(bridge)), source)
+
+
 def _missing(tool: str, hint: str = "") -> dict:
     return {
         "status": "missing_tool",
@@ -946,8 +992,13 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
         write_errors: list[dict] = []
         skipped_summary: dict = {}
         done = threading.Event()
+        script_errors: list[str] = []
 
         def on_message(msg: dict, data: Any) -> None:
+            if msg.get("type") == "error":
+                script_errors.append(str(msg.get("description") or msg))
+                done.set()  # the script will not send "done" now
+                return
             payload = msg.get("payload", {})
             if not isinstance(payload, dict):
                 return
@@ -1007,6 +1058,9 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
             "ranges_capped": ranges_info,
             "write_errors": write_errors,
         }
+        if script_errors:
+            return {"status": "error", "tool": "frida_memdump",
+                    "error": f"the dump script failed: {script_errors[0]}", "output": output}
         if write_errors:
             return {"status": "error", "tool": "frida_memdump",
                     "error": f"{len(write_errors)} memory ranges could not be written",
@@ -1125,7 +1179,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
         `var X = …` lines, which broke on quote-bearing values.
         """
         q = self._output_queue
-        script = attach_log_handler(self._frida_session.create_script(src), queue=q)
+        script = attach_log_handler(create_agent(self._frida_session, src), queue=q)
 
         def on_message(message: dict, data: Any) -> None:  # noqa: ARG001
             if message.get("type") == "send":

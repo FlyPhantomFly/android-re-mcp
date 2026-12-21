@@ -544,7 +544,8 @@ class ApkOpsHandler:
         target = Path(out_path) if out_path else Path(zip_path)
 
         try:
-            src = zipfile.ZipFile(zip_path)
+            # read as Android reads an APK: a fake encryption flag does not stop the edit
+            src = open_apk(zip_path)
         except (zipfile.BadZipFile, OSError, NotImplementedError) as exc:
             return {"status": "error", "tool": "zip_update", "error": f"cannot read zip: {exc}"}
 
@@ -569,9 +570,6 @@ class ApkOpsHandler:
                 # _refuse_over_cap_target, before current_bytes is called;
                 # _read_entry applies the same cap again on the read itself
                 info = infos[source_of[name]]
-                if info.flag_bits & 0x1:
-                    raise ValueError(
-                        f"entry '{info.filename}' is encrypted — cannot read it")
                 data = _read_entry(src, info, cap_mb)
                 if data is None:
                     raise ValueError(f"cannot read entry '{info.filename}' from the source archive")

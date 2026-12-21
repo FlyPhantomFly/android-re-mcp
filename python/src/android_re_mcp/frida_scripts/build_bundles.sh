@@ -47,6 +47,21 @@ for f in "$HERE"/src/*.js; do
     echo "[+] bundled $name ($(wc -c < "$HERE/$name.js") bytes)"
 done
 
+# The bridge on its own, for caller-supplied and rasp_bypass scripts that use
+# Java (handlers/fridautil.create_agent loads it and evaluates the script).
+cat > java_bridge.entry.js <<'ENTRY'
+import bridge from "frida-java-bridge";
+rpc.exports = {
+    run: function (source) {
+        if (typeof globalThis.Java === "undefined") globalThis.Java = bridge;
+        Script.evaluate("/agent.js", source);
+    },
+};
+ENTRY
+"$COMPILE" -S -B iife java_bridge.entry.js -o "$HERE/java_bridge.js"
+node --check "$HERE/java_bridge.js"
+echo "[+] bundled java_bridge ($(wc -c < "$HERE/java_bridge.js") bytes)"
+
 echo "[*] Verifying config-protocol and bridge markers..."
 for src in "$HERE"/src/*.js; do
     name="$(basename "$src" .js)"

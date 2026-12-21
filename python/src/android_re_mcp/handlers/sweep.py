@@ -214,6 +214,7 @@ def _nsc_summary(root) -> dict:
         "allows_user_ca": False,
         "debug_overrides_user_ca": False,
         "has_base_config": False,
+        "base_cleartext_set": False,
         "pin_sets": [],
         "expired_pins": [],
         "domain_configs": [],
@@ -226,7 +227,9 @@ def _nsc_summary(root) -> dict:
             in_debug = True
         if tag == "base-config":
             summary["has_base_config"] = True
-            if (_attr(element, "cleartextTrafficPermitted") or "").lower() == "true":
+            permitted = (_attr(element, "cleartextTrafficPermitted") or "").lower()
+            summary["base_cleartext_set"] = permitted in ("true", "false")
+            if permitted == "true":
                 summary["cleartext_base"] = True
         elif tag == "domain-config":
             domains = [
@@ -299,8 +302,8 @@ def _manifest_extras(apk_path: str) -> dict:
         root = apk.get_android_manifest_xml()
         app = root.find("application")
         package = str(apk.get_package() or "")
-        target_sdk = int(apk.get_target_sdk_version() or 0)
         min_sdk = int(apk.get_min_sdk_version() or 0)
+        target_sdk = int(apk.get_target_sdk_version() or min_sdk)  # Android's own default
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "tool": tool, "error": f"cannot read manifest: {exc}"}
 
@@ -337,6 +340,9 @@ def _manifest_extras(apk_path: str) -> dict:
                         element.get(_ANDROID_NS + "writePermission"),
                     ) if value
                 ]
+                # a component without its own inherits <application android:permission>
+                if not permissions and attrs.get("permission"):
+                    permissions = [attrs["permission"]]
                 components.append({
                     "name": name,
                     "type": tag,
@@ -701,6 +707,24 @@ class SweepHandler:
             details["note"] = "usesCleartextTraffic=true ignored for evaluation because NSC is declared but unparsed"
         if nsc_parsed:
             entry = extras.get("nsc_entry") or "res/xml/network_security_config.xml"
+            # without a rule in <base-config> the platform default stands, and the
+            # manifest flag is ignored once a config is declared
+            if not nsc.get("base_cleartext_set") and self._cleartext_by_default(ctx):
+                findings.append(self._finding(
+                    ctx,
+                    title="Cleartext traffic permitted by default (targetSdkVersion below 28)",
+                    masvs=["MASVS-NETWORK-1"],
+                    maswe=["MASWE-0026"],
+                    mastg_tests=["MASTG-TEST-0235"],
+                    severity="medium",
+                    confidence="high",
+                    description="The app targets API 27 or lower and its network security config sets no cleartextTrafficPermitted in <base-config>, so Android permits cleartext traffic.",
+                    impact="Traffic may be sent without TLS protection and observed or modified on the network path.",
+                    recommendation="Set cleartextTrafficPermitted=\"false\" in <base-config>, or target API 28 or higher.",
+                    evidence=[self._evidence(ctx, "manifest_extras", entry,
+                                             "no <base-config cleartextTrafficPermitted>; "
+                                             f"targetSdkVersion={ctx['outputs']['manifest'].get('target_sdk')}")],
+                ))
             if nsc.get("cleartext_base"):
                 findings.append(self._finding(
                     ctx,

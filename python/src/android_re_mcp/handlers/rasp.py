@@ -240,7 +240,7 @@ Java.perform(function() {
     var File = Java.use("java.io.File");
     File.exists.implementation = function() {
         var name = this.getAbsolutePath();
-        if (name && (name.indexOf("su") !== -1 || name.indexOf("magisk") !== -1)) {
+        if (name && (name === "su" || name.endsWith("/su") || name.indexOf("magisk") !== -1)) {
             console.log("[BYPASS] File.exists blocked for: " + name);
             return false;
         }
@@ -301,6 +301,8 @@ class RaspHandler:
         try:
             with open_apk(apk_path) as zf:
                 for name in zf.namelist():
+                    if not name.endswith(".so"):
+                        continue  # res/drawable/ic_guard.png is not libguard
                     for vendor, patterns in _RASP_SIGNATURES.items():
                         if any(_signature_matches(name, p) for p in patterns):
                             existing = next((d for d in detected if d["vendor"] == vendor), None)

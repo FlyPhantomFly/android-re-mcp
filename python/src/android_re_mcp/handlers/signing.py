@@ -188,6 +188,9 @@ class SigningHandler:
 
     def apk_rebuild_sign(self, args: dict) -> dict:
         smali_dir = args.get("smali_dir", "")
+        if not smali_dir or not Path(smali_dir).is_dir():
+            return {"status": "error", "tool": "apk_rebuild_sign",
+                    "error": f"smali_dir '{smali_dir}' is not a folder"}
         from android_re_mcp.handlers.apktoolbin import resolve_apktool
 
         resolved = resolve_apktool("apk_rebuild_sign")

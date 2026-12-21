@@ -186,6 +186,11 @@ class ApiExtractorHandler:
                     method = match.group(1)
                     body = match.group(2).strip()
                     value = _VALUE.search(body)
+                    if method == "HTTP":
+                        # @HTTP names its verb and path instead of carrying them in the annotation type
+                        verb = re.search(r'method = "([^"]+)"', body)
+                        method = verb.group(1) if verb else method
+                        value = re.search(r'path = "([^"]+)"', body) or value
                     endpoint = value.group(1) if value else re.sub(r"\s+", " ", body)
                     annotations.append({"method": method, "endpoint": endpoint})
                 for match in _OKHTTP_FIELD.finditer(content):

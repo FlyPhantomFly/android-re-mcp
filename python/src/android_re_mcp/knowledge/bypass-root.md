@@ -5,7 +5,7 @@
 // Hook File.exists()
 Java.use("java.io.File").exists.implementation = function() {
     var n = this.getAbsolutePath();
-    if (n && (n.indexOf("su") !== -1 || n.indexOf("magisk") !== -1)) return false;
+    if (n && (n.endsWith("/su") || n.indexOf("magisk") !== -1)) return false;
     return this.exists();
 };
 ```
@@ -25,7 +25,7 @@ Java.use("android.os.Build").TAGS.value = "release-keys";
 Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("access"), {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
-        if (p && p.indexOf("su") !== -1) args[0] = Memory.allocUtf8String("/dev/null");
+        if (p && p.endsWith("/su")) args[0] = Memory.allocUtf8String("/dev/null");
     }
 });
 ```

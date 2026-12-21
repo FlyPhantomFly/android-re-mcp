@@ -607,7 +607,8 @@ class StaticHandler:
         # (a directory walk silently dropped every file with a NUL byte —
         # reproduced on a decompiled tree with a corrupt resource); odd
         # bytes still arrive as base64 `lines.bytes` rather than raising
-        # KeyError. A reader thread keeps stdout drained while the main
+        # KeyError. Decompiled trees often carry a .gitignore and hidden
+        # files, so rg is told to read those too. A reader thread keeps stdout drained while the main
         # thread waits with a timeout.
         cap = output_cap() or None  # 0 disables capping
         matches: list[dict] = []
@@ -615,7 +616,7 @@ class StaticHandler:
         reader_error: list[str] = []
         stderr_tmp = tempfile.TemporaryFile()
         proc = subprocess.Popen(
-            [_find_cli("rg") or "rg", "--json", "--text", "-e", pattern, "--", path],
+            [_find_cli("rg") or "rg", "--json", "--text", "--no-ignore", "--hidden", "-e", pattern, "--", path],
             stdout=subprocess.PIPE, stdin=subprocess.DEVNULL,
             stderr=stderr_tmp,
             text=True, errors="replace",
@@ -1379,8 +1380,8 @@ def _component_entries(apk) -> list[dict]:
     try:
         root = apk.get_android_manifest_xml()
         package = str(apk.get_package())
-        target_sdk = int(apk.get_target_sdk_version() or 0)
         min_sdk = int(apk.get_min_sdk_version() or 0)
+        target_sdk = int(apk.get_target_sdk_version() or min_sdk)  # Android's own default
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"cannot read manifest: {exc}") from exc
 
@@ -1441,9 +1442,15 @@ def _top_findings(stage_outputs: dict) -> list[str]:
     return findings
 
 
+def _apkid_matches(apkid_output: dict) -> str:
+    """What apkid matched, lower-cased; its file names carry the APK's path, which says nothing."""
+    files = apkid_output.get("files") if isinstance(apkid_output, dict) else None
+    return str([entry.get("matches") for entry in files or [] if isinstance(entry, dict)]).lower()
+
+
 def _derive_framework(apkid_output: dict) -> str | None:
     """Best-effort framework identification from apkid output."""
-    raw = str(apkid_output).lower()
+    raw = _apkid_matches(apkid_output)
     if "flutter" in raw:
         return "Flutter"
     if "react native" in raw or "libreactnativejni" in raw:
@@ -1458,10 +1465,10 @@ def _derive_framework(apkid_output: dict) -> str | None:
 def _derive_protection_tier(apkid_output: dict, manifest_result: dict | None = None) -> str:
     """Estimate protection tier from apkid + manifest analysis."""
     del manifest_result  # kept for future manifest-based signals
-    raw = str(apkid_output).lower()
+    raw = _apkid_matches(apkid_output)
     if any(k in raw for k in ["guardsquare", "dexguard", "arxan", "promon", "zimperium"]):
         return "enterprise"
-    if any(k in raw for k in ["proguard", "r8", "obfuscator", "packer"]):
+    if any(k in raw for k in ["proguard", "r8", "obfuscator", "packer", "protector"]):
         return "standard"
     return "none"
 

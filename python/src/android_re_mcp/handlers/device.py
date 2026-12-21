@@ -59,6 +59,8 @@ _ADB_CONNECT_TIMEOUT = 15
 # Full-bundle decompile of large HBC bundles (e.g. IRS v99, 50k functions) takes >7 min;
 # give hermes-decomp a longer budget than the hbc-decompiler/hbctool fallbacks.
 _HERMES_DECOMP_TIMEOUT = 900
+# How long scrcpy_start watches for an immediate exit.
+_SCRCPY_STARTUP_S = 1.5
 _KEYCODE_RE = re.compile(UI_KEYCODE_PATTERN)
 _MODULES_RE = re.compile(HBC_MODULES_PATTERN)
 _BOUNDS_RE = re.compile(r"^\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]$")
@@ -2031,7 +2033,11 @@ class DeviceHandler:
         bundle_file: Optional[Path] = None
 
         # 1. Locate the bundle file
-        if bundle_path_arg and Path(bundle_path_arg).exists():
+        if bundle_path_arg and not Path(bundle_path_arg).is_file():
+            # never fall back to the APK: that would decode another file than the one named
+            return {"status": "error", "tool": "hermes_decode",
+                    "error": f"bundle_path '{bundle_path_arg}' not found"}
+        if bundle_path_arg:
             bundle_file = Path(bundle_path_arg)
         elif apk_path and Path(apk_path).exists():
             bundle_file = self._extract_hermes_bundle(Path(apk_path))
@@ -2357,17 +2363,29 @@ class DeviceHandler:
         if record_file:
             cmd += ["--record", record_file]
         if no_display:
-            cmd += ["--no-display"]
+            cmd += ["--no-window", "--no-audio-playback"]
 
         try:
-            # Launch scrcpy as a detached background process
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-                stdin=subprocess.DEVNULL,
-            )
+            # Launch scrcpy as a detached background process. Its output goes to
+            # a file: a pipe nobody reads would fill up and stall it.
+            log_dir = scratch_dir("scrcpy")
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / f"scrcpy_{int(time.time() * 1000)}.log"
+            with open(log_path, "wb") as log:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                    stdin=subprocess.DEVNULL,
+                )
+            # a bad option, serial or record path makes scrcpy exit at once
+            time.sleep(_SCRCPY_STARTUP_S)
+            code = proc.poll()
+            if code is not None:
+                tail = log_path.read_text(encoding="utf-8", errors="replace").strip()[-500:]
+                return {"status": "error", "tool": "scrcpy",
+                        "error": f"scrcpy exited during startup (rc {code}): {tail}"}
             return {
                 "status": "ok",
                 "tool": "scrcpy",
@@ -2378,6 +2396,7 @@ class DeviceHandler:
                     "bitrate_mbps": bitrate,
                     "max_fps": max_fps,
                     "record_file": record_file or None,
+                    "log_file": str(log_path),
                     "note": "scrcpy is running in the background; terminate the returned PID when done.",
                 },
             }
