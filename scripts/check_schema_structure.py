@@ -104,6 +104,15 @@ def load_schemas(server: Path) -> list[dict[str, Any]]:
     return load_schemas_source(server.read_text(encoding="utf-8"))
 
 
+def load_group_extras(server: Path) -> dict[str, set[str]]:
+    """Properties a tool group adds to a default tool (GROUP_SCHEMA_EXTRAS)."""
+    value = assignment_value(ast.parse(server.read_text(encoding="utf-8")), "GROUP_SCHEMA_EXTRAS")
+    if value is None:
+        return {}
+    extras = ast.literal_eval(value)
+    return {tool: set(spec.get("properties", {})) for tool, spec in extras.items()}
+
+
 def _handler_functions(handlers_dir: Path) -> list[ast.FunctionDef]:
     functions: list[ast.FunctionDef] = []
     for path in sorted(handlers_dir.glob("*.py")):
@@ -299,6 +308,7 @@ def audit(repo: Path) -> dict[str, Any]:
     """Return the full structural and drift report for a checkout."""
     src = repo / "python" / "src" / "android_re_mcp"
     schemas = load_schemas(src / "server.py")
+    group_extras = load_group_extras(src / "server.py")
     handlers = handler_keys(src / "handlers")
     flags = handler_flag_literals(src / "handlers")
 
@@ -350,8 +360,10 @@ def audit(repo: Path) -> dict[str, Any]:
             continue
         read = handlers.get(name)
         if read is not None:
-            unread = sorted(set(props) - read)
-            undoc = sorted(read - set(props))
+            # A group's extra properties are listed only while it is on.
+            listed = set(props) | group_extras.get(name, set())
+            unread = sorted(listed - read)
+            undoc = sorted(read - listed)
             if unread or undoc:
                 drift.append(
                     {

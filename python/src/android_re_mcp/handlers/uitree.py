@@ -325,6 +325,19 @@ def histogram(nodes: list[UiNode]) -> list[int]:
     return bins
 
 
+def tree_fingerprint(roots: list[UiNode]) -> str:
+    """An ordered, unsalted fingerprint of a whole tree, as 8 hex digits.
+
+    The node hashes folded through the same 31-chain in tree order, so the
+    value is stable across processes (paged-dump cursors compare it).
+    """
+    h = 17
+    for root in roots:
+        for node in iter_nodes(root):
+            h = (31 * h + node_fingerprint_hash(node)) & _MASK32
+    return f"{h:08x}"
+
+
 def histogram_similarity(a: list[int], b: list[int]) -> int:
     """0-100 similarity of two histograms (ARC's formula, reimplemented).
 

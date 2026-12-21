@@ -159,3 +159,22 @@ def test_real_catalog_has_no_handler_schema_drift():
     """
     report = _checker().audit(REPO_ROOT)
     assert report["drift"] == [], report["drift"]
+
+
+def test_checker_counts_group_schema_extras_as_listed(tmp_path):
+    """A group's extra properties (GROUP_SCHEMA_EXTRAS) are not drift."""
+    schemas = """
+TOOL_SCHEMAS = [
+    {"name": "demo", "inputSchema": {"type": "object", "properties": {"path": {"type": "string"}}},
+     "annotations": {"readOnlyHint": True, "destructiveHint": False,
+                     "idempotentHint": True, "openWorldHint": False}},
+]
+GROUP_SCHEMA_EXTRAS = {"demo": {"description": " more", "properties": {"extra": {"type": "string"}}}}
+"""
+    handler = """
+class H:
+    def demo(self, args):
+        return args.get("path") or args.get("extra")
+"""
+    root = _synthetic_checkout(tmp_path, schemas, handler)
+    assert _checker().audit(root)["drift"] == []

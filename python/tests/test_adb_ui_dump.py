@@ -306,3 +306,94 @@ def test_ui_dump_report_lists_up_to_150_elements(fake_adb_factory):
     report = device_mod.DeviceHandler().adb_ui_dump({})["output"]["report"]
     assert '"row149"' in report and '"row150"' not in report
     assert "+10 more (find them with ui_tap_selector dry_run)" in report
+
+
+# ── paged / JSON dump (device-extra group) ────────────────────────────────
+
+def _rows_xml(count: int, label: str = "row") -> str:
+    nodes = "".join(
+        f"<node class=\"android.widget.TextView\" text=\"{label}{i}\" bounds=\"[0,{i}][10,{i + 1}]\"/>"
+        for i in range(count)
+    )
+    return f"<?xml version='1.0'?>\n<hierarchy rotation=\"0\">{nodes}</hierarchy>"
+
+
+def test_ui_dump_pages_walk_the_whole_screen_with_cursors(fake_adb_factory):
+    fake_adb_factory(f"cat <<'XMLEOF'\n{_rows_xml(130)}\nXMLEOF\n")
+    handler = device_mod.DeviceHandler()
+    first = handler.adb_ui_dump({"page_size": 50})["output"]
+    assert first["element_count"] == 130 and first["offset"] == 0
+    assert '"row0"' in first["report"] and '"row49"' in first["report"] and '"row50"' not in first["report"]
+    assert "elements 0-49 of 130" in first["report"] and "more" not in first["report"]
+    second = handler.adb_ui_dump({"page_size": 50, "cursor": first["next_cursor"]})["output"]
+    assert '"row50"' in second["report"] and '"row99"' in second["report"]
+    last = handler.adb_ui_dump({"page_size": 50, "cursor": second["next_cursor"]})["output"]
+    assert '"row129"' in last["report"] and "next_cursor" not in last
+    assert first["fingerprint"] == second["fingerprint"] == last["fingerprint"]
+
+
+def test_ui_dump_json_format_returns_element_dicts(fake_adb_factory):
+    fake_adb_factory(f"cat <<'XMLEOF'\n{_rows_xml(3)}\nXMLEOF\n")
+    out = device_mod.DeviceHandler().adb_ui_dump({"format": "json"})["output"]
+    assert "report" not in out and [e["text"] for e in out["elements"]] == ["row0", "row1", "row2"]
+    assert out["elements"][0]["bounds"] == "[0,0][10,1]" and "next_cursor" not in out
+
+
+def test_ui_dump_cursor_from_another_screen_is_stale(fake_adb_factory):
+    fake_adb_factory(f"cat <<'XMLEOF'\n{_rows_xml(120)}\nXMLEOF\n")
+    handler = device_mod.DeviceHandler()
+    cursor = handler.adb_ui_dump({"page_size": 50})["output"]["next_cursor"]
+    fake_adb_factory(f"cat <<'XMLEOF'\n{_rows_xml(120, label='other')}\nXMLEOF\n")
+    out = handler.adb_ui_dump({"page_size": 50, "cursor": cursor})
+    assert out["status"] == "error" and out["reason"] == "stale_snapshot"
+
+
+def test_tree_fingerprint_is_stable_and_order_sensitive():
+    from android_re_mcp.handlers import uitree
+
+    def fp(xml):
+        _parsed, root = device_mod._parse_ui_xml(xml, "adb_ui_dump")
+        return uitree.tree_fingerprint(root)
+
+    assert fp(_rows_xml(3)) == fp(_rows_xml(3)) and len(fp(_rows_xml(3))) == 8
+    swapped = _rows_xml(3).replace("row0", "rowX").replace("row1", "row0").replace("rowX", "row1")
+    assert fp(swapped) != fp(_rows_xml(3))
+
+
+def test_dump_page_options_are_dropped_while_the_group_is_off(monkeypatch):
+    from android_re_mcp import guard
+
+    monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
+    assert guard.validate("adb_ui_dump", {"format": "json", "page_size": 9, "cursor": "x"}) == {}
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
+    assert guard.validate("adb_ui_dump", {"format": "json", "page_size": 50,
+                                          "cursor": "0a1b2c3d:50"})["page_size"] == 50
+    for bad in ({"format": "xml"}, {"page_size": 49}, {"page_size": 401}, {"cursor": "nope"}):
+        with pytest.raises(guard.GuardError):
+            guard.validate("adb_ui_dump", bad)
+
+
+def test_dump_schema_gains_the_options_only_with_the_group(monkeypatch):
+    import asyncio
+
+    from mcp.types import ListToolsRequest
+
+    from android_re_mcp import server as server_mod
+
+    def dump_schema():
+        srv = server_mod.create_server()
+        tools = asyncio.run(srv.request_handlers[ListToolsRequest](
+            ListToolsRequest(method="tools/list"))).root.tools
+        return next(t for t in tools if t.name == "adb_ui_dump")
+
+    monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
+    plain = dump_schema()
+    assert not {"format", "page_size", "cursor"} & plain.inputSchema["properties"].keys()
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
+    extended = dump_schema()
+    assert {"format", "page_size", "cursor"} <= extended.inputSchema["properties"].keys()
+    assert extended.description.startswith(plain.description) and "stale_snapshot" in extended.description
+    assert set(server_mod.GROUP_SCHEMA_EXTRAS) == set(guard_props := __import__(
+        "android_re_mcp.guard", fromlist=["GROUP_PROPERTIES"]).GROUP_PROPERTIES)
+    for tool, (_group, keys) in guard_props.items():
+        assert set(server_mod.GROUP_SCHEMA_EXTRAS[tool]["properties"]) == set(keys)

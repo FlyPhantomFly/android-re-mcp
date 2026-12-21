@@ -3994,6 +3994,36 @@ def _sanitize_error(exc: BaseException) -> str:
 _BATCH_OUTPUT_MAX = 800
 
 
+# What a group adds to a default tool's schema (guard.GROUP_PROPERTIES lists
+# the keys and drops them while the group is off).
+GROUP_SCHEMA_EXTRAS: dict[str, dict] = {
+    "adb_ui_dump": {
+        "description": (
+            " Paged or JSON: `format` report/json, `page_size` 50-400 (default "
+            "200) and `cursor` (the previous page's next_cursor; a changed "
+            "screen answers stale_snapshot)."
+        ),
+        "properties": {
+            "format": {"type": "string", "enum": ["report", "json"], "default": "report"},
+            "page_size": {"type": "integer", "default": 200},
+            "cursor": {"type": "string", "description": "next_cursor from the previous page"},
+        },
+    },
+}
+
+
+def _listed_schema(schema: dict, enabled_groups: set[str]) -> dict:
+    """description and inputSchema as tools/list sends them, with group extras."""
+    description, input_schema = schema["description"], schema["inputSchema"]
+    spec = guard.GROUP_PROPERTIES.get(schema["name"])
+    if spec is not None and spec[0] in enabled_groups:
+        extra = GROUP_SCHEMA_EXTRAS[schema["name"]]
+        description = description + extra["description"]
+        input_schema = dict(input_schema, properties={**input_schema.get("properties", {}),
+                                                      **extra["properties"]})
+    return {"description": description, "inputSchema": input_schema}
+
+
 def _call_result_body(result: CallToolResult) -> dict:
     """The JSON a tool call returned, as a dict."""
     for item in result.content:
@@ -4273,16 +4303,17 @@ def create_server() -> Server:
 
     @server.list_tools()
     async def list_tools() -> ListToolsResult:
+        off = guard.disabled_tools()
+        on = guard.enabled_groups()
         tools = [
             Tool(
                 name=s["name"],
-                description=s["description"],
-                inputSchema=s["inputSchema"],
                 # WP16: the hints are only useful if clients receive them.
                 annotations=ToolAnnotations(**s["annotations"]),
+                **_listed_schema(s, on),
             )
             for s in TOOL_SCHEMAS
-            if s["name"] not in guard.disabled_tools()
+            if s["name"] not in off
         ]
         return ListToolsResult(tools=tools)
 

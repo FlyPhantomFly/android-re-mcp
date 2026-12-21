@@ -172,6 +172,28 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
 
 _WARNED_GROUPS: set[str] = set()
 
+# Properties a group adds to a default tool: listed in its schema and honoured
+# only while the group is on; otherwise dropped like any undeclared argument.
+GROUP_PROPERTIES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "adb_ui_dump": ("device-extra", ("format", "page_size", "cursor")),
+}
+_DUMP_CURSOR = re.compile(r"[0-9a-f]{8}:\d{1,6}")
+
+
+def _group_properties(tool: str, args: dict) -> dict:
+    spec = GROUP_PROPERTIES.get(tool)
+    if spec is None:
+        return args
+    group, keys = spec
+    if group not in enabled_groups():
+        return {k: v for k, v in args.items() if k not in keys}
+    if tool == "adb_ui_dump":
+        if args.get("format") is not None and args["format"] not in ("report", "json"):
+            raise GuardError("'format' must be one of report, json")
+        _int_arg(args, "page_size", 50, 400)
+        _match(args, "cursor", _DUMP_CURSOR, "a next_cursor from a previous page")
+    return args
+
 
 def tool_group(tool: str) -> str | None:
     """The opt-in group *tool* belongs to, or ``None`` for a default tool."""
@@ -414,6 +436,7 @@ def validate(tool: str, args: Any) -> dict:
         return {}
     if not isinstance(args, dict):
         raise GuardError("arguments must be an object")
+    args = _group_properties(tool, args)
     for key in PATH_KEYS & args.keys():
         check_path(args[key], key, tool)
     for key in PATH_LIST_KEYS & args.keys():
