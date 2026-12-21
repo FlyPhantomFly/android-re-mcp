@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.17.1] - 2026-12-21
 
 ### Fixed
 - `ui_double_tap` reported `ok` when a tap failed: its device script ended in a bare `wait`, which exits 0 whatever the taps did; it now waits on the first tap's pid and exits with the first failure (checked on Android 16's shell).
@@ -12,6 +12,9 @@
 - `tool_groups` says what it does under SSE: the choice is process-wide, so every connected client shares it, and only the caller is told to refresh.
 - `runtime_monitor`'s `serial` description says it applies to the state snapshot and logcat, while Frida uses its usual device like the `frida_*` tools.
 - Docs: README extras table and USAGE list the `[ui]` extra; USAGE counts six knowledge resources and eight prompts (it said five and seven), gives the default list's cost as about 16,000 tokens, and describes the `device-extra` group in its device section; README's first-session example, `What it does` sweep bullet, `adb_ui_dump` row, settings and safety notes, python/README's device and sweep rows, the routing skill, its recovery reference and the vuln-sweep knowledge pack say which tools need an opt-in group; CONTRIBUTING, AGENTS and the catalog-edit skill ask for MCP annotations and the default-or-group decision when adding a tool.
+
+### Verification
+- 2026-12-21 post-1.17.0 review on `f982678d` (Android 16, KernelSU, SELinux Enforcing): the device shell's `false & sleep 0.1; true; wait` exits 0 and the new double-tap shape exits 1 on either failure and 0 with two real `input` calls; `input bogus` exits 0 with `Unknown command`, a missing command 127 through `&&`; `logcat` without `-T` replayed 14,494 lines in 2 s, the fixed capture took 63 lines, all from the run. Bad-input sweep over all 144 tools with every group on and a stand-in adb (phone hidden; Frida, scrcpy and runtime tools skipped): 1203 calls, 0 escaped, no timeouts, no ok on bad input. Suite 2173 passed + 5 skipped; CI-like 2132 + 46 and jar 2155 + 23 with all 20 required nodes; GitHub CI green on PR #17; ruff, schema (144, 0 drift), docs-sync three modes and the release check clean.
 
 ## [1.17.0] - 2026-12-21
 
