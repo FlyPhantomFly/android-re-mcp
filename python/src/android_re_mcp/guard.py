@@ -165,7 +165,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     # thousands of tokens; off by default).
     # Convenience device tools an existing tool or an adb_shell recipe covers.
     "device-extra": ("ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag", "adb_open_uri",
-                     "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power"),
+                     "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch"),
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
 }
@@ -526,6 +526,8 @@ def validate(tool: str, args: Any) -> dict:
     elif tool == "adb_power":
         if args.get("action") not in ("wake", "sleep"):
             raise GuardError("'action' must be one of wake, sleep")
+    elif tool == "ui_batch":
+        _batch_steps(args)
     if tool == "ui_scroll_to":
         for key in ("text", "desc", "resource_id", "class_name"):
             _text_arg(args, key, single_line=True)
@@ -695,6 +697,42 @@ def _number_arg(args: dict, key: str, lo: float, hi: float,
     if not above or value > hi:
         op = ">" if exclusive_min else ">="
         raise GuardError(f"'{key}' must be {op} {lo} and <= {hi}")
+
+
+_UI_BATCH_MAX_STEPS = 20
+# Tools a ui_batch step may call (a closed list, so ui_batch cannot nest).
+UI_BATCH_TOOLS = (
+    "ui_tap", "ui_swipe", "ui_text", "ui_key", "ui_tap_text", "ui_tap_id", "ui_tap_selector",
+    "ui_wait_for", "ui_wait_idle", "ui_scroll_to", "ui_scroll", "ui_long_press",
+    "ui_double_tap", "ui_drag", "ui_dismiss_keyboard", "delay",
+)
+
+
+def _batch_steps(args: dict) -> None:
+    """Check every ui_batch step up front, so a bad step 5 cannot follow steps 1-4."""
+    steps = args.get("steps")
+    if not isinstance(steps, list) or not 1 <= len(steps) <= _UI_BATCH_MAX_STEPS:
+        raise GuardError(f"'steps' must be an array of 1 to {_UI_BATCH_MAX_STEPS} steps")
+    _bool_arg(args, "stop_on_error")
+    _bool_arg(args, "final_dump")
+    for index, step in enumerate(steps):
+        if not isinstance(step, dict) or step.get("tool") not in UI_BATCH_TOOLS:
+            raise GuardError(f"step {index}: 'tool' must be one of {', '.join(UI_BATCH_TOOLS)}")
+        step_args = step.get("args", {})
+        if step_args is None:
+            step_args = {}
+        if not isinstance(step_args, dict):
+            raise GuardError(f"step {index}: 'args' must be an object")
+        try:
+            if step["tool"] == "delay":
+                _int_arg(step_args, "milliseconds", 1, 10000, required=True)
+            else:
+                step_args = dict(step_args)
+                if args.get("serial") and "serial" not in step_args:
+                    step_args["serial"] = args["serial"]
+                validate(step["tool"], step_args)
+        except GuardError as exc:
+            raise GuardError(f"step {index} ({step['tool']}): {exc}") from None
 
 
 def _bool_arg(args: dict, key: str) -> None:

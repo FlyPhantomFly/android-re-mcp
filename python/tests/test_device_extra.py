@@ -329,3 +329,95 @@ def test_dismiss_keyboard_waits_for_the_hide_animation(fake_adb, extra, monkeypa
     out = extra.ui_dismiss_keyboard({})
     assert out["output"] == {"keyboard_visible": False, "dismissed": True}
     assert sum(1 for a in _shell(_calls(log)) if a == ["input", "keyevent", "4"]) == 1
+
+
+# ── ui_batch ──────────────────────────────────────────────────────────────
+
+def _call(name: str, arguments: dict):
+    import asyncio
+    import json
+
+    from mcp.types import CallToolRequest, CallToolRequestParams
+
+    from android_re_mcp import server as server_mod
+
+    srv = server_mod.create_server()
+    handler = srv.request_handlers[CallToolRequest]
+    result = asyncio.run(handler(CallToolRequest(
+        method="tools/call", params=CallToolRequestParams(name=name, arguments=arguments)))).root
+    return result, json.loads(result.content[0].text)
+
+
+def test_ui_batch_runs_each_step_through_the_tool_with_the_serial(fake_adb, group_on):
+    log = fake_adb(wm_size=WM_SIZE)
+    result, body = _call("ui_batch", {"serial": "f982678d", "steps": [
+        {"tool": "ui_tap", "args": {"x": 1, "y": 2}},
+        {"tool": "delay", "args": {"milliseconds": 5}},
+        {"tool": "ui_key", "args": {"key": "HOME"}},
+        {"tool": "ui_long_press", "args": {"x": 3, "y": 4, "duration_ms": 700}},
+    ]})
+    assert result.isError is not True, body
+    out = body["output"]
+    assert [s["tool"] for s in out["steps"]] == ["ui_tap", "delay", "ui_key", "ui_long_press"]
+    assert out["completed"] == 4 and "failed_at" not in out
+    calls = _calls(log)
+    assert all(argv[:2] == ["-s", "f982678d"] for argv in calls)
+    shell = _shell(calls)
+    assert ["input", "tap", "1", "2"] in shell
+    assert ["input", "swipe", "3", "4", "3", "4", "700"] in shell
+    assert any(a[:2] == ["input", "keyevent"] for a in shell)
+
+
+def test_ui_batch_stops_at_the_first_failure_unless_told_not_to(fake_adb, group_on):
+    log = fake_adb()
+    steps = [{"tool": "ui_tap_text", "args": {"text": "Nowhere"}}, {"tool": "ui_tap", "args": {"x": 9, "y": 9}}]
+    result, body = _call("ui_batch", {"steps": steps})
+    assert result.isError is True and body["reason"] == "batch_step_failed"
+    assert body["output"]["failed_at"] == 0 and len(body["output"]["steps"]) == 1
+    assert ["input", "tap", "9", "9"] not in _shell(_calls(log))
+
+    result, body = _call("ui_batch", {"steps": steps, "stop_on_error": False})
+    assert result.isError is not True
+    assert body["output"]["failed_at"] == 0 and body["output"]["completed"] == 1
+    assert ["input", "tap", "9", "9"] in _shell(_calls(log))
+
+
+def test_ui_batch_checks_every_step_before_running_any(fake_adb, group_on):
+    log = fake_adb()
+    result, body = _call("ui_batch", {"steps": [
+        {"tool": "ui_tap", "args": {"x": 1, "y": 2}},
+        {"tool": "ui_swipe", "args": {"x1": 1}},
+    ]})
+    assert result.isError is True and body["reason"] == "guard_refused"
+    assert "step 1 (ui_swipe)" in body["error"]
+    assert _calls(log) == []
+
+
+@pytest.mark.parametrize("arguments, needle", [
+    ({"steps": []}, "1 to 20"),
+    ({"steps": [{"tool": "ui_tap", "args": {"x": 1, "y": 1}}] * 21}, "1 to 20"),
+    ({"steps": [{"tool": "ui_batch", "args": {"steps": []}}]}, "'tool' must be one of"),
+    ({"steps": [{"tool": "adb_shell", "args": {"command": "id"}}]}, "'tool' must be one of"),
+    ({"steps": [{"tool": "delay", "args": {"milliseconds": 10001}}]}, "milliseconds"),
+    ({"steps": [{"tool": "delay"}]}, "milliseconds"),
+    ({"steps": [{"tool": "ui_tap", "args": [1, 2]}]}, "'args' must be an object"),
+    ({"steps": [{"tool": "ui_tap", "args": {"x": 1, "y": 1}}], "stop_on_error": "no"}, "stop_on_error"),
+])
+def test_ui_batch_refusals(group_on, arguments, needle):
+    with pytest.raises(guard.GuardError, match=needle):
+        guard.validate("ui_batch", arguments)
+
+
+def test_ui_batch_final_dump_failure_keeps_the_step_results(fake_adb, group_on):
+    fake_adb()
+    result, body = _call("ui_batch", {"final_dump": True,
+                                      "steps": [{"tool": "ui_tap", "args": {"x": 1, "y": 2}}]})
+    assert result.isError is not True, body
+    out = body["output"]
+    assert out["completed"] == 1 and out["steps"][0]["status"] == "ok"
+    assert "final_dump_error" in out and "final_dump" not in out
+
+
+def test_ui_batch_is_refused_while_the_group_is_off(fake_adb):
+    result, body = _call("ui_batch", {"steps": [{"tool": "ui_tap", "args": {"x": 1, "y": 2}}]})
+    assert result.isError is True and "'device-extra' tool group" in body["error"]

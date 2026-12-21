@@ -3620,6 +3620,41 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "ui_batch",
+        "description": (
+            "Run up to 20 UI steps in one call: each step is {tool, args} with "
+            "tool one of ui_tap, ui_swipe, ui_text, ui_key, ui_tap_text, ui_tap_id, "
+            "ui_tap_selector, ui_wait_for, ui_wait_idle, ui_scroll_to, ui_scroll, "
+            "ui_long_press, ui_double_tap, ui_drag, ui_dismiss_keyboard, or delay "
+            "{milliseconds 1-10000}. Every step is checked before any runs; "
+            "`stop_on_error` (default true) stops at the first failure; "
+            "`final_dump` appends a dump report; `serial` fills each step."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"tool": {"type": "string"}, "args": {"type": "object"}},
+                        "required": ["tool"],
+                    },
+                },
+                "stop_on_error": {"type": "boolean", "default": True},
+                "final_dump": {"type": "boolean", "default": False},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["steps"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -3956,6 +3991,30 @@ def _sanitize_error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {message}"
 
 
+_BATCH_OUTPUT_MAX = 800
+
+
+def _call_result_body(result: CallToolResult) -> dict:
+    """The JSON a tool call returned, as a dict."""
+    for item in result.content:
+        try:
+            body = json.loads(getattr(item, "text", ""))
+        except (TypeError, ValueError):
+            continue
+        if isinstance(body, dict):
+            return body
+    return {"status": "error", "reason": "tool_exception", "error": "the step returned no JSON"}
+
+
+def _batch_output(output: object) -> object:
+    """A step's output, or its keys when it is too long to repeat."""
+    text = json.dumps(output, default=str)
+    if len(text) <= _BATCH_OUTPUT_MAX:
+        return output
+    keys = sorted(output) if isinstance(output, dict) else []
+    return {"truncated": True, "keys": keys}
+
+
 def create_server() -> Server:
     """Build and return a configured MCP Server instance."""
 
@@ -4163,6 +4222,52 @@ def create_server() -> Server:
     # dynamic (Frida session), network (mitm process), device (logcat/UI),
     # and HermesHandler (hermes_decode's own dedicated decompile queue).
     _serial_pools: dict[int, ThreadPoolExecutor] = {}
+
+    async def ui_batch(args: dict) -> dict:
+        """Run UI steps in order through the normal guard and dispatch (WP17)."""
+        serial = args.get("serial")
+        stop_on_error = args.get("stop_on_error", True) is not False
+        steps_out: list[dict] = []
+        failed_at = None
+        for index, step in enumerate(args["steps"]):
+            tool = step["tool"]
+            step_args = dict(step.get("args") or {})
+            if tool == "delay":
+                await asyncio.sleep(int(step_args["milliseconds"]) / 1000)
+                steps_out.append({"index": index, "tool": "delay", "status": "ok"})
+                continue
+            if serial and "serial" not in step_args:
+                step_args["serial"] = serial
+            body = _call_result_body(await _run_tool(tool, step_args, _dispatch, _serial_pools))
+            entry = {"index": index, "tool": tool, "status": body.get("status")}
+            if body.get("status") == "ok":
+                entry["output"] = _batch_output(body.get("output"))
+            else:
+                entry["reason"] = body.get("reason")
+                entry["error"] = str(body.get("error", ""))[:300]
+                if failed_at is None:
+                    failed_at = index
+            steps_out.append(entry)
+            if entry["status"] != "ok" and stop_on_error:
+                break
+        out: dict = {"steps": steps_out, "completed": sum(1 for e in steps_out if e["status"] == "ok")}
+        if failed_at is not None:
+            out["failed_at"] = failed_at
+        if args.get("final_dump") is True:
+            # A failed dump must not discard the step results.
+            dump = _call_result_body(await _run_tool(
+                "adb_ui_dump", {"serial": serial} if serial else {}, _dispatch, _serial_pools))
+            if dump.get("status") == "ok":
+                out["final_dump"] = (dump.get("output") or {}).get("report")
+            else:
+                out["final_dump_error"] = str(dump.get("error", ""))[:300]
+        if failed_at is not None and stop_on_error:
+            return {"status": "error", "tool": "ui_batch", "reason": "batch_step_failed",
+                    "error": f"step {failed_at} ({steps_out[failed_at]['tool']}) failed "
+                             "(reason=batch_step_failed)", "output": out}
+        return {"status": "ok", "tool": "ui_batch", "output": out}
+
+    _dispatch["ui_batch"] = ui_batch
 
     # ── List tools ─────────────────────────────────────────────────────────
 
