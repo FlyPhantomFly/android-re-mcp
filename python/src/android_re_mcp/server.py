@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from mcp.server import Server
+from mcp.server import NotificationOptions, Server
 from mcp.types import (
     CallToolResult,
     GetPromptResult,
@@ -3766,6 +3766,116 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "ui_find",
+        "description": (
+            "List every element matching text/desc/resource_id (full or short)/"
+            "class_name (ANDed; `exact` default true, false = case-insensitive "
+            "contains), read-only: element fields plus `tappable` and `name`. "
+            "`visible_only` keeps on-screen ones; `max_results` 1-200 (default 50). "
+            "No match is an empty list. Same matching as ui_tap_selector dry_run."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "desc": {"type": "string"},
+                "resource_id": {"type": "string"},
+                "class_name": {"type": "string"},
+                "exact": {"type": "boolean", "default": True},
+                "visible_only": {"type": "boolean", "default": False},
+                "max_results": {"type": "integer", "default": 50},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "adb_connect",
+        "description": (
+            "`adb connect` to `address` (host, host:port; port 5555 when omitted), "
+            "with the output checked (adb exits 0 on failure). An mDNS "
+            "wireless-debugging serial is reported as already managed. Same as "
+            "adb_transport connect."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"address": {"type": "string", "description": "host, host:port or mDNS serial"}},
+            "required": ["address"],
+        },
+        "annotations": {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
+    },
+    {
+        "name": "adb_disconnect",
+        "description": (
+            "`adb disconnect` `address`; a peer that is already gone is not an "
+            "error. Same as adb_transport disconnect."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {"address": {"type": "string", "description": "host, host:port or mDNS serial"}},
+            "required": ["address"],
+        },
+        "annotations": {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
+    },
+    {
+        "name": "adb_mdns_connect",
+        "description": (
+            "With no device attached, connect every wireless-debugging peer "
+            "`adb mdns services` finds and list the devices again; per-peer "
+            "failures are reported, never fatal. Same as adb_transport mdns."
+        ),
+        "inputSchema": {"type": "object", "properties": {}},
+        "annotations": {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
+    },
+    {
+        "name": "adb_switch_transport",
+        "description": (
+            "Move the device between USB and Wi-Fi adb: `to` wifi (USB device "
+            "only; reads its Wi-Fi IPv4, `adb tcpip` on `port`, default 5555, "
+            "then connects) or usb (from a host:port serial; mDNS serials are "
+            "refused). Drops the current connection. Same as adb_transport "
+            "to_wifi/to_usb."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "to": {"type": "string", "enum": ["wifi", "usb"]},
+                "port": {"type": "integer", "default": 5555},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["to"],
+        },
+        "annotations": {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': False, 'openWorldHint': True},
+    },
+    {
+        "name": "tool_groups",
+        "description": (
+            "List the opt-in tool groups (ui, vuln, device-extra), or switch them "
+            "for this session when the user asks: `action` list (default), "
+            "enable, disable, set or reset (back to config), `groups` names or "
+            "['all']. The client is told to refresh its tool list."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["list", "enable", "disable", "set", "reset"],
+                           "default": "list"},
+                "groups": {"type": "array", "items": {"type": "string"}},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -3981,15 +4091,18 @@ async def _run_tool(
 # covering the workflow the tools are designed for.
 _SERVER_INSTRUCTIONS = (
     "Android RE server for a real device or APK: start with adb_devices, "
-    "then check_tools. Drive the UI with adb_ui_dump or ui_tap_selector "
-    "(dry_run to inspect matches), act with ui_tap/ui_swipe/ui_text/ui_key, "
-    "and verify with a fresh dump; ui_wait_for/ui_wait_idle handle "
-    "transitions. Every tool takes an optional serial. The resident UI "
-    "service ([ui] resident_service) makes dumps sub-second. adb_send_intent "
+    "then check_tools. Every tool takes an optional serial. adb_send_intent "
     "launches activities and deep links (VIEW recipe), adb_app_* manage an "
     "app's lifecycle, adb_shell_start pages long-running commands. Static "
     "work flows from apk_analyze_full to apktool/jadx/dex tools; dynamic "
     "work needs rasp_identify before Frida."
+)
+# Added only while the ui group is on, so the text never names hidden tools.
+_UI_INSTRUCTIONS = (
+    " Drive the UI with adb_ui_dump or ui_tap_selector (dry_run to inspect "
+    "matches), act with ui_tap/ui_swipe/ui_text/ui_key, and verify with a "
+    "fresh dump; ui_wait_for/ui_wait_idle handle transitions. The resident "
+    "UI service ([ui] resident_service) makes dumps sub-second."
 )
 
 
@@ -4001,11 +4114,12 @@ def _server_instructions() -> str:
     could not know it exists.
     """
     on = guard.enabled_groups()
+    text = _SERVER_INSTRUCTIONS + (_UI_INSTRUCTIONS if "ui" in on else "")
     off = [f"{g} ({len(t)} tools)" for g, t in sorted(guard.TOOL_GROUPS.items()) if g not in on]
     if not off:
-        return _SERVER_INSTRUCTIONS
-    return (_SERVER_INSTRUCTIONS + " Tool groups off (enable with "
-            "ANDROID_RE_MCP_TOOL_GROUPS): " + ", ".join(off) + ".")
+        return text
+    return (text + " Tool groups off (turn on with tool_groups when the user "
+            "asks for them): " + ", ".join(off) + ".")
 
 
 def _bind_is_loopback(host: str) -> bool:
@@ -4112,9 +4226,11 @@ GROUP_SCHEMA_EXTRAS: dict[str, dict] = {
         "description": (
             " `max_size` 320-4096 scales the longer side down (the answer gives the "
             "coordinate ratio); a .jpg `output_path` saves JPEG at `quality` 1-100 "
-            "(default 90). Needs Pillow."
+            "(default 90); `annotate` draws a numbered box per element and "
+            "returns the legend (as ui_screenshot_annotated). Needs Pillow."
         ),
         "properties": {
+            "annotate": {"type": "boolean", "default": False},
             "max_size": {"type": "integer", "description": "Longest side in pixels"},
             "quality": {"type": "integer", "description": "JPEG quality, .jpg output only"},
         },
@@ -4276,6 +4392,11 @@ def create_server() -> Server:
         "ui_node_screenshot": device_extra.ui_node_screenshot,
         "ui_node_action": device_extra.ui_node_action,
         "ui_node_info": device_extra.ui_node_info,
+        "ui_find": device_extra.ui_find,
+        "adb_connect": device_extra.adb_connect,
+        "adb_disconnect": device_extra.adb_disconnect,
+        "adb_mdns_connect": device_extra.adb_mdns_connect,
+        "adb_switch_transport": device_extra.adb_switch_transport,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
         "adb_push": device.adb_push,
@@ -4428,6 +4549,55 @@ def create_server() -> Server:
 
     _dispatch["ui_batch"] = ui_batch
 
+    async def tool_groups(args: dict) -> dict:
+        """List the opt-in groups, or switch them for this server session."""
+        action = args.get("action", "list")
+        known = set(guard.TOOL_GROUPS)
+        before = guard.enabled_groups()
+        note = []
+        if action != "list":
+            wanted = set(args.get("groups") or [])
+            if "all" in wanted:
+                wanted = set(known)
+            unknown = wanted - known
+            if unknown:
+                return {"status": "error", "tool": "tool_groups", "reason": "invalid_argument",
+                        "error": f"unknown group(s) {', '.join(sorted(unknown))}; known: "
+                                 f"{', '.join(sorted(known))}"}
+            if action == "reset":
+                guard.set_session_groups(None)
+            else:
+                new = {"enable": before | wanted, "disable": before - wanted, "set": wanted}[action]
+                for group, required in guard.GROUP_REQUIRES.items():
+                    if group in new and not set(required) <= new:
+                        if action == "disable":
+                            new.discard(group)
+                            note.append(f"{group} needs {', '.join(required)}, so it is off too")
+                        else:
+                            new |= set(required)
+                            note.append(f"{group} brings {', '.join(required)} along")
+                guard.set_session_groups(new)
+            after = guard.enabled_groups()
+            if after != before:
+                try:
+                    await server.request_context.session.send_tool_list_changed()
+                except Exception:  # noqa: BLE001 — the change stands; the client may need a reconnect
+                    note.append("could not notify the client; reconnect the server to see the tools")
+        on = guard.enabled_groups()
+        groups = [{"group": g, "on": g in on, "tools": len(t), "about": guard.GROUP_DESCRIPTIONS.get(g, "")}
+                  for g, t in sorted(guard.TOOL_GROUPS.items())]
+        out = {"groups": groups, "source": "session" if guard.session_groups() is not None else "env/config"}
+        if action != "list":
+            out["changed"] = sorted(on ^ before)
+            out["persist"] = ("this lasts until the server stops; to keep it, set [tools] groups in "
+                              "~/.config/android-re-mcp/config.toml (ANDROID_RE_MCP_TOOL_GROUPS in the "
+                              "client's env for this server wins over the file)")
+        if note:
+            out["note"] = "; ".join(note)
+        return {"status": "ok", "tool": "tool_groups", "output": out}
+
+    _dispatch["tool_groups"] = tool_groups
+
     # ── List tools ─────────────────────────────────────────────────────────
 
     @server.list_tools()
@@ -4520,7 +4690,7 @@ def create_server() -> Server:
     async def run_stdio() -> None:
         from mcp.server.stdio import stdio_server
 
-        options = server.create_initialization_options()
+        options = server.create_initialization_options(NotificationOptions(tools_changed=True))
         options = options.model_copy(update={"instructions": _server_instructions()})
         try:
             async with stdio_server() as (read_stream, write_stream):
@@ -4566,7 +4736,7 @@ def create_server() -> Server:
             async with sse.connect_sse(
                 request.scope, request.receive, request._send  # type: ignore[attr-defined]
             ) as streams:
-                options = server.create_initialization_options()
+                options = server.create_initialization_options(NotificationOptions(tools_changed=True))
                 options = options.model_copy(
                     update={"instructions": _server_instructions()},
                 )

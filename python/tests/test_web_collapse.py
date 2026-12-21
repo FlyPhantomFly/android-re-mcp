@@ -156,7 +156,7 @@ def test_an_unbuilt_webview_is_dumped_once_more(web_handler, monkeypatch):
 
 
 def test_collapse_web_is_dropped_while_the_group_is_off(monkeypatch):
-    monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")  # device-extra off
     assert "collapse_web" not in guard.validate("adb_ui_dump", {"collapse_web": True})
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
     with pytest.raises(guard.GuardError):

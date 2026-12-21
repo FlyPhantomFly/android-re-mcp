@@ -9,6 +9,7 @@ Device output in the fixtures is what f982678d (Android 16) printed on
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import stat
 
 import pytest
@@ -740,3 +741,93 @@ def test_ui_service_source_climbs_to_an_ancestor_offering_the_action_and_emits_w
     assert "while (parent != null && !offers(parent, id))" in source
     assert '"AccessibilityNodeInfo.chromeRole"' in source and '"AccessibilityNodeInfo.targetUrl"' in source
     assert 'if ("link".equals(role) && target != null' in source
+
+
+# ── the original work order's separate tools (supplement cuts restored) ───
+
+def test_ui_find_lists_matches_and_answers_empty_on_none(shot_adb, extra):
+    shot_adb()
+    out = extra.ui_find({"text": "o", "exact": False})
+    assert out["status"] == "ok" and out["tool"] == "ui_find", out
+    assert [(m["text"], m["tappable"], m["name"]) for m in out["output"]["matches"]] == [
+        ("OK", True, "OK"), ("Whole page", False, "Whole page")]
+    assert out["output"]["match_count"] == 2
+    none = extra.ui_find({"text": "Nothing here"})
+    assert none["status"] == "ok" and none["output"]["matches"] == [] and none["output"]["match_count"] == 0
+
+
+def test_transport_tools_map_onto_adb_transport(extra, monkeypatch):
+    seen = []
+
+    def fake_transport(args):
+        seen.append(args)
+        return {"status": "ok", "tool": "adb_transport", "output": {"echo": args["action"]}}
+
+    monkeypatch.setattr(extra.device, "adb_transport", fake_transport)
+    assert extra.adb_connect({"address": "10.0.0.5"})["tool"] == "adb_connect"
+    assert extra.adb_disconnect({"address": "10.0.0.5:5555"})["tool"] == "adb_disconnect"
+    assert extra.adb_mdns_connect({})["tool"] == "adb_mdns_connect"
+    out = extra.adb_switch_transport({"to": "wifi", "port": 5556, "serial": "f982678d"})
+    assert out["tool"] == "adb_switch_transport" and out["output"]["echo"] == "to_wifi"
+    extra.adb_switch_transport({"to": "usb", "serial": "10.0.0.5:5556"})
+    assert seen == [
+        {"action": "connect", "address": "10.0.0.5"},
+        {"action": "disconnect", "address": "10.0.0.5:5555"},
+        {"action": "mdns"},
+        {"action": "to_wifi", "serial": "f982678d", "port": 5556},
+        {"action": "to_usb", "serial": "10.0.0.5:5556"},
+    ]
+
+
+def test_adb_connect_checks_the_real_output_through_adb_transport(fake_adb, extra):
+    fake_adb()
+    bin_adb = Path(os.environ["PATH"].split(":")[0]) / "adb"
+    bin_adb.write_text("#!/bin/sh\necho 'failed to connect to 10.9.9.9:5555'\n")
+    out = extra.adb_connect({"address": "10.9.9.9"})
+    assert out["status"] == "error" and out["tool"] == "adb_connect" and out["reason"] == "adb_connect_failed"
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("ui_find", {}),
+    ("ui_find", {"text": "x", "max_results": 201}),
+    ("ui_find", {"text": "x", "visible_only": "yes"}),
+    ("adb_connect", {}),
+    ("adb_connect", {"address": "-x"}),
+    ("adb_disconnect", {"address": "a b\x00"}),
+    ("adb_switch_transport", {}),
+    ("adb_switch_transport", {"to": "bluetooth"}),
+    ("adb_switch_transport", {"to": "usb", "port": 5555}),
+    ("adb_switch_transport", {"to": "wifi", "port": 70000}),
+])
+def test_restored_tool_guard_refusals(group_on, tool, args):
+    with pytest.raises(guard.GuardError):
+        guard.validate(tool, args)
+
+
+def test_restored_tools_are_in_the_group():
+    for tool in ("ui_find", "adb_connect", "adb_disconnect", "adb_mdns_connect", "adb_switch_transport"):
+        assert guard.tool_group(tool) == "device-extra"
+        with pytest.raises(guard.GuardError, match="device-extra"):
+            guard.validate(tool, {})
+
+
+def test_scrcpy_screenshot_annotate(shot_adb, tmp_path):
+    shot_adb()
+    target = tmp_path / "marked.png"
+    out = device_mod.DeviceHandler().scrcpy_screenshot({"annotate": True, "output_path": str(target)})
+    assert out["status"] == "ok" and out["tool"] == "scrcpy_screenshot", out
+    assert [m["label"] for m in out["output"]["marks"]] == ["OK", "Title"]
+
+
+def test_scrcpy_screenshot_annotate_guard(monkeypatch):
+    assert "annotate" not in guard.validate("scrcpy_screenshot", {"annotate": True})
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
+    assert guard.validate("scrcpy_screenshot", {"annotate": True})["annotate"] is True
+    with pytest.raises(guard.GuardError):
+        guard.validate("scrcpy_screenshot", {"annotate": True, "display_id": 1})
+    with pytest.raises(guard.GuardError):
+        guard.validate("scrcpy_screenshot", {"annotate": "yes"})
+
+
+def test_ui_batch_accepts_ui_find(group_on):
+    guard.validate("ui_batch", {"steps": [{"tool": "ui_find", "args": {"text": "OK"}}]})

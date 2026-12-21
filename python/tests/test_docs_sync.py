@@ -307,6 +307,12 @@ def test_usage_guide_accepts_real_names(tmp_path):
     assert _usage_failures(repo) == []
 
 
+def test_usage_guide_accepts_a_result_field_sharing_a_tool_family(tmp_path):
+    repo = _usage_repo(tmp_path, "The result lists `frida_report_lines`; `frida_ghost` is stale.\n")
+    (repo / "python/src/android_re_mcp/server.py").write_text('OUT = {"frida_report_lines": []}\n')
+    assert _usage_failures(repo) == ["names `frida_ghost`, which is not a tool, property or Frida script"]
+
+
 def test_usage_guide_flags_stale_names(tmp_path):
     repo = _usage_repo(tmp_path, (
         "Call `frida_memdmp`. Approve `ui_*` and `mitm*`. Set `ANDROID_RE_MCP_GHOST`. "

@@ -408,12 +408,13 @@ class DeviceExtraHandler:
         image.load()
         return image.convert("RGB"), None
 
-    def _save(self, image, output_path: Optional[str], tool: str, suffix: str = ".png") -> Path:
+    def _save(self, image, output_path: Optional[str], tool: str, suffix: str = ".png",
+              quality: Optional[int] = None) -> Path:
         target = Path(output_path) if output_path else scratch_dir("screenshots") / f"{tool}_{int(time.time())}{suffix}"
         target.parent.mkdir(parents=True, exist_ok=True)
         buffer = io.BytesIO()
         if target.suffix.lower() in (".jpg", ".jpeg"):
-            image.save(buffer, format="JPEG", quality=_CROP_QUALITY)
+            image.save(buffer, format="JPEG", quality=int(quality or _CROP_QUALITY))
         else:
             image.save(buffer, format="PNG")
         self.device._atomic_write(target, buffer.getvalue())
@@ -421,7 +422,12 @@ class DeviceExtraHandler:
 
     def ui_screenshot_annotated(self, args: dict) -> dict:
         """A screenshot with a numbered box on each on-screen element (Set-of-Mark)."""
-        tool = "ui_screenshot_annotated"
+        return self.annotated_screenshot("ui_screenshot_annotated", {
+            "output_path": args.get("output_path"), "max_size": args.get("max_size"),
+            "serial": args.get("serial")})
+
+    def annotated_screenshot(self, tool: str, args: dict) -> dict:
+        """The Set-of-Mark capture behind ui_screenshot_annotated and scrcpy_screenshot annotate."""
         if not dev._check_adb():
             return dev._missing_adb()
         pil = _pillow()
@@ -477,7 +483,7 @@ class DeviceExtraHandler:
         if max_size and max(width, height) > int(max_size):
             scale = int(max_size) / max(width, height)
             image = image.resize((round(width * scale), round(height * scale)))
-        target = self._save(image, args.get("output_path"), tool)
+        target = self._save(image, args.get("output_path"), tool, quality=args.get("quality"))
         out = {"screenshot_path": str(target), "image_size": list(image.size),
                "marks": legend, "mark_count": len(marks)}
         if len(marks) > len(shown):
@@ -597,3 +603,45 @@ class DeviceExtraHandler:
     def ui_node_info(self, args: dict) -> dict:
         """One node's full text, flags and actions (no report truncation)."""
         return self._node_request("ui_node_info", self._selector(args), "info")
+
+    # ── the original work order's separate tools (WP5, WP6) ──────────────
+
+    @staticmethod
+    def _renamed(tool: str, result: dict) -> dict:
+        return dict(result, tool=tool)
+
+    def adb_connect(self, args: dict) -> dict:
+        """`adb connect` with the output checked (adb_transport connect)."""
+        return self._renamed("adb_connect", self.device.adb_transport(
+            {"action": "connect", "address": args["address"]}))
+
+    def adb_disconnect(self, args: dict) -> dict:
+        """`adb disconnect` (adb_transport disconnect)."""
+        return self._renamed("adb_disconnect", self.device.adb_transport(
+            {"action": "disconnect", "address": args["address"]}))
+
+    def adb_mdns_connect(self, args: dict) -> dict:
+        """Connect every wireless-debugging peer mDNS finds (adb_transport mdns)."""
+        return self._renamed("adb_mdns_connect", self.device.adb_transport({"action": "mdns"}))
+
+    def adb_switch_transport(self, args: dict) -> dict:
+        """Move the device between USB and Wi-Fi adb (adb_transport to_wifi/to_usb)."""
+        request = {"action": "to_wifi" if args["to"] == "wifi" else "to_usb", "serial": args.get("serial")}
+        if args.get("port") is not None:
+            request["port"] = args["port"]
+        return self._renamed("adb_switch_transport", self.device.adb_transport(request))
+
+    def ui_find(self, args: dict) -> dict:
+        """Every element matching the selector, read-only (ui_tap_selector dry_run)."""
+        request = {"text": args.get("text"), "desc": args.get("desc"),
+                   "resource_id": args.get("resource_id"), "class_name": args.get("class_name"),
+                   "exact": args.get("exact"), "visible_only": args.get("visible_only"),
+                   "max_results": args.get("max_results"), "serial": args.get("serial"),
+                   "dry_run": True}
+        result = self.device.ui_tap_selector({k: v for k, v in request.items() if v is not None})
+        if result.get("reason") == "ui_element_not_found":
+            # Finding nothing is an answer here, not a failure.
+            output = dict(result.get("output") or {}, matches=[], match_count=0)
+            return _ok("ui_find", **dev._with_caution(output))
+        return self._renamed("ui_find", result)
+

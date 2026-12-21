@@ -19,6 +19,10 @@ If tools are absent, a call is blocked, or a device is unreachable, read [connec
 
 `android-re-mcp --setup --plan` previews the whole setup — pinned downloads with their hashes, target paths, pip installs — without touching anything; run it before a real `--setup` on a machine you do not manage. The real `--setup` installs the pinned tool set into the operator's tools directory (never into a project); `check_tools` reports every tool with its `used_by` list and an install hint per missing entry; `install_tool` installs one tool from a pinned, SHA-verified download. Setup never installs Node, Java, an SDK, or an emulator: Java (17+ for dexfile-cli, 8+ for APKEditor), a .NET 8+ runtime for `il2cpp_dump`, adb, an Android SDK, and a rooted device with a Frida server are operator-supplied.
 
+## Tool groups
+
+UI automation (`ui`), the heavier device tools (`device-extra`) and the vulnerability sweep (`vuln`) are opt-in groups, not listed until switched on. When the user asks for one of those workflows, or says to turn tools on or off, call `tool_groups`; it takes effect at once. A tool you expected but cannot see is usually in an off group. [Tool groups](references/tool-groups.md) maps requests to groups and says how to make a choice permanent.
+
 ## Route the target first
 
 Choose the first tool from what the user supplied:

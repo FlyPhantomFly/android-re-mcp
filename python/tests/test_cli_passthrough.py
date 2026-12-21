@@ -173,6 +173,11 @@ EXEMPT_ARGV = {
     "ui_node_action": "no CLI argv beyond the resident service start; the /action query per argument is asserted "
                       "in test_device_extra.py",
     "ui_node_info": "same resident-service query path as ui_node_action (test_device_extra.py)",
+    "ui_find": "argv is ui_tap_selector's dry_run dump; the argument mapping is asserted in test_device_extra.py",
+    "adb_connect": "adb_transport connect's argv (test_ui_control.py); the mapping is asserted in test_device_extra.py",
+    "adb_disconnect": "adb_transport disconnect's argv; the mapping is asserted in test_device_extra.py",
+    "adb_mdns_connect": "no arguments; adb_transport mdns's argv",
+    "adb_switch_transport": "adb_transport to_wifi/to_usb argv; the to/port mapping is asserted in test_device_extra.py",
     "rasp_identify": "positional only",
     "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
                         "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "

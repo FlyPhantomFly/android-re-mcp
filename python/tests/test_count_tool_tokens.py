@@ -89,3 +89,13 @@ def test_real_guard_groups_match_what_the_server_hides():
 
     m = _load()
     assert m.load_groups(REPO, None) == guard.TOOL_GROUPS
+
+
+def test_a_group_brings_its_required_groups_along():
+    counter = _load()
+    groups = {"ui": ("ui_tap",), "device-extra": ("ui_scroll",), "vuln": ("vuln_sweep",)}
+    requires = {"device-extra": ("ui",)}
+    assert counter.hidden_by_groups(groups, {"device-extra"}, requires) == {"vuln_sweep"}
+    assert counter.hidden_by_groups(groups, {"device-extra"}) == {"ui_tap", "vuln_sweep"}
+    source = 'GROUP_REQUIRES: dict[str, tuple[str, ...]] = {"device-extra": ("ui",)}\n'
+    assert counter.parse_requires(source) == requires

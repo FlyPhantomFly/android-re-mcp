@@ -62,3 +62,13 @@ def pytest_collection_modifyitems(config, items):
             "ANDROID_RE_MCP_REQUIRE_JAR=1 but jar-gated tests would skip:\n  "
             + "\n  ".join(gated)
         )
+
+
+@pytest.fixture(autouse=True)
+def _no_session_tool_groups():
+    """tool_groups keeps its choice in the guard module; never let it leak between tests."""
+    from android_re_mcp import guard
+
+    guard.set_session_groups(None)
+    yield
+    guard.set_session_groups(None)

@@ -2536,7 +2536,13 @@ class DeviceHandler:
         if not _check_adb():
             return _missing_adb()
 
-        # max_size and quality only arrive with the device-extra group on.
+        # annotate, max_size and quality only arrive with the device-extra group on.
+        if args.get("annotate") is True:
+            from android_re_mcp.handlers.device_extra import DeviceExtraHandler
+
+            return DeviceExtraHandler(self).annotated_screenshot("scrcpy_screenshot", {
+                "output_path": args.get("output_path"), "max_size": args.get("max_size"),
+                "quality": args.get("quality"), "serial": args.get("serial")})
         max_size, quality = args.get("max_size"), args.get("quality")
         default_suffix = ".jpg" if quality is not None else ".png"
         output_path = args.get("output_path",

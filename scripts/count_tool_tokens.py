@@ -58,6 +58,12 @@ def parse_groups(source: str) -> dict[str, tuple[str, ...]]:
     return dict(ast.literal_eval(value)) if value is not None else {}
 
 
+def parse_requires(source: str) -> dict[str, tuple[str, ...]]:
+    """guard.GROUP_REQUIRES (groups another group brings along), or {}."""
+    value = _assignment(ast.parse(source), "GROUP_REQUIRES")
+    return dict(ast.literal_eval(value)) if value is not None else {}
+
+
 def load_groups(repo: Path, ref: str | None) -> dict[str, tuple[str, ...]]:
     try:
         return parse_groups(load_source(repo, ref, GUARD))
@@ -65,8 +71,19 @@ def load_groups(repo: Path, ref: str | None) -> dict[str, tuple[str, ...]]:
         return {}
 
 
-def hidden_by_groups(groups: dict[str, tuple[str, ...]], enabled: set[str]) -> set[str]:
-    on = set(groups) if "all" in enabled else enabled
+def load_requires(repo: Path, ref: str | None) -> dict[str, tuple[str, ...]]:
+    try:
+        return parse_requires(load_source(repo, ref, GUARD))
+    except (OSError, subprocess.CalledProcessError):
+        return {}
+
+
+def hidden_by_groups(groups: dict[str, tuple[str, ...]], enabled: set[str],
+                     requires: dict[str, tuple[str, ...]] | None = None) -> set[str]:
+    on = set(groups) if "all" in enabled else set(enabled)
+    for group, needed in (requires or {}).items():
+        if group in on:
+            on |= set(needed)
     return {t for g, tools in groups.items() if g not in on for t in tools}
 
 
@@ -208,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
     enabled = {g.strip().lower() for g in args.groups.split(",") if g.strip()}
     schemas, instr = parse_server(load_source(args.repo, args.ref))
     groups = load_groups(args.repo, args.ref)
-    hidden = hidden_by_groups(groups, enabled)
+    hidden = hidden_by_groups(groups, enabled, load_requires(args.repo, args.ref))
     cur = measure(schemas, count, args.prefix, args.include_install, hidden)
     by_name = {s["name"]: s for s in schemas}
     off_groups = {
@@ -222,7 +239,8 @@ def main(argv: list[str] | None = None) -> int:
     base = total_base = instr_base = None
     if args.compare:
         bschemas, binstr = parse_server(load_source(args.repo, args.compare))
-        bhidden = hidden_by_groups(load_groups(args.repo, args.compare), enabled)
+        bhidden = hidden_by_groups(load_groups(args.repo, args.compare), enabled,
+                                   load_requires(args.repo, args.compare))
         base = measure(bschemas, count, args.prefix, args.include_install, bhidden)
         total_base = count([wire_tool(s, args.prefix) for s in bschemas if s["name"] in base])
         instr_base = _text_tokens(count, binstr)

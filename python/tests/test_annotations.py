@@ -77,10 +77,14 @@ def test_matrix_ui_tap_selector_per_supplement():
     assert annotations["destructiveHint"] is False
 
 
+OPEN_WORLD = {"adb_transport", "adb_connect", "adb_disconnect", "adb_mdns_connect", "adb_switch_transport"}
+
+
 def test_device_local_tools_are_open_world_false():
-    # Every tool except the transport tool is device/APK-local.
+    # Every tool except the transport tools (WP16: they reach the network or
+    # mDNS) is device/APK-local.
     for schema in TOOL_SCHEMAS:
-        if schema["name"] == "adb_transport":
+        if schema["name"] in OPEN_WORLD:
             assert schema["annotations"]["openWorldHint"] is True
         else:
             assert schema["annotations"]["openWorldHint"] is False, schema["name"]
@@ -132,8 +136,9 @@ def test_descriptions_never_say_single_line_for_ui_text():
     assert "single line" not in text.lower()
 
 
-def test_server_instructions_cover_the_workflow():
-    instructions = server_mod._SERVER_INSTRUCTIONS
+def test_server_instructions_cover_the_workflow(monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
+    instructions = server_mod._server_instructions()
     words = len(instructions.split())
     assert words <= 150, f"server instructions are {words} words (max 150)"
     for token in ("adb_devices", "check_tools", "adb_ui_dump",
@@ -143,9 +148,11 @@ def test_server_instructions_cover_the_workflow():
         assert token in instructions, token
 
 
-def test_list_tools_sends_the_annotations_to_the_client():
+def test_list_tools_sends_the_annotations_to_the_client(monkeypatch):
     """The hints live in TOOL_SCHEMAS; tools/list must carry them on the wire."""
     import asyncio
+
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "all")
 
     from mcp.types import ListToolsRequest
 
@@ -185,3 +192,10 @@ def test_patch_and_rewrite_tools_are_destructive():
         annotations = _by_name(name)["annotations"]
         assert annotations["readOnlyHint"] is False, name
         assert annotations["destructiveHint"] is True, name
+
+
+def test_server_instructions_name_no_hidden_ui_tool(monkeypatch):
+    monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
+    instructions = server_mod._server_instructions()
+    assert "adb_ui_dump" not in instructions and "ui_tap" not in instructions
+    assert "tool_groups" in instructions and "ui (11 tools)" in instructions

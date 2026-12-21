@@ -163,13 +163,17 @@ def _csv(name: str) -> set[str]:
 # unless their group is enabled with ANDROID_RE_MCP_TOOL_GROUPS or the config
 # [tools] groups. A hidden tool costs no context tokens.
 TOOL_GROUPS: dict[str, tuple[str, ...]] = {
+    # UI automation: dumps, taps, typing, keys, waits (about 3,400 tokens).
+    "ui": ("adb_ui_dump", "ui_tap", "ui_swipe", "ui_text", "ui_key", "ui_tap_text", "ui_tap_id",
+           "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to"),
     # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
     # thousands of tokens; off by default).
     # Convenience device tools an existing tool or an adb_shell recipe covers.
     "device-extra": ("ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag", "adb_open_uri",
                      "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch",
                      "ui_screenshot_annotated", "ui_node_screenshot", "ui_node_action",
-                     "ui_node_info"),
+                     "ui_node_info", "ui_find", "adb_connect", "adb_disconnect", "adb_mdns_connect",
+                     "adb_switch_transport"),
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
 }
@@ -180,13 +184,37 @@ _WARNED_GROUPS: set[str] = set()
 # only while the group is on; otherwise dropped like any undeclared argument.
 GROUP_PROPERTIES: dict[str, tuple[str, tuple[str, ...]]] = {
     "adb_ui_dump": ("device-extra", ("format", "page_size", "cursor", "collapse_web")),
-    "scrcpy_screenshot": ("device-extra", ("max_size", "quality")),
+    "scrcpy_screenshot": ("device-extra", ("max_size", "quality", "annotate")),
 }
+# Groups that switch others on with them: device-extra builds on the UI tools
+# (ui_batch steps, adb_ui_dump paging), so it brings the ui group along.
+GROUP_REQUIRES: dict[str, tuple[str, ...]] = {"device-extra": ("ui",)}
+# One line per group, for tool_groups and the agent skill.
+GROUP_DESCRIPTIONS = {
+    "ui": "UI automation: dumps, taps, typing, keys, selector taps, waits, scroll-to",
+    "vuln": "OWASP MAS sweep, findings store, framework strings, runtime monitor, supply-chain audit",
+    "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
+                     "collapsed dumps, annotated and element screenshots, node actions, ui_find, "
+                     "separate transport tools (brings ui along)"),
+}
+# Set by the tool_groups tool: replaces the env/config choice for this server process.
+_SESSION_GROUPS: set[str] | None = None
+
+
+def set_session_groups(names: set[str] | None) -> None:
+    """Switch the enabled groups for the running server (None = back to env/config)."""
+    global _SESSION_GROUPS
+    _SESSION_GROUPS = None if names is None else set(names)
+
+
+def session_groups() -> set[str] | None:
+    return None if _SESSION_GROUPS is None else set(_SESSION_GROUPS)
 # Output suffixes a group adds to a default tool while it is on.
 GROUP_OUTPUT_SUFFIXES = {
     "scrcpy_screenshot": ("device-extra", {"output_path": {".jpg", ".jpeg"}}),
 }
 _DUMP_CURSOR = re.compile(r"[0-9a-f]{8}:\d{1,6}")
+_GROUP_NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _BOUNDS_ARG = re.compile(r"\[\d{1,5},\d{1,5}\]\[\d{1,5},\d{1,5}\]")
 
 
@@ -206,6 +234,9 @@ def _group_properties(tool: str, args: dict) -> dict:
     if tool == "scrcpy_screenshot":
         _int_arg(args, "max_size", 320, 4096)
         _int_arg(args, "quality", 1, 100)
+        _bool_arg(args, "annotate")
+        if args.get("annotate") is True and args.get("display_id") is not None:
+            raise GuardError("'annotate' marks the default display's dump; leave 'display_id' out")
         path = args.get("output_path")
         if (args.get("quality") is not None and isinstance(path, str)
                 and not path.lower().endswith((".jpg", ".jpeg"))):
@@ -222,14 +253,20 @@ def enabled_groups() -> set[str]:
     """The opt-in groups switched on; ``all`` enables every group."""
     if not TOOL_GROUPS:
         return set()
-    from android_re_mcp.config import enabled_tool_groups
+    if _SESSION_GROUPS is not None:
+        names = set(_SESSION_GROUPS)
+    else:
+        from android_re_mcp.config import enabled_tool_groups
 
-    try:
-        names = enabled_tool_groups()
-    except (RuntimeError, OSError, KeyError):  # no resolvable home: groups stay off
-        return set()
+        try:
+            names = enabled_tool_groups()
+        except (RuntimeError, OSError, KeyError):  # no resolvable home: groups stay off
+            return set()
     if "all" in names:
         return set(TOOL_GROUPS)
+    for group, required in GROUP_REQUIRES.items():
+        if group in names:
+            names = names | set(required)
     unknown = names - set(TOOL_GROUPS)
     for name in sorted(unknown - _WARNED_GROUPS):
         _WARNED_GROUPS.add(name)
@@ -450,7 +487,8 @@ def validate(tool: str, args: Any) -> dict:
         elif tool in _csv("ANDROID_RE_MCP_DISABLE_TOOLS") or group is None:
             why = f"tool '{tool}' is disabled by ANDROID_RE_MCP_DISABLE_TOOLS"
         else:
-            why = (f"tool '{tool}' is in the '{group}' tool group, which is off; enable it with "
+            why = (f"tool '{tool}' is in the '{group}' tool group, which is off; turn it on with "
+                   f"tool_groups (action enable, groups ['{group}']), or for good with "
                    f"ANDROID_RE_MCP_TOOL_GROUPS={group} or [tools] groups in config.toml")
         raise GuardError(why)
     if args is None:
@@ -698,6 +736,33 @@ def validate(tool: str, args: Any) -> dict:
     elif tool == "ui_tap_id":
         _text_arg(args, "resource_id", required=True)
         _int_arg(args, "nth", 0, 1000)
+    elif tool == "tool_groups":
+        action = args.get("action", "list")
+        if action not in ("list", "enable", "disable", "set", "reset"):
+            raise GuardError("'action' must be one of list, enable, disable, set, reset")
+        groups = args.get("groups")
+        if action in ("enable", "disable", "set"):
+            if not isinstance(groups, list) or (action != "set" and not groups) or len(groups) > 10 \
+                    or not all(isinstance(g, str) and _GROUP_NAME.fullmatch(g) for g in groups):
+                raise GuardError("'groups' must be a list of group names (or ['all'])")
+        elif groups is not None:
+            raise GuardError(f"'groups' is not accepted for action {action!r}")
+    elif tool == "ui_find":
+        for key in ("text", "desc", "resource_id", "class_name"):
+            _text_arg(args, key, single_line=True)
+        if not any(args.get(key) for key in ("text", "desc", "resource_id", "class_name")):
+            raise GuardError("ui_find requires at least one of text, desc, resource_id, class_name")
+        _bool_arg(args, "exact")
+        _bool_arg(args, "visible_only")
+        _int_arg(args, "max_results", 1, 200)
+    elif tool in ("adb_connect", "adb_disconnect"):
+        check_address(args.get("address"))
+    elif tool == "adb_switch_transport":
+        if args.get("to") not in ("wifi", "usb"):
+            raise GuardError("'to' must be one of wifi, usb")
+        if args.get("port") is not None and args["to"] != "wifi":
+            raise GuardError("'port' is only meaningful for to: wifi")
+        _int_arg(args, "port", 1, 65535)
     elif tool == "ui_tap_selector":
         # `class_name` here is a view class (android.widget.Button or the
         # short Button form) — NOT the dotted-Java rule the dex tools use.
@@ -784,7 +849,7 @@ _UI_BATCH_MAX_STEPS = 20
 # Tools a ui_batch step may call (a closed list, so ui_batch cannot nest).
 UI_BATCH_TOOLS = (
     "ui_tap", "ui_swipe", "ui_text", "ui_key", "ui_tap_text", "ui_tap_id", "ui_tap_selector",
-    "ui_wait_for", "ui_wait_idle", "ui_scroll_to", "ui_scroll", "ui_long_press",
+    "ui_wait_for", "ui_wait_idle", "ui_scroll_to", "ui_find", "ui_scroll", "ui_long_press",
     "ui_double_tap", "ui_drag", "ui_dismiss_keyboard", "delay",
 )
 

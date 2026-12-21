@@ -148,6 +148,8 @@ def check_usage_guide(repo: Path, schemas: list[dict], failures: list) -> None:
                 continue
             if token in tools or token in props or token in scripts:
                 continue
+            if f'"{token}"' in src:
+                continue  # a result field the server emits (`tool_statuses`), not a tool name
             failures.append({"file": "USAGE", "line": lineno,
                              "message": f"names `{token}`, which is not a tool, property or Frida script"})
         for var in ENV_RE.findall(line):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 
 import pytest
 from mcp.types import ListToolsRequest
@@ -13,7 +14,7 @@ from android_re_mcp import server as server_mod
 
 # Tools listed on a default install before groups existed (every schema but
 # install_tool). Adding a default tool means bumping this on purpose.
-DEFAULT_TOOL_COUNT = 115
+DEFAULT_TOOL_COUNT = 105
 
 FAKE_GROUPS = {
     "proxypin": ("proxypin_connect", "proxypin_status", "proxypin_tools", "proxypin_call"),
@@ -66,7 +67,8 @@ def test_each_real_group_shows_up_only_when_enabled(monkeypatch):
         monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", group)
         listed = _listed()
         assert set(tools) <= listed, group
-        others = {t for g, ts in guard.TOOL_GROUPS.items() if g != group for t in ts}
+        brought = {group, *guard.GROUP_REQUIRES.get(group, ())}
+        others = {t for g, ts in guard.TOOL_GROUPS.items() if g not in brought for t in ts}
         assert not others & listed, group
 
 
@@ -157,3 +159,70 @@ def test_vuln_group_holds_the_sweep_tools_and_is_off_by_default():
     assert not set(guard.TOOL_GROUPS["vuln"]) & _listed()
     with pytest.raises(guard.GuardError, match="'vuln' tool group"):
         guard.validate("findings_list", {"package": "com.example.app"})
+
+
+# ── tool_groups: switching groups for the session on request ─────────────
+
+def _call(name: str, arguments: dict):
+    import json
+
+    from mcp.types import CallToolRequest, CallToolRequestParams
+
+    srv = server_mod.create_server()
+    handler = srv.request_handlers[CallToolRequest]
+    result = asyncio.run(handler(CallToolRequest(
+        method="tools/call", params=CallToolRequestParams(name=name, arguments=arguments)))).root
+    return result, json.loads(result.content[0].text)
+
+
+def test_tool_groups_is_always_listed_and_lists_every_group():
+    assert "tool_groups" in _listed()
+    _result, body = _call("tool_groups", {})
+    assert body["status"] == "ok" and body["output"]["source"] == "env/config"
+    assert {g["group"]: g["on"] for g in body["output"]["groups"]} == {g: False for g in guard.TOOL_GROUPS}
+    assert all(g["about"] for g in body["output"]["groups"])
+
+
+def test_tool_groups_enables_and_disables_for_the_session(monkeypatch):
+    _result, body = _call("tool_groups", {"action": "enable", "groups": ["vuln"]})
+    assert body["status"] == "ok" and body["output"]["changed"] == ["vuln"]
+    assert "config.toml" in body["output"]["persist"]
+    assert set(guard.TOOL_GROUPS["vuln"]) <= _listed()
+    _result, body = _call("tool_groups", {"action": "enable", "groups": ["device-extra"]})
+    assert body["output"]["changed"] == ["device-extra", "ui"]
+    assert set(guard.TOOL_GROUPS["ui"]) <= _listed()
+    # Turning ui off takes device-extra, which needs it, along.
+    _result, body = _call("tool_groups", {"action": "disable", "groups": ["ui"]})
+    assert body["output"]["changed"] == ["device-extra", "ui"] and "device-extra needs ui" in body["output"]["note"]
+    assert guard.enabled_groups() == {"vuln"}
+    _result, body = _call("tool_groups", {"action": "set", "groups": ["all"]})
+    assert guard.enabled_groups() == set(guard.TOOL_GROUPS)
+    # The session choice wins over the env until reset.
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
+    assert guard.enabled_groups() == set(guard.TOOL_GROUPS)
+    _result, body = _call("tool_groups", {"action": "reset"})
+    assert body["output"]["source"] == "env/config" and guard.enabled_groups() == {"ui"}
+
+
+def test_tool_groups_refusals():
+    result, body = _call("tool_groups", {"action": "enable", "groups": ["nope"]})
+    assert result.isError and body["reason"] == "invalid_argument" and "known:" in body["error"]
+    for bad in ({"action": "toggle"}, {"action": "enable"}, {"action": "enable", "groups": "vuln"},
+                {"action": "list", "groups": ["vuln"]}, {"action": "enable", "groups": ["UI!"]}):
+        with pytest.raises(guard.GuardError):
+            guard.validate("tool_groups", bad)
+
+
+def test_an_off_group_refusal_points_at_tool_groups():
+    with pytest.raises(guard.GuardError, match=r"tool_groups \(action enable, groups \['ui'\]\)"):
+        guard.validate("ui_tap", {"x": 1, "y": 2})
+
+
+def test_the_server_advertises_tool_list_changes():
+    srv = server_mod.create_server()
+    from mcp.server import NotificationOptions
+
+    caps = srv.get_capabilities(NotificationOptions(tools_changed=True), {})
+    assert caps.tools.listChanged is True
+    source = Path(server_mod.__file__).read_text()
+    assert source.count("create_initialization_options(NotificationOptions(tools_changed=True))") == 2

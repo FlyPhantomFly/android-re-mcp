@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from 138 tools (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` and 14 `device-extra` group tools until you enable those groups): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 144 tools (105 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 11 `ui`, 8 `vuln` and 19 `device-extra` group tools until you turn those groups on, which you can do by asking the assistant): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -17,16 +17,17 @@ One package, on PyPI as `android-re-mcp`.
 
 - [The Python server](#the-python-server-the-pypi-package)
   - [What it does](#what-it-does-exactly)
+  - [Tool groups](#tool-groups)
   - [Install](#install)
   - [Connect it](#connect-it)
   - [A first session](#a-first-session)
   - [The tool set](#the-tool-set)
     - Static: [Static analysis](#static-analysis-11) · [Bytecode deep-dive](#bytecode-deep-dive-3) · [Deobfuscation & JNI binding](#deobfuscation--jni-binding-2)
     - Frida: [Frida sessions](#frida-sessions-7) · [Frida script library](#frida-script-library-3) · [Anti-detection](#anti-detection-2) · [Process memory](#process-memory-2)
-    - Device and traffic: [Device control](#device-control-18) · [Network](#network-6) · [ProxyPin](#proxypin-4)
+    - Device and traffic: [Device control](#device-control-19) · [UI automation](#ui-automation-11) · [Device extras](#device-extras-19) · [Network](#network-6) · [ProxyPin](#proxypin-4)
     - Patching: [Patching and signing](#patching-and-signing-4) · [DEX surgery](#dex-surgery-11) · [APK/zip surgery & checks](#apkzip-surgery--checks-9) · [Native ELF patching](#native-elf-patching-3)
     - Native: [Native libraries](#native-libraries-3) · [Native ELF security & code search](#native-elf-security--code-search-5) · [Cross-platform frameworks](#cross-platform-frameworks-5)
-    - Workflow: [Sweep, findings and runtime](#sweep-findings-and-runtime-8) · [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-2)
+    - Workflow: [Sweep, findings and runtime](#sweep-findings-and-runtime-8) · [RASP assessment](#rasp-assessment-2) · [Per-target notes](#per-target-notes-2) · [Setup](#setup-3)
   - [Knowledge packs and prompts](#knowledge-packs-and-prompts)
   - [Files and settings](#files-and-settings)
   - [Staying safe](#staying-safe)
@@ -41,11 +42,11 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **138 tools over one Android target at a time**:
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **144 tools over one Android target at a time**:
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
-- **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, drive the UI (tap, swipe, type, key events, tap by label or resource-id, wait for elements), mirror the screen with scrcpy, and take screenshots.
+- **Work on the phone** — list devices, run shell commands, install APKs, pull and push files, capture logcat, drive the UI (tap, swipe, type, key events, tap by label or resource-id, wait for elements; the opt-in `ui` group), mirror the screen with scrcpy, and take screenshots.
 - **Network** — start and stop mitmproxy (loopback only), read captured flows as structured JSON, export them as HAR for Chrome DevTools or Burp.
 - **Patching and signing** — edit smali in a decompiled folder, embed a Frida gadget so you can hook a non-rooted device, rebuild with apktool and sign with uber-apk-signer using your keystore or the debug one.
 - **Native and cross-platform code** — strings/exports/disassembly for `.so` files, Blutter and engine-version detection for Flutter, Hermes bytecode decoding (hermes-decomp) for React Native, Il2CppDumper for Unity.
@@ -53,6 +54,14 @@ One package, on PyPI as `android-re-mcp`.
 - **Workflow support** — a RASP signature database and ready-made bypass scripts, per-target notes kept across sessions, a self-check of your toolchain, and six knowledge packs served as MCP resources, with eight guided prompts built on them (assessments, vulnerability sweeps, bypass escalation ladders, common mistakes).
 
 An agent-facing routing skill (route the target, honest uncertainty boundaries, recovery ladder) ships at [`.agents/skills/android-re-mcp/`](.agents/skills/android-re-mcp/SKILL.md).
+
+### Tool groups
+
+Three groups of tools are off by default so the assistant's context stays small: `ui` (UI automation: dumps, taps, typing, waits), `device-extra` (gestures, app and panel shortcuts, batched UI steps, paged and WebView-collapsed dumps, annotated screenshots, node actions, separate transport tools; it brings `ui` along) and `vuln` (the OWASP MAS sweep and findings store).
+
+To turn them on, tell the assistant what you are doing: "turn on the UI tools", "I want the heavy device tools", "run a vulnerability sweep", "turn everything on" or "slim it back down". It calls `tool_groups`, the change takes effect at once, and the routing skill's [tool groups reference](.agents/skills/android-re-mcp/references/tool-groups.md) tells it which group fits which request.
+
+A change made that way lasts until the server stops. To keep it, set `groups = ["ui", "vuln"]` (or `["all"]`) under `[tools]` in `~/.config/android-re-mcp/config.toml`, or `ANDROID_RE_MCP_TOOL_GROUPS=ui,vuln` in your client's environment for the server, which wins over the file; the assistant can make either edit for you.
 
 It is Android only. Several tools change the device (install, push, patch), which is why the guard layer described below checks every call before it runs.
 
@@ -204,7 +213,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `frida_memdump` | dump every rw- memory region of `package` to disk files; `max_range_mb` (default 32, clamped to 1–1024) skips ranges larger than the cap, and `ANDROID_RE_MCP_MAX_DUMP_MB` (default 512, max 4096) caps the whole dump; reports `timed_out`, `skipped_cap`, per-range `write_errors` (status error when a write failed) and caps the `ranges` list | active session |
 | `frida_find_bytes` | search process memory for `search_string` or `search_hex`, with addresses; `max_results` caps matches | active session |
 
-#### Device control (30)
+#### Device control (19)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -214,6 +223,34 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `adb_install` | install an APK (`install -r -t`) on `serial` | adb |
 | `adb_pull` / `adb_push` | copy files between host and device; optional `serial` selects the device | adb |
 | `adb_logcat_start` / `adb_logcat_read` / `adb_logcat_stop` | stream and buffer up to 50k log lines in the background; `serial` selects the device, `filter` is the logcat tag filter, reads are capped per call (`ANDROID_RE_MCP_MAX_OUTPUT_LINES`) | adb |
+| `adb_send_intent` | send an activity/broadcast/service intent via `am`: `type` (required) plus at least one of `action`, `data` (URI — its scheme is lowercased; the VIEW recipe `type="activity", action="android.intent.action.VIEW", data="<uri>"` opens URLs and app deep links), `component` (`package/class`), `package`; `mime_type` passthrough; `extras` (scalars/string arrays, am type inferred or set per key by `extras_types` (string, int, long, float, double or boolean)); `flags` validated against the Intent.FLAG_* table (unknown name refused; the OR-combined integer goes to `am -f`; activities always get FLAG_ACTIVITY_NEW_TASK); every value is shell-quoted. Success requires exit 0 and no `Error:`/`SecurityException` line (refusals answer `am_permission_denied` with the `requires …` permission, otherwise `am_failed`); `serial` selects the device | adb |
+| `adb_app_launch` | launch a `package`: resolve the launcher (`cmd package resolve-activity --brief -c android.intent.category.LAUNCHER`) and `am start -n` it, falling back to `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`; both failing is `no_launch_activity`; optional `locale` (a BCP47 list such as `de-DE` or `en-US,fr`; anything else is refused) is applied first via `cmd locale set-app-locales` (Android 13+, a failure is a warning); `serial` selects the device | adb |
+| `adb_app_stop` | `am force-stop <package>` — kills every process and clears saved state, stronger than a background kill (RE state resets); `serial` selects the device | adb |
+| `adb_app_clear` | `pm clear <package>` — wipes app data, stops processes and clears runtime permissions (device state changes); success requires `Success` in the output, otherwise `pm_failed`; `serial` selects the device | adb |
+| `adb_app_foreground` | the foreground `package` and `activity` (read-only): `topResumedActivity` → `mResumedActivity` → `mCurrentFocus` (`activity_source: window_focus`); `serial` selects the device | adb |
+| `adb_shell_start` / `adb_shell_output` / `adb_shell_kill` | run a long shell command in the background (tcpdump, logcat variants, `top`, tracing) with paged output: `adb_shell_start` (`command`, `timeout_minutes` 1–120 default 30, at most 8 running jobs — `shell_slot_limit` beyond) returns a `process_id`; `adb_shell_output` (`process_id`, `offset`, `wait_seconds` 0–30) pages UTF-8 output cut at a codepoint boundary, with bytes that are not UTF-8 shown as U+FFFD (per-call cap `ANDROID_RE_MCP_MAX_SHELL_READ_KIB`, default 64 KiB; each job keeps a 1 MiB head+tail ring so the start and the end survive and the dropped middle is counted); `adb_shell_output` without `process_id` lists the jobs with their state (running, exited, killed or timed_out; the last 8 finished jobs are kept); `adb_shell_kill` SIGKILLs the process group. The command travels as one argv element (device shell parses it) and there is deliberately no blocklist or approval layer — adb shell already runs as the shell user, so use `ANDROID_RE_MCP_DISABLE_TOOLS` instead; `serial` selects the device | adb |
+| `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
+| `scrcpy_screenshot` | capture a PNG of the current screen from `serial` (`display_id` targets one display; omitted on a multi-display device the first ON display is auto-selected, and parse failures degrade to a plain capture with a note). The PNG is signature-searched in adb's output, header-validated and written atomically. With the `device-extra` group on, `max_size` (320–4096) scales the longer side down and answers the coordinate ratio, a `.jpg`/`.jpeg` `output_path` saves JPEG at `quality` (1–100, default 90), and `annotate` draws a numbered box per element and returns the legend, as `ui_screenshot_annotated` does (all Pillow; `annotate` leaves out `display_id`); without them the bytes are adb's PNG unchanged | adb only (Pillow for `max_size`/JPEG) |
+
+##### Device recipes
+
+On a default install each of these is one existing call or a one-line `adb_shell` recipe; the opt-in `device-extra` group (see Device extras) turns them into tools.
+
+- **Long press** = `ui_swipe(x, y, x, y, duration_ms)` — a swipe that does not move holds the finger down (durations of 500–1000 ms open a launcher's context menu).
+- **Double tap** = two `ui_tap` calls ~100 ms apart.
+- **Drag** = `ui_swipe` with a long `duration_ms` (no hold semantics; `ui_drag` in `device-extra` uses `input draganddrop`).
+- **Open a URL or deep link** = `adb_send_intent(type="activity", action="android.intent.action.VIEW", data="<uri>")` — http(s) opens the browser, custom schemes reach the app that registers them (the scheme is lowercased first). Restrict to one app with `package`, or set the MIME type with `mime_type`.
+- **Package and version listing** = `adb_shell("pm list packages")` (user apps: `pm list packages -3`; system: `-s`) plus `adb_shell("dumpsys package <pkg>")` — parse `versionName=`/`versionCode=` from the dump.
+- **Notification shade** = `adb_shell("cmd statusbar expand-notifications")` (quick settings: `adb_shell("cmd statusbar expand-settings")`).
+- **Dismiss the keyboard** = check `adb_shell("dumpsys input_method")` for `mInputShown=true`, then `ui_key("4")` (BACK) — sending BACK without checking would navigate instead.
+- **Wake/sleep the screen** = `ui_key("KEYCODE_WAKEUP")` / `ui_key("KEYCODE_SLEEP")`; after WAKEUP, `adb_shell("wm dismiss-keyguard")` only when the keyguard needs no credentials — never enter credentials for the user.
+
+#### UI automation (11)
+
+These are the opt-in `ui` tool group: listed and callable once `ui` is on (ask the assistant, which calls `tool_groups`, or set `ANDROID_RE_MCP_TOOL_GROUPS=ui` or `groups = ["ui"]` under `[tools]` in config.toml).
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
 | `adb_ui_dump` | the current UI from `serial` as a compact text `report`: one line per element worth acting on (class, text or desc, the desc too when both are set, resource-id, hint, bounds and flag tokens for clickable, long-clickable, checkable, checked, scrollable, focusable, focused, selected, password, disabled, editable and stale; resource-id-only nodes are included), grouped per window, up to 150 per window, with a `note:flags:` legend, a `screen:` line and labels cut at 100 characters; `package`, `element_count` and `windows` come alongside. The elements are not repeated as JSON (that copy doubled every dump); use `ui_tap_selector` with `dry_run` for structured element dicts. With `[ui] resident_service` enabled it reuses the resident UI Automator service and falls back to one-shot `uiautomator dump`; with the `device-extra` group on it also takes `format` (report or json: element dicts), `page_size` (50–400, default 200) and `cursor` (the previous page's `next_cursor`): every page is a fresh dump, and a cursor from a screen that has since changed answers `stale_snapshot`; `collapse_web` (needs `[ui] resident_service`, else `resident_required`) folds each WebView subtree into `WebText` elements of minimal markdown (`# ` headings, `- ` bullets) and keeps every link (with `href`), button, field and checkbox as its own element with its `role`, so no text is dropped and no two controls merge; it dumps once more when a WebView has not built its tree yet, and Chrome's own tabs may expose no web content at all | adb |
 | `ui_tap` | tap pixel `x`, `y` via adb `input tap` (0–100000; coordinates come from `adb_ui_dump` bounds); `serial` selects the device | adb |
 | `ui_swipe` | swipe from `x1`,`y1` to `x2`,`y2` with `duration_ms` (default 300, 1–60000); `serial` selects the device | adb |
@@ -223,33 +260,12 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | `ui_tap_id` | dump the UI, find elements whose resource-id equals `resource_id` — the full id or its short form after the last `/` — and tap the match's centre (zero-area refused); `nth` selects the match (default 0, out of range is an error); `serial` selects the device | adb |
 | `ui_tap_selector` | strict selector tap: at least one of `text`/`desc`/`resource_id`/`class_name` (ANDed; short resource-id and short-or-full class accepted), exactly one match is tapped — ambiguity errors with up to 5 candidates (`ui_element_ambiguous`), zero matches is `ui_element_not_found`, a zero-area match is refused, and a tap centre that reaches neither the element nor a child is reported as `tappable: false`; `exact: false` switches to case-insensitive substring matching; `dry_run: true` reports the matches as element dicts (`tappable`, `name`, `total_matches` when `max_results` caps) without tapping; `visible_only: true` filters to elements intersecting the screen; `serial` selects the device | adb |
 | `ui_wait_idle` | poll the UI dump until two consecutive dumps stop changing (a 256-bin histogram over every node hashed with the stable Java-style 31-chain; similarity ≥ `match_percentage`, default 100 — lower it on screens with a ticking clock); `timeout_s` (1–30, required) is the hard deadline and expiry answers `timeout_idle` with `elapsed_s`, `last_similarity` and `checks`; a transient dump error resets the streak; `interval_ms` defaults to 250 (100–2000); `serial` selects the device | adb |
-| `adb_send_intent` | send an activity/broadcast/service intent via `am`: `type` (required) plus at least one of `action`, `data` (URI — its scheme is lowercased; the VIEW recipe `type="activity", action="android.intent.action.VIEW", data="<uri>"` opens URLs and app deep links), `component` (`package/class`), `package`; `mime_type` passthrough; `extras` (scalars/string arrays, am type inferred or set per key by `extras_types` (string, int, long, float, double or boolean)); `flags` validated against the Intent.FLAG_* table (unknown name refused; the OR-combined integer goes to `am -f`; activities always get FLAG_ACTIVITY_NEW_TASK); every value is shell-quoted. Success requires exit 0 and no `Error:`/`SecurityException` line (refusals answer `am_permission_denied` with the `requires …` permission, otherwise `am_failed`); `serial` selects the device | adb |
-| `adb_app_launch` | launch a `package`: resolve the launcher (`cmd package resolve-activity --brief -c android.intent.category.LAUNCHER`) and `am start -n` it, falling back to `monkey -p <pkg> -c android.intent.category.LAUNCHER 1`; both failing is `no_launch_activity`; optional `locale` (a BCP47 list such as `de-DE` or `en-US,fr`; anything else is refused) is applied first via `cmd locale set-app-locales` (Android 13+, a failure is a warning); `serial` selects the device | adb |
-| `adb_app_stop` | `am force-stop <package>` — kills every process and clears saved state, stronger than a background kill (RE state resets); `serial` selects the device | adb |
-| `adb_app_clear` | `pm clear <package>` — wipes app data, stops processes and clears runtime permissions (device state changes); success requires `Success` in the output, otherwise `pm_failed`; `serial` selects the device | adb |
-| `adb_app_foreground` | the foreground `package` and `activity` (read-only): `topResumedActivity` → `mResumedActivity` → `mCurrentFocus` (`activity_source: window_focus`); `serial` selects the device | adb |
 | `ui_scroll_to` | scroll a container until the target matches: at least one of `text`/`desc`/`resource_id`/`class_name` (ANDed; `exact: false` = substring), `direction` (required) names where the content moves — `up` = finger swipes downward `(cx, cy-d) → (cx, cy+d)`, `down` = finger upward `(cx, cy+d) → (cx, cy-d)`, `left` = finger rightward `(cx-d, cy) → (cx+d, cy)`, `right` = finger leftward `(cx+d, cy) → (cx-d, cy)` (raw coordinates for `ui_swipe`); the container is the nearest scrollable ancestor (else the deepest scrollable node), swiped at 75% of its cross dimension; a frozen container is `container_exhausted`, no container is `no_scrollable_container`, nothing after the budget (`max_scrolls` 1–10 default 5, `timeout_s` 1–30 default 20) is `ui_element_not_found` with `scrolls`; success returns the element, `bounds`, `name`, `scrolls`; `serial` selects the device | adb |
 | `ui_wait_for` | poll the UI dump until an element matches `text`, `resource_id` (full or short id), `desc` or `class_name` (at least one; `text` alone keeps its text-or-desc meaning, the rest AND with it; `nth` picks among matches); `timeout_s` (default 10, max 120) is a hard deadline for the whole call and `interval_ms` defaults to 500. A one-shot `uiautomator dump` takes about 2 s on a current phone, so use a `timeout_s` of a few seconds or enable the resident service; a dump still running at the deadline is killed (`timeout_dump_killed`); `serial` selects the device | adb |
-| `adb_shell_start` / `adb_shell_output` / `adb_shell_kill` | run a long shell command in the background (tcpdump, logcat variants, `top`, tracing) with paged output: `adb_shell_start` (`command`, `timeout_minutes` 1–120 default 30, at most 8 running jobs — `shell_slot_limit` beyond) returns a `process_id`; `adb_shell_output` (`process_id`, `offset`, `wait_seconds` 0–30) pages UTF-8 output cut at a codepoint boundary, with bytes that are not UTF-8 shown as U+FFFD (per-call cap `ANDROID_RE_MCP_MAX_SHELL_READ_KIB`, default 64 KiB; each job keeps a 1 MiB head+tail ring so the start and the end survive and the dropped middle is counted); `adb_shell_output` without `process_id` lists the jobs with their state (running, exited, killed or timed_out; the last 8 finished jobs are kept); `adb_shell_kill` SIGKILLs the process group. The command travels as one argv element (device shell parses it) and there is deliberately no blocklist or approval layer — adb shell already runs as the shell user, so use `ANDROID_RE_MCP_DISABLE_TOOLS` instead; `serial` selects the device | adb |
-| `scrcpy_start` | mirror the device screen (`serial`, `bitrate`, `max_fps`, `no_display`), optionally recording to `record_file` | scrcpy |
-| `scrcpy_screenshot` | capture a PNG of the current screen from `serial` (`display_id` targets one display; omitted on a multi-display device the first ON display is auto-selected, and parse failures degrade to a plain capture with a note). The PNG is signature-searched in adb's output, header-validated and written atomically. With the `device-extra` group on, `max_size` (320–4096) scales the longer side down and answers the coordinate ratio, and a `.jpg`/`.jpeg` `output_path` saves JPEG at `quality` (1–100, default 90; Pillow); without them the bytes are adb's PNG unchanged | adb only (Pillow for `max_size`/JPEG) |
 
-##### Device recipes
+#### Device extras (19)
 
-Deliberate no-tools: each of these is one existing call or a one-line `adb_shell` recipe, so they stay recipes instead of growing the tool list.
-
-- **Long press** = `ui_swipe(x, y, x, y, duration_ms)` — a swipe that does not move holds the finger down (durations of 500–1000 ms open a launcher's context menu).
-- **Double tap** = two `ui_tap` calls ~100 ms apart.
-- **Drag** = `ui_swipe` with a long `duration_ms` (there are no hold semantics; `input draganddrop` is deliberately not exposed).
-- **Open a URL or deep link** = `adb_send_intent(type="activity", action="android.intent.action.VIEW", data="<uri>")` — http(s) opens the browser, custom schemes reach the app that registers them (the scheme is lowercased first). Restrict to one app with `package`, or set the MIME type with `mime_type`.
-- **Package and version listing** = `adb_shell("pm list packages")` (user apps: `pm list packages -3`; system: `-s`) plus `adb_shell("dumpsys package <pkg>")` — parse `versionName=`/`versionCode=` from the dump.
-- **Notification shade** = `adb_shell("cmd statusbar expand-notifications")` (quick settings: `adb_shell("cmd statusbar expand-settings")`).
-- **Dismiss the keyboard** = check `adb_shell("dumpsys input_method")` for `mInputShown=true`, then `ui_key("4")` (BACK) — sending BACK without checking would navigate instead.
-- **Wake/sleep the screen** = `ui_key("KEYCODE_WAKEUP")` / `ui_key("KEYCODE_SLEEP")`; after WAKEUP, `adb_shell("wm dismiss-keyguard")` only when the keyguard needs no credentials — never enter credentials for the user.
-
-#### Device extras (14)
-
-These are the opt-in `device-extra` tool group: shortcuts that an existing tool or an `adb_shell` one-liner also covers, listed and callable only with `ANDROID_RE_MCP_TOOL_GROUPS=device-extra` (or `groups = ["device-extra"]` under `[tools]` in config.toml).
+These are the opt-in `device-extra` tool group: shortcuts that an existing tool or an `adb_shell` one-liner also covers, plus the heavier items of the device work order, listed and callable once the group is on (ask the assistant, which calls `tool_groups`, or set `ANDROID_RE_MCP_TOOL_GROUPS=device-extra` or `groups = ["device-extra"]` under `[tools]` in config.toml). It turns `ui` on with it.
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -266,6 +282,11 @@ These are the opt-in `device-extra` tool group: shortcuts that an existing tool 
 | `ui_node_screenshot` | crop a fresh screenshot to the one element matching `text`/`desc`/`resource_id`/`class_name` (ANDed; `exact` default true; ambiguity answers `ui_element_ambiguous` with up to 5 candidates), visible part only (a note says when it is clipped), scaled down to at most 700 px; or crop `bounds` (`[l,t][r,b]`, no dump needed); `output_path` `.jpg` (quality 80, the default) or `.png`; `serial` selects the device | adb, Pillow (`[ui]` extra) |
 | `ui_node_action` | act on the one node matching `text`/`desc`/`resource_id` (full or short)/`class_name` (ANDed, `exact` default true), resolved fresh across every window by the resident service, through `AccessibilityNodeInfo.performAction`: `action` click or long_click (a node that refuses falls back to its nearest ancestor that is clickable or offers the action (Compose containers offer it without the flag), reported as `target: ancestor`), focus, scroll_forward, scroll_backward, set_text (`value`; an empty string clears) or custom (`label`, matched case-insensitively against the node's custom actions); answers `performed`, `target` and the refreshed node, or `ui_element_not_found`, `ui_element_ambiguous` (up to 5 candidates) or `action_not_found`; `performed` is the app's own answer, not proof (a WebView checkbox answered true without toggling), so check with a fresh dump; needs `[ui] resident_service` (else `resident_required`); `serial` selects the device | adb, resident UI service |
 | `ui_node_info` | the one node matching `text`/`desc`/`resource_id`/`class_name` (`exact` default true), untruncated: text, desc, id, bounds, hint, enabled/clickable/long_clickable/editable/scrollable/checked and its actions (standard names plus `custom:<label>`); needs `[ui] resident_service`; `serial` selects the device | adb, resident UI service |
+| `ui_find` | every element matching `text`/`desc`/`resource_id` (full or short)/`class_name` (ANDed; `exact` default true, false = case-insensitive contains), read-only: the element fields plus `tappable` and `name`, `match_count`, and `total_matches` when `max_results` (1–200, default 50) caps the list; `visible_only` keeps on-screen elements; no match is an empty list, not an error; the same matching as `ui_tap_selector` dry_run; `serial` selects the device | adb |
+| `adb_connect` | `adb connect` to `address` (host, `host:port`, port 5555 when omitted), with the output checked because adb exits 0 on failure (`adb_connect_failed`); an mDNS wireless-debugging serial answers that adb already manages it; the same as `adb_transport` connect | adb |
+| `adb_disconnect` | `adb disconnect` `address`; a peer that is already gone is not an error (`adb_disconnect_failed` only on a non-zero exit or unknown output); the same as `adb_transport` disconnect | adb |
+| `adb_mdns_connect` | with no device attached, connect every `_adb-tls-connect._tcp` peer `adb mdns services` finds and list the devices again; per-peer failures are reported, never fatal; a no-op when a device is attached; the same as `adb_transport` mdns | adb |
+| `adb_switch_transport` | move the device between USB and Wi-Fi adb: `to` wifi (a USB device only: reads its Wi-Fi IPv4, runs `adb tcpip` on `port`, default 5555, and connects with retries) or usb (from a `host:port` serial; wireless-debugging mDNS serials are refused); it drops the current connection; the same as `adb_transport` to_wifi/to_usb; `serial` selects the device | adb |
 | `adb_power` | `action` wake or sleep (`KEYCODE_WAKEUP`/`KEYCODE_SLEEP`); wake also runs `wm dismiss-keyguard` when a keyguard shows and reports `keyguard` none/dismissed/locked (it never enters credentials, and waking can expose an insecure lock screen); reports `screen_on` from `dumpsys power`; `serial` selects the device | adb |
 
 #### Network (6)
@@ -387,7 +408,7 @@ Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_
 
 #### Sweep, findings and runtime (8)
 
-These are the opt-in `vuln` tool group: they are listed and callable only with `ANDROID_RE_MCP_TOOL_GROUPS=vuln` (or `groups = ["vuln"]` under `[tools]` in config.toml). The `vuln-sweep` prompt and knowledge pack work without them.
+These are the opt-in `vuln` tool group: they are listed and callable once the group is on (ask the assistant, which calls `tool_groups`, or set `ANDROID_RE_MCP_TOOL_GROUPS=vuln` or `groups = ["vuln"]` under `[tools]` in config.toml). The `vuln-sweep` prompt and knowledge pack work without them.
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -413,11 +434,12 @@ These are the opt-in `vuln` tool group: they are listed and callable only with `
 | --- | --- | --- |
 | `memory_read` / `memory_write` | session notes per package, pre-seeded with a findings template so follow-up sessions can resume | nothing |
 
-#### Setup (2)
+#### Setup (3)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `check_tools` | full inventory of your toolchain with versions, paths, install hints and the MCP tools that use each entry (`used_by`); JVM-backed jars report their artifact version plus the separate `java_version`, configured `[apktool]`/`[apkeditor]` jar overrides are honored, pip CLIs are probed as executables, and the `medusa` entry refuses the SSH-cracker namesake | nothing |
+| `tool_groups` | list the opt-in tool groups (`ui`, `vuln`, `device-extra`) with what each holds, or switch them for this session: `action` list (default), enable, disable, set or reset (back to the environment and config), `groups` names or `["all"]`; the client is told to refresh its tool list; turning `ui` off also turns off `device-extra`, which needs it; the answer says how to keep the choice | none |
 | `install_tool` | install a missing `tool_name` from a pinned SHA-256-checked download or pip; `medusa`/`fridump` deliberately have no auto-recipe (name-collision / unused) | off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1` |
 
 ### Knowledge packs and prompts
@@ -435,7 +457,7 @@ Eleven scripts ship with the package (`ssl_pinning_universal`, `ssl_multiple_unp
 - `ANDROID_RE_MCP_ALLOWED_DIRS` — folders (separated by `:`) that all file arguments must stay inside. **Empty by default**: without it, the denylist of sensitive locations below is the only confinement, so set it to the folders you actually analyze
 - `HOME` must resolve on the host running the server — the guard refuses path arguments when it cannot (arbitrary-UID containers with `HOME` unset fail here)
 - `ANDROID_RE_MCP_DISABLE_TOOLS` — comma-separated tools to switch off, e.g. `adb_shell,adb_push,adb_pull`
-- `ANDROID_RE_MCP_TOOL_GROUPS` — comma-separated opt-in tool groups to list and allow, `all` or `none` (overrides `[tools] groups`, default none). A tool in an off group is not listed and is refused with a note on how to enable it; the server instructions name the groups that are off, and `ANDROID_RE_MCP_DISABLE_TOOLS` still wins over an enabled group
+- `ANDROID_RE_MCP_TOOL_GROUPS` — comma-separated opt-in tool groups to list and allow, `all` or `none` (overrides `[tools] groups`, default none). A tool in an off group is not listed and is refused with a note on how to enable it; the server instructions name the groups that are off, `tool_groups` switches them for one session (it wins over this variable until the server stops or `reset`), and `ANDROID_RE_MCP_DISABLE_TOOLS` still wins over an enabled group
 - `ANDROID_RE_MCP_MAX_OUTPUT_LINES` — per-call cap for heavy list outputs (default 200; `0` disables) — the total stays honest and the result names how to narrow
 - `ANDROID_RE_MCP_MAX_FILE_MB` — refuse to open an APK heavier than this many megabytes (default 2048; `0` disables the cap) — used by the zip/apk-diff/scan tools
 - `ANDROID_RE_MCP_MAX_ENTRY_MB` — refuse to read a single zip entry heavier than this many megabytes (default 256; `0` disables the cap) — used by every tool that reads archive entries; entries above it are refused, never loaded

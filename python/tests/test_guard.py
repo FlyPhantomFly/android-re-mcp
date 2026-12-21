@@ -280,7 +280,8 @@ def test_guard_modules_pattern_is_the_handler_pattern():
     assert device_mod._MODULES_RE.pattern == guard.HBC_MODULES_PATTERN
 
 
-def test_ui_tool_arguments():
+def test_ui_tool_arguments(monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
     guard.validate("ui_tap", {"x": 0, "y": 100000, "serial": "emulator-5"})
     guard.validate("ui_tap", {"x": 10, "y": 20})
     refused("ui_tap", {"x": "10", "y": 20})
@@ -416,8 +417,9 @@ def test_tool_own_data_dir_still_accepted(isolated_env):
     ("hermes_decode", {"bundle_path": "x.hbc", "function": None, "modules": "1-2"}),
     ("hermes_decode", {"bundle_path": "x.hbc", "function": 3, "modules": None}),
 ])
-def test_optional_ui_and_hermes_args_accept_null(tool, args):
+def test_optional_ui_and_hermes_args_accept_null(tool, args, monkeypatch):
     """A client that sends null for an unset optional argument is not refused (same rule as _match)."""
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
     guard.validate(tool, args)
 
 

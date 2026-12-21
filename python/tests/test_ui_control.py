@@ -23,6 +23,12 @@ import pytest
 
 from android_re_mcp.handlers import device as device_mod
 
+
+@pytest.fixture(autouse=True)
+def _ui_group_on(monkeypatch):
+    """These tests exercise the UI tools, which sit in the opt-in ui group."""
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
+
 UI_XML = textwrap.dedent("""\
     <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
     <hierarchy rotation="0">

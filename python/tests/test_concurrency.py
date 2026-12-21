@@ -144,6 +144,7 @@ def test_handler_exception_is_reported_not_raised():
 
 def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):
     """A long hermes_decode must not head-of-line block adb/logcat/UI tools."""
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
     from mcp import types
 
     from android_re_mcp.server import create_server

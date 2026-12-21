@@ -14,6 +14,12 @@ import pytest
 
 from android_re_mcp.handlers import device as device_mod
 
+
+@pytest.fixture(autouse=True)
+def _ui_group_on(monkeypatch):
+    """These tests exercise the UI tools, which sit in the opt-in ui group."""
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
+
 UI_XML = textwrap.dedent("""\
     <?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
     <hierarchy rotation="0" layout-inst="7">
@@ -363,7 +369,7 @@ def test_tree_fingerprint_is_stable_and_order_sensitive():
 def test_dump_page_options_are_dropped_while_the_group_is_off(monkeypatch):
     from android_re_mcp import guard
 
-    monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")  # device-extra off
     assert guard.validate("adb_ui_dump", {"format": "json", "page_size": 9, "cursor": "x"}) == {}
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
     assert guard.validate("adb_ui_dump", {"format": "json", "page_size": 50,
@@ -386,7 +392,7 @@ def test_dump_schema_gains_the_options_only_with_the_group(monkeypatch):
             ListToolsRequest(method="tools/list"))).root.tools
         return next(t for t in tools if t.name == "adb_ui_dump")
 
-    monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")  # device-extra off
     plain = dump_schema()
     assert not {"format", "page_size", "cursor"} & plain.inputSchema["properties"].keys()
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
