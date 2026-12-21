@@ -92,7 +92,11 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `dex_split` | `{"dex_path":...,"output_dir":...}` | `ok` |
 | `dex_assemble` | `{"smali_text":".class public ...","output_path":...}` | `ok` |
 | `dex_patch` | `{"dex_path":...,"ops":[{"op":"rename",...}],"output_path":...}` | `ok`; in-place writes a `.bak` |
-| `dex_validate` | `{"dex_path":...}` | `ok`; unknown refs/truncation reported |
+| `dex_patch` (APK) | `{"apk_path":...,"ops":[{"op":"return-constant","class":...,"method":...,"value":true}],"output_dir":...}` | `ok`; `changed` lists the dexes to `dex_swap`; try `dry_run` first |
+| `dex_disassemble` | `{"apk_path":...,"class_name":"com.example.notes.Notes"}` | `ok`; paged smali |
+| `dex_xrefs` | `{"apk_path":...,"class_name":"java.lang.Object","method":"<init>"}` | `ok`; caller, opcode, offset |
+| `dex_strings` | `{"apk_path":...,"pattern":"http","usage":true}` | `ok` |
+| `dex_validate` | `{"dex_path":...}` or `{"apk_path":...}` | `ok`; unknown refs/truncation reported |
 | `dex_merge` | `{"dex_paths":[...],"output_path":...}` | `ok`; duplicate classes refused |
 | `dex_swap` | `{"apk_path":...,"dex_path":...,"output_apk":...}` | `ok`; pure Python, no jar |
 | `dex_read_class_outline` | `{"dex_path":...,"class_name":"com.example.notes.JniBridge"}` | `ok` |

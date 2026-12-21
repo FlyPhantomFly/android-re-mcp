@@ -1,8 +1,6 @@
 """dex_disassemble, dex_xrefs, dex_strings, whole-APK dex_patch, and the scans that replace androguard.
 
-The version gate and the result shaping run without a jar. The rest needs dexfile-cli 0.8.0,
-which is newer than the pinned release: those tests skip until the pin moves, then they belong
-in scripts/jar_gated_required.txt with the jar_gated marker.
+The version gate and the result shaping run without a jar; the rest runs the pinned one.
 """
 
 from __future__ import annotations
@@ -20,10 +18,11 @@ from android_re_mcp.handlers import static as static_mod
 from android_re_mcp.handlers.dex import DexHandler, jar_version
 from android_re_mcp.handlers.jni import collect_declarations
 from android_re_mcp.paths import tools_dir as _tools_dir_fn
+from jar_gate import jar_gated
 
 _REAL_TOOLS_DIR = _tools_dir_fn()  # captured before the isolated HOME fixture
 _HAS_0_8 = jar_version(_REAL_TOOLS_DIR / "dexfile-cli.jar") >= dex_mod.WHOLE_APK and shutil.which("java")
-needs_0_8 = pytest.mark.skipif(not _HAS_0_8, reason="needs a dexfile-cli build of 0.8.0 or newer")
+needs_0_8 = jar_gated(_HAS_0_8, "needs a dexfile-cli build of 0.8.0 or newer")
 
 API = """.class public Lp/Api;
 .super Ljava/lang/Object;

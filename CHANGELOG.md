@@ -3,14 +3,15 @@
 ## [Unreleased]
 
 ### Added
-- `dex_disassemble` returns the smali of one class or method straight from a dex (`dex_path`) or an APK (`apk_path`): `class_name`, optional `method` and `descriptor`, paged with `offset_lines` and `max_lines`; `api` and `era` pin the read. Needs dexfile-cli 0.8.0.
-- `dex_xrefs` lists the instructions that use a class, method, field or exact string across every dex of an APK, with the calling method, opcode and offset: `class_name` with an optional `method` or `field` and `descriptor`, or `string`; `dex_path` or `apk_path`, `limit`, `api`, `era`. Needs dexfile-cli 0.8.0.
-- `dex_strings` searches DEX strings by regex (`pattern`); `usage` names the methods that use each one; `dex_path` or `apk_path`, `limit`, `api`, `era`. Needs dexfile-cli 0.8.0.
-- `dex_patch` takes `apk_path` (all dexes patched together, only the changed ones written to `output_dir`), `dry_run`, the ops `return-constant`, `add-method`, `add-class` and `delete-class`, and an optional `descriptor` in an op to pick one overload. Needs dexfile-cli 0.8.0.
-- `dex_validate` takes `apk_path` and checks all dexes as one classpath. Needs dexfile-cli 0.8.0.
+- `dex_disassemble` returns the smali of one class or method straight from a dex (`dex_path`) or an APK (`apk_path`): `class_name`, optional `method` and `descriptor`, paged with `offset_lines` and `max_lines`; `api` and `era` pin the read.
+- `dex_xrefs` lists the instructions that use a class, method, field or exact string across every dex of an APK, with the calling method, opcode and offset: `class_name` with an optional `method` or `field` and `descriptor`, or `string`; `dex_path` or `apk_path`, `limit`, `api`, `era`.
+- `dex_strings` searches DEX strings by regex (`pattern`); `usage` names the methods that use each one; `dex_path` or `apk_path`, `limit`, `api`, `era`.
+- `dex_patch` takes `apk_path` (all dexes patched together, only the changed ones written to `output_dir`), `dry_run`, the ops `return-constant`, `add-method`, `add-class` and `delete-class`, and an optional `descriptor` in an op to pick one overload.
+- `dex_validate` takes `apk_path` and checks all dexes as one classpath.
 - `traffic_diagnose` checks, read-only, why device traffic would not reach the proxy and lists the fixes: the global `http_proxy` setting (`:0` and `null` read as unset), what receives it (an `adb reverse` to a host port that accepts connections, or an on-device listener found in `/proc/net/tcp`/`tcp6` with its package), the CA from `pem_path` (default the mitmproxy CA, skipped when absent) byte-compared against the system store (the APEX store on API 34+), so a stale CA with the same subject fails, a CA staged in the system-CA module but not yet booted, and an active VPN; `port` names the host proxy's port (default: this server's running mitmdump) and `serial` selects the device. It is in the default set: 111 tools, 16,420 tokens.
 
 ### Changed
+- Pinned dexfile-cli 0.8.0 (`11f36501…`, was 0.6.2). An installed 0.6.2 jar keeps working for the older features; run `android-re-mcp --setup` to update it.
 - `analyze_code`, `find_crypto_usage` and `jni_bindings` read the APK with dexfile-cli when the installed jar is 0.8.0 or newer, and with androguard otherwise. On six real apps both engines found the same crypto call sites, native methods and callers; the jar took 2 to 5 seconds per call.
 - `analyze_code` through dexfile-cli adds each method's `descriptor`, and `total` counts every match instead of stopping at `max_results`.
 - `dex_read_class_outline` with `apk_path` searches all dexes in one JVM when the jar is 0.8.0 or newer.
@@ -21,6 +22,10 @@
 - `find_crypto_usage` never reported `SecretKeySpec`: it looked for `javax.crypto.SecretKeySpec`, and the class is `javax.crypto.spec.SecretKeySpec`.
 - `dex_patch` refuses class renames that swap, chain or keep a name when dexfile-cli is older than 0.6.3, which hung on them or sent calls to the wrong class, and warns on any class rename with such a jar.
 - `dex_info` told you to run `dexfile-cli --setup`; the command is `android-re-mcp --setup`.
+
+### Verification
+- 2026-12-21 on `f982678d` (Android 16, SELinux Enforcing), through an MCP stdio session with the released dexfile-cli 0.8.0: a two-dex test app showed `paid premium=false`, and after `dex_patch` with `apk_path` (a method and a class rename across dexes, `return-constant`, a static string), `dex_swap`, `apk_sign` and `adb_install` it showed `gold vip=true`. Limelight, with a method added, a class renamed and an edited `dex_disassemble` body put back, started and logged from the added method. Both apps were uninstalled afterwards.
+- dexfile-cli 0.8.0 was rebuilt from its tag and by its own CI with the pinned sha256, and the installer downloaded and verified the published jar.
 
 ## [1.17.1] - 2026-12-21
 

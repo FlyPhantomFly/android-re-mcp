@@ -10,7 +10,7 @@ Inspect `python/src/android_re_mcp/setup/install_tool.py`:
 - The URL version matches the pin documented in `CHANGELOG.md` and `README.md`. Read it from the URL (or `_DEXFILE_CLI_VERSION`) rather than memorizing it; the pin moves with every dexfile-cli release.
 - `_download` refuses non-https, hashes the stream, and only then `os.replace`s.
 - `_install_dexfile_cli` writes to `tools_dir() / "dexfile-cli.jar"` and its message names the same version as the pin. A stale message is a Low finding.
-- `_INSTALLERS` registers the recipe under `"dexfile-cli"`.
+- `_BINARY_INSTALLERS` registers the recipe under `"dexfile-cli"`.
 
 Run the preflight helper. It reports the actual jar path, actual SHA-256, expected SHA-256 parsed from the installer, whether they match, and whether the installer's success message version matches the pin. It also reports whether the dexfile-cli row names Java 17+ and whether the dex handler does.
 
@@ -37,7 +37,9 @@ Inspect `python/src/android_re_mcp/handlers/dex.py`:
 - `_require(tool)` returns `missing_tool` for a missing jar and for missing `java`, with hints naming `--setup` / `install_tool`.
 - `_run` invokes `[java, "-jar", jar, *args]` as an argv list, with a timeout, and parses JSON stdout.
 - Nonzero exits are reported with the parsed `kind` and message; do not let a JVM stack trace masquerade as success.
-- `DexHandler` methods exist for every dex tool in the server dispatch: `dex_info`, `dex_extract`, `dex_convert`, `dex_patch`, `dex_assemble`, `dex_split`, `dex_swap`, `dex_read_class_outline`, `dex_read_pseudocode`, `dex_validate`, `dex_merge`.
+- `DexHandler` methods exist for every dex tool in the server dispatch: `dex_info`, `dex_extract`, `dex_convert`, `dex_patch`, `dex_assemble`, `dex_split`, `dex_swap`, `dex_read_class_outline`, `dex_read_pseudocode`, `dex_validate`, `dex_merge`, `dex_disassemble`, `dex_xrefs`, `dex_strings`.
+- `analyze_code`, `find_crypto_usage` and `jni_bindings` go through `DexHandler.scan_apk` from 0.8.0 on; it answers `None` (jar absent, old or failed, or an APK it would read differently) and they fall back to androguard.
+- `jar_version` reads the version from the jar's `build.properties`; features newer than the installed jar answer `missing_tool` without running it.
 - `dex_swap` is pure Python and must work with no jar.
 - `dex_patch` validates ops before running, writes the ops JSON to the private data dir, and deletes it in `finally`.
 - In-place `dex_patch` and `dex_swap` create their backup exactly once; `output_path` / `output_apk` skip the backup.
@@ -84,6 +86,8 @@ Cross-check the CHANGELOG's dexfile-cli bullets against code and tests:
 - dex 041 containers split by `dex_extract`;
 - dexfile-cli 0.6.1+ reads milestone `dex007`/`009`/`012`/`013` through `info`, `extract`, `validate` and `outline`; `convert --to` on a milestone target is a same-version round-trip only (cross-version rewrites go to 035+), and `patch` on milestone input writes DEX035 (older jars failed with `invalid_dex` on any method that calls another);
 - dexfile-cli 0.6.2+ `extract` skips a 041 container entry that does not read (reason `invalid_dex`) and never overwrites a file it wrote: duplicate names, `sub/../` aliases and container-part names get `.dupN` names (`duplicate_entry`, or `renamed_from` on a part);
+- dexfile-cli 0.8.0+ takes a whole APK or container in `outline`, `validate`, `patch`, `disassemble`, `xrefs`, `strings` and `methods`; `patch` never changes the APK, it writes the changed dexes to a directory;
+- class renames before 0.6.3 could hang or leave stale types, so `dex_patch` refuses swaps and chains and warns on the rest with such a jar;
 - `outline` subcommand supports `dex_read_class_outline`;
 - patch/convert report `odex_instructions` when relevant;
 - `validate` reports unresolved references, per-method analysis failures, `issues_total` truncation, and `references_unknown` without treating inherited framework refs as errors;

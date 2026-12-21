@@ -139,8 +139,7 @@ class DexHandler:
         have = ".".join(map(str, version)) if len(version) == 3 else "0.6.2 or older"
         return {"status": "missing_tool", "tool": tool,
                 "error": f"{what or tool} needs dexfile-cli 0.8.0 or newer; the installed jar is {have}.",
-                "hint": "Run install_tool dexfile-cli, or android-re-mcp --setup, once this server pins it; "
-                        "or put a newer dexfile-cli.jar in the tools dir."}
+                "hint": "Run install_tool dexfile-cli, or android-re-mcp --setup, to get the pinned version."}
 
     @staticmethod
     def _input(tool: str, dex_path: str | None, apk_path: str | None) -> str | dict:
