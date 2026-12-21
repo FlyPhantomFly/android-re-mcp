@@ -421,3 +421,114 @@ def test_ui_batch_final_dump_failure_keeps_the_step_results(fake_adb, group_on):
 def test_ui_batch_is_refused_while_the_group_is_off(fake_adb):
     result, body = _call("ui_batch", {"steps": [{"tool": "ui_tap", "args": {"x": 1, "y": 2}}]})
     assert result.isError is True and "'device-extra' tool group" in body["error"]
+
+
+# ── annotated screenshots and element crops (Pillow) ─────────────────────
+
+SHOT_XML = (
+    "<?xml version='1.0'?><hierarchy rotation=\"0\">"
+    "<node class=\"android.widget.Button\" text=\"OK\" clickable=\"true\" bounds=\"[20,40][120,90]\"/>"
+    "<node class=\"android.widget.TextView\" text=\"Title\" bounds=\"[10,200][190,240]\"/>"
+    "<node class=\"android.view.View\" bounds=\"[0,0][0,0]\"/>"
+    "<node class=\"android.widget.FrameLayout\" resource-id=\"android:id/content\" bounds=\"[0,0][200,400]\"/>"
+    "<node class=\"android.widget.ScrollView\" text=\"Whole page\" bounds=\"[0,0][200,380]\"/>"
+    "</hierarchy>"
+)
+
+
+@pytest.fixture
+def shot_adb(monkeypatch, tmp_path):
+    """adb that answers screencap with a 200x400 white PNG and dumps SHOT_XML."""
+    from PIL import Image
+
+    png = tmp_path / "screen.png"
+    Image.new("RGB", (200, 400), (255, 255, 255)).save(png)
+
+    def install(xml: str = SHOT_XML):
+        (tmp_path / "ui.xml").write_text(xml)
+        bin_dir = tmp_path / "shotbin"
+        bin_dir.mkdir(exist_ok=True)
+        adb = bin_dir / "adb"
+        adb.write_text(f"""#!/bin/sh
+case " $* " in
+  *" screencap "*) cat "{png}" ;;
+  *" wm size "*) printf 'Physical size: 200x400\\n' ;;
+  *uiautomator*) cat "{tmp_path / 'ui.xml'}" ;;
+  *) : ;;
+esac
+""")
+        adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+        monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+    return install
+
+
+def test_annotated_screenshot_marks_each_on_screen_element(shot_adb, extra, tmp_path):
+    from PIL import Image
+
+    shot_adb()
+    target = tmp_path / "marked.png"
+    out = extra.ui_screenshot_annotated({"output_path": str(target)})
+    assert out["status"] == "ok", out
+    marks = out["output"]["marks"]
+    # The id-only layout container and the near-full-screen node are not marked.
+    assert [(m["i"], m["label"], m["center"]) for m in marks] == [(1, "OK", [70, 65]), (2, "Title", [100, 220])]
+    image = Image.open(target).convert("RGB")
+    assert image.size == (200, 400)
+    assert image.getpixel((20, 60))[0] > 200 and image.getpixel((20, 60))[1] < 100  # red box edge
+    assert image.getpixel((150, 350)) == (255, 255, 255)  # untouched background
+
+
+def test_annotated_screenshot_scales_and_says_how_to_map_back(shot_adb, extra, tmp_path):
+    from PIL import Image
+
+    shot_adb()
+    out = extra.ui_screenshot_annotated({"output_path": str(tmp_path / "s.png"), "max_size": 320})["output"]
+    assert out["image_size"] == [160, 320] and "0.8000" in out["coordinates"]
+    assert Image.open(tmp_path / "s.png").size == (160, 320)
+    assert out["marks"][0]["center"] == [70, 65]  # still device coordinates
+
+
+def test_node_screenshot_crops_to_the_element(shot_adb, extra, tmp_path):
+    from PIL import Image
+
+    shot_adb()
+    out = extra.ui_node_screenshot({"text": "OK", "output_path": str(tmp_path / "n.png")})
+    assert out["status"] == "ok", out
+    assert out["output"]["bounds"] == [20, 40, 120, 90] and out["output"]["image_size"] == [100, 50]
+    assert Image.open(tmp_path / "n.png").size == (100, 50)
+
+
+def test_node_screenshot_refusals(shot_adb, extra):
+    shot_adb()
+    assert extra.ui_node_screenshot({"text": "Missing"})["reason"] == "ui_element_not_found"
+    assert extra.ui_node_screenshot({"class_name": "android.widget", "exact": False})["reason"] == "ui_element_ambiguous"
+    assert extra.ui_node_screenshot({"class_name": "android.view.View"})["reason"] == "ui_element_bounds_invalid"
+
+
+def test_node_screenshot_shows_only_the_visible_part(shot_adb, extra, tmp_path):
+    xml = SHOT_XML.replace("[10,200][190,240]", "[150,380][260,460]")
+    shot_adb(xml)
+    out = extra.ui_node_screenshot({"text": "Title", "output_path": str(tmp_path / "c.png")})["output"]
+    assert out["bounds"] == [150, 380, 200, 400] and "visible part" in out["note"]
+
+
+def test_screenshot_tools_without_pillow_are_missing_tool(shot_adb, extra, monkeypatch):
+    from android_re_mcp.handlers import device_extra
+
+    shot_adb()
+    monkeypatch.setattr(device_extra, "_pillow", lambda: None)
+    for out in (extra.ui_screenshot_annotated({}), extra.ui_node_screenshot({"text": "OK"})):
+        assert out["status"] == "missing_tool" and "Pillow" in out["error"]
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("ui_screenshot_annotated", {"max_size": 319}),
+    ("ui_screenshot_annotated", {"output_path": "/tmp/x.jpg"}),
+    ("ui_node_screenshot", {}),
+    ("ui_node_screenshot", {"text": "OK", "exact": "yes"}),
+    ("ui_node_screenshot", {"text": "OK", "output_path": "/tmp/x.jpeg"}),
+])
+def test_screenshot_guard_refusals(group_on, tool, args):
+    with pytest.raises(guard.GuardError):
+        guard.validate(tool, args)

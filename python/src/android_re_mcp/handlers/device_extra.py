@@ -6,18 +6,23 @@ recipe can also express; they stay out of tools/list unless the group is
 enabled (ANDROID_RE_MCP_TOOL_GROUPS=device-extra).
 
 Tools: ui_scroll, ui_long_press, ui_double_tap, ui_drag, adb_open_uri,
-       adb_apps, ui_open_panel, ui_dismiss_keyboard, adb_power
+       adb_apps, ui_open_panel, ui_dismiss_keyboard, adb_power,
+       ui_screenshot_annotated, ui_node_screenshot (these two need Pillow)
 """
 
 from __future__ import annotations
 
+import io
 import random
 import re
 import subprocess
 import time
+from pathlib import Path
 from typing import Optional
 
 from android_re_mcp.handlers import device as dev
+from android_re_mcp.handlers import uitree
+from android_re_mcp.paths import scratch_dir
 
 _SCROLL_FRACTION = {"small": 0.25, "medium": 0.50, "large": 0.75}
 _MIN_SCROLL_PX = 25
@@ -33,6 +38,47 @@ _STATUSBAR = {"notifications": "expand-notifications", "quick_settings": "expand
               "collapse": "collapse"}
 _VERSION_NAME = re.compile(r"versionName=(\S+)")
 _VERSION_CODE = re.compile(r"versionCode=(\d+)")
+_BOUNDS = re.compile(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]")
+_MARK_CAP = 80
+_MARK_LABEL = 40
+# Elements covering more of the screen than this are containers, not targets.
+_MARK_MAX_AREA = 0.6
+_CROP_MAX = 700
+_RED = (230, 30, 30)
+
+
+def _pillow():
+    """(Image, ImageDraw, ImageFont), or None when Pillow is not installed."""
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return None
+    return Image, ImageDraw, ImageFont
+
+
+def _missing_pillow(tool: str) -> dict:
+    return {"status": "missing_tool", "tool": tool, "reason": "missing_tool",
+            "error": "Pillow is not installed: pip install Pillow (the android-re-mcp[ui] extra) "
+                     "(reason=missing_tool)"}
+
+
+def _font(image_font, size: int):
+    try:
+        return image_font.load_default(size=size)
+    except TypeError:  # Pillow < 10.1 has one fixed-size bitmap font
+        return image_font.load_default()
+
+
+def _dashed_rect(draw, box, width: int, dash: int) -> None:
+    l, t, r, b = box
+    for x0, y0, x1, y1 in ((l, t, r, t), (r, t, r, b), (l, b, r, b), (l, t, l, b)):
+        length = max(abs(x1 - x0), abs(y1 - y0))
+        for start in range(0, length, dash * 2):
+            end = min(start + dash, length)
+            if x0 == x1:
+                draw.line((x0, y0 + start, x1, y0 + end), fill=_RED, width=width)
+            else:
+                draw.line((x0 + start, y0, x0 + end, y1), fill=_RED, width=width)
 
 
 def _run(tool: str, *args: str, serial: Optional[str], timeout: int = 30):
@@ -294,3 +340,141 @@ class DeviceExtraHandler:
         out["screen_on"] = self._screen_on(serial)
         return _ok("adb_power", **out, serial=serial or "(auto)")
 
+    # ── screenshots (Pillow) ──────────────────────────────────────────────
+
+    def _capture(self, tool: str, serial: Optional[str]):
+        """(PIL image, error): a fresh screencap through scrcpy_screenshot."""
+        image_mod = _pillow()[0]
+        scratch = scratch_dir("screenshots") / f"{tool}_{time.time_ns()}.png"
+        args = {"output_path": str(scratch)}
+        if serial:
+            args["serial"] = serial
+        shot = self.device.scrcpy_screenshot(args)
+        if shot.get("status") != "ok":
+            return None, dict(shot, tool=tool)
+        try:
+            data = scratch.read_bytes()
+        finally:
+            scratch.unlink(missing_ok=True)
+        image = image_mod.open(io.BytesIO(data))
+        image.load()
+        return image.convert("RGB"), None
+
+    def _save(self, image, output_path: Optional[str], tool: str) -> Path:
+        target = Path(output_path) if output_path else scratch_dir("screenshots") / f"{tool}_{int(time.time())}.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        buffer = io.BytesIO()
+        image.save(buffer, format="PNG")
+        self.device._atomic_write(target, buffer.getvalue())
+        return target
+
+    def ui_screenshot_annotated(self, args: dict) -> dict:
+        """A screenshot with a numbered box on each on-screen element (Set-of-Mark)."""
+        tool = "ui_screenshot_annotated"
+        if not dev._check_adb():
+            return dev._missing_adb()
+        pil = _pillow()
+        if pil is None:
+            return _missing_pillow(tool)
+        _image, image_draw, image_font = pil
+        serial = args.get("serial")
+        max_size = args.get("max_size")
+        dumped = self.device._dump_ui(serial, tool)
+        if dumped.get("status") != "ok":
+            return dumped
+        image, error = self._capture(tool, serial)
+        if error:
+            return error
+        width, height = image.size
+        marks = []
+        for element in dumped["elements"]:
+            match = _BOUNDS.fullmatch(element.get("bounds") or "")
+            if not match:
+                continue
+            l, t, r, b = (int(v) for v in match.groups())
+            l, t, r, b = max(l, 0), max(t, 0), min(r, width), min(b, height)
+            if r - l < 4 or b - t < 4:
+                continue  # off screen or zero area
+            # Layout containers (an id but no label or action) would bury
+            # the real targets under stacked labels.
+            actionable = any(element.get(k) == "true" for k in ("clickable", "long_clickable", "checkable"))
+            if not (element.get("text") or element.get("desc") or actionable):
+                continue
+            if (r - l) * (b - t) > _MARK_MAX_AREA * width * height:
+                continue
+            marks.append((element, (l, t, r, b)))
+        shown = marks[:_MARK_CAP]
+        draw = image_draw.Draw(image, "RGBA")
+        line = max(2, width // 540)
+        font = _font(image_font, max(14, width // 45))
+        legend = []
+        for index, (element, box) in enumerate(shown, start=1):
+            _dashed_rect(draw, box, line, line * 4)
+            label = str(index)
+            tl, tt, tr, tb = draw.textbbox((0, 0), label, font=font)
+            pad = line * 2
+            pill_w, pill_h = tr - tl + pad * 2, tb - tt + pad * 2
+            px = min(max(box[0], 0), width - pill_w)
+            py = min(max(box[1], 0), height - pill_h)
+            draw.rounded_rectangle((px, py, px + pill_w, py + pill_h), radius=pill_h // 2,
+                                   fill=(*_RED, 190))
+            draw.text((px + pad - tl, py + pad - tt), label, fill=(255, 255, 255), font=font)
+            name = element.get("text") or element.get("desc") or element.get("id") or element.get("class", "")
+            legend.append({"i": index, "label": name[:_MARK_LABEL],
+                           "center": [(box[0] + box[2]) // 2, (box[1] + box[3]) // 2]})
+        scale = 1.0
+        if max_size and max(width, height) > int(max_size):
+            scale = int(max_size) / max(width, height)
+            image = image.resize((round(width * scale), round(height * scale)))
+        target = self._save(image, args.get("output_path"), tool)
+        out = {"screenshot_path": str(target), "image_size": list(image.size),
+               "marks": legend, "mark_count": len(marks)}
+        if len(marks) > len(shown):
+            out["note"] = f"{len(marks) - len(shown)} more elements were not marked (cap {_MARK_CAP})"
+        if scale != 1.0:
+            out["coordinates"] = (f"the image is scaled by {scale:.4f}; legend centers are device "
+                                  f"coordinates, image x,y map to device x/{scale:.4f}, y/{scale:.4f}")
+        return _ok(tool, **out)
+
+    def ui_node_screenshot(self, args: dict) -> dict:
+        """Crop a fresh screenshot to one element's visible bounds."""
+        tool = "ui_node_screenshot"
+        if not dev._check_adb():
+            return dev._missing_adb()
+        if _pillow() is None:
+            return _missing_pillow(tool)
+        serial = args.get("serial")
+        text, desc = args.get("text"), args.get("desc")
+        resource_id, class_name = args.get("resource_id"), args.get("class_name")
+        exact = args.get("exact", True) is not False
+        dumped = self.device._dump_ui(serial, tool)
+        if dumped.get("status") != "ok":
+            return dumped
+        nodes = uitree.find_nodes(dumped.get("_tree") or [], text=text, desc=desc,
+                                  resource_id=resource_id, class_name=class_name, exact=exact)
+        if not nodes:
+            return dev._ui_error(tool, "no UI element matches the selector", reason="ui_element_not_found")
+        if len(nodes) > 1:
+            return dev._ui_error(tool, f"{len(nodes)} elements match; narrow the selector",
+                                 reason="ui_element_ambiguous",
+                                 output={"candidates": [n.element() for n in nodes[:5]]})
+        node = nodes[0]
+        image, error = self._capture(tool, serial)
+        if error:
+            return error
+        width, height = image.size
+        l, t, r, b = node.bounds
+        box = (max(l, 0), max(t, 0), min(r, width), min(b, height))
+        if box[2] - box[0] < 1 or box[3] - box[1] < 1:
+            return dev._ui_error(tool, f"the element's bounds {list(node.bounds)} are off screen",
+                                 reason="ui_element_bounds_invalid")
+        crop = image.crop(box)
+        if max(crop.size) > _CROP_MAX:
+            ratio = _CROP_MAX / max(crop.size)
+            crop = crop.resize((max(1, round(crop.width * ratio)), max(1, round(crop.height * ratio))))
+        target = self._save(crop, args.get("output_path"), tool)
+        out = {"screenshot_path": str(target), "image_size": list(crop.size),
+               "bounds": list(box), "element": node.element()}
+        if box != tuple(node.bounds):
+            out["note"] = "the element extends past the screen edge; only its visible part is shown"
+        return _ok(tool, **out)

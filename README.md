@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from 134 tools (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` and 10 `device-extra` group tools until you enable those groups): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 136 tools (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` and 12 `device-extra` group tools until you enable those groups): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -41,7 +41,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **134 tools over one Android target at a time**:
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **136 tools over one Android target at a time**:
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -247,7 +247,7 @@ Deliberate no-tools: each of these is one existing call or a one-line `adb_shell
 - **Dismiss the keyboard** = check `adb_shell("dumpsys input_method")` for `mInputShown=true`, then `ui_key("4")` (BACK) — sending BACK without checking would navigate instead.
 - **Wake/sleep the screen** = `ui_key("KEYCODE_WAKEUP")` / `ui_key("KEYCODE_SLEEP")`; after WAKEUP, `adb_shell("wm dismiss-keyguard")` only when the keyguard needs no credentials — never enter credentials for the user.
 
-#### Device extras (10)
+#### Device extras (12)
 
 These are the opt-in `device-extra` tool group: shortcuts that an existing tool or an `adb_shell` one-liner also covers, listed and callable only with `ANDROID_RE_MCP_TOOL_GROUPS=device-extra` (or `groups = ["device-extra"]` under `[tools]` in config.toml).
 
@@ -262,6 +262,8 @@ These are the opt-in `device-extra` tool group: shortcuts that an existing tool 
 | `ui_open_panel` | `panel` notifications, quick_settings or collapse via `cmd statusbar`; a build without the subcommand answers `statusbar_unsupported`; `serial` selects the device | adb |
 | `ui_dismiss_keyboard` | hide the soft keyboard: reads `mInputShown` from `dumpsys input_method`, sends BACK only when it is shown (otherwise BACK would navigate) and waits up to 1 s for the hide; reports `keyboard_visible` and `dismissed`; `serial` selects the device | adb |
 | `ui_batch` | run 1–20 UI steps in one call: each step is `{tool, args}` with `tool` one of `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`, `ui_tap_text`, `ui_tap_id`, `ui_tap_selector`, `ui_wait_for`, `ui_wait_idle`, `ui_scroll_to`, `ui_scroll`, `ui_long_press`, `ui_double_tap`, `ui_drag`, `ui_dismiss_keyboard`, or `delay` (`milliseconds` 1–10000); every step is checked by the guard before any runs, then each goes through the normal tool path; `stop_on_error` (default true) stops at the first failure with `failed_at` and `batch_step_failed`; `final_dump` appends the dump report (a failed dump keeps the step results); `serial` fills each step that has none | adb |
+| `ui_screenshot_annotated` | a fresh screenshot with a numbered red dashed box and label on each on-screen element of a fresh dump (text, desc, id or clickable; up to 80), plus `marks` `[{i, label, center}]` in device coordinates; `max_size` (320–4096) scales the PNG down and adds the factor to map image coordinates back; `output_path` (`.png`, optional, defaults to the private screenshots folder); `serial` selects the device | adb, Pillow (`[ui]` extra) |
+| `ui_node_screenshot` | crop a fresh screenshot to the one element matching `text`/`desc`/`resource_id`/`class_name` (ANDed; `exact` default true; ambiguity answers `ui_element_ambiguous` with up to 5 candidates), visible part only (a note says when it is clipped), scaled down to at most 700 px; `output_path` (`.png`, optional); `serial` selects the device | adb, Pillow (`[ui]` extra) |
 | `adb_power` | `action` wake or sleep (`KEYCODE_WAKEUP`/`KEYCODE_SLEEP`); wake also runs `wm dismiss-keyguard` when a keyguard shows and reports `keyguard` none/dismissed/locked (it never enters credentials, and waking can expose an insecure lock screen); reports `screen_on` from `dumpsys power`; `serial` selects the device | adb |
 
 #### Network (6)

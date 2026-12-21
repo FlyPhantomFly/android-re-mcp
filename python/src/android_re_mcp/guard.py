@@ -37,6 +37,8 @@ WRITE_KEYS = {"cache_dir", "local", "output_apk", "output_dir", "output_path", "
 OUTPUT_SUFFIXES = {
     "mitm_export_har": {"output_path": {".har", ".json"}},
     "scrcpy_screenshot": {"output_path": {".png"}},
+    "ui_screenshot_annotated": {"output_path": {".png"}},
+    "ui_node_screenshot": {"output_path": {".png"}},
     "scrcpy_start": {"record_file": {".mp4", ".mkv"}},
     "dex_convert": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
     "dex_patch": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
@@ -165,7 +167,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     # thousands of tokens; off by default).
     # Convenience device tools an existing tool or an adb_shell recipe covers.
     "device-extra": ("ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag", "adb_open_uri",
-                     "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch"),
+                     "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch",
+                     "ui_screenshot_annotated", "ui_node_screenshot"),
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
 }
@@ -551,6 +554,14 @@ def validate(tool: str, args: Any) -> dict:
             raise GuardError("'action' must be one of wake, sleep")
     elif tool == "ui_batch":
         _batch_steps(args)
+    elif tool == "ui_screenshot_annotated":
+        _int_arg(args, "max_size", 320, 4096)
+    elif tool == "ui_node_screenshot":
+        for key in ("text", "desc", "resource_id", "class_name"):
+            _text_arg(args, key, single_line=True)
+        if not any(args.get(k) for k in ("text", "desc", "resource_id", "class_name")):
+            raise GuardError("give at least one of text, desc, resource_id, class_name")
+        _bool_arg(args, "exact")
     if tool == "ui_scroll_to":
         for key in ("text", "desc", "resource_id", "class_name"):
             _text_arg(args, key, single_line=True)

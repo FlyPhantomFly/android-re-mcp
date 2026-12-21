@@ -3655,6 +3655,55 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "ui_screenshot_annotated",
+        "description": (
+            "Screenshot with a numbered red box on each on-screen element of a "
+            "fresh dump (up to 80), plus `marks` [{i, label, center}] in device "
+            "coordinates. `max_size` (320-4096) scales the PNG down; "
+            "`output_path` (.png) is optional. Needs Pillow."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "output_path": {"type": "string", "description": "Local .png path (optional)"},
+                "max_size": {"type": "integer", "description": "Longest image side in pixels"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_node_screenshot",
+        "description": (
+            "Crop a fresh screenshot to the one element matching text/desc/"
+            "resource_id/class_name (ANDed; `exact` default true), visible part "
+            "only, scaled to at most 700 px. `output_path` (.png) optional. Needs Pillow."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "desc": {"type": "string"},
+                "resource_id": {"type": "string"},
+                "class_name": {"type": "string"},
+                "exact": {"type": "boolean", "default": True},
+                "output_path": {"type": "string", "description": "Local .png path (optional)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -4147,6 +4196,8 @@ def create_server() -> Server:
         "ui_open_panel": device_extra.ui_open_panel,
         "ui_dismiss_keyboard": device_extra.ui_dismiss_keyboard,
         "adb_power": device_extra.adb_power,
+        "ui_screenshot_annotated": device_extra.ui_screenshot_annotated,
+        "ui_node_screenshot": device_extra.ui_node_screenshot,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
         "adb_push": device.adb_push,

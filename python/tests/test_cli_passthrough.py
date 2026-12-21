@@ -166,6 +166,10 @@ EXEMPT_ARGV = {
     "ui_open_panel": "the cmd statusbar argv per panel is asserted in test_device_extra.py",
     "ui_dismiss_keyboard": "dumpsys input_method read and the BACK keyevent are asserted in test_device_extra.py",
     "adb_power": "the wake/sleep keyevents and dismiss-keyguard are asserted in test_device_extra.py",
+    "ui_screenshot_annotated": "the screencap and dump argv are scrcpy_screenshot's and adb_ui_dump's; drawing is "
+                               "tested over synthetic PNGs in test_device_extra.py",
+    "ui_node_screenshot": "screencap and dump argv shared with scrcpy_screenshot/adb_ui_dump; selector args pick a "
+                          "tree node, cropping tested in test_device_extra.py",
     "rasp_identify": "positional only",
     "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
                         "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "

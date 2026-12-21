@@ -575,7 +575,8 @@ def _adb_tool_row() -> ToolStatus:
                  "proxypin_connect", "proxypin_status", "proxypin_tools",
                  "proxypin_call", "runtime_monitor", "ui_scroll", "ui_long_press",
                  "ui_double_tap", "ui_drag", "adb_open_uri", "adb_apps", "ui_open_panel",
-                 "ui_dismiss_keyboard", "adb_power"],
+                 "ui_dismiss_keyboard", "adb_power", "ui_screenshot_annotated",
+                 "ui_node_screenshot"],
     )
     try:
         _adb_path, _adb_source = adb_resolution()
@@ -649,6 +650,8 @@ def _check_all_tools(read_only: bool) -> dict:
                              used_by=["quark_scan", "apk_analyze_full", "vuln_sweep"]),
         _check_binary("rg", "--version", hint="Manual install required (ripgrep)",
                       used_by=["search_strings"]),
+        _check_python_module("Pillow", "PIL", hint="pip install Pillow (the android-re-mcp[ui] extra)",
+                             used_by=["ui_screenshot_annotated", "ui_node_screenshot"]),
         _check_python_module("capstone", hint="pip install capstone (the android-re-mcp[native] extra)",
                              used_by=["so_xrefs", "rop_gadgets"]),
         _check_python_module("keystone-engine", "keystone",
