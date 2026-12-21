@@ -58,3 +58,34 @@ def test_real_server_parses_and_every_tool_counts():
     out = m.measure(schemas, lambda tools: 1, "", include_install=True)
     assert len(out) == len(schemas) and "install_tool" in out
     assert isinstance(instr, str)
+
+
+GUARD_SOURCE = '''
+TOOL_GROUPS: dict[str, tuple[str, ...]] = {
+    "extra": ("a",),
+}
+'''
+
+
+def test_tools_in_off_groups_are_not_counted_unless_enabled():
+    m = _load()
+    schemas, _ = m.parse_server(SOURCE)
+    groups = m.parse_groups(GUARD_SOURCE)
+    assert groups == {"extra": ("a",)}
+
+    def count(tools):
+        return sum(len(t["description"]) for t in tools)
+
+    hidden = m.hidden_by_groups(groups, set())
+    assert m.measure(schemas, count, "", include_install=True, hidden=hidden) == {"install_tool": 1}
+    for enabled in ({"extra"}, {"all"}):
+        hidden = m.hidden_by_groups(groups, enabled)
+        assert m.measure(schemas, count, "", include_install=True, hidden=hidden) == {"a": 4, "install_tool": 1}
+    assert m.parse_groups("X = 1\n") == {}
+
+
+def test_real_guard_groups_match_what_the_server_hides():
+    from android_re_mcp import guard
+
+    m = _load()
+    assert m.load_groups(REPO, None) == guard.TOOL_GROUPS
