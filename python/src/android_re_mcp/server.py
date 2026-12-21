@@ -3359,7 +3359,7 @@ TOOL_SCHEMAS: list[dict] = [
                     "type": "object",
                     "description": "Optional config object posted to the Frida script as {'type':'config', ...}",
                 },
-                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+                "serial": {"type": "string", "description": "Device serial (adb -s) for the state snapshot and logcat; Frida uses its usual device (stealth endpoint, else USB) like the frida_* tools"},
                 "logcat_filter": {
                     "type": "string",
                     "description": "Optional single-line adb logcat filter (e.g. *:V) to capture during the run",
@@ -3857,7 +3857,7 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "tool_groups",
         "description": (
             "List the opt-in tool groups (ui, vuln, device-extra), or switch them "
-            "for this session when the user asks: `action` list (default), "
+            "for the running server when the user asks: `action` list (default), "
             "enable, disable, set or reset (back to config), `groups` names or "
             "['all']. The client is told to refresh its tool list."
         ),
@@ -4551,7 +4551,10 @@ def create_server() -> Server:
     _dispatch["ui_batch"] = ui_batch
 
     async def tool_groups(args: dict) -> dict:
-        """List the opt-in groups, or switch them for this server session."""
+        """List the opt-in groups, or switch them for the running server.
+
+        The choice is process-wide: under SSE every connected client sees it,
+        though only the caller gets the list_changed notification."""
         action = args.get("action", "list")
         known = set(guard.TOOL_GROUPS)
         before = guard.enabled_groups()

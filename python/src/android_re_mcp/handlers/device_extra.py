@@ -189,7 +189,9 @@ class DeviceExtraHandler:
         serial = args.get("serial")
         x, y = int(args["x"]), int(args["y"])
         tap = f"input tap {x} {y}"
-        script = f"{tap} & sleep {_DOUBLE_TAP_GAP_S}; {tap}; wait"
+        # `wait $p` carries the first tap's exit status; a bare `wait` exits 0
+        # whatever the taps did (checked on Android 16's shell).
+        script = f"{tap} & p=$!; sleep {_DOUBLE_TAP_GAP_S}; {tap} || exit $?; wait $p"
         with self.device._sync_ui_lock:
             proc, error = _run("ui_double_tap", script, serial=serial)
         if error:
@@ -209,16 +211,20 @@ class DeviceExtraHandler:
         hold = int(args.get("hold_ms") or 0)
         if hold:
             # A same-point press at the start first, in the same shell so no
-            # adb round trip separates it from the drag.
-            script = (f"input swipe {coords[0]} {coords[1]} {coords[0]} {coords[1]} {hold}; "
+            # adb round trip separates it from the drag; `&&` skips the drag
+            # when the press failed and keeps that exit status.
+            script = (f"input swipe {coords[0]} {coords[1]} {coords[0]} {coords[1]} {hold} && "
                       f"input draganddrop {' '.join(map(str, coords))} {duration}")
             with self.device._sync_ui_lock:
                 proc, error = _run("ui_drag", script, serial=serial, timeout=30 + (hold + duration) // 1000)
             if error:
                 return error
             out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-            if proc.returncode != 0 and not out:
-                out = f"Error: exited {proc.returncode}"
+            if proc.returncode != 0 and "Unknown command" not in out:
+                # `input` exits 0 even on an unknown command, so a non-zero
+                # exit is the shell failing (input not found, killed, ...).
+                return dev._ui_error("ui_drag", (out or f"exited {proc.returncode}")[:200],
+                                     reason="adb_input_failed")
         else:
             result = self.device._input("draganddrop", *map(str, coords), str(duration),
                                         serial=serial, tool="ui_drag")

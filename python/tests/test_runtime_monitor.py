@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 import types
 
 from android_re_mcp.handlers import runtime as runtime_mod
@@ -224,6 +226,42 @@ def test_logcat_capture_reads_caps_and_stops(monkeypatch):
     failed = _LogcatCapture(None, "*:V")
     assert failed.start_capture() is False
     assert failed.stop_capture()["started"] is False
+
+
+@pytest.mark.parametrize("date_out, since", [("1797874874\r\n", "1797874874.000"), ("date: bad\n", "1")])
+def test_logcat_capture_starts_at_the_run_not_the_buffer(monkeypatch, date_out, since):
+    # Without -T, `adb logcat` replays the whole buffer first (14,494 lines in 2 s on an
+    # Android 16 phone), filling the 5000-line capture with history before the run.
+    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: "/fake/adb")
+    seen = {}
+
+    class FakeProc:
+        def __init__(self, cmd, *a, **k):
+            seen["cmd"] = cmd
+            self.stdout = []
+            self.returncode = None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            self.returncode = -15
+            return 0
+
+        def kill(self):
+            pass
+
+    def fake_run(cmd, *a, **k):
+        seen["date"] = cmd
+        return runtime_mod.subprocess.CompletedProcess(cmd, 0, stdout=date_out, stderr="")
+
+    monkeypatch.setattr(runtime_mod.subprocess, "Popen", FakeProc)
+    monkeypatch.setattr(runtime_mod.subprocess, "run", fake_run)
+    capture = _LogcatCapture("dev1", "*:V")
+    assert capture.start_capture() is True
+    assert seen["date"] == ["/fake/adb", "-s", "dev1", "shell", "date", "+%s"]
+    assert seen["cmd"] == ["/fake/adb", "-s", "dev1", "logcat", "-T", since, "*:V"]
+    assert capture.stop_capture()["since"] == since
 
 
 def _fake_frida_env(monkeypatch, result_box):

@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `ui_double_tap` reported `ok` when a tap failed: its device script ended in a bare `wait`, which exits 0 whatever the taps did; it now waits on the first tap's pid and exits with the first failure (checked on Android 16's shell).
+- `ui_drag` with `hold_ms` reported `ok` after a failed shell (for example `input` not found, exit 127) and ran the drag even when the press failed; the press and drag are now chained with `&&`, and a non-zero exit is `adb_input_failed`.
+- `runtime_monitor` logcat capture replayed the whole log buffer before the run (14,494 lines in 2 s on an Android 16 phone), so its 5,000-line buffer filled with history and dropped the run's own lines; it now starts at the device clock (`logcat -T <epoch>`, falling back to the newest line) and reports `since`.
+- `install_tool` had no recipe for Pillow, the `[ui]` extra that `check_tools` tells you to install; `install_tool Pillow` now pip-installs it.
+
+### Changed
+- `tool_groups` says what it does under SSE: the choice is process-wide, so every connected client shares it, and only the caller is told to refresh.
+- `runtime_monitor`'s `serial` description says it applies to the state snapshot and logcat, while Frida uses its usual device like the `frida_*` tools.
+- Docs: README extras table and USAGE list the `[ui]` extra; USAGE counts six knowledge resources and eight prompts (it said five and seven), gives the default list's cost as about 16,000 tokens, and describes the `device-extra` group in its device section; README's first-session example, `What it does` sweep bullet, `adb_ui_dump` row, settings and safety notes, python/README's device and sweep rows, the routing skill, its recovery reference and the vuln-sweep knowledge pack say which tools need an opt-in group; CONTRIBUTING, AGENTS and the catalog-edit skill ask for MCP annotations and the default-or-group decision when adding a tool.
+
 ## [1.17.0] - 2026-12-21
 
 40 new tools, 144 in all; a default install lists 110 (103 in 1.16.x), and the rest are opt-in tool groups you can turn on by asking the assistant.

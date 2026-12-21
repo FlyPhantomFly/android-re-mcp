@@ -105,6 +105,7 @@ _PIP_TOOLS: dict[str, str] = {
     "mitmproxy": "mitmproxy",
     "capstone": "capstone",
     "keystone-engine": "keystone-engine",
+    "Pillow": "Pillow",
     "hermes-dec": "hermes-dec",
 }
 

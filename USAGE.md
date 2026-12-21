@@ -8,7 +8,7 @@ The server itself needs Python 3.11 or newer. Everything else depends on what yo
 
 - Static APK work needs `apktool` and `jadx` for decompilation, `apktool` and Java for rebuilding, `uber-apk-signer` (installed by setup) and Java for signing, `apksigner` and `openssl` for signature details, and `aapt2` for resource table queries. The Python extras add `androguard`, `apkid`, `apkleaks`, and `quark-engine`.
 - Native work uses `radare2`, `readelf`, `nm`, and `strings`, with optional `capstone` and `keystone-engine` extras for scanning and instruction patching. Flutter work can use Blutter. Unity IL2CPP work needs Il2CppDumper and a .NET 8 or newer runtime.
-- Device work needs `adb`. Taking screenshots or mirroring with scrcpy is optional. Typing non-ASCII text with `ui_text` needs [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) ([APK](https://github.com/senzhk/ADBKeyBoard/releases/download/v2.5-dev/keyboardservice-debug.apk), Android 16 fix). Frida work needs a rooted test device, or an app repackaged with a Frida gadget, and the Frida Python package.
+- Device work needs `adb`. Taking screenshots or mirroring with scrcpy is optional, and the annotated, cropped and scaled screenshots of the `device-extra` group need Pillow (the `ui` extra). Typing non-ASCII text with `ui_text` needs [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) ([APK](https://github.com/senzhk/ADBKeyBoard/releases/download/v2.5-dev/keyboardservice-debug.apk), Android 16 fix). Frida work needs a rooted test device, or an app repackaged with a Frida gadget, and the Frida Python package.
 - Intercepting HTTPS needs `mitmproxy` and a rooted device. The ProxyPin bridge needs the [ProxyPin](https://github.com/wanghongenpin/proxypin) app installed on the phone (pinned build: [1.4.1 APK](https://github.com/wanghongenpin/proxypin/releases/download/v1.4.1/proxypin-android-1.4.1.apk)).
 
 You do not need a phone to use the static tools. You do need a test device you are authorized to modify for anything involving Frida, installing apps, UI automation, or network interception.
@@ -21,7 +21,7 @@ Install the package with the extras you want:
 pip install "android-re-mcp[all]"
 ```
 
-`[all]` adds Frida, androguard, apkid, apkleaks, mitmproxy, quark-engine, capstone, and keystone-engine. You can install only the parts you need with `frida`, `static`, `network`, `analysis`, and `native`. If Frida is already pinned in your environment, install the base package without the `frida` extra so the server does not replace it.
+`[all]` adds Frida, androguard, apkid, apkleaks, mitmproxy, quark-engine, capstone, keystone-engine, and Pillow. You can install only the parts you need with `frida`, `static`, `network`, `analysis`, `native`, and `ui` (Pillow, for the annotated, cropped and scaled screenshots of the `device-extra` group). If Frida is already pinned in your environment, install the base package without the `frida` extra so the server does not replace it.
 
 Next, download the pinned command-line tools. Preview the downloads and paths first if you want to see exactly what will happen:
 
@@ -196,6 +196,8 @@ For UI work, call `adb_ui_dump` to get the current screen as a compact report, o
 
 The `ui` group adds conveniences on top: `ui_tap_text` or `ui_tap_id` tap an element by label or resource id, `ui_tap_selector` taps the one element that matches a combination of text, description, resource id, and class (it refuses an ambiguous match, and `dry_run` lists the matches with their fields without tapping), `ui_scroll_to` scrolls a list until a target appears, `ui_wait_for` polls until an element appears and `ui_wait_idle` until the screen stops changing; both take `timeout_s` as a hard deadline.
 
+The `device-extra` group goes further: gestures (`ui_scroll`, `ui_long_press`, `ui_double_tap`, `ui_drag`), `adb_open_uri`, `adb_apps`, the notification shade, hiding the keyboard, waking or sleeping the screen, `ui_batch` for several UI steps in one call, paged or JSON dumps and a WebView-collapsed dump (`collapse_web`), numbered annotated screenshots, element crops and scaled JPEG screenshots (these need Pillow), `ui_node_action` and `ui_node_info` for accessibility actions on one node, `ui_find`, and separate transport tools. `collapse_web` and the node tools need the resident service below.
+
 If you want faster UI dumps, enable the resident UI Automator service with `[ui] resident_service = true` in the config file or `ANDROID_RE_MCP_UI_RESIDENT_SERVICE=1`. Warm dumps take tens of milliseconds instead of about two seconds. Any failure falls back to the one-shot dump. The service is off by default.
 
 `ui_text` types into the focused field. A newline types Enter and a tab types Tab, and accented letters a dead key can compose (é, ñ, ü) type without help. Other non-ASCII text needs [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) ([APK](https://github.com/senzhk/ADBKeyBoard/releases/download/v2.5-dev/keyboardservice-debug.apk), Android 16 fix), which the tool enables and switches back from if it is installed; without it, the tool tries a clipboard-paste fallback only where the device supports the needed command, and otherwise returns `non_ascii_no_fallback` with a remedy. `clear: true` empties the field first, and `text: ""` with `clear: true` only clears it.
@@ -276,28 +278,29 @@ Before installing, run `zip_test` on the archive, `apk_read_signature` on the si
 
 ## Knowledge packs and prompts
 
-The server exposes five knowledge resources that your client can read by URI:
+The server exposes six knowledge resources that your client can read by URI:
 
 - `knowledge://detection-patterns` covers root, Frida, emulator, and integrity detection checks and their counters.
 - `knowledge://bypass-playbooks` contains escalation ladders for SSL pinning, root detection, Frida detection, and RASP products.
 - `knowledge://framework-fingerprints` explains how to identify React Native, Flutter, Unity, and Xamarin from APK files.
 - `knowledge://crypto-patterns` lists hardcoded keys, weak IVs, and insecure cipher patterns with search expressions.
 - `knowledge://common-mistakes` collects traps that show up on Android assessments.
+- `knowledge://vuln-sweep` is an OWASP MAS checklist: MASVS controls, MASWE weaknesses and MASTG tests mapped to the tools that check them.
 
-Seven guided prompts wrap the same material: `master-workflow`, `first-look`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, and `stuck`. If your client has a prompt picker, these show up there. You can also ask the assistant to read the relevant resource or prompt by name when you start work on an unfamiliar target.
+Eight guided prompts wrap the same material: `master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, and `stuck`. If your client has a prompt picker, these show up there. You can also ask the assistant to read the relevant resource or prompt by name when you start work on an unfamiliar target.
 
 ## Useful settings and files
 
 Data written by the server lives in `~/.local/share/android-re-mcp`. Set `ANDROID_RE_MCP_HOME` to move it. The directory is created with owner-only permissions. Per-target notes and captures live inside it. Logs written on the server's behalf go in `logs/` inside that folder unless `ANDROID_RE_MCP_LOG_DIR` points elsewhere.
 
-User settings live in `~/.config/android-re-mcp/config.toml`, or the path in `ANDROID_RE_MCP_CONFIG`. Sections include `[signing]` for keystore paths and passwords, `[frida]` for an endpoint override, `[proxypin]` for its port and token, and `[ui]` for the resident UI service and the optional caution line on screen text. Signing passwords and the ProxyPin token in that file are plain text; keep it readable only by your user. The server warns at startup if the file is group or world readable and holds one of those secrets.
+User settings live in `~/.config/android-re-mcp/config.toml`, or the path in `ANDROID_RE_MCP_CONFIG`. Sections include `[signing]` for keystore paths and passwords, `[frida]` for an endpoint override, `[proxypin]` for its port and token, `[ui]` for the resident UI service and the optional caution line on screen text, and `[tools]` for the opt-in tool `groups` to keep on. Signing passwords and the ProxyPin token in that file are plain text; keep it readable only by your user. The server warns at startup if the file is group or world readable and holds one of those secrets.
 
 Downloaded tools live in `~/tools` by default. Set `ANDROID_RE_MCP_TOOLS_DIR` to use another folder. The server adds common tool subfolders to its PATH lookup.
 
 The most useful environment settings during a session are:
 
 - `ANDROID_RE_MCP_ALLOWED_DIRS`: folders separated by `:` (`;` on Windows) that host file arguments must stay inside. It is empty by default. Set it to the folders you actually use. (`mitm_install_ca`'s `pem_path` is exempt so the mitmproxy CA under `~/.mitmproxy` works, but it still cannot point at protected home files.)
-- `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`. Every listed tool costs context on every turn (about 18,000 tokens for the full list), so hiding groups you never use, such as the DEX surgery or ProxyPin tools, also saves tokens. `scripts/count_tool_tokens.py` shows the cost per tool.
+- `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`. Every listed tool costs context on every turn (about 16,000 tokens for the default list), so hiding tools you never use, such as the DEX surgery or ProxyPin tools, also saves tokens. `scripts/count_tool_tokens.py` shows the cost per tool.
 - `ANDROID_RE_MCP_TOOL_GROUPS`: comma-separated opt-in tool groups to switch on, or `all` (the config file's `[tools] groups` does the same, and this variable wins over it). Tools in a group that is off are not listed and cost no context. The groups are `ui` (the `ui_tap_*` selector taps, `ui_wait_for`, `ui_wait_idle` and `ui_scroll_to`; `adb_ui_dump`, `ui_tap`, `ui_swipe`, `ui_text` and `ui_key` stay in the default set), `vuln` (the OWASP MAS sweep and findings tools) and `device-extra` (scroll, long press, double tap, drag, open a URI, list apps, open the notification shade, hide the keyboard, wake or sleep, `ui_batch`, paged, JSON and WebView-collapsed dumps, annotated or element screenshots and screenshot scaling, which need Pillow, `ui_node_action`/`ui_node_info` through the resident UI service, `ui_find`, and the separate transport tools; it brings `ui` along). `tool_groups` switches them for the current session without a restart.
 - `ANDROID_RE_MCP_MAX_OUTPUT_LINES`: per-call line cap for heavy list output (default 200; 0 disables).
 - `ANDROID_RE_MCP_MAX_FILE_MB` and `ANDROID_RE_MCP_MAX_ENTRY_MB`: input file and zip entry size limits used by the zip and scan tools.
@@ -325,7 +328,7 @@ If `mitm_start` reports that its port is already in use, it includes the stderr 
 
 - Keep `ANDROID_RE_MCP_ALLOWED_DIRS` set to the folders you use for APKs and analysis output.
 - Configure your client to ask for approval before tools that change the device, including `adb_shell`, `adb_shell_start`, `adb_install`, `adb_send_intent`, `adb_app_clear`, `adb_transport`, `frida_spawn`, `mitm_*`, signing tools, UI taps, and `reboot: true` on `mitm_install_ca`. Tools carry MCP read-only and destructive hints, so a client that auto-approves read-only tools still asks for these.
-- `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`, and `ui_tap_*` act on a real screen. `ui_text` can switch the device keyboard to [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) and back, and its clipboard fallback overwrites the clipboard.
+- `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`, `ui_tap_*`, and the `device-extra` gestures, `ui_batch` and `ui_node_action` act on a real screen. `ui_text` can switch the device keyboard to [ADBKeyboard](https://github.com/senzhk/ADBKeyBoard) and back, and its clipboard fallback overwrites the clipboard.
 - `mitm_start` binds to loopback only. Keep the bearer token set if you use SSE on a shared host.
 - Installed and patched apps are modified copies. Keep the originals and note which build you tested.
 - An untrusted APK can contain strings or symbol names intended to steer an assistant. Analyze hostile samples in a disposable environment and keep auto-approval off for tools that touch the device.

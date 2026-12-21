@@ -77,13 +77,32 @@ class _LogcatCapture:
         self._lock = threading.Lock()
         self.started = False
         self.error: Optional[str] = None
+        self.since: Optional[str] = None
+
+    def _device_now(self) -> str:
+        """`-T` value for logcat: the device clock now, else the last line only.
+
+        Without -T, logcat replays the whole buffer first (thousands of lines
+        on a busy phone), which would fill the capture with history.
+        """
+        assert self._prefix is not None
+        try:
+            proc = subprocess.run([*self._prefix, "shell", "date", "+%s"], capture_output=True,
+                                  text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL)
+            epoch = (proc.stdout or "").strip()
+            if proc.returncode == 0 and epoch.isdigit():
+                return f"{epoch}.000"
+        except Exception:  # noqa: BLE001 — fall back to the newest line only
+            pass
+        return "1"
 
     def start_capture(self) -> bool:
         if self._prefix is None:
             self.error = "adb not found on PATH"
             return False
         try:
-            cmd = [*self._prefix, "logcat", *self._filter_text.split()]
+            self.since = self._device_now()
+            cmd = [*self._prefix, "logcat", "-T", self.since, *self._filter_text.split()]
             self._proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -136,6 +155,7 @@ class _LogcatCapture:
         out: dict = {
             "enabled": True,
             "filter": self._filter_text,
+            "since": self.since,
             "started": self.started,
             "lines": shown,
             "total": total,

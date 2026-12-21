@@ -26,6 +26,12 @@ sends one the handler drops.
    flag, cover it in a round-trip or handler test and record it as exempt in
    the passthrough coverage set. Do not let “it is just a path” hide a dropped
    argument.
+5. **Every tool carries MCP `annotations`, and the default set stays a complete
+   workflow.** `test_annotations.py` fails on a tool without them. A heavy or
+   niche extra goes in an opt-in group (`guard.TOOL_GROUPS`, plus a README
+   note); a property that only a group should list goes in
+   `guard.GROUP_PROPERTIES` and `server.GROUP_SCHEMA_EXTRAS`, so the default
+   definition stays unchanged. Recount with `scripts/count_tool_tokens.py`.
 
 ## Workflow
 

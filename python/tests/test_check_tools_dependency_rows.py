@@ -92,3 +92,22 @@ def test_no_hint_points_at_a_setup_script_that_does_not_exist():
     import inspect
 
     assert "setup.sh" not in inspect.getsource(ct)
+
+
+def test_every_extra_library_row_has_an_install_recipe(monkeypatch):
+    """A row whose hint names an android-re-mcp extra can be installed by install_tool.
+
+    Pillow (the [ui] extra) had a check_tools row but no install_tool recipe, so an agent
+    with install_tool on got "no automated recipe" for a library check_tools told it to install.
+    """
+    import importlib.util
+
+    from android_re_mcp.setup import install_tool as it
+
+    # Every library reads as missing, so each row carries the hint it shows a user.
+    monkeypatch.setattr(importlib.util, "find_spec", lambda *_a, **_k: None)
+    rows = ct.check_all_tools(read_only=True)["tools"]
+    extra_rows = [name for name, info in rows.items() if "android-re-mcp[" in (info.get("install_hint") or "")]
+    assert "Pillow" in extra_rows, extra_rows
+    missing = [name for name in extra_rows if name not in it._PIP_TOOLS]
+    assert missing == [], missing

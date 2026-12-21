@@ -69,10 +69,22 @@ case "$*" in
   "dumpsys power") cat "$S/power" ;;
   "cmd statusbar "*) cat "$S/statusbar" 2>/dev/null || : ;;
   "input draganddrop "*) cat "$S/drag" 2>/dev/null || : ;;
+  *"; "*|*" && "*) sh -c "$*" ;;
   *) : ;;
 esac
 """)
         adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+        # The device's `input`, for scripts the fake runs (double tap, held drag):
+        # call n exits with the code in input_rc_<n> (default 0) and prints input_err_<n>.
+        device_input = bin_dir / "input"
+        device_input.write_text(f"""#!/bin/sh
+S="{state}"
+n=$(cat "$S/input_calls" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$S/input_calls"
+[ -f "$S/input_err_$n" ] && cat "$S/input_err_$n" >&2
+[ -f "$S/input_rc_$n" ] && exit $(cat "$S/input_rc_$n")
+exit 0
+""")
+        device_input.chmod(device_input.stat().st_mode | stat.S_IEXEC)
         monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
         return log
 
@@ -156,7 +168,7 @@ def test_long_press_double_tap_and_drag_argv(fake_adb, extra):
     shell = _shell(calls)
     assert shell[0] == ["input", "swipe", "10", "20", "10", "20", "1000"]
     assert shell[1] == ["input", "swipe", "10", "20", "10", "20", "2500"]
-    assert shell[2] == ["input tap 5 6 & sleep 0.1; input tap 5 6; wait"]
+    assert shell[2] == ["input tap 5 6 & p=$!; sleep 0.1; input tap 5 6 || exit $?; wait $p"]
     assert shell[3] == ["input", "draganddrop", "1", "2", "3", "4", "500"]
     assert shell[4] == ["input", "draganddrop", "1", "2", "3", "4", "900"]
 
@@ -662,7 +674,27 @@ def test_drag_hold_presses_first_in_one_shell(fake_adb, extra):
     log = fake_adb(wm_size=WM_SIZE)
     out = extra.ui_drag({"x1": 1, "y1": 2, "x2": 3, "y2": 4, "hold_ms": 250})
     assert out["status"] == "ok" and out["output"]["hold_ms"] == 250
-    assert _shell(_calls(log))[-1] == ["input swipe 1 2 1 2 250; input draganddrop 1 2 3 4 500"]
+    assert _shell(_calls(log))[-1] == ["input swipe 1 2 1 2 250 && input draganddrop 1 2 3 4 500"]
+
+
+@pytest.mark.parametrize("failing_call", [1, 2])
+def test_double_tap_reports_a_failed_tap(fake_adb, extra, failing_call):
+    # A trailing bare `wait` exits 0 whatever the taps did, so a failed tap read as ok.
+    fake_adb(**{f"input_rc_{failing_call}": "1", f"input_err_{failing_call}": "Error: injection failed\n"})
+    out = extra.ui_double_tap({"x": 5, "y": 6})
+    assert out["status"] == "error" and out["reason"] == "adb_input_failed", out
+
+
+def test_double_tap_ok_when_both_taps_succeed(fake_adb, extra):
+    fake_adb()
+    assert extra.ui_double_tap({"x": 5, "y": 6})["status"] == "ok"
+
+
+def test_drag_hold_reports_a_failed_shell(fake_adb, extra):
+    # `input` exits 0 even on an unknown command; a non-zero exit (here: not found) is a failure.
+    fake_adb(input_rc_1="127", input_err_1="/system/bin/sh: input: inaccessible or not found\n")
+    out = extra.ui_drag({"x1": 1, "y1": 2, "x2": 3, "y2": 4, "hold_ms": 250})
+    assert out["status"] == "error" and out["reason"] == "adb_input_failed", out
 
 
 def test_drag_hold_guard(group_on):

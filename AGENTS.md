@@ -8,7 +8,7 @@ An MCP server (PyPI package `android-re-mcp`, source under `python/src/android_r
 
 - `python/src/android_re_mcp/server.py` — `TOOL_SCHEMAS`, `_dispatch`, resources and prompts. Every tool appears in both the schema list and the dispatch table.
 - `python/src/android_re_mcp/handlers/` — the work, one module per family.
-- `python/src/android_re_mcp/guard.py` — argument checks that run before every handler (paths, class names, devices, package names).
+- `python/src/android_re_mcp/guard.py` — argument checks that run before every handler (paths, class names, devices, package names), and the opt-in tool groups (`TOOL_GROUPS`, `GROUP_REQUIRES`, the per-session override `tool_groups` sets).
 - `python/src/android_re_mcp/setup/` — `check_tools.py` (inventory) and `install_tool.py` (SHA-pinned downloads; the pins live in `_PINNED` and the `_*_VERSION` constants).
 - `python/tests/` — hermetic fixtures plus jar/device-gated tests.
 - `README.md` is the public contract (tool table, counts, install claims); `CHANGELOG.md` is the release history. Keep both true.
@@ -55,7 +55,7 @@ python .opencode/skills/android-re-mcp-release-check/scripts/release_check.py --
 
 For any new or changed tool:
 
-1. `TOOL_SCHEMAS` entry and `_dispatch` target (same name).
+1. `TOOL_SCHEMAS` entry with MCP `annotations`, and `_dispatch` target (same name). Default set or opt-in group: the default stays a complete workflow, heavy extras go in `guard.TOOL_GROUPS` (group-only properties of a default tool in `guard.GROUP_PROPERTIES` and `server.GROUP_SCHEMA_EXTRAS`).
 2. A real handler method; required schema keys must match what the handler reads.
 3. Guard coverage for new path/output arguments (`PATH_KEYS`, `WRITE_KEYS`, `OUTPUT_SUFFIXES`) and any new identifier shape.
 4. `check_tools` `used_by` lists for every binary/jar/python dependency.
