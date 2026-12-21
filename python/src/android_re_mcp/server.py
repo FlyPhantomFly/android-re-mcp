@@ -3497,7 +3497,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "ui_drag",
         "description": (
             "Drag from (x1,y1) to (x2,y2) with `input draganddrop` (a long press, "
-            "then the move; Android 8+); `duration_ms` 1-60000, default 500."
+            "then the move; Android 8+); `duration_ms` 1-60000, default 500; "
+            "`hold_ms` 0-1000 adds a same-point press at the start first."
         ),
         "inputSchema": {
             "type": "object",
@@ -3505,6 +3506,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "x1": {"type": "integer"}, "y1": {"type": "integer"},
                 "x2": {"type": "integer"}, "y2": {"type": "integer"},
                 "duration_ms": {"type": "integer", "default": 500},
+                "hold_ms": {"type": "integer", "default": 0},
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
             "required": ["x1", "y1", "x2", "y2"],
@@ -3683,7 +3685,8 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Crop a fresh screenshot to the one element matching text/desc/"
             "resource_id/class_name (ANDed; `exact` default true), visible part "
-            "only, scaled to at most 700 px. `output_path` (.png) optional. Needs Pillow."
+            "only, scaled to at most 700 px; or crop `bounds` ([l,t][r,b]) without a dump. "
+            "`output_path` .jpg (quality 80, the default) or .png. Needs Pillow."
         ),
         "inputSchema": {
             "type": "object",
@@ -3693,7 +3696,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "resource_id": {"type": "string"},
                 "class_name": {"type": "string"},
                 "exact": {"type": "boolean", "default": True},
-                "output_path": {"type": "string", "description": "Local .png path (optional)"},
+                "bounds": {"type": "string", "description": "[left,top][right,bottom] instead of a selector"},
+                "output_path": {"type": "string", "description": "Local .jpg or .png path (optional)"},
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
         },
@@ -3711,7 +3715,8 @@ TOOL_SCHEMAS: list[dict] = [
             "(ANDed, resolved fresh across windows) via performAction: click, "
             "long_click (a refusing node falls back to its clickable ancestor), "
             "focus, scroll_forward, scroll_backward, set_text (`value`) or custom "
-            "(`label`, as ui_node_info lists). Needs [ui] resident_service."
+            "(`label`, as ui_node_info lists). `performed` is the app's answer; "
+            "verify with a dump. Needs [ui] resident_service."
         ),
         "inputSchema": {
             "type": "object",
@@ -4103,16 +4108,30 @@ _BATCH_OUTPUT_MAX = 800
 # What a group adds to a default tool's schema (guard.GROUP_PROPERTIES lists
 # the keys and drops them while the group is off).
 GROUP_SCHEMA_EXTRAS: dict[str, dict] = {
+    "scrcpy_screenshot": {
+        "description": (
+            " `max_size` 320-4096 scales the longer side down (the answer gives the "
+            "coordinate ratio); a .jpg `output_path` saves JPEG at `quality` 1-100 "
+            "(default 90). Needs Pillow."
+        ),
+        "properties": {
+            "max_size": {"type": "integer", "description": "Longest side in pixels"},
+            "quality": {"type": "integer", "description": "JPEG quality, .jpg output only"},
+        },
+    },
     "adb_ui_dump": {
         "description": (
             " Paged or JSON: `format` report/json, `page_size` 50-400 (default "
             "200) and `cursor` (the previous page's next_cursor; a changed "
-            "screen answers stale_snapshot)."
+            "screen answers stale_snapshot). `collapse_web` folds WebView "
+            "subtrees into WebText markdown plus their links and controls "
+            "(needs [ui] resident_service)."
         ),
         "properties": {
             "format": {"type": "string", "enum": ["report", "json"], "default": "report"},
             "page_size": {"type": "integer", "default": 200},
             "cursor": {"type": "string", "description": "next_cursor from the previous page"},
+            "collapse_web": {"type": "boolean", "default": False},
         },
     },
 }

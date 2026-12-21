@@ -1,0 +1,58 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<hierarchy rotation="0" windows="1">
+  <window id="4418" type="APPLICATION" pkg="com.android.htmlviewer" title="Probe" layer="0" active="true" focused="true">
+    <node index="0" text="" class="android.widget.FrameLayout" package="com.android.htmlviewer" content-desc="" bounds="[0,0][1240,2772]">
+      <node index="0" text="" class="android.widget.LinearLayout" package="com.android.htmlviewer" content-desc="" bounds="[0,0][1240,2772]">
+        <node index="0" text="" class="android.widget.FrameLayout" package="com.android.htmlviewer" content-desc="" bounds="[0,0][1240,2772]">
+          <node index="0" text="" class="android.widget.LinearLayout" package="com.android.htmlviewer" content-desc="" resource-id="com.android.htmlviewer:id/action_bar_root" bounds="[0,0][1240,2772]">
+            <node index="0" text="" class="android.widget.FrameLayout" package="com.android.htmlviewer" content-desc="" resource-id="android:id/content" bounds="[0,0][1240,2772]">
+              <node index="0" text="" class="android.view.ViewGroup" package="com.android.htmlviewer" content-desc="" resource-id="com.android.htmlviewer:id/main_page_layout" bounds="[0,0][1240,2772]">
+                <node index="0" text="" class="android.widget.LinearLayout" package="com.android.htmlviewer" content-desc="" resource-id="com.android.htmlviewer:id/appBarLayout" bounds="[0,0][1240,351]">
+                  <node index="0" text="" class="android.view.ViewGroup" package="com.android.htmlviewer" content-desc="" resource-id="com.android.htmlviewer:id/toolbar" bounds="[0,139][1240,349]">
+                    <node index="0" text="" class="android.widget.ImageButton" package="com.android.htmlviewer" content-desc="Navigate up" clickable="true" focusable="true" resource-id="com.android.htmlviewer:id/coui_toolbar_back_view" bounds="[14,174][182,349]" />
+                    <node index="1" text="Probe" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" bounds="[196,217][1216,302]" />
+                    <node index="2" text="" class="androidx.appcompat.widget.LinearLayoutCompat" package="com.android.htmlviewer" content-desc="" resource-id="com.android.htmlviewer:id/coui_toolbar_more_view" bounds="[1216,261][1216,261]" />
+                  </node>
+                  <node index="1" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="" resource-id="com.android.htmlviewer:id/divider_line" bounds="[84,349][1156,351]" />
+                </node>
+                <node index="1" text="" class="android.webkit.WebView" package="com.android.htmlviewer" content-desc="" bounds="[0,351][1240,2618]">
+                  <node index="0" text="" class="android.webkit.WebView" package="com.android.htmlviewer" content-desc="" focusable="true" focused="true" chrome-role="rootWebArea" bounds="[0,351][1241,2618]">
+                    <node index="0" text="Probe heading" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="heading" bounds="[28,424][1214,561]" />
+                    <node index="1" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="" chrome-role="paragraph" bounds="[28,631][1214,767]">
+                      <node index="0" text="First paragraph with " class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[28,631][535,701]" />
+                      <node index="1" text="bold words" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[532,631][829,701]" />
+                      <node index="2" text=" and a " class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[826,631][990,701]" />
+                      <node index="3" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="first link" clickable="true" focusable="true" chrome-role="link" target-url="https://example.com/a" bounds="[987,631][1179,701]">
+                        <node index="0" text="first link" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[987,631][1179,701]" />
+                      </node>
+                      <node index="4" text=" inside." class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[28,697][189,767]" />
+                    </node>
+                    <node index="2" text="" class="android.widget.ListView" package="com.android.htmlviewer" content-desc="" chrome-role="list" bounds="[28,820][1214,956]">
+                      <node index="0" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="" chrome-role="listItem" bounds="[168,820][1214,890]">
+                        <node index="0" text="• " class="android.view.View" package="com.android.htmlviewer" content-desc="" chrome-role="listMarker" bounds="[126,820][147,890]" />
+                        <node index="1" text="Item one" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[168,820][385,890]" />
+                      </node>
+                      <node index="1" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="" chrome-role="listItem" bounds="[168,883][1214,956]">
+                        <node index="0" text="• " class="android.view.View" package="com.android.htmlviewer" content-desc="" chrome-role="listMarker" bounds="[126,883][147,956]" />
+                        <node index="1" text="Item two " class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[168,883][399,956]" />
+                        <node index="2" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="second link" clickable="true" focusable="true" chrome-role="link" target-url="https://example.com/b" bounds="[395,883][675,956]">
+                          <node index="0" text="second link" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="staticText" bounds="[395,883][675,956]" />
+                        </node>
+                      </node>
+                    </node>
+                    <node index="3" text="Press me" class="android.widget.Button" package="com.android.htmlviewer" content-desc="" clickable="true" focusable="true" chrome-role="button" bounds="[28,1019][276,1100]" />
+                    <node index="4" text="" class="android.widget.EditText" package="com.android.htmlviewer" content-desc="" clickable="true" focusable="true" editable="true" chrome-role="textField" bounds="[287,1019][878,1100]" />
+                    <node index="5" text="" class="android.widget.CheckBox" package="com.android.htmlviewer" content-desc="" clickable="true" focusable="true" chrome-role="checkBox" bounds="[899,1016][959,1075]" />
+                    <node index="6" text="" class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="genericContainer" bounds="[28,1163][1214,1163]" />
+                    <node index="7" text="Last paragraph." class="android.widget.TextView" package="com.android.htmlviewer" content-desc="" chrome-role="paragraph" bounds="[28,1219][1214,1289]" />
+                  </node>
+                </node>
+              </node>
+            </node>
+          </node>
+        </node>
+      </node>
+      <node index="1" text="" class="android.view.View" package="com.android.htmlviewer" content-desc="" resource-id="android:id/navigationBarBackground" bounds="[0,2618][1240,2772]" />
+    </node>
+  </window>
+</hierarchy>

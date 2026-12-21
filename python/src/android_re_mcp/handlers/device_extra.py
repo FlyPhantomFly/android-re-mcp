@@ -50,6 +50,7 @@ _MARK_MAX_AREA = 0.6
 _CROP_MAX = 700
 _RED = (230, 30, 30)
 _NODE_ACTION_TIMEOUT_S = 20.0
+_CROP_QUALITY = 80
 _NODE_HTTP_STATUS = {404: "ui_element_not_found", 409: "ui_element_ambiguous", 400: "invalid_argument"}
 
 
@@ -99,6 +100,33 @@ def _run(tool: str, *args: str, serial: Optional[str], timeout: int = 30):
 
 def _ok(tool: str, **output) -> dict:
     return {"status": "ok", "tool": tool, "output": output}
+
+
+def reencode_screenshot(png_bytes: bytes, target: Path, max_size, quality):
+    """Scale (down only) and/or JPEG-encode a captured PNG for scrcpy_screenshot.
+
+    Returns (bytes, extra output fields, error result).
+    """
+    pil = _pillow()
+    if pil is None:
+        return png_bytes, None, _missing_pillow("scrcpy_screenshot")
+    image = pil[0].open(io.BytesIO(png_bytes))
+    image.load()
+    width, height = image.size
+    extra: dict = {}
+    if max_size is not None and max(width, height) > int(max_size):
+        ratio = int(max_size) / max(width, height)
+        image = image.resize((max(1, round(width * ratio)), max(1, round(height * ratio))))
+        extra["image_size"] = list(image.size)
+        extra["coordinates"] = (f"scaled from {width}x{height}: device x = image x * "
+                                f"{width / image.width:.4f}, device y = image y * {height / image.height:.4f}")
+    buffer = io.BytesIO()
+    if target.suffix.lower() in (".jpg", ".jpeg"):
+        image.convert("RGB").save(buffer, format="JPEG", quality=int(quality or 90))
+        extra["note"] = "Open the JPEG to review the current UI state of the device."
+    else:
+        image.save(buffer, format="PNG")
+    return buffer.getvalue(), extra, None
 
 
 class DeviceExtraHandler:
@@ -178,17 +206,31 @@ class DeviceExtraHandler:
         coords = [int(args["x1"]), int(args["y1"]), int(args["x2"]), int(args["y2"])]
         duration = args.get("duration_ms")
         duration = 500 if duration is None else int(duration)
-        result = self.device._input("draganddrop", *map(str, coords), str(duration),
-                                    serial=serial, tool="ui_drag")
-        if result.get("status") != "ok":
-            return result
-        out = result.get("stdout", "")
+        hold = int(args.get("hold_ms") or 0)
+        if hold:
+            # A same-point press at the start first, in the same shell so no
+            # adb round trip separates it from the drag.
+            script = (f"input swipe {coords[0]} {coords[1]} {coords[0]} {coords[1]} {hold}; "
+                      f"input draganddrop {' '.join(map(str, coords))} {duration}")
+            with self.device._sync_ui_lock:
+                proc, error = _run("ui_drag", script, serial=serial, timeout=30 + (hold + duration) // 1000)
+            if error:
+                return error
+            out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            if proc.returncode != 0 and not out:
+                out = f"Error: exited {proc.returncode}"
+        else:
+            result = self.device._input("draganddrop", *map(str, coords), str(duration),
+                                        serial=serial, tool="ui_drag")
+            if result.get("status") != "ok":
+                return result
+            out = result.get("stdout", "")
         if "Unknown command" in out or "Error:" in out:
             return dev._ui_error("ui_drag", f"`input draganddrop` is not supported here: {out[:200]}"
                                  " (needs Android 8 or later); nothing moved",
                                  reason="draganddrop_unsupported")
         return _ok("ui_drag", x1=coords[0], y1=coords[1], x2=coords[2], y2=coords[3],
-                   duration_ms=duration, serial=serial or "(auto)")
+                   duration_ms=duration, hold_ms=hold, serial=serial or "(auto)")
 
     # ── intents and apps ──────────────────────────────────────────────────
 
@@ -366,11 +408,14 @@ class DeviceExtraHandler:
         image.load()
         return image.convert("RGB"), None
 
-    def _save(self, image, output_path: Optional[str], tool: str) -> Path:
-        target = Path(output_path) if output_path else scratch_dir("screenshots") / f"{tool}_{int(time.time())}.png"
+    def _save(self, image, output_path: Optional[str], tool: str, suffix: str = ".png") -> Path:
+        target = Path(output_path) if output_path else scratch_dir("screenshots") / f"{tool}_{int(time.time())}{suffix}"
         target.parent.mkdir(parents=True, exist_ok=True)
         buffer = io.BytesIO()
-        image.save(buffer, format="PNG")
+        if target.suffix.lower() in (".jpg", ".jpeg"):
+            image.save(buffer, format="JPEG", quality=_CROP_QUALITY)
+        else:
+            image.save(buffer, format="PNG")
         self.device._atomic_write(target, buffer.getvalue())
         return target
 
@@ -440,7 +485,7 @@ class DeviceExtraHandler:
         if scale != 1.0:
             out["coordinates"] = (f"the image is scaled by {scale:.4f}; legend centers are device "
                                   f"coordinates, image x,y map to device x/{scale:.4f}, y/{scale:.4f}")
-        return _ok(tool, **out)
+        return _ok(tool, **dev._with_caution(out))
 
     def ui_node_screenshot(self, args: dict) -> dict:
         """Crop a fresh screenshot to one element's visible bounds."""
@@ -453,37 +498,44 @@ class DeviceExtraHandler:
         text, desc = args.get("text"), args.get("desc")
         resource_id, class_name = args.get("resource_id"), args.get("class_name")
         exact = args.get("exact", True) is not False
-        dumped = self.device._dump_ui(serial, tool)
-        if dumped.get("status") != "ok":
-            return dumped
-        nodes = uitree.find_nodes(dumped.get("_tree") or [], text=text, desc=desc,
-                                  resource_id=resource_id, class_name=class_name, exact=exact)
-        if not nodes:
-            return dev._ui_error(tool, "no UI element matches the selector", reason="ui_element_not_found")
-        if len(nodes) > 1:
-            return dev._ui_error(tool, f"{len(nodes)} elements match; narrow the selector",
-                                 reason="ui_element_ambiguous",
-                                 output={"candidates": [n.element() for n in nodes[:5]]})
-        node = nodes[0]
+        bounds_arg = args.get("bounds")
+        node = None
+        if bounds_arg:
+            bounds = uitree.parse_bounds_str(bounds_arg)
+        else:
+            dumped = self.device._dump_ui(serial, tool)
+            if dumped.get("status") != "ok":
+                return dumped
+            nodes = uitree.find_nodes(dumped.get("_tree") or [], text=text, desc=desc,
+                                      resource_id=resource_id, class_name=class_name, exact=exact)
+            if not nodes:
+                return dev._ui_error(tool, "no UI element matches the selector", reason="ui_element_not_found")
+            if len(nodes) > 1:
+                return dev._ui_error(tool, f"{len(nodes)} elements match; narrow the selector",
+                                     reason="ui_element_ambiguous",
+                                     output=dev._with_caution({"candidates": [n.element() for n in nodes[:5]]}))
+            node = nodes[0]
+            bounds = node.bounds
         image, error = self._capture(tool, serial)
         if error:
             return error
         width, height = image.size
-        l, t, r, b = node.bounds
+        l, t, r, b = bounds
         box = (max(l, 0), max(t, 0), min(r, width), min(b, height))
         if box[2] - box[0] < 1 or box[3] - box[1] < 1:
-            return dev._ui_error(tool, f"the element's bounds {list(node.bounds)} are off screen",
+            return dev._ui_error(tool, f"the bounds {list(bounds)} are off screen or empty",
                                  reason="ui_element_bounds_invalid")
         crop = image.crop(box)
         if max(crop.size) > _CROP_MAX:
             ratio = _CROP_MAX / max(crop.size)
             crop = crop.resize((max(1, round(crop.width * ratio)), max(1, round(crop.height * ratio))))
-        target = self._save(crop, args.get("output_path"), tool)
-        out = {"screenshot_path": str(target), "image_size": list(crop.size),
-               "bounds": list(box), "element": node.element()}
-        if box != tuple(node.bounds):
+        target = self._save(crop, args.get("output_path"), tool, suffix=".jpg")
+        out = {"screenshot_path": str(target), "image_size": list(crop.size), "bounds": list(box)}
+        if node is not None:
+            out["element"] = node.element()
+        if box != tuple(bounds):
             out["note"] = "the element extends past the screen edge; only its visible part is shown"
-        return _ok(tool, **out)
+        return _ok(tool, **dev._with_caution(out))
 
     # ── node actions through the resident service (WP12) ─────────────────
 
@@ -526,9 +578,9 @@ class DeviceExtraHandler:
                                  "server so it pushes the current service", reason="resident_outdated")
         if status == 200 and payload.get("status") == "ok":
             payload.pop("status", None)
-            return _ok(tool, **payload)
+            return _ok(tool, **dev._with_caution(payload))
         reason = payload.get("reason") or _NODE_HTTP_STATUS.get(status, "resident_error")
-        extra = {"output": {"candidates": payload["candidates"]}} if "candidates" in payload else {}
+        extra = {"output": dev._with_caution({"candidates": payload["candidates"]})} if "candidates" in payload else {}
         return dev._ui_error(tool, payload.get("error") or reason.replace("_", " "), reason=reason, **extra)
 
     @staticmethod

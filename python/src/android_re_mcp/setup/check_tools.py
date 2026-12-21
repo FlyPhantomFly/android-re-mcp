@@ -651,7 +651,7 @@ def _check_all_tools(read_only: bool) -> dict:
         _check_binary("rg", "--version", hint="Manual install required (ripgrep)",
                       used_by=["search_strings"]),
         _check_python_module("Pillow", "PIL", hint="pip install Pillow (the android-re-mcp[ui] extra)",
-                             used_by=["ui_screenshot_annotated", "ui_node_screenshot"]),
+                             used_by=["ui_screenshot_annotated", "ui_node_screenshot", "scrcpy_screenshot"]),
         _check_python_module("capstone", hint="pip install capstone (the android-re-mcp[native] extra)",
                              used_by=["so_xrefs", "rop_gadgets"]),
         _check_python_module("keystone-engine", "keystone",

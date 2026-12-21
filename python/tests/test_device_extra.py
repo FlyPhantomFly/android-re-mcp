@@ -527,7 +527,7 @@ def test_screenshot_tools_without_pillow_are_missing_tool(shot_adb, extra, monke
     ("ui_screenshot_annotated", {"output_path": "/tmp/x.jpg"}),
     ("ui_node_screenshot", {}),
     ("ui_node_screenshot", {"text": "OK", "exact": "yes"}),
-    ("ui_node_screenshot", {"text": "OK", "output_path": "/tmp/x.jpeg"}),
+    ("ui_node_screenshot", {"text": "OK", "output_path": "/tmp/x.gif"}),
 ])
 def test_screenshot_guard_refusals(group_on, tool, args):
     with pytest.raises(guard.GuardError):
@@ -653,3 +653,90 @@ def test_ui_service_source_guards_the_action_endpoint():
     assert source.index('"/action".equals(path)') > token_check
     assert source.index("requestLine.length() > MAX_REQUEST_LINE") < token_check
     assert 'bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1")' in source
+
+
+# ── work-order gaps: hold_ms, screenshot options, bounds crops, caution ───
+
+def test_drag_hold_presses_first_in_one_shell(fake_adb, extra):
+    log = fake_adb(wm_size=WM_SIZE)
+    out = extra.ui_drag({"x1": 1, "y1": 2, "x2": 3, "y2": 4, "hold_ms": 250})
+    assert out["status"] == "ok" and out["output"]["hold_ms"] == 250
+    assert _shell(_calls(log))[-1] == ["input swipe 1 2 1 2 250; input draganddrop 1 2 3 4 500"]
+
+
+def test_drag_hold_guard(group_on):
+    guard.validate("ui_drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "hold_ms": 1000})
+    with pytest.raises(guard.GuardError):
+        guard.validate("ui_drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "hold_ms": 1001})
+
+
+def test_screenshot_max_size_and_jpeg(shot_adb, tmp_path):
+    from PIL import Image
+
+    shot_adb()
+    target = tmp_path / "small.jpg"
+    out = device_mod.DeviceHandler().scrcpy_screenshot({"output_path": str(target), "max_size": 320,
+                                                        "quality": 60})
+    assert out["status"] == "ok", out
+    assert out["output"]["image_size"] == [160, 320]
+    assert "device x = image x * 1.2500" in out["output"]["coordinates"]
+    image = Image.open(target)
+    assert image.format == "JPEG" and image.size == (160, 320)
+
+
+def test_screenshot_without_the_new_options_is_byte_identical(shot_adb, tmp_path):
+    shot_adb()
+    target = tmp_path / "plain.png"
+    out = device_mod.DeviceHandler().scrcpy_screenshot({"output_path": str(target)})
+    assert out["status"] == "ok" and set(out["output"]) == {"screenshot_path", "size_bytes", "note"}
+    assert target.read_bytes() == (tmp_path / "screen.png").read_bytes()
+
+
+def test_screenshot_options_need_the_group(monkeypatch, tmp_path):
+    monkeypatch.setenv("ANDROID_RE_MCP_ALLOWED_DIRS", str(tmp_path))
+    jpg = str(tmp_path / "a.jpg")
+    # Off: the options are dropped and a .jpg path is refused.
+    assert "max_size" not in guard.validate("scrcpy_screenshot", {"max_size": 500})
+    with pytest.raises(guard.GuardError, match=r"\.png"):
+        guard.validate("scrcpy_screenshot", {"output_path": jpg})
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
+    assert guard.validate("scrcpy_screenshot", {"output_path": jpg, "quality": 80})["quality"] == 80
+    for bad in ({"max_size": 100}, {"quality": 0}, {"quality": 50, "output_path": str(tmp_path / "a.png")}):
+        with pytest.raises(guard.GuardError):
+            guard.validate("scrcpy_screenshot", bad)
+
+
+def test_node_screenshot_by_bounds_skips_the_dump_and_saves_jpeg(shot_adb, extra, tmp_path):
+    from PIL import Image
+
+    shot_adb(xml="not xml at all")  # a dump would fail; bounds must not need one
+    target = tmp_path / "crop.jpg"
+    out = extra.ui_node_screenshot({"bounds": "[10,20][110,70]", "output_path": str(target)})
+    assert out["status"] == "ok", out
+    assert out["output"]["bounds"] == [10, 20, 110, 70] and "element" not in out["output"]
+    assert Image.open(target).format == "JPEG" and Image.open(target).size == (100, 50)
+
+
+def test_node_screenshot_bounds_guard(group_on):
+    guard.validate("ui_node_screenshot", {"bounds": "[0,0][10,10]"})
+    for bad in ({"bounds": "0,0,10,10"}, {"bounds": "[0,0][10,10]", "text": "OK"}, {}):
+        with pytest.raises(guard.GuardError):
+            guard.validate("ui_node_screenshot", bad)
+
+
+def test_caution_reaches_the_node_and_selector_outputs(node_service, extra, monkeypatch):
+    node_service["answer"](200, {"status": "ok", "action": "info", "node": NODE})
+    assert "caution" not in extra.ui_node_info({"text": "x"})["output"]
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_UNTRUSTED_WARNING", "1")
+    assert "untrusted app" in extra.ui_node_info({"text": "x"})["output"]["caution"]
+    node_service["answer"](409, {"status": "error", "reason": "ui_element_ambiguous", "candidates": [NODE]})
+    assert "untrusted app" in extra.ui_node_info({"text": "x"})["output"]["caution"]
+
+
+def test_ui_service_source_climbs_to_an_ancestor_offering_the_action_and_emits_web_roles():
+    from pathlib import Path
+
+    source = (Path(device_mod.__file__).parent.parent / "assets" / "UiDumpService.java").read_text()
+    assert "while (parent != null && !offers(parent, id))" in source
+    assert '"AccessibilityNodeInfo.chromeRole"' in source and '"AccessibilityNodeInfo.targetUrl"' in source
+    assert 'if ("link".equals(role) && target != null' in source

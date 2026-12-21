@@ -38,7 +38,7 @@ OUTPUT_SUFFIXES = {
     "mitm_export_har": {"output_path": {".har", ".json"}},
     "scrcpy_screenshot": {"output_path": {".png"}},
     "ui_screenshot_annotated": {"output_path": {".png"}},
-    "ui_node_screenshot": {"output_path": {".png"}},
+    "ui_node_screenshot": {"output_path": {".png", ".jpg", ".jpeg"}},
     "scrcpy_start": {"record_file": {".mp4", ".mkv"}},
     "dex_convert": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
     "dex_patch": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
@@ -179,9 +179,15 @@ _WARNED_GROUPS: set[str] = set()
 # Properties a group adds to a default tool: listed in its schema and honoured
 # only while the group is on; otherwise dropped like any undeclared argument.
 GROUP_PROPERTIES: dict[str, tuple[str, tuple[str, ...]]] = {
-    "adb_ui_dump": ("device-extra", ("format", "page_size", "cursor")),
+    "adb_ui_dump": ("device-extra", ("format", "page_size", "cursor", "collapse_web")),
+    "scrcpy_screenshot": ("device-extra", ("max_size", "quality")),
+}
+# Output suffixes a group adds to a default tool while it is on.
+GROUP_OUTPUT_SUFFIXES = {
+    "scrcpy_screenshot": ("device-extra", {"output_path": {".jpg", ".jpeg"}}),
 }
 _DUMP_CURSOR = re.compile(r"[0-9a-f]{8}:\d{1,6}")
+_BOUNDS_ARG = re.compile(r"\[\d{1,5},\d{1,5}\]\[\d{1,5},\d{1,5}\]")
 
 
 def _group_properties(tool: str, args: dict) -> dict:
@@ -196,6 +202,14 @@ def _group_properties(tool: str, args: dict) -> dict:
             raise GuardError("'format' must be one of report, json")
         _int_arg(args, "page_size", 50, 400)
         _match(args, "cursor", _DUMP_CURSOR, "a next_cursor from a previous page")
+        _bool_arg(args, "collapse_web")
+    if tool == "scrcpy_screenshot":
+        _int_arg(args, "max_size", 320, 4096)
+        _int_arg(args, "quality", 1, 100)
+        path = args.get("output_path")
+        if (args.get("quality") is not None and isinstance(path, str)
+                and not path.lower().endswith((".jpg", ".jpeg"))):
+            raise GuardError("'quality' applies only to a .jpg/.jpeg output_path")
     return args
 
 
@@ -300,6 +314,9 @@ def check_path(value: Any, key: str, tool: str) -> None:
     if dirs and not any(_inside(resolved, d) for d in dirs):
         raise GuardError(f"'{key}' is outside ANDROID_RE_MCP_ALLOWED_DIRS")
     suffixes = OUTPUT_SUFFIXES.get(tool, {}).get(key)
+    group_spec = GROUP_OUTPUT_SUFFIXES.get(tool)
+    if suffixes and group_spec and group_spec[0] in enabled_groups():
+        suffixes = suffixes | group_spec[1].get(key, set())
     if suffixes and resolved.suffix.lower() not in suffixes:
         raise GuardError(f"'{key}' must end with one of: {', '.join(sorted(suffixes))}")
 
@@ -535,6 +552,7 @@ def validate(tool: str, args: Any) -> dict:
         for key in ("x1", "y1", "x2", "y2"):
             _int_arg(args, key, 0, UI_COORD_MAX, required=True)
         _int_arg(args, "duration_ms", 1, 60000)
+        _int_arg(args, "hold_ms", 0, 1000)
     elif tool == "adb_open_uri":
         _text_arg(args, "uri", required=True, single_line=True)
         if not _URI_SCHEME.match(args["uri"]):
@@ -583,8 +601,13 @@ def validate(tool: str, args: Any) -> dict:
     elif tool == "ui_node_screenshot":
         for key in ("text", "desc", "resource_id", "class_name"):
             _text_arg(args, key, single_line=True)
-        if not any(args.get(k) for k in ("text", "desc", "resource_id", "class_name")):
-            raise GuardError("give at least one of text, desc, resource_id, class_name")
+        selector = any(args.get(k) for k in ("text", "desc", "resource_id", "class_name"))
+        if args.get("bounds") is not None:
+            _match(args, "bounds", _BOUNDS_ARG, "bounds as [left,top][right,bottom]")
+            if selector:
+                raise GuardError("give either 'bounds' or a selector, not both")
+        elif not selector:
+            raise GuardError("give 'bounds' or at least one of text, desc, resource_id, class_name")
         _bool_arg(args, "exact")
     if tool == "ui_scroll_to":
         for key in ("text", "desc", "resource_id", "class_name"):

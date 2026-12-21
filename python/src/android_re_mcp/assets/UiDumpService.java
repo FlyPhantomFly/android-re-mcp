@@ -56,6 +56,9 @@ public final class UiDumpService {
     // /action carries its selector in the query string; cap the request line.
     private static final int MAX_REQUEST_LINE = 4096;
     private static final int MAX_MATCHES = 6;
+    private static final String CHROME_ROLE = "AccessibilityNodeInfo.chromeRole";
+    private static final String CHROME_TARGET_URL = "AccessibilityNodeInfo.targetUrl";
+    private static final int MAX_TARGET_URL = 512;
     private static final String SERVICE_NAME = "android-re-ui-resident";
     private static byte[] token;
     // Window count of the last dump, reported by /health.
@@ -189,7 +192,7 @@ public final class UiDumpService {
         }
         if ("/health".equals(path)) {
             String body = "{\"status\":\"ok\",\"service\":\"" + SERVICE_NAME
-                    + "\",\"version\":3,\"windows\":" + lastWindows
+                    + "\",\"version\":4,\"windows\":" + lastWindows
                     + ",\"pid\":" + android.os.Process.myPid() + "}\n";
             writeResponse(socket, 200, "application/json",
                     body.getBytes(StandardCharsets.UTF_8));
@@ -296,9 +299,10 @@ public final class UiDumpService {
                 performed = node.performAction(id);
                 if (!performed) {
                     // A label inside a clickable row: act on the row.
+                    // Compose containers can offer the action without the
+                    // clickable flag, so the action list counts too.
                     AccessibilityNodeInfo parent = node.getParent();
-                    while (parent != null && !(
-                            "click".equals(action) ? parent.isClickable() : parent.isLongClickable())) {
+                    while (parent != null && !offers(parent, id)) {
                         parent = parent.getParent();
                     }
                     if (parent != null) {
@@ -354,6 +358,18 @@ public final class UiDumpService {
         nodeJson(body, node);
         body.append("}\n");
         return new String[] {"200", body.toString()};
+    }
+
+    private static boolean offers(AccessibilityNodeInfo node, int id) {
+        if (id == AccessibilityNodeInfo.ACTION_CLICK ? node.isClickable() : node.isLongClickable()) {
+            return true;
+        }
+        for (AccessibilityNodeInfo.AccessibilityAction candidate : node.getActionList()) {
+            if (candidate.getId() == id) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void collect(AccessibilityNodeInfo node, String text, String desc,
@@ -635,6 +651,27 @@ public final class UiDumpService {
         if (node.isEditable()) xml.append(" editable=\"true\"");
         if (!node.isEnabled()) xml.append(" enabled=\"false\"");
         if (stale) xml.append(" stale=\"true\"");
+        // Chromium (WebView, Chrome) puts the web role and a link's target in
+        // the node extras; the host uses them to collapse web subtrees.
+        Bundle extras = null;
+        try {
+            extras = node.getExtras();
+        } catch (Exception exc) {
+            extras = null;
+        }
+        if (extras != null && !extras.isEmpty()) {
+            String role = extras.getString(CHROME_ROLE);
+            if (role != null && !role.isEmpty()) {
+                xml.append(" chrome-role=\"").append(attr(role)).append("\"");
+                String target = extras.getString(CHROME_TARGET_URL);
+                if ("link".equals(role) && target != null && !target.isEmpty()) {
+                    if (target.length() > MAX_TARGET_URL) {
+                        target = target.substring(0, MAX_TARGET_URL);
+                    }
+                    xml.append(" target-url=\"").append(attr(target)).append("\"");
+                }
+            }
+        }
         CharSequence hint = null;
         if (Build.VERSION.SDK_INT >= 26) {
             try {

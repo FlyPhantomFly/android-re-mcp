@@ -68,6 +68,7 @@ class UiNode:
         "package", "bounds", "bounds_str", "checkable", "checked", "clickable",
         "enabled", "focusable", "focused", "scrollable", "long_clickable",
         "password", "selected", "editable", "hint", "naf", "stale", "window",
+        "chrome_role", "target_url",
     )
 
     def __init__(self) -> None:
@@ -96,6 +97,8 @@ class UiNode:
         self.naf = False
         self.stale = False
         self.window: Optional[dict] = None
+        self.chrome_role = ""
+        self.target_url = ""
 
     # -- derived views ------------------------------------------------------
 
@@ -227,6 +230,9 @@ def build_nodes(node_el, parent: Optional[UiNode], window: Optional[dict],
     node.hint = attrs.get("hint", "") or ""
     node.naf = attrs.get("Naf", "") == "true"
     node.stale = attrs.get("stale", "") == "true"
+    # Chromium extras, emitted by the resident service (version 4+) only.
+    node.chrome_role = attrs.get("chrome-role", "") or ""
+    node.target_url = attrs.get("target-url", "") or ""
     parsed = parse_bounds_str(attrs.get("bounds"))
     if parsed is not None:
         node.bounds = parsed
@@ -585,3 +591,160 @@ def compose_dead_key(char: str) -> Optional[str]:
     # The rewrite must never create the `%s` two-char sequence that
     # `input text` turns into a space; a combining mark is never "%".
     return _DEAD_KEY_MARKS[code] + base
+
+
+# ── WebView collapsing (WP13, device-extra) ───────────────────────────────
+
+WEB_ROOT_ROLE = "rootWebArea"
+# Chromium roles that run inline with their siblings; every other role is a block.
+_WEB_INLINE_ROLES = frozenset({
+    "staticText", "strong", "emphasis", "mark", "code", "abbr", "time", "superscript",
+    "subscript", "inlineTextBox", "labelText", "image", "generic", "listMarker", "lineBreak",
+})
+_WEB_INTERACTIVE_ROLES = frozenset({
+    "link", "button", "textField", "searchBox", "checkBox", "radioButton", "switch", "slider",
+    "comboBoxGrouping", "comboBoxMenuButton", "textFieldWithComboBox", "popUpButton", "tab",
+    "menuItem", "menuItemCheckBox", "menuItemRadio", "toggleButton", "spinButton",
+})
+_BULLETS = frozenset({"•", "◦", "▪", "▫", "‣", "-", "–", "*"})
+
+
+def web_interactive(node: UiNode) -> bool:
+    """A web node that stays its own element: it takes taps or input."""
+    return node.chrome_role in _WEB_INTERACTIVE_ROLES or node.editable or takes_taps(node)
+
+
+def _has_interactive(node: UiNode) -> bool:
+    return web_interactive(node) or any(_has_interactive(c) for c in node.children)
+
+
+def _web_inline(node: UiNode) -> bool:
+    return node.chrome_role in _WEB_INLINE_ROLES or (not node.chrome_role and not node.children)
+
+
+def _join_web(nodes: list[UiNode], skip_interactive: bool) -> str:
+    """Block children on their own lines, inline runs concatenated."""
+    parts: list[str] = []
+    run = ""
+    for node in nodes:
+        if skip_interactive and web_interactive(node):
+            continue
+        text = _web_text(node, skip_interactive)
+        if not text:
+            continue
+        if _web_inline(node):
+            run += text
+        else:
+            if run.strip():
+                parts.append(run.strip())
+            run = ""
+            parts.append(text)
+    if run.strip():
+        parts.append(run.strip())
+    return "\n".join(parts)
+
+
+def _web_text(node: UiNode, skip_interactive: bool = False) -> str:
+    """Minimal markdown for a web subtree: headings `# `, bullets `- `."""
+    own = node.text or node.desc
+    if node.chrome_role == "listMarker":
+        marker = own.strip()
+        return "- " if marker in _BULLETS else (marker + " " if marker else "")
+    text = _join_web(node.children, skip_interactive) if node.children else ""
+    if own and own.strip() and own.strip() not in text:
+        text = own if not text else (own.strip() + "\n" + text)
+    if not _web_inline(node):
+        text = text.strip()
+        if node.chrome_role == "heading" and text:
+            text = "# " + text.replace("\n", " ")
+    return text
+
+
+def _union_bounds(nodes: list[UiNode]) -> str:
+    boxes = [n.bounds for n in nodes if n.bounds_str]
+    if not boxes:
+        return ""
+    l, t = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    r, b = max(b[2] for b in boxes), max(b[3] for b in boxes)
+    return f"[{l},{t}][{r},{b}]"
+
+
+def _web_text_element(nodes: list[UiNode], out: list[dict]) -> None:
+    text = _join_web(nodes, False).strip()
+    if text:
+        element = {"class": "WebText", "text": text, "bounds": _union_bounds(nodes)}
+        out.append(element)
+
+
+def _collapse_web_children(node: UiNode, out: list[dict], emit_text: bool) -> None:
+    run: list[UiNode] = []
+    for child in node.children:
+        if _has_interactive(child):
+            if emit_text and run:
+                _web_text_element(run, out)
+            run = []
+            _collapse_web_node(child, out, emit_text)
+        else:
+            run.append(child)
+    if emit_text and run:
+        _web_text_element(run, out)
+
+
+def _collapse_web_node(node: UiNode, out: list[dict], emit_text: bool) -> None:
+    if web_interactive(node):
+        element = node.element()
+        own = node.text or node.desc
+        label = _join_web(node.children, True).strip().replace("\n", " ")
+        if label and label != own:
+            element["text"] = f"{node.text} {label}".strip() if node.text else label
+        if node.chrome_role:
+            element["role"] = node.chrome_role
+        if node.target_url:
+            element["href"] = node.target_url
+        out.append(element)
+        # Plain text below is in the label now; nested controls stay separate.
+        _collapse_web_children(node, out, emit_text=False)
+        return
+    if not emit_text:
+        _collapse_web_children(node, out, emit_text=False)
+        return
+    if node.text or node.desc:
+        out.append({"class": "WebText", "text": node.text or node.desc, "bounds": node.bounds_str})
+    _collapse_web_children(node, out, emit_text=True)
+
+
+def collapse_web_elements(roots: list[UiNode]) -> tuple[list[list[dict]], int, int]:
+    """Per-root element lists with every web subtree collapsed.
+
+    Returns (per-root elements, web roots found, web nodes collapsed). Outside
+    web subtrees the elements are exactly the plain dump's. Inside one, every
+    interactive node stays its own element (with `role`, and `href` for
+    links) and takes its plain descendants' text; runs of plain siblings
+    become one `WebText` element of minimal markdown; empty blocks go.
+    Invariants (tested): no text token is dropped (bullet markers become
+    `- `) and no two interactive nodes share an element.
+    """
+    per_root: list[list[dict]] = []
+    web_roots = collapsed = 0
+
+    def walk(node: UiNode, out: list[dict]) -> None:
+        nonlocal web_roots, collapsed
+        if node.chrome_role == WEB_ROOT_ROLE:
+            web_roots += 1
+            before = len(out)
+            if interesting(node):
+                out.append(node.element())
+            _collapse_web_children(node, out, emit_text=True)
+            collapsed += len(iter_nodes(node)) - (len(out) - before)
+            return
+        if interesting(node):
+            out.append(node.element())
+        for child in node.children:
+            walk(child, out)
+
+    for root in roots:
+        elements: list[dict] = []
+        walk(root, elements)
+        per_root.append(elements)
+    return per_root, web_roots, collapsed
+
