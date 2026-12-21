@@ -123,7 +123,7 @@ def test_new_sweep_findings_runtime_supply_tools_over_mcp(tmp_path):
             "package": "com.example.app", "script_name": "storage_monitor", "duration_s": 0})
         return names, added, listed, reported, bad
 
-    names, added, listed, reported, bad = asyncio.run(_session_run(_env(tmp_path), go))
+    names, added, listed, reported, bad = asyncio.run(_session_run(_env(tmp_path, ANDROID_RE_MCP_TOOL_GROUPS="vuln"), go))
     assert {
         "vuln_sweep", "framework_strings", "findings_add", "findings_list",
         "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",

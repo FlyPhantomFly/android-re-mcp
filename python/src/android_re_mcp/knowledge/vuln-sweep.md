@@ -32,7 +32,9 @@ exploitability.
    validity/keys.
 5. `zip_test` — CRC, duplicate entries, bad entries, trailing bytes, archive
    anomalies, fake encryption, `structural_ok`.
-6. Optional baseline: `vuln_sweep` runs the MAS-mapped fast checks with stage
+6. Optional baseline (the sweep, findings, `framework_strings`, `runtime_monitor` and
+   `supply_chain_audit` tools are the opt-in `vuln` tool group: if they are not
+   listed, ask for `ANDROID_RE_MCP_TOOL_GROUPS=vuln`): `vuln_sweep` runs the MAS-mapped fast checks with stage
    statuses, a per-control coverage matrix and fused lead findings (add
    `tier: "deep"` for quark behaviour rules and androguard crypto API usage,
    `sbom_path` for a CycloneDX SBOM, or `record: true` to persist findings);

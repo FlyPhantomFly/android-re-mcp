@@ -3094,6 +3094,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["apk_path"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "framework_strings",
@@ -3129,6 +3135,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -3198,6 +3210,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package", "title"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "findings_list",
@@ -3223,6 +3241,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -3264,6 +3288,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package", "finding_id"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "findings_report",
@@ -3294,6 +3324,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     {
@@ -3330,6 +3366,12 @@ TOOL_SCHEMAS: list[dict] = [
             },
             "required": ["package", "script_name"],
         },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
     },
     {
         "name": "supply_chain_audit",
@@ -3350,6 +3392,12 @@ TOOL_SCHEMAS: list[dict] = [
                 },
             },
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
         },
     },
     # ── Setup ──────────────────────────────────────────────────────────────

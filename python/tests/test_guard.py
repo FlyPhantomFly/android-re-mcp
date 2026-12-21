@@ -170,6 +170,7 @@ def test_zip_path_has_no_output_suffix_rule():
 
 
 def test_new_sweep_paths_and_runtime_arguments_are_guarded(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "vuln")
     work = tmp_path / "work"
     work.mkdir()
     monkeypatch.setenv("ANDROID_RE_MCP_ALLOWED_DIRS", str(work))

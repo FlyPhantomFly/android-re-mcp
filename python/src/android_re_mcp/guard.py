@@ -160,7 +160,12 @@ def _csv(name: str) -> set[str]:
 # Opt-in tool groups: tools that stay out of tools/list (and are refused)
 # unless their group is enabled with ANDROID_RE_MCP_TOOL_GROUPS or the config
 # [tools] groups. A hidden tool costs no context tokens.
-TOOL_GROUPS: dict[str, tuple[str, ...]] = {}
+TOOL_GROUPS: dict[str, tuple[str, ...]] = {
+    # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
+    # thousands of tokens; off by default).
+    "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
+             "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
+}
 
 _WARNED_GROUPS: set[str] = set()
 

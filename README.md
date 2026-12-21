@@ -366,6 +366,8 @@ Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_
 
 #### Sweep, findings and runtime (8)
 
+These are the opt-in `vuln` tool group: they are listed and callable only with `ANDROID_RE_MCP_TOOL_GROUPS=vuln` (or `groups = ["vuln"]` under `[tools]` in config.toml). The `vuln-sweep` prompt and knowledge pack work without them.
+
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `vuln_sweep` | deterministic OWASP MAS sweep over `apk_path`: fast tier checks manifest debuggable/backup/exported components, cleartext traffic and network-security-config trust/pins, secrets fused across `apk_scan_secrets` and `framework_strings`, cleartext URLs, weak-crypto string indicators, native PIE/canary hardening, signature scheme/verification, dangerous permissions and supply-chain inventory; optional `tier` `deep` adds quark behaviour rules and androguard crypto API usage, `sbom_path` adds CycloneDX SBOM vulnerabilities/provenance checks, and `record` merges findings into the findings store. Returns per-stage statuses, a per-control MASVS coverage matrix with reasons, lead findings mapped to MASVS/MASWE/MASTG IDs and explicit limitations; coverage is never implied for missing tools | androguard, apkid, apkleaks, jadx, quark-engine (deep), apksigner, openssl for the full stage set; stages degrade honestly when one is missing |
