@@ -28,7 +28,6 @@ _RASP_SIGNATURES: dict[str, list[str]] = {
     # substring false positives.
     "guardsquare": [
         "libdexguard",
-        "libsgmain",          # Guardsquare SGX
     ],
     "arxan": [
         "libarxan",

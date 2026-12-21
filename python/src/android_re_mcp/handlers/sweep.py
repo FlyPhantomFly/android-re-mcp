@@ -558,10 +558,13 @@ class SweepHandler:
         extras = ctx["outputs"].get("manifest_extras", {}) if self._stage_ok(ctx, "manifest_extras") else {}
         output = {"allow_backup": manifest.get("allow_backup"),
                   "backup_rule_entries": extras.get("backup_rule_entries", [])}
-        if manifest.get("allow_backup"):
+        # absent means true: Android backs an app up unless the manifest says otherwise
+        declared = manifest.get("allow_backup")
+        if declared is not False:
+            state = "=true" if declared else " not set, true by default"
             finding = self._finding(
                 ctx,
-                title="Application backup is allowed (allowBackup=true)",
+                title=f"Application backup is allowed (allowBackup{state})",
                 masvs=["MASVS-STORAGE-2"],
                 maswe=["MASWE-0006"],
                 mastg_tests=["MASTG-TEST-0262"],
@@ -571,7 +574,7 @@ class SweepHandler:
                 impact="Sensitive local data may be extractable from backups or transferred to another device unless excluded by backup rules.",
                 recommendation="Set android:allowBackup=\"false\" or provide restrictive fullBackupContent/dataExtractionRules rules.",
                 evidence=[self._evidence(ctx, "manifest_parse", "AndroidManifest.xml <application>",
-                                         "android:allowBackup=\"true\"")],
+                                         "android:allowBackup=\"true\"" if declared else "android:allowBackup absent")],
             )
             return {"state": "checked", "findings": [finding], "details": output}
         return {"state": "checked", "findings": [], "details": output}
@@ -635,6 +638,12 @@ class SweepHandler:
             details["findings_shown"] = len(findings)
         return {"state": "checked", "findings": findings, "details": details}
 
+    @staticmethod
+    def _cleartext_by_default(ctx: dict) -> bool:
+        manifest = ctx["outputs"].get("manifest", {})
+        target = manifest.get("target_sdk") or manifest.get("min_sdk")
+        return isinstance(target, int) and target < 28
+
     def _eval_cleartext_traffic(self, ctx: dict) -> dict:
         if not self._stage_ok(ctx, "manifest"):
             return {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest"),
@@ -670,6 +679,23 @@ class SweepHandler:
                 evidence=[self._evidence(ctx, "manifest_extras",
                                          "AndroidManifest.xml <application android:usesCleartextTraffic>",
                                          "android:usesCleartextTraffic=\"true\"; networkSecurityConfig absent")],
+            ))
+        elif uses_cleartext is None and not nsc_declared and self._cleartext_by_default(ctx):
+            findings.append(self._finding(
+                ctx,
+                title="Cleartext traffic permitted by default (targetSdkVersion below 28)",
+                masvs=["MASVS-NETWORK-1"],
+                maswe=["MASWE-0026"],
+                mastg_tests=["MASTG-TEST-0235"],
+                severity="medium",
+                confidence="high",
+                description="The app targets API 27 or lower and sets neither android:usesCleartextTraffic nor a networkSecurityConfig, so Android permits cleartext traffic.",
+                impact="Traffic may be sent without TLS protection and observed or modified on the network path.",
+                recommendation="Target API 28 or higher, or set usesCleartextTraffic=\"false\".",
+                evidence=[self._evidence(ctx, "manifest_parse",
+                                         "AndroidManifest.xml <uses-sdk> and <application>",
+                                         "android:usesCleartextTraffic absent; networkSecurityConfig absent; "
+                                         f"targetSdkVersion={ctx['outputs']['manifest'].get('target_sdk')}")],
             ))
         elif uses_cleartext is True and nsc_declared and not nsc_parsed:
             details["note"] = "usesCleartextTraffic=true ignored for evaluation because NSC is declared but unparsed"

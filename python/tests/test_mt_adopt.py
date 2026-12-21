@@ -168,13 +168,14 @@ def test_zip_update_patch_preserves_other_entries(tmp_path):
     apk = _three_entry_zip(tmp_path)
     before = {n: zipfile.ZipFile(apk).read(n) for n in zipfile.ZipFile(apk).namelist()}
     ops = [{"op": "patch", "entry_path": "classes.dex", "byte_offset": 12,
-            "expected_hex": before["classes.dex"][12:20].hex(),
+            "expected_hex": before["classes.dex"][12:16].hex(),
             "replacement_hex": "ffffffff"}]
     result = ApkOpsHandler().zip_update({"apk_path": str(apk), "ops": ops})
-    assert result["status"] == "ok"
+    assert result["status"] == "ok", result
+    assert "errors" not in result["output"]
     after = {n: zipfile.ZipFile(apk).read(n) for n in zipfile.ZipFile(apk).namelist()}
-    assert after["classes.dex"][:12] + b"\xff" * 4 + after["classes.dex"][20:] == \
-        before["classes.dex"][:12] + b"\xff" * 4 + before["classes.dex"][20:]
+    assert after["classes.dex"] == \
+        before["classes.dex"][:12] + b"\xff" * 4 + before["classes.dex"][16:]
     assert after["AndroidManifest.xml"] == before["AndroidManifest.xml"]  # byte-identical
     assert hashlib.sha256(after["res/values/strings.xml"]).hexdigest() == \
         hashlib.sha256(before["res/values/strings.xml"]).hexdigest()  # untouched = identical
@@ -189,7 +190,7 @@ def test_zip_update_patch_expected_mismatch_aborts(tmp_path):
     ops = [{"op": "patch", "entry_path": "classes.dex", "byte_offset": 12,
             "expected_hex": "deadbeef", "replacement_hex": "ffffffff"}]
     result = ApkOpsHandler().zip_update({"apk_path": str(apk), "ops": ops})
-    assert result["status"] == "ok"  # the batch reports; the op failed
+    assert result["status"] == "warning"  # no op was applied
     assert result["output"]["errors"] and "mismatch" in result["output"]["errors"][0]["error"]
     # untouched entries are byte-identical: the patch was not applied
     assert zipfile.ZipFile(apk).read("classes.dex").startswith(b"dex\n035\x00payload")

@@ -18,13 +18,16 @@ import threading
 import time
 from typing import Optional
 
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import AdbResolutionError, find_adb
 from android_re_mcp.frida_scripts.index import get_script_content, list_scripts
 from android_re_mcp.handlers.caps import output_cap
 
 
 def _adb_prefix(serial: Optional[str]) -> Optional[list[str]]:
-    adb = find_cli("adb")
+    try:
+        adb = find_adb()
+    except AdbResolutionError:
+        return None
     if not adb:
         return None
     cmd = [adb]
@@ -169,7 +172,7 @@ class _LogcatCapture:
 
 
 def _run_frida_monitor(package: str, content: str, config: Optional[dict],
-                       duration_s: float) -> dict:
+                       duration_s: float, serial: Optional[str] = None) -> dict:
     """Spawn with Frida, load the built-in script, collect messages, always detach."""
     try:
         frida = importlib.import_module("frida")
@@ -233,7 +236,8 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
         messages.append({"type": kind, "text": text[:4000]})
 
     try:
-        device = _get_frida_device(timeout=10)
+        device = _get_frida_device(timeout=10, **({"serial": serial} if serial else {}))
+        result["device"] = str(getattr(device, "id", "") or "")
         pid = device.spawn([package])
         result["pid"] = pid
         session = device.attach(pid)
@@ -263,7 +267,8 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
                 result["detached"] = True
             except Exception as exc:  # noqa: BLE001
                 result["detach_error"] = str(exc)
-        elif pid is not None and device is not None:
+        # an app that never got resumed would stay frozen on its start screen
+        if pid is not None and device is not None and not result["resumed"]:
             try:
                 device.kill(pid)
             except Exception:  # noqa: BLE001
@@ -342,7 +347,7 @@ class RuntimeMonitorHandler:
             capture = _LogcatCapture(serial, logcat_filter.strip())
             capture.start_capture()
         try:
-            frida_result = _run_frida_monitor(package, content, config, duration)
+            frida_result = _run_frida_monitor(package, content, config, duration, serial)
         except Exception as exc:  # noqa: BLE001 — never leak a session/capture on an exception
             frida_result = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
         logcat = capture.stop_capture() if capture is not None else {
@@ -431,6 +436,7 @@ class RuntimeMonitorHandler:
                 "frida": {
                     "version": frida_result.get("frida_version"),
                     "endpoint": endpoint,
+                    "device": frida_result.get("device"),
                     "pid": frida_result.get("pid"),
                     "attached": frida_result.get("attached"),
                     "resumed": frida_result.get("resumed"),

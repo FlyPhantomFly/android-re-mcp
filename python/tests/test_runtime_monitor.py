@@ -52,8 +52,8 @@ def test_runtime_monitor_success_orchestrates_state_logcat_and_observations(monk
                                              "selinux": "Enforcing", "sdk": "36"})
     monkeypatch.setattr(runtime_mod, "_LogcatCapture", FakeLogcat)
 
-    def fake_frida(package, content, config, duration_s):
-        captured.update(package=package, content=content, config=config, duration_s=duration_s)
+    def fake_frida(package, content, config, duration_s, serial=None):
+        captured.update(serial=serial, package=package, content=content, config=config, duration_s=duration_s)
         return _ok_frida()
 
     monkeypatch.setattr(runtime_mod, "_run_frida_monitor", fake_frida)
@@ -164,7 +164,7 @@ def test_runtime_monitor_validation_and_unknown_script():
 
 
 def test_collect_device_state_parses_and_degrades(monkeypatch):
-    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: "/fake/adb" if name == "adb" else None)
+    monkeypatch.setattr(runtime_mod, "find_adb", lambda: "/fake/adb")
 
     class Proc:
         returncode = 0
@@ -179,10 +179,10 @@ def test_collect_device_state_parses_and_degrades(monkeypatch):
         "sdk": "36", "model": "CPH2487",
     }
 
-    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: None)
+    monkeypatch.setattr(runtime_mod, "find_adb", lambda: None)
     assert _collect_device_state()["available"] is False
 
-    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: "/fake/adb")
+    monkeypatch.setattr(runtime_mod, "find_adb", lambda: "/fake/adb")
 
     def timeout(*a, **k):
         raise runtime_mod.subprocess.TimeoutExpired(["adb"], 1)
@@ -193,7 +193,7 @@ def test_collect_device_state_parses_and_degrades(monkeypatch):
 
 
 def test_logcat_capture_reads_caps_and_stops(monkeypatch):
-    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: "/fake/adb")
+    monkeypatch.setattr(runtime_mod, "find_adb", lambda: "/fake/adb")
     monkeypatch.setenv("ANDROID_RE_MCP_MAX_OUTPUT_LINES", "1")
 
     class FakeStdout(list):
@@ -222,7 +222,7 @@ def test_logcat_capture_reads_caps_and_stops(monkeypatch):
     assert out["lines"] == ["line1"]
     assert out["total"] == 2 and out["truncated"] is True
 
-    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: None)
+    monkeypatch.setattr(runtime_mod, "find_adb", lambda: None)
     failed = _LogcatCapture(None, "*:V")
     assert failed.start_capture() is False
     assert failed.stop_capture()["started"] is False
@@ -232,7 +232,7 @@ def test_logcat_capture_reads_caps_and_stops(monkeypatch):
 def test_logcat_capture_starts_at_the_run_not_the_buffer(monkeypatch, date_out, since):
     # Without -T, `adb logcat` replays the whole buffer first (14,494 lines in 2 s on an
     # Android 16 phone), filling the 5000-line capture with history before the run.
-    monkeypatch.setattr(runtime_mod, "find_cli", lambda name: "/fake/adb")
+    monkeypatch.setattr(runtime_mod, "find_adb", lambda: "/fake/adb")
     seen = {}
 
     class FakeProc:
@@ -334,7 +334,7 @@ def _fake_frida_env(monkeypatch, result_box):
     monkeypatch.setattr(runtime_mod, "importlib",
                         types.SimpleNamespace(import_module=lambda name: fake_frida))
     from android_re_mcp.handlers import dynamic as dynamic_mod
-    monkeypatch.setattr(dynamic_mod, "_get_frida_device", lambda timeout=10: device)
+    monkeypatch.setattr(dynamic_mod, "_get_frida_device", lambda timeout=10, serial=None: device)
     return device
 
 
@@ -365,7 +365,7 @@ def test_run_frida_monitor_error_paths_clean_up(monkeypatch):
     failed2 = _run_frida_monitor("com.example.app", "x", None, 0.05)
     assert failed2["status"] == "error" and "script load failed" in failed2["error"]
     assert box2["session_detached"] is True
-    assert device2.killed == []
+    assert device2.killed == [42]  # it was never resumed: left alive it would stay frozen
 
     monkeypatch.setattr(runtime_mod, "importlib",
                         types.SimpleNamespace(import_module=lambda name: (_ for _ in ()).throw(ImportError("no frida"))))

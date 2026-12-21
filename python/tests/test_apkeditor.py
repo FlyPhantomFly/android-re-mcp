@@ -335,7 +335,7 @@ def test_aapt2_badging_parses(jar, inputs, monkeypatch):
     def fake_aapt2(cmd, **kwargs):
         return type("P", (), {"returncode": 0,
                               "stdout": ("package: name='com.example.notes' "
-                                         "versionCode='23' versionName='2.3.1'"),
+                                         "versionCode='23' versionName='2.3.1 beta 4'"),
                               "stderr": ""})
 
     monkeypatch.setattr(mod.subprocess, "run", fake_aapt2)
@@ -343,7 +343,7 @@ def test_aapt2_badging_parses(jar, inputs, monkeypatch):
         {"input_path": str(inputs["bundle"]), "output_apk": str(inputs["tmp"] / "m.apk")})
     assert out["status"] == "ok", out
     assert out["output"]["manifest"] == {"package": "com.example.notes",
-                                         "version_code": "23", "version_name": "2.3.1"}
+                                         "version_code": "23", "version_name": "2.3.1 beta 4"}
     assert out["output"]["verification"] == {"aapt2": "ok"}
 
 

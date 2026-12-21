@@ -25,7 +25,6 @@ import subprocess
 import threading
 import time
 import weakref
-import zipfile
 from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import AsyncIterator, Optional
@@ -41,7 +40,7 @@ from android_re_mcp.guard import (
     is_mdns_address as guard_is_mdns_address, ui_key_name,
 )
 from android_re_mcp.keycodes import KEYCODE_NAMES
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb
+from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, open_apk
 from android_re_mcp.handlers import uitree
 from android_re_mcp.handlers.caps import output_cap
 from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
@@ -51,7 +50,7 @@ from android_re_mcp.clitools import (
     find_adb,
     find_cli,
 )
-from android_re_mcp.paths import scratch_dir
+from android_re_mcp.paths import artifact_key, scratch_dir
 
 _TIMEOUT = 120
 # `adb connect` to an unreachable host otherwise blocks until _TIMEOUT, and
@@ -889,7 +888,9 @@ def _parse_ui_xml(xml_text: str, tool: str) -> tuple[dict, "uitree.UiNode | None
             "raw": xml_text[:2000],
         }, None)
 
-    hierarchy = root if root.tag == "hierarchy" else (root.find("hierarchy") or root)
+    hierarchy = root if root.tag == "hierarchy" else root.find("hierarchy")
+    if hierarchy is None:
+        hierarchy = root
     rotation = hierarchy.get("rotation")
 
     windows_meta: list[dict] = []
@@ -1233,7 +1234,7 @@ class DeviceHandler:
 
     def _shell_prune_finished(self) -> None:
         finished = sorted(
-            (jid for jid, job in self._shell_jobs.items()
+            (jid for jid, job in list(self._shell_jobs.items())
              if job["state"] != "running"),
             key=lambda jid: self._shell_jobs[jid]["started"],
         )
@@ -1388,8 +1389,7 @@ class DeviceHandler:
     def _shell_list(self, args: dict) -> dict:  # noqa: ARG002
         """adb_shell_output without a process_id: every kept job."""
         jobs = []
-        for process_id in sorted(self._shell_jobs):
-            job = self._shell_jobs[process_id]
+        for process_id, job in sorted(list(self._shell_jobs.items())):
             entry = {
                 "process_id": process_id,
                 "command": job["command"],
@@ -1847,7 +1847,7 @@ class DeviceHandler:
         filter_str = args.get("filter", "*:V")
         serial = args.get("serial")
 
-        cmd = [find_cli("adb") or "adb"]
+        cmd = [_adb_bin()]
         if serial:
             cmd += ["-s", serial]
         cmd += ["logcat", *filter_str.split()]
@@ -2268,7 +2268,9 @@ class DeviceHandler:
             "assets/index.bundle",
         ]
         try:
-            with zipfile.ZipFile(str(apk_path)) as zf:
+            # one folder per APK, so two apps' bundles do not overwrite each other
+            out_dir = scratch_dir("hermes") / artifact_key(str(apk_path))
+            with open_apk(apk_path) as zf:
                 names = zf.namelist()
                 # Explicit candidates first
                 for candidate in bundle_candidates:
@@ -2276,7 +2278,8 @@ class DeviceHandler:
                         data = _read_entry(zf, zf.getinfo(candidate), entry_cap_mb())
                         if data is None:
                             continue
-                        dst = scratch_dir("hermes") / Path(candidate).name
+                        out_dir.mkdir(parents=True, exist_ok=True)
+                        dst = out_dir / Path(candidate).name
                         dst.write_bytes(data)
                         return dst
                 # Fallback: any .bundle or .hbc in assets
@@ -2287,7 +2290,8 @@ class DeviceHandler:
                         data = _read_entry(zf, zf.getinfo(name), entry_cap_mb())
                         if data is None:
                             continue
-                        dst = scratch_dir("hermes") / Path(name).name
+                        out_dir.mkdir(parents=True, exist_ok=True)
+                        dst = out_dir / Path(name).name
                         dst.write_bytes(data)
                         return dst
         except Exception:  # noqa: BLE001
@@ -2489,6 +2493,21 @@ class DeviceHandler:
         return None, notes
 
     @staticmethod
+    def _physical_display(serial: Optional[str], display_id: int) -> int:
+        """The id `screencap -d` wants for Android's logical *display_id*.
+
+        screencap takes SurfaceFlinger's physical id (a 64-bit number), which
+        `cmd display get-displays` gives as `uniqueId "local:<id>"` next to the
+        logical one. An id it does not list is passed on unchanged.
+        """
+        try:
+            proc = _adb("shell", "cmd", "display", "get-displays", serial=serial, timeout=15)
+        except Exception:  # noqa: BLE001 - screencap reports the bad id itself
+            return display_id
+        match = re.search(rf'(?m)^Display id {display_id}\b[^\n]*?uniqueId "local:(\d+)"', str(proc.stdout or ""))
+        return int(match.group(1)) if match else display_id
+
+    @staticmethod
     def _atomic_write(target: Path, data: bytes) -> None:
         """Write ``data`` to ``target`` atomically (mobile-mcp pattern).
 
@@ -2530,8 +2549,9 @@ class DeviceHandler:
         Args:
             output_path:  local path to save PNG (optional, defaults to a private scratch folder)
             serial:       device serial (optional)
-            display_id:   capture a specific display (0-1000; auto-selects the
-                          first ON display on multi-display devices when omitted)
+            display_id:   capture a specific display: Android's display id (0 is the
+                          built-in screen) or a SurfaceFlinger id; auto-selects the
+                          first ON display on multi-display devices when omitted
         """
         if not _check_adb():
             return _missing_adb()
@@ -2550,23 +2570,26 @@ class DeviceHandler:
         serial = args.get("serial", "")
         display_id = args.get("display_id")
         display_note = ""
-        cmd = [find_cli("adb") or "adb"]
+        cmd = [_adb_bin()]
         if serial:
             cmd += ["-s", serial]
         if display_id is not None:
-            parsed, error = _parse_int_arg(display_id, "display_id", 0, 1000)
+            parsed, error = _parse_int_arg(display_id, "display_id", 0, 2**64 - 1)
             if error:
                 return _ui_error("scrcpy_screenshot", error, reason="invalid_argument")
-            cmd += ["exec-out", "screencap", "-d", str(parsed), "-p"]
-            display_note = f"capturing display {parsed} (-d)"
+            physical = self._physical_display(serial, parsed)
+            cmd += ["exec-out", "screencap", "-d", str(physical), "-p"]
+            display_note = f"capturing display {parsed} (-d)" if physical == parsed else \
+                f"capturing display {parsed} (-d {physical})"
         else:
             auto_display, auto_notes = self._pick_display(serial)
             if auto_display is not None:
                 cmd += ["exec-out", "screencap", "-d", str(auto_display), "-p"]
                 display_note = f"auto-selected display {auto_display} (-d)"
-            elif auto_notes:
-                display_note = auto_notes[0]
-            cmd += ["exec-out", "screencap", "-p"]
+            else:
+                if auto_notes:
+                    display_note = auto_notes[0]
+                cmd += ["exec-out", "screencap", "-p"]
 
         try:
             result = subprocess.run(cmd, capture_output=True, timeout=15, stdin=subprocess.DEVNULL)
@@ -3492,17 +3515,35 @@ class DeviceHandler:
         self._screen_cache[key] = (now, info)
         return info
 
-    def _screen_rect(self, serial: Optional[str]) -> "tuple[int, int, int, int] | None":
-        """(0, 0, W, H) from the cached screen info, for visibility checks."""
+    def _screen_rect(self, serial: Optional[str],
+                     rotation: object = None) -> "tuple[int, int, int, int] | None":
+        """(0, 0, W, H) for visibility checks, W and H as the screen is held now.
+
+        `wm size` always answers for the natural orientation; *rotation* is the
+        dump's 0-3, and an odd one swaps the sides.
+        """
         info = self._screen_info(serial)
         if not info:
             return None
         size = info.split(" ")[0]
         width, _, height = size.partition("x")
         try:
-            return (0, 0, int(width), int(height))
+            w, h = int(width), int(height)
         except ValueError:
             return None
+        return (0, 0, h, w) if str(rotation) in ("1", "3") else (0, 0, w, h)
+
+    def _display_rotation(self, serial: Optional[str]) -> "int | None":
+        """The current rotation (0-3) without a UI dump, None when unreadable."""
+        try:
+            proc = _adb("shell", "dumpsys", "window", "displays", serial=serial, timeout=10)
+        except Exception:  # noqa: BLE001 - callers fall back to the natural orientation
+            return None
+        match = re.search(r"\bmCurrentRotation=(?:ROTATION_)?(\d+)", proc.stdout or "")
+        if not match:
+            return None
+        value = int(match.group(1))
+        return value // 90 if value >= 90 else value
 
     def _input(self, *tokens: str, serial: Optional[str], tool: str) -> dict:
         """Run `adb shell input <tokens>` and normalise failures."""
@@ -4326,6 +4367,18 @@ class DeviceHandler:
         return ("shell", "am", "broadcast", "-a", _ADBKEYBOARD_INPUT_ACTION,
                 "--es", "msg", _sh_quote(text))
 
+    @staticmethod
+    def _partial_text_error(text: str, typed: int, failure: str, warnings: list[str]) -> dict:
+        """ADBKeyboard stopped part-way. Another route would type the start twice."""
+        output = {"typed_chars": typed, "total_chars": len(text)}
+        if warnings:
+            output["warning"] = " ".join(warnings)
+        return _ui_error(
+            "ui_text",
+            f"ADBKeyboard typed about {typed} of {len(text)} characters, then failed: {failure}. "
+            "Check the field with a fresh dump, then send only the rest (reason=partial_text)",
+            reason="partial_text", output=output)
+
     def _adbkeyboard_type_sync(self, text: str, serial: Optional[str]) -> dict:
         if not _check_adb():
             return _missing_adb()
@@ -4341,6 +4394,7 @@ class DeviceHandler:
             failure = ""
             warnings: list[str] = []
             chunks_sent = 0
+            typed = 0  # characters the field already has
             try:
                 if was_disabled:
                     ok, detail = self._adbkeyboard_enable_sync(serial, component)
@@ -4367,6 +4421,7 @@ class DeviceHandler:
                             if result.get("status") != "ok":
                                 failure = result.get("error") or "keyevent failed"
                                 break
+                            typed += 1
                             continue
                         for chunk in _broadcast_chunks(value):
                             chunks_sent += 1
@@ -4385,6 +4440,7 @@ class DeviceHandler:
                                     or "broadcast produced no 'Broadcast completed' result"
                                 )
                                 break
+                            typed += len(chunk)
                         if failure:
                             break
             except subprocess.TimeoutExpired:
@@ -4398,6 +4454,8 @@ class DeviceHandler:
                 )
                 if restore_warning:
                     warnings.append(restore_warning)
+            if failure and typed:
+                return self._partial_text_error(text, typed, failure, warnings)
             if failure:
                 result = self._clipboard_type_sync(
                     text, serial, adbkeyboard_available=True,
@@ -4433,6 +4491,7 @@ class DeviceHandler:
             failure = ""
             warnings: list[str] = []
             chunks_sent = 0
+            typed = 0  # characters the field already has
             cancelled = False
             try:
                 if was_disabled:
@@ -4461,6 +4520,7 @@ class DeviceHandler:
                             if result.get("status") != "ok":
                                 failure = result.get("error") or "keyevent failed"
                                 break
+                            typed += 1
                             continue
                         for chunk in _broadcast_chunks(value):
                             chunks_sent += 1
@@ -4477,6 +4537,7 @@ class DeviceHandler:
                                     or "broadcast produced no 'Broadcast completed' result"
                                 )
                                 break
+                            typed += len(chunk)
                         if failure:
                             break
             except asyncio.CancelledError:
@@ -4502,6 +4563,8 @@ class DeviceHandler:
                     )
                     if restore_warning:
                         warnings.append(restore_warning)
+            if failure and typed:
+                return self._partial_text_error(text, typed, failure, warnings)
             if failure:
                 result = await self._clipboard_type_async(
                     text, serial, adbkeyboard_available=True,
@@ -5181,7 +5244,7 @@ class DeviceHandler:
         if dumped.get("status") != "ok":
             return dumped
         tree = dumped.get("_tree") or []
-        screen = self._screen_rect(serial) if visible_only else None
+        screen = self._screen_rect(serial, dumped.get("rotation")) if visible_only else None
         nodes = uitree.find_nodes(
             tree, text=text, desc=desc, resource_id=resource_id,
             class_name=class_name, exact=exact,
@@ -5536,7 +5599,8 @@ class DeviceHandler:
                 component = line
                 break
         if component:
-            proc = _adb("shell", "am", "start", "-n", component,
+            # quoted for the device shell: a nested class name holds a `$`
+            proc = _adb("shell", "am", "start", "-n", _sh_quote(component),
                         serial=serial, timeout=30)
             combined = (proc.stdout or "") + (proc.stderr or "")
             if proc.returncode == 0 and not any(
@@ -5725,7 +5789,6 @@ class DeviceHandler:
 
         start = time.monotonic()
         deadline = start + timeout_s
-        screen = self._screen_rect(serial)
         previous_fingerprint: "tuple[int, ...] | None" = None
         scrolls = 0
         last_error: "str | None" = None
@@ -5760,6 +5823,7 @@ class DeviceHandler:
                 time.sleep(0.2)
                 continue
             tree = dumped.get("_tree") or []
+            screen = self._screen_rect(serial, dumped.get("rotation"))
             nodes = uitree.find_nodes(
                 tree, text=text, desc=desc, resource_id=resource_id,
                 class_name=class_name, exact=exact,
@@ -5840,7 +5904,11 @@ class DeviceHandler:
                     output={"scrolls": scrolls},
                 )
             previous_fingerprint = fingerprint
-            if not self._swipe_container(direction, container, serial):
+            swiped = self._swipe_container(direction, container, serial)
+            if isinstance(swiped, dict):  # adb refused the swipe: its own error, not a geometry one
+                swiped["output"] = {**(swiped.get("output") or {}), "scrolls": scrolls}
+                return swiped
+            if not swiped:
                 return _ui_error(
                     "ui_scroll_to",
                     "the container's bounds are too small to scroll "
@@ -5884,12 +5952,13 @@ class DeviceHandler:
         return scrollables[0]
 
     def _swipe_container(self, direction: str, container: "uitree.UiNode",
-                         serial: Optional[str]) -> bool:
+                         serial: Optional[str]) -> "bool | dict":
         """One swipe inside the container (WP11 geometry).
 
         Distance = 75% of the container's cross dimension from the centre,
         so both endpoints sit 12.5% from the edges — the 10% inset the
-        recipe asks for, without a second computation.
+        recipe asks for, without a second computation. False means the container
+        is too small; a swipe that adb refused comes back as its error result.
         """
         l, t, r, b = container.bounds
         width = r - l
@@ -5911,7 +5980,7 @@ class DeviceHandler:
             return False
         result = self._input("swipe", *argv, "350", serial=serial,
                              tool="ui_scroll_to")
-        return result.get("status") == "ok"
+        return True if result.get("status") == "ok" else result
 
     async def ui_wait_idle_async(self, args: dict) -> dict:
         """Async MCP path for ui_wait_idle (awaitable dumps, same deadlines)."""

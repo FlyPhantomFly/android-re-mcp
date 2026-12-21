@@ -43,14 +43,14 @@ _GOOGLE_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("Google API Key", re.compile(r"AIza[0-9A-Za-z\-_]{35}"), "HIGH"),
     (
         "Firebase Realtime DB URL",
-        re.compile(r"https://[a-z0-9][a-z0-9\-]{1,61}(?:-default-rtdb)?\.firebaseio\.com"),
+        re.compile(r"https://[a-z0-9][a-z0-9\-]{1,61}\.(?:firebaseio\.com|[a-z0-9\-]+\.firebasedatabase\.app)"),
         "HIGH",
     ),
-    ("Firebase Storage Bucket", re.compile(r"[a-z0-9][a-z0-9\-]{3,62}\.appspot\.com"), "MEDIUM"),
+    ("Firebase Storage Bucket", re.compile(r"[a-z0-9][a-z0-9\-]{3,62}\.(?:appspot\.com|firebasestorage\.app)"), "MEDIUM"),
     ("GCP Storage URL", re.compile(r"https://storage\.googleapis\.com/[a-z0-9\-._/]{3,}"), "MEDIUM"),
     (
         "Google OAuth Client ID",
-        re.compile(r"[0-9]{12}-[a-z0-9]{32}\.apps\.googleusercontent\.com"),
+        re.compile(r"[0-9]{6,14}-[a-z0-9]{32}\.apps\.googleusercontent\.com"),
         "MEDIUM",
     ),
 ]

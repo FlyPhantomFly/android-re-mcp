@@ -26,7 +26,7 @@ from android_re_mcp.clitools import find_cli, resolve_il2cpp_dumper
 from android_re_mcp.handlers.apkscan import open_apk, read_file_capped
 from android_re_mcp.guard import SYMBOL_PATTERN
 from android_re_mcp.handlers.apkscan import entry_cap_mb, read_entry_ex, skip_reason_text
-from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
 from android_re_mcp.paths import artifact_key, scratch_dir, tools_dir
 
@@ -622,6 +622,19 @@ class NativeHandler:
             "total_exports": total,
             "exports": all_results,
         }
+        cap = output_cap()
+        if cap > 0 and total > cap:  # one cap for the whole answer, spent library by library
+            shown: dict[str, list[dict]] = {}
+            left = cap
+            for lib, exports in all_results.items():
+                shown[lib] = exports[:left]
+                left -= len(shown[lib])
+            out["exports"] = shown
+            out["shown"] = cap
+            out["truncated"] = True
+            out["exports_per_lib"] = {lib: len(exports) for lib, exports in all_results.items()}
+            out["hint"] = (f"{total - cap} more omitted. pass one library as so_path, or raise "
+                           "ANDROID_RE_MCP_MAX_OUTPUT_LINES")
         if not_elf:
             out["not_elf"] = not_elf
         if skipped:
@@ -838,26 +851,38 @@ class NativeHandler:
         else:
             r2_cmds = f"aaa; pd {n_instructions} @ {seek}; pif @ {seek}"
 
-        try:
-            proc = subprocess.run(
-                ["r2", "-q", "-N", "-c", r2_cmds, str(so_path)],  # -N: no user rc files
+        def run_r2(commands: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                # -N: no user rc files; no colour codes in the text
+                [find_cli("r2") or "r2", "-q", "-N", "-e", "scr.color=0", "-c", commands, str(so_path)],
                 capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
-                       stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL,
             )
-            if proc.returncode != 0 and not proc.stdout:
-                return {"status": "error", "tool": "native_disasm",
-                        "error": proc.stderr or "r2 returned no output"}
 
-            return {
-                "status": "ok",
-                "tool": "native_disasm",
-                "output": {
-                    "so_path": so_path,
-                    "target": target,
-                    "mode": mode,
-                    "disassembly": proc.stdout,
-                },
-            }
+        try:
+            note = None
+            proc = run_r2(r2_cmds)
+            if mode == "pseudocode" and not proc.stdout.strip() and "r2ghidra" in proc.stderr:
+                proc = run_r2(f"aaa; pdc @ {seek}")
+                note = ("radare2's own pdc output: the r2ghidra plugin, which gives better pseudocode, "
+                        "is not installed (r2pm -ci r2ghidra)")
+            text = proc.stdout
+            # r2 exits 0 for a target it cannot resolve: an unknown symbol prints nothing, an
+            # address outside the file prints rows of ff bytes.
+            rows = [line for line in text.splitlines() if line.strip()]
+            if not rows or all(line.split()[-1] in ("invalid", "unaligned") for line in rows):
+                complaints = [line.strip() for line in proc.stderr.splitlines()
+                              if line.startswith("ERROR") and "entrypoint" not in line]
+                return {"status": "error", "tool": "native_disasm",
+                        "error": f"r2 found no code at '{target}'"
+                                 + (f" ({'; '.join(complaints)[:300]})" if complaints else ""),
+                        "hint": "list the symbols with native_exports; an import is imp.<name>, and an "
+                                "unnamed function needs its 0x address"}
+
+            output = {"so_path": so_path, "target": target, "mode": mode, "disassembly": text}
+            if note:
+                output["note"] = note
+            return {"status": "ok", "tool": "native_disasm", "output": output}
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "native_disasm",
                     "error": "r2 timed out after 300s"}

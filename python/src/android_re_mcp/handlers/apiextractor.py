@@ -81,6 +81,20 @@ def _collect_const_string_urls(
             by_host.setdefault(host, set()).add(url)
 
 
+def _postman_url(endpoint: str) -> dict:
+    """Postman's URL object. Retrofit paths are usually relative without a leading slash
+    (``@GET("users/{id}")``), and an absolute URL replaces the base URL altogether."""
+    if re.match(r"https?://", endpoint, re.IGNORECASE):
+        try:
+            parts = urlsplit(endpoint)
+        except ValueError:  # malformed IPv6 literal
+            return {"raw": endpoint}
+        return {"raw": endpoint, "protocol": parts.scheme, "host": [parts.netloc],
+                "path": [p for p in parts.path.split("/") if p]}
+    return {"raw": "{{base_url}}/" + endpoint.lstrip("/"), "host": ["{{base_url}}"],
+            "path": [p for p in endpoint.split("/") if p]}
+
+
 class ApiExtractorHandler:
     """Stateless Retrofit/OkHttp endpoint extraction."""
 
@@ -190,11 +204,7 @@ class ApiExtractorHandler:
                     "request": {
                         "method": a["method"],
                         "header": [],
-                        "url": {
-                            "raw": "{{base_url}}" + a["endpoint"],
-                            "host": ["{{base_url}}"],
-                            "path": [p for p in a["endpoint"].split("/") if p],
-                        },
+                        "url": _postman_url(a["endpoint"]),
                     },
                 }
                 for a in annotations

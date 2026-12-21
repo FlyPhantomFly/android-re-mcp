@@ -154,8 +154,17 @@ def _secret_delta(
     return new_only, changed, old_only
 
 
-def _truthy(value: object) -> bool:
-    return str(value).strip().lower() == "true"
+def _truthy(value: object, default: bool = False) -> bool:
+    """A manifest flag's effective value: Android's *default* when the attribute is absent."""
+    return default if value is None else str(value).strip().lower() == "true"
+
+
+def _cleartext_default(apk) -> bool:
+    """usesCleartextTraffic is true unless set, for apps that target API 27 or lower."""
+    try:
+        return int(apk.get_target_sdk_version() or apk.get_min_sdk_version() or 1) < 28
+    except (TypeError, ValueError):
+        return False
 
 
 def _manifest_facts(apk_path: str) -> dict | None:
@@ -189,8 +198,9 @@ def _manifest_facts(apk_path: str) -> dict | None:
             "min_sdk": str(apk.get_min_sdk_version() or "") or None,
             "target_sdk": str(apk.get_target_sdk_version() or "") or None,
             "debuggable": _truthy(apk.get_attribute_value("application", "debuggable")),
-            "allow_backup": _truthy(apk.get_attribute_value("application", "allowBackup")),
-            "cleartext": _truthy(apk.get_attribute_value("application", "usesCleartextTraffic")),
+            "allow_backup": _truthy(apk.get_attribute_value("application", "allowBackup"), default=True),
+            "cleartext": _truthy(apk.get_attribute_value("application", "usesCleartextTraffic"),
+                                 default=_cleartext_default(apk)),
             "permissions": sorted(p for p in apk.get_permissions() if p),
             "exported_components": sorted(exported),
         }
@@ -211,7 +221,11 @@ class ApkDiffHandler:
 
         try:
             old_zip = _open_zip(old_path)
-            new_zip = _open_zip(new_path)
+            try:
+                new_zip = _open_zip(new_path)
+            except BaseException:
+                old_zip.close()
+                raise
         except (PayloadTooLarge, zipfile.BadZipFile, OSError) as exc:
             return {"status": "error", "tool": "apk_diff", "error": str(exc)}
 

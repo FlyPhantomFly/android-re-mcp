@@ -113,8 +113,18 @@ def _fake_clock(monkeypatch):
     def sleep(seconds):
         clock["t"] += seconds
 
-    monkeypatch.setattr(device_mod.time, "monotonic", lambda: clock["t"])
-    monkeypatch.setattr(device_mod.time, "sleep", sleep)
+    class FakeTime:
+        """Only the device module sees it: subprocess polls a child with the real
+        time.sleep, and a process-wide fake let that loop run the clock out under load."""
+
+        monotonic = staticmethod(lambda: clock["t"])
+
+        def __getattr__(self, name):
+            return getattr(time, name)
+
+    fake = FakeTime()
+    fake.sleep = sleep
+    monkeypatch.setattr(device_mod, "time", fake)
     return clock
 
 

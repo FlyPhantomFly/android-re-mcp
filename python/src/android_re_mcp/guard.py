@@ -166,14 +166,14 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     # UI convenience layer over the default dump/tap/swipe/text/key loop:
     # selector taps, waits, scroll-to (about 1,550 tokens).
     "ui": ("ui_tap_text", "ui_tap_id", "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to"),
-    # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
-    # thousands of tokens; off by default).
     # Convenience device tools an existing tool or an adb_shell recipe covers.
     "device-extra": ("ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag", "adb_open_uri",
                      "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch",
                      "ui_screenshot_annotated", "ui_node_screenshot", "ui_node_action",
                      "ui_node_info", "ui_find", "adb_connect", "adb_disconnect", "adb_mdns_connect",
                      "adb_switch_transport"),
+    # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
+    # thousands of tokens; off by default).
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
 }

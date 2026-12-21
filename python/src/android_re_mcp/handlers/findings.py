@@ -20,6 +20,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from android_re_mcp import __version__
 from android_re_mcp.handlers.mas_standards import (
@@ -302,7 +303,7 @@ def _sarif_report(package: str, findings: list[dict]) -> dict:
             }
             if evidence.get("artifact"):
                 entry["physicalLocation"] = {
-                    "artifactLocation": {"uri": str(evidence["artifact"])},
+                    "artifactLocation": {"uri": quote(str(evidence["artifact"]), safe="/:")},
                 }
             locations.append(entry)
             break

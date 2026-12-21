@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Optional
 
 from android_re_mcp.clitools import find_cli
+from android_re_mcp.handlers.apkops import _coerce_int
 from android_re_mcp.paths import captures_dir
 
 logger = logging.getLogger(__name__)
@@ -154,6 +155,25 @@ def _pem_ders(data: bytes) -> list[bytes]:
     return ders
 
 
+# Shared by the two capture readers: a capture that is still being written, or whose proxy was killed, can end
+# in half a flow. Everything before it is good, so it is returned and the cut is reported. A file with no
+# readable flow at all is still an error.
+_FLOW_READER = (
+    "read_error = None\n"
+    "def read_flows(fh):\n"
+    "    global read_error\n"
+    "    n = 0\n"
+    "    try:\n"
+    "        for flow in mio.FlowReader(fh).stream():\n"
+    "            n += 1\n"
+    "            yield flow\n"
+    "    except Exception as exc:\n"
+    "        if not n: raise\n"
+    "        read_error = f'the capture stops being readable after {n} flow(s) ({type(exc).__name__}): '\\\n"
+    "                     'it is still being written, or it was cut short'\n"
+)
+
+
 def _host_port_open(host: str, port: int, timeout: float = 1.5) -> tuple[bool, str]:
     import socket
     try:
@@ -281,6 +301,7 @@ class NetworkHandler:
     def __init__(self) -> None:
         self._mitm_proc: Optional[subprocess.Popen] = None
         self._mitm_capture_path: Optional[str] = None
+        self._mitm_port: Optional[int] = None
 
     # ── mitm_start ─────────────────────────────────────────────────────────
 
@@ -292,7 +313,12 @@ class NetworkHandler:
             return {
                 "status": "ok",
                 "tool": "mitmproxy",
-                "output": {"message": "mitmproxy already running", "pid": self._mitm_proc.pid},
+                "output": {
+                    "message": "mitmproxy already running",
+                    "pid": self._mitm_proc.pid,
+                    "port": self._mitm_port,
+                    "capture_path": self._mitm_capture_path,
+                },
             }
 
         port = int(args.get("port", 8080))
@@ -301,6 +327,7 @@ class NetworkHandler:
         # previous capture file
         capture_path = str(capture_dir / f"capture_{time.time_ns()}.mitm")
         self._mitm_capture_path = capture_path
+        self._mitm_port = port
 
         try:
             err_file = capture_dir / "mitm.err"
@@ -892,7 +919,7 @@ class NetworkHandler:
 
         filter_url = args.get("filter_url", "")
         filter_method = (args.get("filter_method", "") or "").upper()
-        max_flows = int(args.get("max_flows", 50))
+        max_flows = _coerce_int(args.get("max_flows"), 50, lo=1, hi=100_000)
 
         # Use mitmdump --script to export flows as JSON
         # the filters run INSIDE the reader (1.10.0 serialized every flow —
@@ -904,8 +931,9 @@ class NetworkHandler:
             "filter_method = sys.argv[3].upper()\n"
             "flows = []\n"
             "total = 0\n"
+            + _FLOW_READER +
             "with open(sys.argv[1], 'rb') as fh:\n"
-            "    for f in mio.FlowReader(fh).stream():\n"
+            "    for f in read_flows(fh):\n"
             "        if not isinstance(f, http.HTTPFlow): continue\n"
             "        total += 1\n"
             "        if filter_url and filter_url not in f.request.pretty_url.lower(): continue\n"
@@ -920,7 +948,7 @@ class NetworkHandler:
             "            'response_body': (f.response.get_text(strict=False) or '')[:2000] if f.response else '',\n"
             "        }\n"
             "        flows.append(entry)\n"
-            "print(json.dumps({'total': total, 'flows': flows}))\n"
+            "print(json.dumps({'total': total, 'flows': flows, 'read_error': read_error}))\n"
         )
 
         try:
@@ -937,19 +965,22 @@ class NetworkHandler:
             parsed = _json.loads(proc.stdout)
             total_flows: int = parsed["total"]
             filtered: list[dict] = parsed["flows"]
+            read_error = parsed.get("read_error")
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "mitm_read_flows", "error": str(exc)}
 
-        return {
-            "status": "ok",
-            "tool": "mitm_read_flows",
-            "output": {
-                "capture_path": capture_path,
-                "total_flows": total_flows,
-                "filtered_flows": len(filtered),
-                "flows": filtered[:max_flows],
-            },
+        output = {
+            "capture_path": capture_path,
+            "total_flows": total_flows,
+            "filtered_flows": len(filtered),
+            "flows": filtered[:max_flows],
         }
+        if read_error:
+            output["read_error"] = read_error
+        if len(filtered) > max_flows:
+            output["truncated"] = True
+            output["hint"] = "raise max_flows, or narrow with filter_url or filter_method"
+        return {"status": "ok", "tool": "mitm_read_flows", "output": output}
 
     # ── mitm_export_har — Gap #4 ──────────────────────────────────────────
 
@@ -1011,8 +1042,9 @@ class NetworkHandler:
             "entries = []\n"
             "no_response = 0\n"
             "truncated = 0\n"
+            + _FLOW_READER +
             "with open(sys.argv[1], 'rb') as fh:\n"
-            "    for f in mio.FlowReader(fh).stream():\n"
+            "    for f in read_flows(fh):\n"
             "        if not isinstance(f, http.HTTPFlow): continue\n"
             "        if not f.response:\n"
             "            # a flow that never got a response (pin failures, resets)\n"
@@ -1033,8 +1065,8 @@ class NetworkHandler:
             "                'queryString': [],\n"
             "                'cookies': [],\n"
             "                'headersSize': -1,\n"
-            "                'bodySize': len(f.request.content),\n"
-            "                'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': req_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(req_text) > 4000 else ''} if f.request.content else None,\n"
+            "                'bodySize': len(f.request.raw_content or b''),\n"
+            "                'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': req_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(req_text) > 4000 else ''} if f.request.raw_content else None,\n"
             "            },\n"
             "            'response': {\n"
             "                'status': f.response.status_code,\n"
@@ -1042,10 +1074,10 @@ class NetworkHandler:
             "                'httpVersion': 'HTTP/1.1',\n"
             "                'headers': [{'name': k, 'value': v} for k, v in f.response.headers.items()],\n"
             "                'cookies': [],\n"
-            "                'content': {'size': len(f.response.content), 'mimeType': f.response.headers.get('content-type',''), 'text': resp_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(resp_text) > 4000 else ''},\n"
+            "                'content': {'size': len(f.response.get_content(strict=False) or b''), 'mimeType': f.response.headers.get('content-type',''), 'text': resp_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(resp_text) > 4000 else ''},\n"
             "                'redirectURL': '',\n"
             "                'headersSize': -1,\n"
-            "                'bodySize': len(f.response.content),\n"
+            "                'bodySize': len(f.response.raw_content or b''),\n"
             "            },\n"
             "            'time': 0,\n"
             "            'cache': {},\n"
@@ -1053,7 +1085,7 @@ class NetworkHandler:
             "        })\n"
             "har = {'log': {'version': '1.2', 'creator': {'name': 'android-re-mcp', 'version': '1'}, 'entries': entries}}\n"
             "with open(sys.argv[2], 'w') as out: json.dump(har, out, indent=2)\n"
-            "print(json.dumps({'flows': len(entries), 'no_response': no_response, 'truncated_bodies': truncated}))\n"
+            "print(json.dumps({'flows': len(entries), 'no_response': no_response, 'truncated_bodies': truncated, 'read_error': read_error}))\n"
         )
 
         try:
@@ -1084,8 +1116,9 @@ class NetworkHandler:
                     "flows": stats.get("flows"),
                     **({"no_response_flows": stats["no_response"]}
                        if stats.get("no_response") else {}),
+                    **({"read_error": stats["read_error"]} if stats.get("read_error") else {}),
                     **({"truncated_bodies": stats["truncated_bodies"],
-                        "note": "bodies longer than 4000 chars are truncated in the HAR text; "
+                        "truncation_note": "bodies longer than 4000 chars are truncated in the HAR text; "
                                 "content.size still reports the full length"}
                        if stats.get("truncated_bodies") else {}),
                     "message": proc2.stdout.strip(),

@@ -170,3 +170,10 @@ def test_hluda_start_command_binds_loopback_only(push_env):
     cmd = out["output"]["start_command"]
     assert "-l 127.0.0.1:27043" in cmd
     assert "0.0.0.0" not in cmd
+
+
+def test_the_returned_commands_name_the_device(push_env):
+    (push_env["tools"] / "frida-server-16.1.11-android-arm64").write_bytes(b"\x7fELF64")
+    out = DynamicHandler().frida_server_push({"abi": "arm64", "serial": "dev1"})["output"]
+    assert out["start_command"].startswith("adb -s dev1 shell ")
+    assert out["adb_forward"].startswith("adb -s dev1 forward ")

@@ -69,7 +69,7 @@ def _text_lines(data: bytes, limit: int) -> list[str]:
     out: list[str] = []
     for line in text.splitlines():
         if line.strip():
-            out.append(line.strip()[:4000])
+            out.append(line.strip())  # whole: minified JS and JSON are one line of megabytes
             if len(out) >= limit:
                 break
     return out
@@ -188,25 +188,26 @@ class _Collector:
                 else:
                     self.truncated = True
         for name, rx, maswe, mastg in _CRYPTO_PATTERNS:
-            hit = rx.search(value)
-            if not hit:
-                continue
-            raw = value[:200]
-            self.crypto_total += 1
-            key = (name, raw, source)
-            if key in self.crypto_seen:
-                continue
-            self.crypto_seen.add(key)
-            if len(self.crypto_hits) < _MAX_MATCHES:
-                self.crypto_hits.append({
-                    "pattern": name,
-                    "value": raw,
-                    "source": source,
-                    "maswe": maswe,
-                    "mastg_tests": [mastg] if mastg else [],
-                })
-            else:
-                self.truncated = True
+            # a short string is one hit; in a long one (a minified bundle) each match gets its surroundings
+            whole = len(value) <= 200
+            for hit in rx.finditer(value):
+                raw = value if whole else value[max(0, hit.start() - 80):hit.end() + 80][:200]
+                self.crypto_total += 1
+                key = (name, raw, source)
+                if key not in self.crypto_seen:
+                    self.crypto_seen.add(key)
+                    if len(self.crypto_hits) < _MAX_MATCHES:
+                        self.crypto_hits.append({
+                            "pattern": name,
+                            "value": raw,
+                            "source": source,
+                            "maswe": maswe,
+                            "mastg_tests": [mastg] if mastg else [],
+                        })
+                    else:
+                        self.truncated = True
+                if whole:
+                    break
         if self.custom is not None:
             for hit in self.custom.finditer(value):
                 raw = (hit.group(0) or "").strip()
@@ -245,7 +246,7 @@ class FrameworkStringsHandler:
 
     def framework_strings(self, args: dict) -> dict:
         apk_path = args.get("apk_path", "")
-        abi = args.get("abi", "arm64-v8a")
+        abi = args.get("abi") or "arm64-v8a"
         min_len = args.get("min_len", _DEFAULT_MIN_LEN)
         decoded_dir = args.get("decoded_dir")
         custom_pattern = args.get("pattern")
@@ -288,6 +289,16 @@ class FrameworkStringsHandler:
                 entries = zf.namelist()
                 cap = entry_cap_mb()
                 frameworks = _framework_guess(entries)
+                shipped = {name.split("/")[1] for name in entries
+                           if name.startswith("lib/") and name.endswith(".so") and name.count("/") == 2}
+                if shipped and abi_dir not in shipped:
+                    fallback = next((a for a in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if a in shipped), None)
+                    listed = ", ".join(sorted(shipped))
+                    if args.get("abi") or fallback is None:
+                        notes.append(f"the APK has no lib/{abi_dir} (it ships {listed}), so no native library was scanned")
+                    else:
+                        notes.append(f"the APK has no lib/{abi_dir} (it ships {listed}); scanned {fallback} instead")
+                        abi = abi_dir = fallback
                 for info in zf.infolist():
                     name = info.filename
                     if name.endswith("/"):
@@ -329,18 +340,20 @@ class FrameworkStringsHandler:
                             "il2cpp_metadata": "printable_ascii+utf16le_heuristic",
                             "native": "printable_ascii_heuristic",
                             "js_bundle": "printable_ascii_heuristic",
-                        }[layer]
+                        }[layer] if mode != "text" else "text_utf8"
                     else:
                         method = "text_utf8"
                     collector.add_source(name, layer, method, values, scanned, truncated=truncated)
                 if decoded_root is not None:
+                    decoded_sources = 0  # its own budget: an APK with 200 text assets must not use it up
                     for path in sorted(decoded_root.rglob("*")):
                         if not path.is_file() or path.suffix.lower() not in _DECODED_SUFFIXES:
                             continue
-                        if len(collector.sources) >= _MAX_SOURCES and collector.sources_total >= _MAX_SOURCES:
-                            notes.append(f"decoded_dir scan stopped after {_MAX_SOURCES} sources")
+                        if decoded_sources >= _MAX_SOURCES:
+                            notes.append(f"decoded_dir scan stopped after {_MAX_SOURCES} files")
                             collector.truncated = True
                             break
+                        decoded_sources += 1
                         try:
                             raw = path.read_bytes()[:_MAX_SOURCE_BYTES]
                         except OSError as exc:

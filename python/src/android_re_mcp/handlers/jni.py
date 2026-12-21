@@ -42,7 +42,12 @@ from android_re_mcp.paths import scratch_dir
 _NATIVE_FLAG = 0x100
 _MAX_CANDIDATES = 16
 _ROWS_SHOWN = 64
-_DESCRIPTOR = re.compile(r"^\((?:\[*[ZBCSIJFD]|\[*[L^][^;]*;?)*\)\S+$")
+# Each parameter can match one way only: the earlier form let `L` runs split in
+# exponentially many ways, so one odd string in .data hung the scan.
+_DESCRIPTOR = re.compile(r"\((?:\[*(?:[ZBCSIJFD]|L[^;()\[\s]+;))*\)(?:V|\[*(?:[ZBCSIJFD]|L[^;()\[\s]+;))\Z")
+# Longest name or signature read from a table row; a signature with many class
+# parameters passes 128 bytes easily.
+_MAX_JNI_STRING = 4096
 
 _ESCAPES = {"_": "_1", ";": "_2", "[": "_3", "$": "_00024"}
 
@@ -511,8 +516,8 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                     name_ptr, sig_ptr, fn_ptr = (t["value"] for t in triple)
                     if not name_ptr or not sig_ptr:
                         continue
-                    name_blob = read_at(name_ptr, 128)
-                    sig_blob = read_at(sig_ptr, 128)
+                    name_blob = read_at(name_ptr, _MAX_JNI_STRING)
+                    sig_blob = read_at(sig_ptr, _MAX_JNI_STRING)
                     try:
                         name = name_blob.split(b"\x00", 1)[0].decode("utf-8") if name_blob else None
                         sig = sig_blob.split(b"\x00", 1)[0].decode("utf-8") if sig_blob else None

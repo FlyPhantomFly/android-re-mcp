@@ -32,6 +32,7 @@ def test_every_external_tool_fixture_carries_provenance():
         "apksigner_tampered_verbose.txt",
         "apkleaks_notesdemo.json",
         "notesdemo_apktool_decode.tar.gz",
+        "r8_inline_mapping.txt",
         "proc_net_tcp.txt",
         "proc_net_tcp6.txt",
         "adb_reverse_list.txt",

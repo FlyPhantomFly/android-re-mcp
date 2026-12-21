@@ -103,6 +103,14 @@ def _flag(name: str, value: object) -> str:
     return f"{name}={value}"
 
 
+_JAVA_LITERALS = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])+\'|/\*.*?\*/|//.*')
+
+
+def _strip_java_literals(line: str) -> str:
+    """*line* without string and char literals and comments, so their braces do not count."""
+    return _JAVA_LITERALS.sub(lambda m: " " if m.group(0).startswith("/") else '""', line)
+
+
 class DexHandler:
     """Stateless dex surgery over the dexfile-cli jar (asyncio.to_thread pool)."""
 
@@ -943,12 +951,15 @@ class DexHandler:
 
         text = source_file.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
-        total = len(lines)
+        file_lines = len(lines)
+        declared: list[int] = []
         if method:
-            lines = self._extract_method(lines, method)
-            if lines is None:
+            declared = self._method_declarations(lines, method)
+            if not declared:
                 return {"status": "error", "tool": "dex_read_pseudocode",
-                        "error": f"method '{method}' not found in '{class_name}' (brace-matched slice)"}
+                        "error": f"method '{method}' not found in '{class_name}' (no declaration in the pseudocode)"}
+            lines = self._extract_method(lines, declared[0])
+        total = len(lines)
 
         offset = _coerce_int(args.get("offset_lines"), 0, lo=0, hi=2**31 - 1)
         max_lines = _coerce_int(args.get("max_lines"), 400, lo=1, hi=2000)
@@ -961,6 +972,12 @@ class DexHandler:
                      "note": "jadx pseudocode from the incremental single-class cache"}
         if method:
             out["method"] = method
+            out["file_lines"] = file_lines
+            out["method_line"] = declared[0] + 1
+            if len(declared) > 1:
+                out["other_overloads_at_lines"] = [i + 1 for i in declared[1:]]
+                out["overloads_hint"] = ("only the first overload is shown; read the others without "
+                                         "method, using offset_lines")
         if offset + len(window) < total:
             out["truncated"] = True
             out["hint"] = f"offset_lines={offset + len(window)} for the next page"
@@ -993,21 +1010,43 @@ class DexHandler:
             return False
 
     @staticmethod
-    def _extract_method(lines: list[str], method: str) -> list[str] | None:
-        """Brace-matched slice of one method from Java pseudocode."""
-        start = None
+    def _method_declarations(lines: list[str], method: str) -> list[int]:
+        """Indexes of the lines that declare *method* (jadx puts a declaration on one line).
+
+        A call (`super.foo(x);`, `return foo(x);`, `if (foo()) {`) names the method too and often
+        comes first in the file, so only a line shaped like a declaration counts.
+        """
+        declaration = re.compile(
+            rf"^\s*(?P<head>(?:[\w$@.<>\[\],?&]+\s+)*){re.escape(method)}\s*\(.*(?P<end>[{{;]|\}})\s*$")
+        is_constructor = re.search(rf"\b(?:class|enum|record)\s+{re.escape(method)}\b", "\n".join(lines)) is not None
+        found = []
         for i, line in enumerate(lines):
-            if re.search(rf"\b{re.escape(method)}\s*\(", line):
-                start = i
-                break
-        if start is None:
-            return None
+            code = _strip_java_literals(line)
+            match = declaration.match(code)
+            if match is None:
+                continue
+            head = match.group("head").split()
+            if not head and not is_constructor:
+                continue  # `foo(new Runnable() {` is a call; only a constructor has nothing in front
+            if head and head[0] in ("return", "new", "throw", "else", "case", "assert", "do"):
+                continue
+            # without a body it is an abstract, native or interface method, which has at least a return type
+            if match.group("end") == ";" and not head:
+                continue
+            found.append(i)
+        return found
+
+    @staticmethod
+    def _extract_method(lines: list[str], start: int) -> list[str]:
+        """Brace-matched slice of the method declared on line *start* (string literals ignored)."""
+        if _strip_java_literals(lines[start]).rstrip().endswith(";"):
+            return [lines[start]]
         depth = 0
         started = False
         out = []
         for j in range(start, len(lines)):
             out.append(lines[j])
-            for ch in lines[j]:
+            for ch in _strip_java_literals(lines[j]):
                 if ch == "{":
                     depth += 1
                     started = True

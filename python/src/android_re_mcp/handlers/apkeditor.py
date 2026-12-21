@@ -29,6 +29,7 @@ Contract (verified against the released 1.4.9 jar, 2026-12-01):
 from __future__ import annotations
 
 import hashlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -339,14 +340,12 @@ class ApkEditorHandler:
         manifest: dict[str, Any] = {}
         for line in (proc.stdout or "").splitlines():
             if line.startswith("package:"):
-                parts = line.split()
-                for part in parts[1:]:
-                    if part.startswith("name="):
-                        manifest["package"] = part[5:].strip("'")
-                    elif part.startswith("versionCode="):
-                        manifest["version_code"] = part[12:].strip("'")
-                    elif part.startswith("versionName="):
-                        manifest["version_name"] = part[12:].strip("'")
+                # values are quoted and may hold spaces (versionName='1.2 beta 3')
+                for name, key in (("name", "package"), ("versionCode", "version_code"),
+                                  ("versionName", "version_name")):
+                    match = re.search(rf"(?:^|\s){name}='([^']*)'", line)
+                    if match:
+                        manifest[key] = match.group(1)
                 break
         return manifest, {"aapt2": "ok"}, warnings
 

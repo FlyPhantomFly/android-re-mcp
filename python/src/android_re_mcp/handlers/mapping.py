@@ -94,7 +94,7 @@ def _split_args(args: str) -> list[str]:
 
 class MethodRecord:
     __slots__ = ("ret", "name", "args", "line_start", "line_end", "obfuscated",
-                 "line_no", "obfuscated_range")
+                 "line_no", "obfuscated_range", "inlined")
 
     def __init__(self, ret: str, name: str, args: str, line_start: Optional[str],
                  line_end: Optional[str], obfuscated: str, line_no: int,
@@ -107,6 +107,7 @@ class MethodRecord:
         self.obfuscated = obfuscated
         self.line_no = line_no
         self.obfuscated_range = obfuscated_range
+        self.inlined: list[str] = []  # methods whose code R8 inlined here, innermost first
 
     @property
     def descriptor(self) -> str:
@@ -127,7 +128,8 @@ class MethodRecord:
                     "original_end_line": int(self.line_end)}
                    if self.line_start and self.line_end else {}),
                 **({"obfuscated_range": self.obfuscated_range}
-                   if self.obfuscated_range else {})}
+                   if self.obfuscated_range else {}),
+                **({"inlined_here": self.inlined[:_MAX_CANDIDATES]} if self.inlined else {})}
 
 
 class FieldRecord:
@@ -247,6 +249,14 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
                                   method_match.group(3), method_match.group(4),
                                   method_match.group(5), method_match.group(6), line_no,
                                   frames.rstrip(":") or None)
+            # Lines that repeat one obfuscated range are an inline stack: only the last is the method that
+            # exists in the DEX, the ones above it are methods whose code was inlined into it.
+            previous = current.methods[-1] if current.methods else None
+            if (previous is not None and record.obfuscated_range
+                    and previous.obfuscated == record.obfuscated
+                    and previous.obfuscated_range == record.obfuscated_range):
+                current.methods.pop()
+                record.inlined = [*previous.inlined, f"{previous.ret} {previous.name}({previous.args})"]
             current.methods.append(record)
             continue
         field_match = _FIELD_LINE.match(member_line)

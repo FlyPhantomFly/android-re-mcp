@@ -169,10 +169,10 @@ def _load_so(args: dict, tool: str, abi_default: str = "arm64-v8a") -> tuple[str
     else:
         return {"status": "error", "tool": tool, "error": "provide either so_path or apk_path."}
     try:
-        from android_re_mcp.handlers.apkscan import read_file_capped
+        from android_re_mcp.handlers.apkscan import PayloadTooLarge, read_file_capped
 
         return path.name, read_file_capped(path), path, extracted_from_apk
-    except OSError as exc:
+    except (OSError, PayloadTooLarge) as exc:
         return {"status": "error", "tool": tool, "error": str(exc)}
 
 
@@ -326,6 +326,8 @@ def _is_branch(machine: int, insn: dict) -> bool:
     mnem = insn["mnemonic"]
     if mnem in _BRANCH_MNEMONICS or mnem.startswith("j"):
         return True
+    if machine == 183:  # capstone prints conditional branches as b.eq, b.ne ...
+        return mnem.startswith("b.")
     if machine == 40:  # bne, bleq, blx ... are not in the generic set
         return bool(_ARM_BRANCH.fullmatch(mnem)) or _is_terminator(machine, insn)
     return False
@@ -333,7 +335,7 @@ def _is_branch(machine: int, insn: dict) -> bool:
 
 _BRANCH_MNEMONICS = {
     "b", "bl", "br", "blr", "cbz", "cbnz", "tbz", "tbnz", "ret",
-    "jmp", "call", "loop", "jrcxz", "jge", "jle", "jg", "jl", "je", "jne",
+    "jmp", "call", "loop", "loope", "loopne", "jrcxz", "jge", "jle", "jg", "jl", "je", "jne",
     "ja", "jae", "jb", "jbe", "js", "jns", "jo", "jno", "jp", "jnp",
 }
 
@@ -520,7 +522,7 @@ class SoSecHandler:
             for _prev, insn, ahead in _with_context(stream, 0, 4):
                 mnem = insn["mnemonic"]
                 # 1. branches whose target is the address
-                if mnem in _BRANCH_MNEMONICS:
+                if _is_branch(machine, insn) and "[" not in insn["op_str"]:  # [..] is a load of the target
                     dest = _hex_in(insn["op_str"])
                     if dest == target:
                         refs.append({"address": insn["address"], "insn": f"{mnem} {insn['op_str']}".strip(),
@@ -974,6 +976,8 @@ class SoSecHandler:
             encoded, _count = ks.asm(assembly, addr=address)
         except ks_mod.KsError as exc:
             raise RuntimeError(f"keystone assembly failed: {exc}") from exc
+        if not encoded:  # blank or comment-only text: padding alone would wipe the block with NOPs
+            raise RuntimeError("replacement_assembly has no instructions (write `nop` to blank the block)")
         return bytes(bytearray(encoded))
 
     @staticmethod

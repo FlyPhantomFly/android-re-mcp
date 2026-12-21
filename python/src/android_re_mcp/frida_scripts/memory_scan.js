@@ -10,7 +10,7 @@
 //
 // Message contract (consumed by frida_find_bytes — do not change lightly):
 //   {type:'match', match:{address, size, protection, hex, ascii}}
-//   {type:'scan_complete', scanned_ranges, matches}
+//   {type:'scan_complete', scanned_ranges, matches[, error]}
 
 var SEARCH_STRING = "";
 var SEARCH_HEX = "";
@@ -20,12 +20,9 @@ var matches_reported = 0;
 
 function _utf8hex(s) {
     var out = [];
-    for (var i = 0; i < s.length; i++) {
-        var code = s.charCodeAt(i);
-        if (code >= 0x80) {
-            throw new Error("non-ASCII search strings not supported; use SEARCH_HEX instead");
-        }
-        out.push(("0" + code.toString(16)).slice(-2));
+    var bytes = unescape(encodeURIComponent(s)); // one char per UTF-8 byte
+    for (var i = 0; i < bytes.length; i++) {
+        out.push(("0" + bytes.charCodeAt(i).toString(16)).slice(-2));
     }
     return out.join(" ");
 }
@@ -65,6 +62,8 @@ function scan() {
         } else if (SEARCH_STRING) {
             pattern = _utf8hex(SEARCH_STRING);
         }
+        // A bad pattern throws here once, instead of in every range where it reads as "no match".
+        if (pattern && typeof MatchPattern !== "undefined") new MatchPattern(pattern);
     } catch (e) {
         send({ type: "scan_complete", scanned_ranges: 0, matches: 0, error: String(e) });
         return;

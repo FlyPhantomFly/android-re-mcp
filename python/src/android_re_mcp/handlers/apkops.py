@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import zipfile
 import zlib
@@ -39,10 +40,12 @@ from android_re_mcp.handlers.apkscan import (
     entry_over_cap,
     PayloadTooLarge,
     _read_entry,
+    read_entry_ex,
     read_file_capped,
     sha256_file,
+    skip_reason_text,
 )
-from android_re_mcp.paths import artifact_key, data_dir, tools_dir
+from android_re_mcp.paths import artifact_key, data_dir, scratch_dir, tools_dir
 _CRC_CHUNK = 1024 * 1024  # streamed CRC check chunk
 
 _TIMEOUT = 600
@@ -65,6 +68,8 @@ def _coerce_int(raw: object, default: int, lo: int, hi: int) -> int:
     return max(lo, min(value, hi))
 
 
+_MAX_RESOURCE_IDS = 20  # resource_read: ids per call
+_MAX_VARIANTS = 40  # resource_read: configurations shown per id
 _XREF_MATCH_CAP = 500  # resource_xref's match-walk cap, reported honestly
 logger = logging.getLogger(__name__)
 
@@ -492,6 +497,7 @@ class ApkOpsHandler:
                         result.update({"ok": True, "path": str(target),
                                        "bytes": info.file_size})
                     except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
+                        # (RuntimeError covers NotImplementedError: an unsupported compression method)
                         # one bad entry never aborts the batch or hides prior writes
                         if writing:
                             target.unlink(missing_ok=True)  # no half-written file left behind
@@ -536,14 +542,10 @@ class ApkOpsHandler:
                         "error": f"expected_sha256 mismatch: file is {actual}"}
 
         target = Path(out_path) if out_path else Path(zip_path)
-        if out_path is None:
-            bak = target.with_name(target.name + ".bak")
-            if not bak.exists():
-                shutil.copy2(zip_path, bak)
 
         try:
             src = zipfile.ZipFile(zip_path)
-        except (zipfile.BadZipFile, OSError) as exc:
+        except (zipfile.BadZipFile, OSError, NotImplementedError) as exc:
             return {"status": "error", "tool": "zip_update", "error": f"cannot read zip: {exc}"}
 
         try:
@@ -561,7 +563,7 @@ class ApkOpsHandler:
 
             def current_bytes(name: str) -> bytes:
                 """An op's input bytes: in memory, or read (capped) from the source."""
-                if name in final and final[name] is not None:
+                if final.get(name) is not None:
                     return final[name]
                 # the over-cap rule is checked once per op, in
                 # _refuse_over_cap_target, before current_bytes is called;
@@ -577,6 +579,8 @@ class ApkOpsHandler:
 
             def _refuse_over_cap_target(name: str) -> None:
                 """Ops that rewrite an entry are refused when it is over the cap."""
+                if final.get(name) is not None:
+                    return  # an earlier op already holds the bytes (an added entry has no source one)
                 info = infos[source_of[name]]
                 if entry_over_cap(info, cap_mb):
                     raise PayloadTooLarge(
@@ -615,13 +619,17 @@ class ApkOpsHandler:
                             raise ValueError("entry not found (use add)")
                         _refuse_over_cap_target(name)
                         # current length without reading: in memory, else the source entry's size
-                        before = len(final[name]) if name in final and final[name] is not None \
-                            else infos[source_of[name]].file_size
+                        held = final.get(name)
+                        if held is not None:
+                            before, changed = len(held), held != data
+                        else:
+                            source_info = infos[source_of[name]]
+                            before = source_info.file_size
+                            changed = before != len(data) or zlib.crc32(data) & 0xFFFFFFFF != source_info.CRC
                         final[name] = data
                         results.append({"op": "replace", "entry": name, "ok": True,
                                         "before_size": before, "after_size": len(data),
-                                        "changed": before != len(data) or
-                                        zlib.crc32(data) & 0xFFFFFFFF != infos[source_of[name]].CRC})
+                                        "changed": changed})
                     elif op_type == "patch":
                         name = str(op.get("entry_path", ""))
                         if name not in source_of:
@@ -667,6 +675,18 @@ class ApkOpsHandler:
                     errors.append({"op": op_type, "entry": op.get("entry_path") or op.get("from"),
                                    "error": str(exc)})
 
+            applied = any(r.get("ok") for r in results)
+            if not applied and out_path is None:
+                # nothing to write: leave the file (and its folder, no .bak) as it was
+                return {"status": "warning", "tool": "zip_update", "output": {
+                    "zip": zip_path, "output": str(target), "results": results,
+                    "final_sha256": sha256_file(target), "errors": errors,
+                    "note": "no op was applied, so the file was not changed — see errors"}}
+            if out_path is None:
+                bak = target.with_name(target.name + ".bak")
+                if not bak.exists():
+                    shutil.copy2(zip_path, bak)
+
             tmp = Path(str(target) + ".tmp")
             try:
                 with zipfile.ZipFile(tmp, "w") as dst:
@@ -696,8 +716,9 @@ class ApkOpsHandler:
                                 with src.open(infos[src_name]) as fsrc, dst.open(new_info, "w") as fdst:
                                     shutil.copyfileobj(fsrc, fdst)
                 tmp.replace(target)
-            except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
-                # RuntimeError: an encrypted entry raises during streaming
+            except (zipfile.BadZipFile, OSError, RuntimeError, zlib.error, EOFError) as exc:
+                # RuntimeError: an encrypted entry or an unsupported compression method;
+                # zlib.error / EOFError: a damaged stream. All raise during streaming.
                 return {"status": "error", "tool": "zip_update", "error": str(exc)}
             finally:
                 # a partial .tmp never survives a failed write; after a successful
@@ -711,8 +732,9 @@ class ApkOpsHandler:
                      "final_sha256": sha256_file(target)}
         if errors:
             out["errors"] = errors
-            out["note"] = "some ops failed — see errors; the rest were applied"
-        return {"status": "ok", "tool": "zip_update", "output": out}
+            out["note"] = ("some ops failed — see errors; the rest were applied" if applied else
+                           "no op was applied: the output is a copy of the input — see errors")
+        return {"status": "ok" if applied else "warning", "tool": "zip_update", "output": out}
 
     @staticmethod
     def _entry_name_problem(name: str) -> str | None:
@@ -751,22 +773,21 @@ class ApkOpsHandler:
         offset = op.get("byte_offset")
         expected_hex = str(op.get("expected_hex", "")).replace(" ", "").lower()
         replacement_hex = str(op.get("replacement_hex", "")).replace(" ", "").lower()
-        if offset is None or not replacement_hex:
-            return {"ok": False, "error": "patch needs byte_offset and replacement_hex"}
+        if offset is None or not replacement_hex or not expected_hex:
+            return {"ok": False, "error": "patch needs byte_offset, expected_hex and replacement_hex"}
         try:
             offset = int(offset)
             replacement = bytes.fromhex(replacement_hex)
         except ValueError as exc:
             return {"ok": False, "error": f"bad patch values: {exc}"}
-        if expected_hex:
-            try:
-                expected = bytes.fromhex(expected_hex)
-            except ValueError as exc:
-                return {"ok": False, "error": f"bad expected_hex: {exc}"}
-            if len(expected) != len(replacement):
-                return {"ok": False, "error": "expected_hex and replacement_hex must be the same length"}
-        else:
-            expected = replacement  # no guard: length equality still enforced
+        if offset < 0:  # Python slices would count it from the end of the entry
+            return {"ok": False, "error": f"byte_offset must not be negative ({offset})"}
+        try:
+            expected = bytes.fromhex(expected_hex)
+        except ValueError as exc:
+            return {"ok": False, "error": f"bad expected_hex: {exc}"}
+        if len(expected) != len(replacement):
+            return {"ok": False, "error": "expected_hex and replacement_hex must be the same length"}
         end = offset + len(expected)
         if end > len(data):
             return {"ok": False, "error": f"byte_offset beyond entry end ({len(data)} bytes)"}
@@ -895,17 +916,24 @@ class ApkOpsHandler:
         res_dir = base / "res"
         aapt2 = self._find_aapt2()
         if smali_dir and res_dir.is_dir():
+            proc = None
             if aapt2:
-                proc = subprocess.run(
-                    [aapt2, "compile", "--dir", str(res_dir), "-o", os.devnull],
-                    stdin=subprocess.DEVNULL,
-                    capture_output=True, text=True, errors="replace", timeout=300)
+                try:
+                    proc = subprocess.run(
+                        [aapt2, "compile", "--dir", str(res_dir), "-o", os.devnull],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True, text=True, errors="replace", timeout=300)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    warnings.append({"code": "RESOURCES_NOT_CHECKED",
+                                     "message": f"aapt2 compile did not finish: {exc}"[:300],
+                                     "fix_hint": "apktool b runs the same compile during the rebuild"})
+            if proc is not None:
                 stats["resources_ok"] = proc.returncode == 0
                 if proc.returncode != 0:
                     blockers.append({"code": "RESOURCES_COMPILE_FAILED",
                                      "message": (proc.stderr or proc.stdout).strip()[:800],
                                      "fix_hint": "fix the res errors above, or rebuild with apktool b"})
-            else:
+            elif not aapt2:
                 warnings.append({"code": "AAPT2_MISSING",
                                  "message": "aapt2 not found — resource compile check skipped",
                                  "fix_hint": "install Android build-tools and put aapt2 on PATH"})
@@ -937,24 +965,34 @@ class ApkOpsHandler:
             else:
                 dex_ok = True
         elif apk_path and Path(apk_path).is_file():
-            dex_files: list[Path] = []
+            dex_names: list[str] = []
+            checked = 0
+            failures: list[dict] = []
+            unread: list[str] = []
             try:
-                with open_apk(apk_path) as z:
-                    scratch = Path(data_dir()) / "build-check"
-                    scratch.mkdir(parents=True, exist_ok=True)
-                    # previous runs' dexes live here too — start clean so a
-                    # stale dex never re-enters the check (R7-15)
-                    for stale in scratch.iterdir():
-                        stale.unlink(missing_ok=True)
+                with open_apk(apk_path) as z, tempfile.TemporaryDirectory(
+                        dir=scratch_dir("build-check")) as scratch:
                     cap = entry_cap_mb()
-                    for name in z.namelist():
-                        if name.startswith("classes") and name.endswith(".dex"):
-                            data = _read_entry(z, z.getinfo(name), cap)
-                            if data is None:
-                                continue
-                            p = scratch / Path(name).name
-                            p.write_bytes(data)
-                            dex_files.append(p)
+                    dex_names = [n for n in z.namelist() if re.fullmatch(r"classes\d*\.dex", n)]
+                    for name in dex_names:
+                        data, why = read_entry_ex(z, z.getinfo(name), cap)
+                        if data is None:
+                            unread.append(f"{name}: {skip_reason_text(why, cap)}")
+                            continue
+                        checked += 1
+                        # cheap magic check first: a non-dex blob must fail
+                        # even without the jar
+                        if data[:4] != b"dex\n":
+                            failures.append({"file": name,
+                                             "error": "no dex magic (file does not start with 'dex\\n')"})
+                            continue
+                        if jar.is_file() and java:
+                            dex_file = Path(scratch) / name
+                            dex_file.write_bytes(data)
+                            r = self._run_dex_info(jar, java, str(dex_file))
+                            dex_file.unlink(missing_ok=True)
+                            if r.get("status") != "ok":
+                                failures.append({"file": name, "error": r.get("error", "")[:200]})
             except NotImplementedError as exc:
                 # CPython refuses a tampered "version needed to extract";
                 # Android ignores the field. Surface it, don't crash.
@@ -964,26 +1002,18 @@ class ApkOpsHandler:
             except zipfile.BadZipFile:
                 pass
 
-            stats["dex_files_checked"] = len(dex_files)
-            if not dex_files:
+            stats["dex_files_checked"] = checked
+            if unread:
+                warnings.append({"code": "DEX_NOT_CHECKED",
+                                 "message": f"{len(unread)} dex entries were not read, so they were not checked",
+                                 "files": unread[:10],
+                                 "fix_hint": "raise ANDROID_RE_MCP_MAX_ENTRY_MB if they are over the entry cap"})
+            if not dex_names:
                 warnings.append({
                     "code": "NO_DEX_ENTRIES",
                     "message": ("no classes*.dex entries in the archive — the dex stage "
                                 "checked nothing (split APK or resources-only artifact?)")})
-            else:
-                failures = []
-                for dex_file in dex_files[:12]:
-                    # cheap magic check first: a non-dex blob must fail
-                    # even without the jar
-                    if dex_file.read_bytes()[:4] != b"dex\n":
-                        failures.append({"file": dex_file.name,
-                                         "error": "no dex magic (file does not start with 'dex\\n')"})
-                        continue
-                    if jar.is_file() and java:
-                        r = self._run_dex_info(jar, java, str(dex_file))
-                        if r.get("status") != "ok":
-                            failures.append({"file": dex_file.name,
-                                             "error": r.get("error", "")[:200]})
+            elif checked:
                 dex_ok = not failures
                 if failures:
                     blockers.append({"code": "DEX_UNREADABLE", "message": json.dumps(failures)[:800],
@@ -1158,7 +1188,7 @@ class ApkOpsHandler:
         package = packages[0] if packages else None
 
         results = []
-        for spec in ids[:20]:
+        for spec in ids[:_MAX_RESOURCE_IDS]:
             with self._quiet_androguard():
                 rid = self._resolve_rid(p, package, str(spec))
             if rid is None:
@@ -1167,7 +1197,8 @@ class ApkOpsHandler:
             variants = []
             try:
                 with self._quiet_androguard():
-                    for config, value in p.get_resolved_res_configs(rid)[:40]:
+                    configs = p.get_resolved_res_configs(rid)
+                    for config, value in configs[:_MAX_VARIANTS]:
                         variants.append({"config": self._config_name(config),
                                          "value": self._coerce_value(value)})
             except Exception as exc:  # noqa: BLE001
@@ -1183,10 +1214,18 @@ class ApkOpsHandler:
                 val = v["value"]
                 if depth > 0 and isinstance(val, str) and val.startswith("@") and "/" in val:
                     self._follow_ref(p, package, val, depth, seen, follow)
-            results.append({"query": spec, "ok": True, "id": f"0x{rid:08x}",
-                            "variants": variants, "references": follow[:depth * 4]})
-        return {"status": "ok", "tool": "resource_read", "output": {"apk": apk_path,
-                                                                   "results": results}}
+            entry = {"query": spec, "ok": True, "id": f"0x{rid:08x}",
+                     "variants": variants, "references": follow[:depth * 4]}
+            if len(configs) > len(variants):
+                entry["variants_total"] = len(configs)
+                entry["truncated"] = True
+            results.append(entry)
+        output: dict = {"apk": apk_path, "results": results}
+        if len(ids) > _MAX_RESOURCE_IDS:
+            output["truncated"] = True
+            output["not_read"] = [str(spec) for spec in ids[_MAX_RESOURCE_IDS:]][:100]
+            output["hint"] = f"one call reads {_MAX_RESOURCE_IDS} ids; pass the rest in another call"
+        return {"status": "ok", "tool": "resource_read", "output": output}
 
     def _follow_ref(self, p, package: str | None, val: str, depth: int,
                     seen: set[int], follow: list[dict]) -> None:

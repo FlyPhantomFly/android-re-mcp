@@ -168,7 +168,7 @@ def _parse_cyclonedx(path: str, identity: dict) -> dict:
     except OSError as exc:
         raise ValueError(f"cannot read sbom_path: {exc}") from exc
     try:
-        data = json.loads(raw.decode("utf-8"))
+        data = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"sbom_path is not valid JSON: {exc}") from exc
     if not isinstance(data, dict) or str(data.get("bomFormat", "")).lower() != "cyclonedx":

@@ -28,7 +28,7 @@ import threading
 from pathlib import Path
 from typing import Any, Optional
 
-from android_re_mcp.clitools import find_cli
+from android_re_mcp.clitools import AdbResolutionError, find_adb, find_cli
 from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.frida_scripts.index import (
     get_categories,
@@ -121,12 +121,12 @@ def attach_with_pid_fallback(device, package):
         return device.attach(pid)
 
 
-def _get_frida_device(timeout: int = 10):
+def _get_frida_device(timeout: int = 10, serial: str | None = None):
     """Stealth-first device selection.
 
     Explicit endpoint (env/config) wins. Otherwise probe the stealth
     endpoint the setup script creates; if it is not answering, fall back to
-    frida's normal USB discovery (27042).
+    frida's normal USB discovery (27042), or to the USB device named by *serial*.
     """
     import frida  # type: ignore[import]
 
@@ -138,6 +138,8 @@ def _get_frida_device(timeout: int = 10):
         stealth.enumerate_processes()  # add_remote_device is lazy
         return stealth
     except Exception:  # noqa: BLE001 — no stealth server: normal USB fallback
+        if serial:
+            return frida.get_device(serial, timeout=timeout)
         return frida.get_usb_device(timeout=timeout)
 
 
@@ -607,7 +609,7 @@ class DynamicHandler:
         package = args.get("package", "")
         script_src = args.get("script", "")
         script_config = args.get("config") or None
-        hluda_port = int(args.get("port", 27043))  # hluda default differs from stock
+        hluda_port = int(args.get("port") or 27043)  # hluda default differs from stock
 
         try:
             # Connect to the device, specifying the hluda port
@@ -700,7 +702,11 @@ class DynamicHandler:
         Automatically selects the correct ABI and matches the installed
         frida-tools version.
         """
-        if not _check_tool("adb"):
+        try:
+            adb = find_adb()
+        except AdbResolutionError as exc:
+            return _missing("adb", str(exc))
+        if adb is None:
             return _missing("adb", "Install Android SDK Platform-Tools")
 
         abi = args.get("abi", "arm64")      # arm64 | arm | x86_64 | x86 | arm64-v8a | armeabi-v7a
@@ -817,7 +823,7 @@ class DynamicHandler:
             decompressed_note = f"decompressed {server_binary.name} with lzma before pushing"
 
         # Push to device (serial goes to every adb call; 1.10.0 ignored it)
-        adb_cmd = [find_cli("adb") or "adb"] + (["-s", serial] if serial else [])
+        adb_cmd = [adb] + (["-s", serial] if serial else [])
         try:
             push = subprocess.run(
                 adb_cmd + ["push", str(push_path), remote_path],
@@ -838,6 +844,7 @@ class DynamicHandler:
                 return {"status": "error", "tool": "frida_server_push",
                         "error": chmod.stderr or chmod.stdout or "chmod failed on the device"}
 
+            adb_text = f"adb -s {serial}" if serial else "adb"
             return {
                 "status": "ok",
                 "tool": "frida_server_push",
@@ -851,10 +858,10 @@ class DynamicHandler:
                     "port": 27043 if use_hluda else 31337,
                     "host_port": 27043 if use_hluda else 31337,
                     "start_command": (
-                        f"adb shell \"su -c '{remote_path} -l 127.0.0.1:"
+                        f"{adb_text} shell \"su -c '{remote_path} -l 127.0.0.1:"
                         f"{27043 if use_hluda else 31337} >/dev/null 2>&1 &'\""),
                     "adb_forward": (
-                        f"adb forward tcp:{27043 if use_hluda else 31337} "
+                        f"{adb_text} forward tcp:{27043 if use_hluda else 31337} "
                         f"tcp:{27043 if use_hluda else 31337}"),
                     "host_endpoint": f"127.0.0.1:{27043 if use_hluda else 31337}",
                     "note": ("Start the server with the returned command (root), run the "
@@ -1014,7 +1021,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
 
         search_str = args.get("search_string", "")
         search_hex = args.get("search_hex", "")
-        max_results = int(args.get("max_results", 20))
+        max_results = max(1, int(args.get("max_results") or 20))
 
         if not search_str and not search_hex:
             return {"status": "error", "tool": "frida_find_bytes",
@@ -1026,15 +1033,22 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
                     "error": "Built-in memory_scan script not found."}
 
         matches: list[dict] = []
+        finished: dict = {}
+        via = "config-protocol"
         done_event = threading.Event()
 
         def on_message(msg: dict, data: Any) -> None:  # noqa: ARG001
+            if msg.get("type") == "error":
+                finished["error"] = msg.get("description") or "the scan script failed"
+                done_event.set()
+                return
             payload = msg.get("payload", {})
             if not isinstance(payload, dict):
                 return
             if payload.get("type") == "match":
                 matches.append(payload["match"])
             elif payload.get("type") == "scan_complete":
+                finished.update(payload)
                 done_event.set()
 
         # E-PY-6: primary path is the config protocol — load the script
@@ -1052,7 +1066,9 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
                 script.post({"type": "config", **config})
             except Exception:  # noqa: BLE001 — runtime without post support
                 script.unload()
+                via = "patched-script"
                 matches.clear()
+                finished.clear()
                 done_event.clear()
                 patched = scan_script_src
                 if search_str:
@@ -1073,21 +1089,27 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
                 script = attach_log_handler(self._frida_session.create_script(patched))
                 script.on("message", on_message)
                 script.load()
-            done_event.wait(timeout=60)
+            completed = done_event.wait(timeout=60)
             script.unload()
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "frida_find_bytes", "error": str(exc)}
 
-        return {
-            "status": "ok",
-            "tool": "frida_find_bytes",
-            "output": {
-                "pattern": search_str or search_hex,
-                "matches": matches,
-                "total": len(matches),
-                "via": "config-protocol",
-            },
+        if finished.get("error"):
+            return {"status": "error", "tool": "frida_find_bytes",
+                    "error": f"the scan failed: {finished['error']}"}
+        output = {
+            "pattern": search_hex or search_str,  # the hex pattern wins in the script
+            "matches": matches,
+            "total": len(matches),
+            "via": via,
         }
+        if not completed:
+            output["scan_complete"] = False
+            output["note"] = "the scan was stopped after 60 s, so part of the memory was not searched"
+        elif len(matches) >= max_results:
+            output["truncated"] = True
+            output["hint"] = "the scan stops at max_results; raise it to see more"
+        return {"status": "ok", "tool": "frida_find_bytes", "output": output}
 
     # =========================================================================
     # Internal helpers

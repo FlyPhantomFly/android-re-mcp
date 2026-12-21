@@ -368,7 +368,7 @@ def test_zip_update_replace_over_cap_entry_refused_with_cap_message(tmp_path, mo
     out = ApkOpsHandler().zip_update({
         "zip_path": str(fixture), "output_apk": str(out_zip),
         "ops": [{"op": "replace", "entry_path": "assets/big.bin", "content": "small now"}]})
-    assert out["status"] == "ok"  # zip_update keeps working; the op lands in errors
+    assert out["status"] == "warning"  # the only op was refused: it lands in errors
     (err,) = out["output"]["errors"]
     assert "entry cap" in err["error"]
     assert "ANDROID_RE_MCP_MAX_ENTRY_MB" in err["error"]

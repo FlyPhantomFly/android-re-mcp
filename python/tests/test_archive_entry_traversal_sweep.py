@@ -35,7 +35,7 @@ def _assert_contained(tag: str, test_root: Path) -> list[Path]:
     return found
 
 
-def test_apk_build_check_extracts_dex_inside_scratch(tmp_path, monkeypatch):
+def test_apk_build_check_does_not_extract_a_traversal_dex(tmp_path, monkeypatch):
     from android_re_mcp.handlers.apkops import ApkOpsHandler
     from android_re_mcp.handlers import apkops as apkops_mod
 
@@ -51,7 +51,8 @@ def test_apk_build_check_extracts_dex_inside_scratch(tmp_path, monkeypatch):
     result = ApkOpsHandler().apk_build_check({"apk_path": str(apk)})
     assert result["status"] == "ok", result
     found = _assert_contained("evil-buildcheck.dex", tmp_path)
-    assert found, "the entry should have been extracted (basenamed) into scratch"
+    assert not found, "Android loads only classesN.dex at the root, so nothing else is checked"
+    assert "NO_DEX_ENTRIES" in [w["code"] for w in result["output"]["warnings"]]
 
 
 def test_hermes_bundle_extraction_lands_inside_scratch(tmp_path):

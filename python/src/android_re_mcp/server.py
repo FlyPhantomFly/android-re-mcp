@@ -644,7 +644,7 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "frida_find_bytes",
         "description": (
             "Search all rw- process memory for a UTF-8 string or hex byte pattern.\n"
-            "Requires an active Frida session. Returns address, module, and 32-byte preview."
+            "Requires an active Frida session. Returns each match's address, protection and a 64-byte preview."
         ),
         "inputSchema": {
             "type": "object",
@@ -695,7 +695,7 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "native_exports",
         "description": (
             "List exported symbols from a .so using readelf/nm.\n"
-            "Falls back to pure ELF parser on Windows."
+            "Falls back to pure ELF parser on Windows. Capped (ANDROID_RE_MCP_MAX_OUTPUT_LINES, default 200); total_exports stays the full count."
         ),
         "inputSchema": {
             "type": "object",
@@ -716,7 +716,7 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "native_disasm",
         "description": (
             "Disassemble a function or offset in a .so using radare2 (r2).\n"
-            "Supports asm, graph, and pseudocode output modes."
+            "Supports asm, graph, and pseudocode output modes (pseudocode uses the r2ghidra plugin, else radare2's simpler pdc)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1492,7 +1492,7 @@ TOOL_SCHEMAS: list[dict] = [
             "rename{from,to}, delete{entry_path}. patch requires length "
             "equality + expected_hex match; every untouched entry is copied "
             "byte-identical (compression preserved); rename/delete of "
-            "META-INF entries is guarded; optional expected_sha256 "
+            "META-INF entries is guarded; status is warning when no op applied; optional expected_sha256 "
             "concurrency guard; in-place writes a .apk.bak first. Re-sign "
             "with apk_sign afterwards."
         ),
@@ -2334,7 +2334,7 @@ TOOL_SCHEMAS: list[dict] = [
             "path). The PNG signature is located anywhere in adb's output, "
             "its header is validated before writing, and the file is "
             "written atomically (a .partial sibling replaced into place, "
-            "mode bits preserved). `display_id` (0-1000) captures a specific "
+            "mode bits preserved). `display_id` captures a specific "
             "display; when omitted on a multi-display device the first ON "
             "display is auto-selected (`cmd display get-displays`, with a "
             "`dumpsys display` fallback) and every parse failure degrades to "
@@ -2348,7 +2348,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "output_path": {"type": "string", "description": "Optional custom local path"},
                 "display_id": {
                     "type": "integer",
-                    "description": "Capture this display id (0-1000); omitted auto-selects the first ON display on multi-display devices",
+                    "description": "Capture this display: Android's id (0 is the built-in screen) or a SurfaceFlinger id; omitted auto-selects the first ON display on multi-display devices",
                 },
             },
         },
@@ -2420,7 +2420,7 @@ TOOL_SCHEMAS: list[dict] = [
             "com.android.adbkeyboard/.AdbIME): it is enabled and selected if "
             "needed, the text goes in broadcasts of at most 500 code points, "
             "and the previous IME is restored (a failed restore is a non-fatal "
-            "`warning`). Without ADBKeyboard it tries `cmd clipboard set` plus "
+            "`warning`); a failure part-way is `partial_text` with `typed_chars`. Without ADBKeyboard it tries `cmd clipboard set` plus "
             "paste, which overwrites the clipboard; if neither works the result "
             "is `non_ascii_no_fallback` with a `remedy`. `clear: true` empties "
             "the field first (Ctrl+A then DEL, or delete pairs on old Android), "
@@ -3204,7 +3204,7 @@ TOOL_SCHEMAS: list[dict] = [
             "exported components, cleartext/NSC trust and pins, backup, secrets fused across "
             "apkleaks and framework/native strings, cleartext URLs, weak-crypto string indicators, "
             "native PIE/canary hardening, APK signature, dangerous permissions, supply-chain "
-            "inventory) and an optional deep tier (quark behaviour rules + androguard crypto API "
+            "inventory) and an optional deep tier (quark behaviour rules + crypto API "
             "usage). Returns per-stage statuses, a per-control coverage matrix with reasons, "
             "finding leads mapped to MASVS/MASWE/MASTG IDs, and explicit limitations; record=true "
             "merges findings into the per-package findings store."
@@ -3254,8 +3254,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string", "description": "Absolute path to the APK"},
                 "abi": {
                     "type": "string",
-                    "default": "arm64-v8a",
-                    "description": "ABI to scan for Flutter/native libraries (arm64-v8a, armeabi-v7a, x86_64, x86)",
+                    "description": "ABI to scan for Flutter/native libraries (arm64-v8a, armeabi-v7a, x86_64, x86); default arm64-v8a, or the APK's own ABI when it has no arm64-v8a",
                 },
                 "min_len": {
                     "type": "integer",
@@ -3495,7 +3494,7 @@ TOOL_SCHEMAS: list[dict] = [
                     "type": "object",
                     "description": "Optional config object posted to the Frida script as {'type':'config', ...}",
                 },
-                "serial": {"type": "string", "description": "Device serial (adb -s) for the state snapshot and logcat; Frida uses its usual device (stealth endpoint, else USB) like the frida_* tools"},
+                "serial": {"type": "string", "description": "Device serial (adb -s) for the state snapshot and logcat; Frida uses the configured or stealth endpoint when one answers, else this USB device (output.frida.device names it)"},
                 "logcat_filter": {
                     "type": "string",
                     "description": "Optional single-line adb logcat filter (e.g. *:V) to capture during the run",
@@ -4227,7 +4226,7 @@ async def _run_tool(
 # covering the workflow the tools are designed for.
 _SERVER_INSTRUCTIONS = (
     "Android RE server for a real device or APK: start with adb_devices, "
-    "then check_tools. Every tool takes an optional serial. Drive the UI "
+    "then check_tools. Device tools take an optional serial. Drive the UI "
     "with adb_ui_dump, act with ui_tap/ui_swipe/ui_text/ui_key, and verify "
     "with a fresh dump; the resident UI service ([ui] resident_service) "
     "makes dumps sub-second. adb_send_intent "

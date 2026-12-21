@@ -148,7 +148,7 @@ class DeviceExtraHandler:
         amount = args.get("amount") or "medium"
         variance = args.get("variance_pct")
         variance = 5 if variance is None else int(variance)
-        rect = self.device._screen_rect(serial)
+        rect = self.device._screen_rect(serial, self.device._display_rotation(serial))
         if rect is None:
             return dev._ui_error("ui_scroll", "could not read the screen size (wm size)",
                                  reason="screen_size_unknown")

@@ -706,8 +706,13 @@ class StaticHandler:
                 "total_seen": total,
             }
 
-        # rg: 0 = matches, 1 = no matches, 2 = usage/regex/IO error.
-        if returncode not in (0, 1):
+        # rg: 0 = matches, 1 = no matches, 2 = usage/regex/IO error. One unreadable
+        # file in the tree also exits 2, with every match already printed: those
+        # matches are kept and the unread files are named.
+        unread: list[str] = []
+        if returncode == 2 and total:
+            unread = [line.strip()[:300] for line in stderr.splitlines() if line.strip()]
+        elif returncode not in (0, 1):
             detail = (stderr or "unknown ripgrep error").strip().splitlines()
             return {
                 "status": "error", "tool": "ripgrep",
@@ -720,6 +725,10 @@ class StaticHandler:
             out["shown"] = cap
             out["truncated"] = True
             out["hint"] = f"{total - cap} more matches omitted. narrow the pattern or path"
+        if unread:
+            out["warnings"] = unread[:10]
+            out["note"] = (f"rg reported {len(unread)} problem(s) and may not have searched every file; "
+                           "see warnings")
         return {
             "status": "ok",
             "tool": "ripgrep",
@@ -929,9 +938,7 @@ class StaticHandler:
                     for text in _dex_strings(data):
                         if not text or not ("http" in text or "://" in text or "." in text):
                             continue
-                        for match in _URL_RE.findall(text):
-                            if len(match) > 6 and _host_like(match):
-                                urls_from_code.add(match.rstrip(".,;"))
+                        urls_from_code.update(_urls_in(text))
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "find_urls", "error": str(exc)}
 
@@ -947,9 +954,7 @@ class StaticHandler:
                                     skipped.append({"entry": name, "reason": skip_reason_text(why, cap)})
                                     continue
                                 text = data.decode("utf-8", errors="ignore")
-                                for match in _URL_RE.findall(text):
-                                    if len(match) > 6 and _host_like(match):
-                                        urls_from_assets.add(match.rstrip(".,;"))
+                                urls_from_assets.update(_urls_in(text))
                             except Exception:  # noqa: BLE001
                                 continue
             except Exception:  # noqa: BLE001
@@ -1070,6 +1075,16 @@ _PACKAGE_HOST_ROOTS = frozenset({
     "libcore", "sun", "io", "co", "com", "org", "net", "app", "api", "cloud",
     "dev", "info", "online", "biz", "compat", "core", "utils", "util",
 })
+
+
+def _urls_in(text: str) -> list[str]:
+    """URLs and bare hostnames in *text*.
+
+    The hostname rules judge bare domains only: a URL with a scheme is kept as it is, because its path
+    can hold capitals (`https://host/v1/getUser`) that the rules read as a class name.
+    """
+    return [match.rstrip(".,;") for match in _URL_RE.findall(text)
+            if len(match) > 6 and ("://" in match or _host_like(match))]
 
 
 def _host_like(match: str) -> bool:

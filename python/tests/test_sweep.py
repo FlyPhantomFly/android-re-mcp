@@ -504,3 +504,28 @@ def test_manifest_extras_real_fixture_reads_attrs_and_protection():
     assert comps["com.example.notes.MainActivity"]["protected"] is False
     assert comps["com.example.notes.ExportActivity"]["exported"] is False
     assert out["nsc_declared"] is False and out["nsc_parsed"] is False
+
+
+def _titles(tmp_path, monkeypatch, manifest, attrs):
+    extras = _extras()
+    extras["output"]["attrs"] = attrs
+    extras["output"]["nsc"] = None
+    out = _handler(tmp_path, monkeypatch, manifest=manifest, extras=extras).vuln_sweep(
+        {"apk_path": str(_apk(tmp_path))})
+    assert out["status"] == "ok", out
+    return [f["title"] for f in out["output"]["findings"]]
+
+
+def test_flags_that_are_absent_get_androids_default(tmp_path, monkeypatch):
+    """allowBackup is true unless set, and an app targeting API 27 or lower may use cleartext."""
+    import copy
+
+    base = copy.deepcopy(FakeStatic().manifest_parse({}))
+    base["output"].update(allow_backup=None, network_security_config=None, target_sdk=27)
+    old = _titles(tmp_path, monkeypatch, base, {})
+    assert "Application backup is allowed (allowBackup not set, true by default)" in old
+    assert "Cleartext traffic permitted by default (targetSdkVersion below 28)" in old
+
+    base["output"].update(allow_backup=False, target_sdk=28)
+    new = _titles(tmp_path, monkeypatch, base, {})
+    assert not [t for t in new if "backup" in t or t.startswith("Cleartext traffic permitted")]

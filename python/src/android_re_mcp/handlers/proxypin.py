@@ -169,7 +169,8 @@ class ProxyPinHandler:
         want = f"{port:04X}"
         for line in (proc.stdout or "").splitlines():
             parts = line.split()
-            if len(parts) >= 8 and parts[1].upper().endswith(":" + want):
+            # only a listener (state 0A): a finished connection lingers with uid 0
+            if len(parts) >= 8 and parts[3] == "0A" and parts[1].upper().endswith(":" + want):
                 try:
                     return int(parts[7])
                 except ValueError:
@@ -310,9 +311,15 @@ class ProxyPinHandler:
         # about which app actually bound the port).
         app_uid = self._app_uid(serial)
         listener_uid = self._listener_uid(port, serial)
-        if app_uid is not None and listener_uid is not None and app_uid != listener_uid:
-            return None, (f"port {port} on the device is owned by uid {listener_uid}, "
-                          f"not ProxyPin (uid {app_uid}); refusing to send the bearer token")
+
+        def foreign_owner() -> Optional[str]:
+            if app_uid is None or listener_uid is None or app_uid == listener_uid:
+                return None
+            return (f"port {port} on the device is owned by uid {listener_uid}, "
+                    f"not ProxyPin (uid {app_uid}); refusing to send the bearer token")
+
+        if foreign_owner():
+            return None, foreign_owner()
 
         token, token_source = self._resolve_token(serial)
         session_id, _info, error = self._initialize(port, token or "")
@@ -327,8 +334,18 @@ class ProxyPinHandler:
                 if not self._start_app(serial):
                     return None, ("ProxyPin is not running and did not come up within "
                                   f"{_START_APP_POLLS} s of the monkey launch")
+                # The process is up before its MCP port listens, and only now can the
+                # port's owner be checked.
                 token, token_source = self._resolve_token(serial)
-                session_id, _info, error = self._initialize(port, token or "")
+                for attempt in range(_START_APP_POLLS):
+                    listener_uid = self._listener_uid(port, serial)
+                    if foreign_owner():
+                        return None, foreign_owner()
+                    session_id, _info, error = self._initialize(port, token or "")
+                    if not (error and "unreachable" in error):
+                        break
+                    if attempt < _START_APP_POLLS - 1:
+                        time.sleep(1)
         if error:
             hint = "" if self._app_running(serial) else \
                 " (the app is not running; pass start_app:true or open ProxyPin on the device)"
