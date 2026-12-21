@@ -168,7 +168,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     # Convenience device tools an existing tool or an adb_shell recipe covers.
     "device-extra": ("ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag", "adb_open_uri",
                      "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch",
-                     "ui_screenshot_annotated", "ui_node_screenshot"),
+                     "ui_screenshot_annotated", "ui_node_screenshot", "ui_node_action",
+                     "ui_node_info"),
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
 }
@@ -556,6 +557,29 @@ def validate(tool: str, args: Any) -> dict:
         _batch_steps(args)
     elif tool == "ui_screenshot_annotated":
         _int_arg(args, "max_size", 320, 4096)
+    elif tool in ("ui_node_action", "ui_node_info"):
+        for key in ("text", "desc", "resource_id", "class_name"):
+            _text_arg(args, key, single_line=True)
+        if not any(args.get(k) for k in ("text", "desc", "resource_id", "class_name")):
+            raise GuardError("give at least one of text, desc, resource_id, class_name")
+        _bool_arg(args, "exact")
+        if tool == "ui_node_action":
+            action = args.get("action")
+            if action not in ("click", "long_click", "focus", "scroll_forward", "scroll_backward",
+                              "set_text", "custom"):
+                raise GuardError("'action' must be one of click, long_click, focus, scroll_forward, "
+                                 "scroll_backward, set_text, custom")
+            if action == "set_text":
+                if not isinstance(args.get("value"), str):
+                    raise GuardError("'value' is required for set_text (an empty string clears)")
+                if args["value"]:
+                    _text_arg(args, "value", control_chars=True)
+            elif args.get("value") is not None:
+                raise GuardError("'value' is only meaningful for action 'set_text'")
+            if action == "custom":
+                _text_arg(args, "label", required=True, single_line=True)
+            elif args.get("label") is not None:
+                raise GuardError("'label' is only meaningful for action 'custom'")
     elif tool == "ui_node_screenshot":
         for key in ("text", "desc", "resource_id", "class_name"):
             _text_arg(args, key, single_line=True)

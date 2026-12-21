@@ -3704,6 +3704,63 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "ui_node_action",
+        "description": (
+            "Act on the one node matching text/desc/resource_id/class_name "
+            "(ANDed, resolved fresh across windows) via performAction: click, "
+            "long_click (a refusing node falls back to its clickable ancestor), "
+            "focus, scroll_forward, scroll_backward, set_text (`value`) or custom "
+            "(`label`, as ui_node_info lists). Needs [ui] resident_service."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "desc": {"type": "string"},
+                "resource_id": {"type": "string", "description": "Full or short id"},
+                "class_name": {"type": "string"},
+                "exact": {"type": "boolean", "default": True},
+                "action": {"type": "string", "enum": ["click", "long_click", "focus", "scroll_forward",
+                                                     "scroll_backward", "set_text", "custom"]},
+                "value": {"type": "string", "description": "Text for set_text"},
+                "label": {"type": "string", "description": "Custom action label"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["action"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_node_info",
+        "description": (
+            "Full details of the one node matching text/desc/resource_id/class_name: "
+            "untruncated text, desc, hint, flags and its actions, custom labels "
+            "included. Needs [ui] resident_service."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string"},
+                "desc": {"type": "string"},
+                "resource_id": {"type": "string", "description": "Full or short id"},
+                "class_name": {"type": "string"},
+                "exact": {"type": "boolean", "default": True},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -4198,6 +4255,8 @@ def create_server() -> Server:
         "adb_power": device_extra.adb_power,
         "ui_screenshot_annotated": device_extra.ui_screenshot_annotated,
         "ui_node_screenshot": device_extra.ui_node_screenshot,
+        "ui_node_action": device_extra.ui_node_action,
+        "ui_node_info": device_extra.ui_node_info,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
         "adb_push": device.adb_push,

@@ -5,6 +5,7 @@ import android.graphics.Point;
 import android.graphics.Rect;
 import android.hardware.display.DisplayManagerGlobal;
 import android.os.Build;
+import android.os.Bundle;
 import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -20,9 +21,13 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -48,6 +53,9 @@ public final class UiDumpService {
     // is traversable by other uids, so a plain file there is readable by apps.
     private static final File DUMP_DIR = new File("/data/local/tmp/android_re_mcp_ui");
     private static final String TOKEN_HEADER = "x-android-re-mcp-token";
+    // /action carries its selector in the query string; cap the request line.
+    private static final int MAX_REQUEST_LINE = 4096;
+    private static final int MAX_MATCHES = 6;
     private static final String SERVICE_NAME = "android-re-ui-resident";
     private static byte[] token;
     // Window count of the last dump, reported by /health.
@@ -147,6 +155,11 @@ public final class UiDumpService {
         if (requestLine == null) {
             return;
         }
+        if (requestLine.length() > MAX_REQUEST_LINE) {
+            writeResponse(socket, 414, "text/plain",
+                    "request line too long\n".getBytes(StandardCharsets.UTF_8));
+            return;
+        }
         String line;
         byte[] presented = null;
         while ((line = reader.readLine()) != null && !line.isEmpty()) {
@@ -162,9 +175,21 @@ public final class UiDumpService {
         }
         String[] parts = requestLine.split(" ");
         String path = parts.length >= 2 ? parts[1] : "/";
+        String query = "";
+        int mark = path.indexOf('?');
+        if (mark >= 0) {
+            query = path.substring(mark + 1);
+            path = path.substring(0, mark);
+        }
+        if ("/action".equals(path)) {
+            String[] result = nodeAction(automation, parseQuery(query));
+            writeResponse(socket, Integer.parseInt(result[0]), "application/json",
+                    result[1].getBytes(StandardCharsets.UTF_8));
+            return;
+        }
         if ("/health".equals(path)) {
             String body = "{\"status\":\"ok\",\"service\":\"" + SERVICE_NAME
-                    + "\",\"version\":2,\"windows\":" + lastWindows
+                    + "\",\"version\":3,\"windows\":" + lastWindows
                     + ",\"pid\":" + android.os.Process.myPid() + "}\n";
             writeResponse(socket, 200, "application/json",
                     body.getBytes(StandardCharsets.UTF_8));
@@ -187,6 +212,264 @@ public final class UiDumpService {
         }
         writeResponse(socket, 404, "text/plain",
                 "not found\n".getBytes(StandardCharsets.UTF_8));
+    }
+
+    // ── /action: resolve one node fresh and act on it (WP12) ─────────────
+
+    private static Map<String, String> parseQuery(String query) throws Exception {
+        Map<String, String> params = new HashMap<>();
+        for (String pair : query.split("&")) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String key = URLDecoder.decode(eq >= 0 ? pair.substring(0, eq) : pair, "UTF-8");
+            String value = eq >= 0 ? URLDecoder.decode(pair.substring(eq + 1), "UTF-8") : "";
+            params.put(key, value);
+        }
+        return params;
+    }
+
+    private static String[] nodeAction(UiAutomation automation, Map<String, String> p) {
+        String action = p.getOrDefault("action", "");
+        boolean exact = !"0".equals(p.get("exact"));
+        String text = p.get("text");
+        String desc = p.get("desc");
+        String resourceId = p.get("resource_id");
+        String className = p.get("class_name");
+        if (empty(text) && empty(desc) && empty(resourceId) && empty(className)) {
+            return error(400, "invalid_argument", "give at least one of text, desc, resource_id, class_name");
+        }
+        List<AccessibilityNodeInfo> matches = new ArrayList<>();
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        try {
+            List<AccessibilityWindowInfo> windows = automation.getWindows();
+            if (windows != null) {
+                for (AccessibilityWindowInfo win : windows) {
+                    AccessibilityNodeInfo root = win == null ? null : win.getRoot();
+                    if (root != null) {
+                        roots.add(root);
+                    }
+                }
+            }
+        } catch (Exception exc) {
+            // Restricted setups refuse getWindows(); use the active window.
+        }
+        if (roots.isEmpty()) {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            if (root != null) {
+                roots.add(root);
+            }
+        }
+        for (AccessibilityNodeInfo root : roots) {
+            collect(root, text, desc, resourceId, className, exact, matches);
+        }
+        if (matches.isEmpty()) {
+            return error(404, "ui_element_not_found", "no UI element matches the selector");
+        }
+        if (matches.size() > 1) {
+            StringBuilder body = new StringBuilder("{\"status\":\"error\",\"reason\":\"ui_element_ambiguous\",\"match_count\":");
+            body.append(matches.size() >= MAX_MATCHES ? "\"" + MAX_MATCHES + "+\"" : String.valueOf(matches.size()));
+            body.append(",\"candidates\":[");
+            for (int i = 0; i < Math.min(5, matches.size()); i++) {
+                if (i > 0) {
+                    body.append(',');
+                }
+                nodeJson(body, matches.get(i));
+            }
+            body.append("]}\n");
+            return new String[] {"409", body.toString()};
+        }
+        AccessibilityNodeInfo node = matches.get(0);
+        boolean performed;
+        String target = "node";
+        switch (action) {
+            case "info":
+                StringBuilder info = new StringBuilder("{\"status\":\"ok\",\"action\":\"info\",\"node\":");
+                nodeJson(info, node);
+                info.append("}\n");
+                return new String[] {"200", info.toString()};
+            case "click":
+            case "long_click":
+                int id = "click".equals(action) ? AccessibilityNodeInfo.ACTION_CLICK
+                        : AccessibilityNodeInfo.ACTION_LONG_CLICK;
+                performed = node.performAction(id);
+                if (!performed) {
+                    // A label inside a clickable row: act on the row.
+                    AccessibilityNodeInfo parent = node.getParent();
+                    while (parent != null && !(
+                            "click".equals(action) ? parent.isClickable() : parent.isLongClickable())) {
+                        parent = parent.getParent();
+                    }
+                    if (parent != null) {
+                        performed = parent.performAction(id);
+                        target = "ancestor";
+                    }
+                }
+                break;
+            case "focus":
+                performed = node.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+                break;
+            case "scroll_forward":
+                performed = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                break;
+            case "scroll_backward":
+                performed = node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                break;
+            case "set_text":
+                Bundle arguments = new Bundle();
+                arguments.putCharSequence(
+                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
+                        p.getOrDefault("value", ""));
+                performed = node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
+                break;
+            case "custom":
+                String label = p.getOrDefault("label", "");
+                AccessibilityNodeInfo.AccessibilityAction found = null;
+                for (AccessibilityNodeInfo.AccessibilityAction candidate : node.getActionList()) {
+                    CharSequence name = candidate.getLabel();
+                    if (name != null && label.equalsIgnoreCase(name.toString())) {
+                        found = candidate;
+                        break;
+                    }
+                }
+                if (found == null) {
+                    return error(404, "action_not_found", "the node has no custom action labelled " + label);
+                }
+                performed = node.performAction(found.getId());
+                break;
+            default:
+                return error(400, "invalid_argument", "unknown action " + action);
+        }
+        try {
+            // The node is a cached snapshot; re-fetch it so the answer shows
+            // the state after the action (set_text's new text, for one).
+            node.refresh();
+        } catch (Exception exc) {
+            // Report the cached state rather than fail the action.
+        }
+        StringBuilder body = new StringBuilder("{\"status\":\"ok\",\"action\":");
+        body.append(json(action)).append(",\"performed\":").append(performed)
+                .append(",\"target\":").append(json(target)).append(",\"node\":");
+        nodeJson(body, node);
+        body.append("}\n");
+        return new String[] {"200", body.toString()};
+    }
+
+    private static void collect(AccessibilityNodeInfo node, String text, String desc,
+            String resourceId, String className, boolean exact, List<AccessibilityNodeInfo> out) {
+        if (node == null || out.size() >= MAX_MATCHES) {
+            return;
+        }
+        if (matches(node.getText(), text, exact)
+                && matches(node.getContentDescription(), desc, exact)
+                && matchesId(node.getViewIdResourceName(), resourceId, exact)
+                && matches(node.getClassName(), className, exact)) {
+            out.add(node);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collect(node.getChild(i), text, desc, resourceId, className, exact, out);
+        }
+    }
+
+    private static boolean matches(CharSequence actual, String wanted, boolean exact) {
+        if (empty(wanted)) {
+            return true;
+        }
+        if (actual == null) {
+            return false;
+        }
+        String value = actual.toString();
+        return exact ? value.equals(wanted) : value.toLowerCase().contains(wanted.toLowerCase());
+    }
+
+    private static boolean matchesId(String actual, String wanted, boolean exact) {
+        if (empty(wanted)) {
+            return true;
+        }
+        if (actual == null) {
+            return false;
+        }
+        String shortId = actual.contains(":id/") ? actual.substring(actual.indexOf(":id/") + 4) : actual;
+        return matches(actual, wanted, exact) || matches(shortId, wanted, exact);
+    }
+
+    private static void nodeJson(StringBuilder out, AccessibilityNodeInfo node) {
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        out.append("{\"class\":").append(json(str(node.getClassName())))
+                .append(",\"text\":").append(json(str(node.getText())))
+                .append(",\"desc\":").append(json(str(node.getContentDescription())))
+                .append(",\"id\":").append(json(str(node.getViewIdResourceName())))
+                .append(",\"bounds\":\"[").append(bounds.left).append(',').append(bounds.top)
+                .append("][").append(bounds.right).append(',').append(bounds.bottom).append("]\"");
+        if (Build.VERSION.SDK_INT >= 26) {
+            out.append(",\"hint\":").append(json(str(node.getHintText())));
+        }
+        out.append(",\"enabled\":").append(node.isEnabled())
+                .append(",\"clickable\":").append(node.isClickable())
+                .append(",\"long_clickable\":").append(node.isLongClickable())
+                .append(",\"editable\":").append(node.isEditable())
+                .append(",\"scrollable\":").append(node.isScrollable())
+                .append(",\"checked\":").append(node.isChecked())
+                .append(",\"actions\":[");
+        boolean first = true;
+        for (AccessibilityNodeInfo.AccessibilityAction candidate : node.getActionList()) {
+            String name = standardActionName(candidate.getId());
+            if (name == null) {
+                CharSequence label = candidate.getLabel();
+                if (label == null) {
+                    continue;
+                }
+                name = "custom:" + label;
+            }
+            if (!first) {
+                out.append(',');
+            }
+            first = false;
+            out.append(json(name));
+        }
+        out.append("]}");
+    }
+
+    private static String standardActionName(int id) {
+        switch (id) {
+            case AccessibilityNodeInfo.ACTION_CLICK: return "click";
+            case AccessibilityNodeInfo.ACTION_LONG_CLICK: return "long_click";
+            case AccessibilityNodeInfo.ACTION_FOCUS: return "focus";
+            case AccessibilityNodeInfo.ACTION_SCROLL_FORWARD: return "scroll_forward";
+            case AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD: return "scroll_backward";
+            case AccessibilityNodeInfo.ACTION_SET_TEXT: return "set_text";
+            default: return null;
+        }
+    }
+
+    private static String[] error(int status, String reason, String message) {
+        return new String[] {String.valueOf(status), "{\"status\":\"error\",\"reason\":" + json(reason)
+                + ",\"error\":" + json(message) + "}\n"};
+    }
+
+    private static boolean empty(String value) {
+        return value == null || value.isEmpty();
+    }
+
+    private static String str(CharSequence value) {
+        return value == null ? "" : value.toString();
+    }
+
+    private static String json(String value) {
+        StringBuilder out = new StringBuilder(value.length() + 2).append('"');
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '"' || c == '\\') {
+                out.append('\\').append(c);
+            } else if (c < 0x20) {
+                out.append(String.format("\\u%04x", (int) c));
+            } else {
+                out.append(c);
+            }
+        }
+        return out.append('"').toString();
     }
 
     private static byte[] dumpAll(UiAutomation automation) throws Exception {

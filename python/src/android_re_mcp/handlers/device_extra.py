@@ -7,19 +7,23 @@ enabled (ANDROID_RE_MCP_TOOL_GROUPS=device-extra).
 
 Tools: ui_scroll, ui_long_press, ui_double_tap, ui_drag, adb_open_uri,
        adb_apps, ui_open_panel, ui_dismiss_keyboard, adb_power,
-       ui_screenshot_annotated, ui_node_screenshot (these two need Pillow)
+       ui_screenshot_annotated, ui_node_screenshot (these two need Pillow),
+       ui_node_action, ui_node_info (these two need the resident UI service)
 """
 
 from __future__ import annotations
 
 import io
+import json
 import random
 import re
 import subprocess
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Optional
 
+from android_re_mcp.config import ui_resident_service
 from android_re_mcp.handlers import device as dev
 from android_re_mcp.handlers import uitree
 from android_re_mcp.paths import scratch_dir
@@ -45,6 +49,8 @@ _MARK_LABEL = 40
 _MARK_MAX_AREA = 0.6
 _CROP_MAX = 700
 _RED = (230, 30, 30)
+_NODE_ACTION_TIMEOUT_S = 20.0
+_NODE_HTTP_STATUS = {404: "ui_element_not_found", 409: "ui_element_ambiguous", 400: "invalid_argument"}
 
 
 def _pillow():
@@ -478,3 +484,64 @@ class DeviceExtraHandler:
         if box != tuple(node.bounds):
             out["note"] = "the element extends past the screen edge; only its visible part is shown"
         return _ok(tool, **out)
+
+    # ── node actions through the resident service (WP12) ─────────────────
+
+    def _node_request(self, tool: str, args: dict, action: str) -> dict:
+        if not dev._check_adb():
+            return dev._missing_adb()
+        if not ui_resident_service():
+            return dev._ui_error(tool, "node actions need the resident UI service: set [ui] "
+                                 "resident_service = true or ANDROID_RE_MCP_UI_RESIDENT_SERVICE=1",
+                                 reason="resident_required")
+        serial = args.get("serial")
+        deadline = time.monotonic() + _NODE_ACTION_TIMEOUT_S
+        # A dump starts the service when needed and proves it answers.
+        xml, error = self.device._resident_dump_sync(serial, tool, deadline)
+        if error is not None:
+            return error
+        record = self.device._ui_services.get(self.device._ui_service_key(serial))
+        if xml is None or record is None:
+            return dev._ui_error(tool, "the resident UI service did not start", reason="resident_unavailable")
+        query = {"action": action, "exact": "0" if args.get("exact") is False else "1"}
+        for key in ("text", "desc", "resource_id", "class_name"):
+            value = args.get(key)
+            if value:
+                query[key] = value
+        if action == "set_text":
+            query["value"] = args.get("value") or ""
+        if action == "custom":
+            query["label"] = args.get("label") or ""
+        path = "/action?" + urllib.parse.urlencode(query)
+        status, _headers, body, http_error = dev._http_get_sync(
+            record["port"], path, max(1.0, deadline - time.monotonic()), record.get("token"))
+        if http_error:
+            return dev._ui_error(tool, f"resident service request failed: {http_error}",
+                                 reason="resident_unavailable")
+        try:
+            payload = json.loads(body.decode("utf-8", "replace"))
+        except ValueError:
+            # A service from before /action answers a plain-text 404.
+            return dev._ui_error(tool, "the running UI service has no /action endpoint; restart the "
+                                 "server so it pushes the current service", reason="resident_outdated")
+        if status == 200 and payload.get("status") == "ok":
+            payload.pop("status", None)
+            return _ok(tool, **payload)
+        reason = payload.get("reason") or _NODE_HTTP_STATUS.get(status, "resident_error")
+        extra = {"output": {"candidates": payload["candidates"]}} if "candidates" in payload else {}
+        return dev._ui_error(tool, payload.get("error") or reason.replace("_", " "), reason=reason, **extra)
+
+    @staticmethod
+    def _selector(args: dict) -> dict:
+        return {"text": args.get("text"), "desc": args.get("desc"),
+                "resource_id": args.get("resource_id"), "class_name": args.get("class_name"),
+                "exact": args.get("exact"), "serial": args.get("serial")}
+
+    def ui_node_action(self, args: dict) -> dict:
+        """Act on one node through AccessibilityNodeInfo.performAction."""
+        request = dict(self._selector(args), value=args.get("value"), label=args.get("label"))
+        return self._node_request("ui_node_action", request, args["action"])
+
+    def ui_node_info(self, args: dict) -> dict:
+        """One node's full text, flags and actions (no report truncation)."""
+        return self._node_request("ui_node_info", self._selector(args), "info")

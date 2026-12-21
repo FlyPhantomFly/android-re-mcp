@@ -170,6 +170,9 @@ EXEMPT_ARGV = {
                                "tested over synthetic PNGs in test_device_extra.py",
     "ui_node_screenshot": "screencap and dump argv shared with scrcpy_screenshot/adb_ui_dump; selector args pick a "
                           "tree node, cropping tested in test_device_extra.py",
+    "ui_node_action": "no CLI argv beyond the resident service start; the /action query per argument is asserted "
+                      "in test_device_extra.py",
+    "ui_node_info": "same resident-service query path as ui_node_action (test_device_extra.py)",
     "rasp_identify": "positional only",
     "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
                         "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "

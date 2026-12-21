@@ -532,3 +532,124 @@ def test_screenshot_tools_without_pillow_are_missing_tool(shot_adb, extra, monke
 def test_screenshot_guard_refusals(group_on, tool, args):
     with pytest.raises(guard.GuardError):
         guard.validate(tool, args)
+
+
+# ── node actions through the resident service ─────────────────────────────
+
+@pytest.fixture
+def node_service(monkeypatch, extra):
+    """Stand in for the resident service: record /action queries, answer canned JSON."""
+    from android_re_mcp.handlers import device_extra
+
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    seen: dict = {"paths": []}
+
+    def fake_dump(serial, tool, deadline):
+        extra.device._ui_services[extra.device._ui_service_key(serial)] = {"port": 19876, "token": "t" * 32}
+        return "<hierarchy/>", None
+
+    monkeypatch.setattr(extra.device, "_resident_dump_sync", fake_dump)
+
+    def answer(status: int, payload):
+        def fake_get(port, path, timeout, token):
+            seen["paths"].append(path)
+            seen["token"] = token
+            body = payload if isinstance(payload, bytes) else device_extra.json.dumps(payload).encode()
+            return status, {}, body, ""
+        monkeypatch.setattr(device_mod, "_http_get_sync", fake_get)
+
+    seen["answer"] = answer
+    return seen
+
+
+def _query(path: str) -> dict:
+    import urllib.parse
+
+    assert path.startswith("/action?")
+    return dict(urllib.parse.parse_qsl(path.split("?", 1)[1], keep_blank_values=True))
+
+
+NODE = {"class": "android.widget.EditText", "text": "wifi", "desc": "", "id": "x:id/search_src_text",
+        "bounds": "[196,533][1170,673]", "editable": True, "actions": ["click", "set_text", "custom:Enter"]}
+
+
+def test_node_action_sends_the_selector_and_action(node_service, extra):
+    node_service["answer"](200, {"status": "ok", "action": "set_text", "performed": True,
+                                 "target": "node", "node": NODE})
+    out = extra.ui_node_action({"resource_id": "search_src_text", "action": "set_text", "value": "a b&c=d",
+                                "exact": False, "serial": "f982678d"})
+    assert out["status"] == "ok" and out["output"]["performed"] is True and out["output"]["node"] == NODE
+    assert _query(node_service["paths"][-1]) == {"action": "set_text", "exact": "0",
+                                                 "resource_id": "search_src_text", "value": "a b&c=d"}
+    assert node_service["token"] == "t" * 32
+    extra.ui_node_action({"text": "Bluetooth", "action": "custom", "label": "Upvote"})
+    assert _query(node_service["paths"][-1]) == {"action": "custom", "exact": "1", "text": "Bluetooth",
+                                                 "label": "Upvote"}
+    extra.ui_node_info({"desc": "Search box"})
+    assert _query(node_service["paths"][-1]) == {"action": "info", "exact": "1", "desc": "Search box"}
+
+
+@pytest.mark.parametrize("status, payload, reason", [
+    (404, {"status": "error", "reason": "ui_element_not_found", "error": "no UI element matches"},
+     "ui_element_not_found"),
+    (404, {"status": "error", "reason": "action_not_found", "error": "no custom action"}, "action_not_found"),
+    (400, {"status": "error", "reason": "invalid_argument", "error": "unknown action"}, "invalid_argument"),
+    (404, b"not found\n", "resident_outdated"),
+])
+def test_node_action_error_answers(node_service, extra, status, payload, reason):
+    node_service["answer"](status, payload)
+    out = extra.ui_node_action({"text": "x", "action": "click"})
+    assert out["status"] == "error" and out["reason"] == reason
+
+
+def test_node_action_ambiguity_carries_the_candidates(node_service, extra):
+    node_service["answer"](409, {"status": "error", "reason": "ui_element_ambiguous", "match_count": 2,
+                                 "candidates": [NODE, NODE]})
+    out = extra.ui_node_info({"class_name": "android.widget.EditText"})
+    assert out["reason"] == "ui_element_ambiguous" and len(out["output"]["candidates"]) == 2
+
+
+def test_node_action_needs_the_resident_service(node_service, extra, monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "0")
+    out = extra.ui_node_action({"text": "x", "action": "click"})
+    assert out["status"] == "error" and out["reason"] == "resident_required"
+    assert node_service["paths"] == []
+
+
+def test_node_action_reports_a_service_that_does_not_start(node_service, extra, monkeypatch):
+    monkeypatch.setattr(extra.device, "_resident_dump_sync", lambda serial, tool, deadline: (None, None))
+    assert extra.ui_node_info({"text": "x"})["reason"] == "resident_unavailable"
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("ui_node_action", {"text": "x"}),
+    ("ui_node_action", {"action": "click"}),
+    ("ui_node_action", {"text": "x", "action": "swipe"}),
+    ("ui_node_action", {"text": "x", "action": "set_text"}),
+    ("ui_node_action", {"text": "x", "action": "click", "value": "v"}),
+    ("ui_node_action", {"text": "x", "action": "custom"}),
+    ("ui_node_action", {"text": "x", "action": "click", "label": "L"}),
+    ("ui_node_action", {"text": "x", "action": "set_text", "value": "a\x00b"}),
+    ("ui_node_info", {}),
+    ("ui_node_info", {"text": "x", "exact": "no"}),
+])
+def test_node_guard_refusals(group_on, tool, args):
+    with pytest.raises(guard.GuardError):
+        guard.validate(tool, args)
+
+
+def test_node_guard_accepts_an_empty_set_text_to_clear(group_on):
+    guard.validate("ui_node_action", {"resource_id": "search_src_text", "action": "set_text", "value": ""})
+    guard.validate("ui_node_action", {"text": "x", "action": "custom", "label": "Enter"})
+
+
+def test_ui_service_source_guards_the_action_endpoint():
+    """/action sits behind the token check and the request-line cap."""
+    from pathlib import Path
+
+    source = (Path(device_mod.__file__).parent.parent / "assets" / "UiDumpService.java").read_text()
+    token_check = source.index("MessageDigest.isEqual(token, presented)")
+    assert source.index('"/action".equals(path)') > token_check
+    assert source.index("requestLine.length() > MAX_REQUEST_LINE") < token_check
+    assert 'bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1")' in source

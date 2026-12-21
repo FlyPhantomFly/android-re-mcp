@@ -42,7 +42,7 @@ The server also carries short playbooks as MCP prompts, and it keeps per-app not
 HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [repository README's tool-set section](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 
 ## What is in it
-The server exposes **136 tools** (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` and 12 `device-extra` group tools until you enable those groups). The full table with every name is in the [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
+The server exposes **138 tools** (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` and 14 `device-extra` group tools until you enable those groups). The full table with every name is in the [repository README](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/README.md#the-tool-set).
 The main groups:
 
 | Group | Highlights | Needs |
