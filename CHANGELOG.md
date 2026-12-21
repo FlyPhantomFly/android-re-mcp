@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `traffic_diagnose` checks, read-only, why device traffic would not reach the proxy and lists the fixes: the global `http_proxy` setting (`:0` and `null` read as unset), what receives it (an `adb reverse` to a host port that accepts connections, or an on-device listener found in `/proc/net/tcp`/`tcp6` with its package), the CA from `pem_path` (default the mitmproxy CA, skipped when absent) byte-compared against the system store (the APEX store on API 34+), so a stale CA with the same subject fails, a CA staged in the system-CA module but not yet booted, and an active VPN; `port` names the host proxy's port (default: this server's running mitmdump) and `serial` selects the device. It is in the default set: 111 tools, 16,420 tokens.
+
+### Changed
+- `mitm_install_ca` and `traffic_diagnose` share one CA PEM reader (regular file under 1 MiB, no private key, a CERTIFICATE block); the refusals and their wording are unchanged.
+
 ## [1.17.1] - 2026-12-21
 
 ### Fixed

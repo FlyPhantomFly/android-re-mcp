@@ -18,12 +18,12 @@ EXPECTED = {
     "keystone-engine": {"native_patch_instructions"},
     "aapt2": {"resource_table_list", "apk_build_check", "apk_merge_splits"},
     "apksigner": {"apk_read_signature"},
-    "openssl": {"apk_read_signature", "mitm_install_ca"},
+    "openssl": {"apk_read_signature", "mitm_install_ca", "traffic_diagnose"},
     "hermes decoder": {"hermes_decode"},
     "blutter": {"blutter_extract"},
     "androguard": {"apk_diff", "resource_xref", "jni_bindings"},
     "frida (python module)": {"frida_run_script", "frida_spawn_hluda"},
-    "adb": {"mitm_install_ca", "proxypin_connect", "proxypin_status", "proxypin_tools", "proxypin_call",
+    "adb": {"mitm_install_ca", "traffic_diagnose", "proxypin_connect", "proxypin_status", "proxypin_tools", "proxypin_call",
             "ui_tap", "ui_swipe", "ui_text", "ui_key", "ui_tap_text", "ui_tap_id", "ui_wait_for"},
 }
 
