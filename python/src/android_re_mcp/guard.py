@@ -163,9 +163,9 @@ def _csv(name: str) -> set[str]:
 # unless their group is enabled with ANDROID_RE_MCP_TOOL_GROUPS or the config
 # [tools] groups. A hidden tool costs no context tokens.
 TOOL_GROUPS: dict[str, tuple[str, ...]] = {
-    # UI automation: dumps, taps, typing, keys, waits (about 3,400 tokens).
-    "ui": ("adb_ui_dump", "ui_tap", "ui_swipe", "ui_text", "ui_key", "ui_tap_text", "ui_tap_id",
-           "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to"),
+    # UI convenience layer over the default dump/tap/swipe/text/key loop:
+    # selector taps, waits, scroll-to (about 1,550 tokens).
+    "ui": ("ui_tap_text", "ui_tap_id", "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to"),
     # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
     # thousands of tokens; off by default).
     # Convenience device tools an existing tool or an adb_shell recipe covers.
@@ -191,7 +191,7 @@ GROUP_PROPERTIES: dict[str, tuple[str, tuple[str, ...]]] = {
 GROUP_REQUIRES: dict[str, tuple[str, ...]] = {"device-extra": ("ui",)}
 # One line per group, for tool_groups and the agent skill.
 GROUP_DESCRIPTIONS = {
-    "ui": "UI automation: dumps, taps, typing, keys, selector taps, waits, scroll-to",
+    "ui": "UI convenience: taps by label, id or selector (with dry_run to list matches), waits, scroll-to",
     "vuln": "OWASP MAS sweep, findings store, framework strings, runtime monitor, supply-chain audit",
     "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
                      "collapsed dumps, annotated and element screenshots, node actions, ui_find, "

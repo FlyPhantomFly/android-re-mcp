@@ -2205,7 +2205,7 @@ TOOL_SCHEMAS: list[dict] = [
             "one line per interesting element (class, text, desc, id, hint, "
             "bounds, flag tokens), grouped per window, up to 150 per window, "
             "plus `package`, `element_count` and `windows`. For structured "
-            "element dicts use ui_tap_selector with dry_run. "
+            "element dicts use ui_tap_selector with dry_run (ui group). "
             "Uses the resident UI Automator service when [ui] resident_service "
             "is enabled (falling back to one-shot uiautomator dump)."
         ),
@@ -4091,7 +4091,10 @@ async def _run_tool(
 # covering the workflow the tools are designed for.
 _SERVER_INSTRUCTIONS = (
     "Android RE server for a real device or APK: start with adb_devices, "
-    "then check_tools. Every tool takes an optional serial. adb_send_intent "
+    "then check_tools. Every tool takes an optional serial. Drive the UI "
+    "with adb_ui_dump, act with ui_tap/ui_swipe/ui_text/ui_key, and verify "
+    "with a fresh dump; the resident UI service ([ui] resident_service) "
+    "makes dumps sub-second. adb_send_intent "
     "launches activities and deep links (VIEW recipe), adb_app_* manage an "
     "app's lifecycle, adb_shell_start pages long-running commands. Static "
     "work flows from apk_analyze_full to apktool/jadx/dex tools; dynamic "
@@ -4099,10 +4102,8 @@ _SERVER_INSTRUCTIONS = (
 )
 # Added only while the ui group is on, so the text never names hidden tools.
 _UI_INSTRUCTIONS = (
-    " Drive the UI with adb_ui_dump or ui_tap_selector (dry_run to inspect "
-    "matches), act with ui_tap/ui_swipe/ui_text/ui_key, and verify with a "
-    "fresh dump; ui_wait_for/ui_wait_idle handle transitions. The resident "
-    "UI service ([ui] resident_service) makes dumps sub-second."
+    " ui_tap_selector taps by label or id (dry_run lists matches); "
+    "ui_wait_for/ui_wait_idle handle transitions."
 )
 
 

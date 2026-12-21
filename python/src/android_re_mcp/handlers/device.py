@@ -3463,7 +3463,7 @@ class DeviceHandler:
             lines.append(f"  {what}")
         if total > len(shown):
             lines.append(f"  … +{total - len(shown)} more (find them with "
-                         "ui_tap_selector dry_run)")
+                         "ui_tap_selector dry_run, ui group)")
 
     def _screen_info(self, serial: Optional[str]) -> str:
         """`1080x2400 @ 440dpi` for the report, cached briefly per serial.

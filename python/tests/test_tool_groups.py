@@ -14,7 +14,7 @@ from android_re_mcp import server as server_mod
 
 # Tools listed on a default install before groups existed (every schema but
 # install_tool). Adding a default tool means bumping this on purpose.
-DEFAULT_TOOL_COUNT = 105
+DEFAULT_TOOL_COUNT = 110
 
 FAKE_GROUPS = {
     "proxypin": ("proxypin_connect", "proxypin_status", "proxypin_tools", "proxypin_call"),
@@ -215,7 +215,9 @@ def test_tool_groups_refusals():
 
 def test_an_off_group_refusal_points_at_tool_groups():
     with pytest.raises(guard.GuardError, match=r"tool_groups \(action enable, groups \['ui'\]\)"):
-        guard.validate("ui_tap", {"x": 1, "y": 2})
+        guard.validate("ui_tap_selector", {"text": "OK"})
+    # The core UI loop needs no group.
+    guard.validate("ui_tap", {"x": 1, "y": 2})
 
 
 def test_the_server_advertises_tool_list_changes():

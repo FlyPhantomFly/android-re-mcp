@@ -6,21 +6,21 @@ Some android-re-mcp tools sit in opt-in groups so a default install costs less c
 
 | Group | Turn on for | Tools |
 | --- | --- | --- |
-| `ui` | driving an app's UI: dumps, taps, typing, keys, selector taps, waits, scroll-to | `adb_ui_dump`, `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`, `ui_tap_text`, `ui_tap_id`, `ui_tap_selector`, `ui_wait_for`, `ui_wait_idle`, `ui_scroll_to` |
+| `ui` | longer UI flows: tap by label, id or selector (`dry_run` lists matches), wait for an element or a settled screen, scroll a list to a target | `ui_tap_text`, `ui_tap_id`, `ui_tap_selector`, `ui_wait_for`, `ui_wait_idle`, `ui_scroll_to` |
 | `device-extra` | heavier device work: gestures, apps, panels, keyboard, power, `ui_batch`, paged/JSON and WebView-collapsed dumps, annotated and element screenshots, node actions, `ui_find`, separate transport tools | 19 tools; it brings `ui` along |
 | `vuln` | an OWASP MAS sweep with a findings store, runtime confirmation and a supply-chain audit | `vuln_sweep`, `framework_strings`, `findings_add`/`list`/`update`/`report`, `runtime_monitor`, `supply_chain_audit` |
 
-Everything else (static analysis, DEX, Frida, network, patching, native, the basic `adb_*` tools, `scrcpy_screenshot`) is always listed.
+Everything else is always listed: static analysis, DEX, Frida, network, patching, native, the `adb_*` device tools, `scrcpy_screenshot`, and the UI loop `adb_ui_dump`, `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`. The default set is a complete workflow; the groups only add heavier extras.
 
 ## Switching for this session
 
 Call `tool_groups` when the user asks for a workflow, names a group, or says to turn tools on or off:
 
-- "drive the app", "tap through the login", "automate the UI" → `tool_groups(action="enable", groups=["ui"])`
+- "tap by label", "wait for the screen", "automate a long UI flow", "turn on the UI extras" → `tool_groups(action="enable", groups=["ui"])` (plain dumping and tapping need no group)
 - "use the heavy device tools", "I want annotated screenshots", "collapse the WebView" → `enable` with `["device-extra"]`
 - "run a vulnerability sweep", "MASVS audit" → `enable` with `["vuln"]`
 - "turn everything on", "give me the full set" → `set` with `["all"]`
-- "turn the UI tools off", "slim it down" → `disable` with the named groups, or `set` with `[]`
+- "turn the UI extras off", "slim it down" → `disable` with the named groups, or `set` with `[]`
 - "go back to my config" → `reset`
 - "what's on?" → `tool_groups()` (action `list`)
 

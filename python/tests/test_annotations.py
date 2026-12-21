@@ -197,5 +197,9 @@ def test_patch_and_rewrite_tools_are_destructive():
 def test_server_instructions_name_no_hidden_ui_tool(monkeypatch):
     monkeypatch.delenv("ANDROID_RE_MCP_TOOL_GROUPS", raising=False)
     instructions = server_mod._server_instructions()
-    assert "adb_ui_dump" not in instructions and "ui_tap" not in instructions
-    assert "tool_groups" in instructions and "ui (11 tools)" in instructions
+    # The default loop is described; the ui group's tools are not.
+    for core in ("adb_ui_dump", "ui_tap/", "ui_swipe", "ui_text", "ui_key"):
+        assert core in instructions, core
+    for hidden in ("ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to"):
+        assert hidden not in instructions, hidden
+    assert "tool_groups" in instructions and "ui (6 tools)" in instructions

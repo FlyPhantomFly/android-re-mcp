@@ -311,7 +311,7 @@ def test_ui_dump_report_lists_up_to_150_elements(fake_adb_factory):
     fake_adb_factory(f"cat <<'XMLEOF'\n{xml}\nXMLEOF\n")
     report = device_mod.DeviceHandler().adb_ui_dump({})["output"]["report"]
     assert '"row149"' in report and '"row150"' not in report
-    assert "+10 more (find them with ui_tap_selector dry_run)" in report
+    assert "+10 more (find them with ui_tap_selector dry_run, ui group)" in report
 
 
 # ── paged / JSON dump (device-extra group) ────────────────────────────────

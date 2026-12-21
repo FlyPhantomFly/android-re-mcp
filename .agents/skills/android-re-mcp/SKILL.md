@@ -21,7 +21,7 @@ If tools are absent, a call is blocked, or a device is unreachable, read [connec
 
 ## Tool groups
 
-UI automation (`ui`), the heavier device tools (`device-extra`) and the vulnerability sweep (`vuln`) are opt-in groups, not listed until switched on. When the user asks for one of those workflows, or says to turn tools on or off, call `tool_groups`; it takes effect at once. A tool you expected but cannot see is usually in an off group. [Tool groups](references/tool-groups.md) maps requests to groups and says how to make a choice permanent.
+The default tools cover a full workflow, including the UI loop (`adb_ui_dump`, `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`). The UI conveniences (`ui`: selector taps, waits, scroll-to), the heavier device tools (`device-extra`) and the vulnerability sweep (`vuln`) are opt-in groups, not listed until switched on. When the user asks for one of those workflows, or says to turn tools on or off, call `tool_groups`; it takes effect at once. A tool you expected but cannot see is usually in an off group. [Tool groups](references/tool-groups.md) maps requests to groups and says how to make a choice permanent.
 
 ## Route the target first
 
