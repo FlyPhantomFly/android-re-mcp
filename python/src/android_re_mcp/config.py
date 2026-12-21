@@ -189,3 +189,27 @@ def config_permission_warning() -> str | None:
         "still reach uber-apk-signer as command-line arguments, visible to "
         "local users in the process list."
     )
+
+
+def enabled_tool_groups() -> set[str]:
+    """Names of the opt-in tool groups to list, beyond the default set.
+
+    ``ANDROID_RE_MCP_TOOL_GROUPS`` (comma-separated names, ``all``, or
+    ``none``) wins when set and not blank; otherwise the user config
+    ``[tools] groups`` (a list of names, or one comma-separated string)
+    decides. Names are lower-cased; unknown ones are dropped by the caller.
+    """
+    raw_env = os.environ.get("ANDROID_RE_MCP_TOOL_GROUPS")
+    if raw_env is not None and raw_env.strip():
+        names = raw_env.split(",")
+    else:
+        section = load_config().get("tools", {})
+        value = section.get("groups", []) if isinstance(section, dict) else []
+        if isinstance(value, str):
+            names = value.split(",")
+        elif isinstance(value, list):
+            names = [v for v in value if isinstance(v, str)]
+        else:
+            names = []
+    out = {n.strip().lower() for n in names if n.strip()}
+    return set() if "none" in out else out

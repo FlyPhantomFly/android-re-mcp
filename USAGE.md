@@ -294,6 +294,7 @@ The most useful environment settings during a session are:
 
 - `ANDROID_RE_MCP_ALLOWED_DIRS`: folders separated by `:` (`;` on Windows) that host file arguments must stay inside. It is empty by default. Set it to the folders you actually use. (`mitm_install_ca`'s `pem_path` is exempt so the mitmproxy CA under `~/.mitmproxy` works, but it still cannot point at protected home files.)
 - `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`. Every listed tool costs context on every turn (about 18,000 tokens for the full list), so hiding groups you never use, such as the DEX surgery or ProxyPin tools, also saves tokens. `scripts/count_tool_tokens.py` shows the cost per tool.
+- `ANDROID_RE_MCP_TOOL_GROUPS`: comma-separated opt-in tool groups to switch on, or `all` (the config file's `[tools] groups` does the same). Tools in a group that is off are not listed and cost no context.
 - `ANDROID_RE_MCP_MAX_OUTPUT_LINES`: per-call line cap for heavy list output (default 200; 0 disables).
 - `ANDROID_RE_MCP_MAX_FILE_MB` and `ANDROID_RE_MCP_MAX_ENTRY_MB`: input file and zip entry size limits used by the zip and scan tools.
 - `ANDROID_RE_MCP_FRIDA_ENDPOINT`: force Frida tools to a specific endpoint such as `127.0.0.1:31337` instead of automatic discovery.

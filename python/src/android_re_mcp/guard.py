@@ -156,10 +156,50 @@ def _csv(name: str) -> set[str]:
     return {x.strip() for x in os.environ.get(name, "").split(",") if x.strip()}
 
 
+# Opt-in tool groups: tools that stay out of tools/list (and are refused)
+# unless their group is enabled with ANDROID_RE_MCP_TOOL_GROUPS or the config
+# [tools] groups. A hidden tool costs no context tokens.
+TOOL_GROUPS: dict[str, tuple[str, ...]] = {}
+
+_WARNED_GROUPS: set[str] = set()
+
+
+def tool_group(tool: str) -> str | None:
+    """The opt-in group *tool* belongs to, or ``None`` for a default tool."""
+    return next((g for g, tools in TOOL_GROUPS.items() if tool in tools), None)
+
+
+def enabled_groups() -> set[str]:
+    """The opt-in groups switched on; ``all`` enables every group."""
+    if not TOOL_GROUPS:
+        return set()
+    from android_re_mcp.config import enabled_tool_groups
+
+    try:
+        names = enabled_tool_groups()
+    except (RuntimeError, OSError, KeyError):  # no resolvable home: groups stay off
+        return set()
+    if "all" in names:
+        return set(TOOL_GROUPS)
+    unknown = names - set(TOOL_GROUPS)
+    for name in sorted(unknown - _WARNED_GROUPS):
+        _WARNED_GROUPS.add(name)
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "unknown tool group %r ignored; known groups: %s",
+            name, ", ".join(sorted(TOOL_GROUPS)) or "none")
+    return names & set(TOOL_GROUPS)
+
+
 def disabled_tools() -> set[str]:
     off = _csv("ANDROID_RE_MCP_DISABLE_TOOLS")
     if os.environ.get("ANDROID_RE_MCP_ALLOW_INSTALL") != "1":
         off.add("install_tool")
+    on = enabled_groups()
+    for group, tools in TOOL_GROUPS.items():
+        if group not in on:
+            off.update(tools)
     return off
 
 
@@ -352,11 +392,15 @@ def is_mdns_address(value: str) -> bool:
 def validate(tool: str, args: Any) -> dict:
     """Return the checked arguments or raise GuardError."""
     if tool in disabled_tools():
-        raise GuardError(
-            "install_tool is off by default; set ANDROID_RE_MCP_ALLOW_INSTALL=1 to enable it"
-            if tool == "install_tool"
-            else f"tool '{tool}' is disabled by ANDROID_RE_MCP_DISABLE_TOOLS"
-        )
+        group = tool_group(tool)
+        if tool == "install_tool":
+            why = "install_tool is off by default; set ANDROID_RE_MCP_ALLOW_INSTALL=1 to enable it"
+        elif tool in _csv("ANDROID_RE_MCP_DISABLE_TOOLS") or group is None:
+            why = f"tool '{tool}' is disabled by ANDROID_RE_MCP_DISABLE_TOOLS"
+        else:
+            why = (f"tool '{tool}' is in the '{group}' tool group, which is off; enable it with "
+                   f"ANDROID_RE_MCP_TOOL_GROUPS={group} or [tools] groups in config.toml")
+        raise GuardError(why)
     if args is None:
         return {}
     if not isinstance(args, dict):

@@ -3297,6 +3297,21 @@ _SERVER_INSTRUCTIONS = (
 )
 
 
+
+def _server_instructions() -> str:
+    """The instructions, plus one line naming the opt-in groups that are off.
+
+    A tool in an off group is not listed, so without this line a client
+    could not know it exists.
+    """
+    on = guard.enabled_groups()
+    off = [f"{g} ({len(t)} tools)" for g, t in sorted(guard.TOOL_GROUPS.items()) if g not in on]
+    if not off:
+        return _SERVER_INSTRUCTIONS
+    return (_SERVER_INSTRUCTIONS + " Tool groups off (enable with "
+            "ANDROID_RE_MCP_TOOL_GROUPS): " + ", ".join(off) + ".")
+
+
 def _bind_is_loopback(host: str) -> bool:
     """True for addresses that only reach the local machine (R5-3)."""
     if host == "localhost":
@@ -3663,7 +3678,7 @@ def create_server() -> Server:
         from mcp.server.stdio import stdio_server
 
         options = server.create_initialization_options()
-        options = options.model_copy(update={"instructions": _SERVER_INSTRUCTIONS})
+        options = options.model_copy(update={"instructions": _server_instructions()})
         try:
             async with stdio_server() as (read_stream, write_stream):
                 await server.run(
@@ -3710,7 +3725,7 @@ def create_server() -> Server:
             ) as streams:
                 options = server.create_initialization_options()
                 options = options.model_copy(
-                    update={"instructions": _SERVER_INSTRUCTIONS},
+                    update={"instructions": _server_instructions()},
                 )
                 await server.run(
                     streams[0], streams[1], options
