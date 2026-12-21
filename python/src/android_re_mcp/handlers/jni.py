@@ -155,6 +155,11 @@ def _split_class(descriptor: str) -> str:
 
 def collect_declarations(apk_path: str) -> dict[str, Any]:
     """ACC_NATIVE methods from the APK's root classes*.dex members."""
+    from android_re_mcp.handlers.dex import DexHandler  # noqa: PLC0415
+
+    scan = DexHandler().native_methods(apk_path)
+    if scan is not None:
+        return _declarations_from_scan(apk_path, scan)
     try:
         from androguard.core.dex import DEX  # noqa: PLC0415 — heavy import, call time
     except ImportError:
@@ -227,6 +232,35 @@ def collect_declarations(apk_path: str) -> dict[str, Any]:
         "methods": declarations,
         "coverage": {"dex_entries": len(dex_entries), "examined_dex_entries": examined,
                      "examined_classes": examined_classes, "examined_methods": examined_methods},
+        "unknowns": unknowns,
+    }
+
+
+def _declarations_from_scan(apk_path: str, scan: dict[str, Any]) -> dict[str, Any]:
+    """The same result from dexfile-cli's list of native methods."""
+    with open_apk(apk_path) as z:
+        entries = [i.filename for i in z.infolist()
+                   if i.filename.startswith("classes") and i.filename.endswith(".dex")]
+    order = {name: index for index, name in enumerate(entries)}
+    declarations = []
+    for m in scan["methods"]:
+        entry = m["dex"].partition("#")[0]
+        declarations.append({
+            "class_name": m["class"], "method_name": m["method"], "descriptor": m["descriptor"],
+            "dex_entry": entry, "dex_entry_index": order[entry],
+            "class_index": m["class_index"], "method_index": m["method_index"],
+            "short_jni_name": jni_mangled_short(m["class"], m["method"]),
+        })
+    declarations.sort(key=lambda d: (d["dex_entry_index"], d["class_index"], d["method_index"]))
+    skipped = scan.get("skipped") or []
+    unknowns = [f"{s['name']}: dex parse failed ({s['error']})" for s in skipped]
+    if scan.get("unreadable_classes"):
+        unknowns.append(f"{scan['unreadable_classes']} classes could not be read")
+    return {
+        "scope": "apk-root-dex-declarations",
+        "methods": [{"source_index": index, **d} for index, d in enumerate(declarations)],
+        "coverage": {"dex_entries": len(entries), "examined_dex_entries": len(entries) - len(skipped),
+                     "examined_classes": scan["classes_scanned"], "examined_methods": scan["methods_scanned"]},
         "unknowns": unknowns,
     }
 

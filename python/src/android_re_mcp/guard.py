@@ -659,7 +659,7 @@ def validate(tool: str, args: Any) -> dict:
         _bool_arg(args, "exact")
         _int_arg(args, "max_scrolls", 1, 10)
         _number_arg(args, "timeout_s", 1, 30)
-    if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch"):
+    if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch", "dex_disassemble", "dex_xrefs"):
         _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":
         _match(args, "target", _SYMBOL, "a symbol name, an 0x offset, or a symbol with an @plt suffix", required=True)

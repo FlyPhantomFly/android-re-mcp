@@ -176,7 +176,7 @@ weakness they evaluate.
   `createConfirmDeviceCredentialIntent`, `PendingIntent`, `FLAG_MUTABLE`,
   `getIntent`, `startActivity`, `sendBroadcast`, `setComponent`,
   `addJavascriptInterface`, `loadUrl`; `dex_read_pseudocode` for the enclosing
-  method; `analyze_code` for callers/callees (whole-APK androguard);
+  method; `dex_xrefs` for the callers of one method, `analyze_code` for callers/callees;
   `quark_scan` behaviour rules. On an authorized device, `adb_shell` to exercise
   exported components, `adb_ui_dump`/`ui_*` to drive local-auth flows,
   `frida_run_script` with `method_tracer` to observe runtime arguments, and

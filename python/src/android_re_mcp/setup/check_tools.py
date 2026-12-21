@@ -61,6 +61,14 @@ _DEXFILE_CLI_TOOLS = [
     "dex_split",
     "dex_read_class_outline",
     "dex_validate",
+    "dex_disassemble",
+    "dex_xrefs",
+    "dex_strings",
+    # androguard answers when the jar is older than 0.8.0
+    "analyze_code",
+    "find_crypto_usage",
+    "jni_bindings",
+    "vuln_sweep",
     "dex_merge",
 ]
 # The jars the handlers start with `java -jar`, and so the tools that need a JVM (pass-2 F-39: the java row

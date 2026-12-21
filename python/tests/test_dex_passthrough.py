@@ -28,6 +28,9 @@ BASE = {
     "dex_split": {"dex_path": "/x/a.dex", "output_dir": "/x/out"},
     "dex_merge": {"dex_paths": ["/x/a.dex", "/x/b.dex"], "output_path": "/x/out.dex"},
     "dex_validate": {"dex_path": "/x/a.dex"},
+    "dex_disassemble": {"dex_path": "/x/a.dex", "class_name": "a.B"},
+    "dex_xrefs": {"dex_path": "/x/a.dex", "class_name": "a.B"},
+    "dex_strings": {"dex_path": "/x/a.dex"},
 }
 
 # (tool, argument, value, argv fragment that must appear)
@@ -52,6 +55,14 @@ CASES = [
     ("dex_merge", "allow_cdex", True, ["--allow-cdex"]),
     ("dex_validate", "api", 14, ["--api", "14"]),
     ("dex_validate", "era", "art", ["--era", "art"]),
+    ("dex_patch", "dry_run", True, ["--dry-run"]),
+    ("dex_disassemble", "method", "m", ["--method=m"]),
+    ("dex_xrefs", "method", "m", ["--method=m"]),
+    ("dex_xrefs", "field", "f", ["--field=f"]),
+    ("dex_strings", "pattern", "^x", ["--regex=^x"]),
+    ("dex_strings", "usage", True, ["--usage"]),
+    *((tool, "api", 14, ["--api", "14"]) for tool in ("dex_disassemble", "dex_xrefs", "dex_strings")),
+    *((tool, "era", "art", ["--era", "art"]) for tool in ("dex_disassemble", "dex_xrefs", "dex_strings")),
 ]
 
 # Properties that are paths/content/positional/non-flag switches, covered by
@@ -71,6 +82,12 @@ EXEMPT = {
     "classes",
     "limit",
     "max_issues",
+    # required, or only valid with another argument: test_dex_reads.py
+    "class_name",
+    "descriptor",
+    "string",
+    "offset_lines",
+    "max_lines",
 }
 
 # CLI-facing dex tools not covered by CASES, with the reason they are out of
@@ -81,6 +98,12 @@ OUT_OF_SCOPE = {
     "dex_read_pseudocode": "jadx subprocess, not DexHandler._run argv",
     "dex_swap": "pure-Python zip rewrite, no CLI argv",
 }
+
+
+@pytest.fixture(autouse=True)
+def _new_enough_jar(monkeypatch):
+    """The version gate has its own tests in test_dex_reads.py."""
+    monkeypatch.setattr(DexHandler, "_require_whole_apk", lambda self, tool, what=None: None)
 
 
 def _call(tool: str, args: dict) -> dict:

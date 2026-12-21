@@ -117,6 +117,9 @@ PROP_EXEMPT = {
 # has no parametrized cases here (the drift checker still proves every schema
 # property is read).
 EXEMPT_ARGV = {
+    "analyze_code": "dexfile-cli through DexHandler.scan_apk; compared with androguard in test_dex_reads.py",
+    "find_crypto_usage": "dexfile-cli through DexHandler.scan_apk; compared with androguard in test_dex_reads.py",
+    "jni_bindings": "dexfile-cli through DexHandler.scan_apk; compared with androguard in test_dex_reads.py",
     "apk_decompile_java": "positional apk_path; engine fallback covered by test_decompile_fallback",
     "apk_identify": "required positional only; apkid integration",
     "apk_scan_secrets": "required positional only; apkleaks integration",

@@ -731,8 +731,8 @@ class StaticHandler:
     def analyze_code(self, args: dict) -> dict:
         """Cross-reference method calls across all classes in an APK.
 
-        Uses androguard to build a call graph and find callers/callees
-        for a target method or class pattern.
+        Finds callers/callees for a target method or class pattern with the
+        dexfile-cli jar (0.8.0 or newer), or with androguard's call graph.
 
         Args:
             apk_path:       path to APK
@@ -744,15 +744,35 @@ class StaticHandler:
         if not apk_path or not Path(apk_path).exists():
             return _not_found("analyze_code", apk_path)
 
-        if _load_androguard() is None:
-            return _missing("androguard")
-
         class_filter = args.get("class_filter", "")
         method_filter = args.get("method_filter", "")
         try:
             max_results = int(args.get("max_results", 100))
         except (TypeError, ValueError):
             max_results = 100
+
+        from android_re_mcp.handlers.dex import DexHandler
+
+        scan = DexHandler().methods_with_calls(apk_path, class_filter, method_filter, max(1, max_results))
+        if scan is not None:
+            return {
+                "status": "ok",
+                "tool": "analyze_code",
+                "output": {
+                    "total": scan["total"],
+                    "truncated": scan["truncated"],
+                    "class_filter": class_filter,
+                    "method_filter": method_filter,
+                    "methods": [{"class": m["class"], "method": m["method"], "descriptor": m["descriptor"],
+                                 "callers": [_format_dex_ref(r) for r in m["callers"]],
+                                 "callees": [_format_dex_ref(r) for r in m["callees"]]}
+                                for m in scan["methods"]],
+                    **_unexamined(scan),
+                },
+            }
+
+        if _load_androguard() is None:
+            return _missing("androguard")
 
         try:
             _apk, _dex, dx = _analyze_apk(apk_path)
@@ -817,13 +837,10 @@ class StaticHandler:
         if not apk_path or not Path(apk_path).exists():
             return _not_found("find_crypto_usage", apk_path)
 
-        if _load_androguard() is None:
-            return _missing("androguard")
-
         _CRYPTO_APIS = {
             "Ljavax/crypto/Cipher;": "Cipher",
             "Ljavax/crypto/Mac;": "Mac/HMAC",
-            "Ljavax/crypto/SecretKeySpec;": "SecretKeySpec",
+            "Ljavax/crypto/spec/SecretKeySpec;": "SecretKeySpec",
             "Ljavax/crypto/KeyGenerator;": "KeyGenerator",
             "Ljava/security/MessageDigest;": "MessageDigest",
             "Ljava/security/KeyStore;": "KeyStore",
@@ -834,35 +851,29 @@ class StaticHandler:
             "Lokhttp3/CertificatePinner;": "OkHttp-CertPinner",
         }
 
+        # Crypto classes themselves are not call sites of interest.
+        crypto_classes = {_clean_class_name(api) for api in _CRYPTO_APIS}
+
+        from android_re_mcp.handlers.dex import DexHandler
+
+        scan = DexHandler().class_references(apk_path, sorted(crypto_classes))
+        if scan is None and _load_androguard() is None:
+            return _missing("androguard")
+
         try:
-            _apk, _dex, dx = _analyze_apk(apk_path)
-
             crypto_usages: list[dict] = []
-            seen: set[str] = set()
-
-            # Crypto classes themselves are not call sites of interest.
-            crypto_classes = {
-                _clean_class_name(api) for api in _CRYPTO_APIS
-            }
-
-            for cls in dx.get_classes():
-                class_name = _clean_class_name(getattr(cls, "name", cls))
-                if class_name in crypto_classes:
-                    continue
-
-                for method in cls.get_methods():
-                    for ref in method.get_xref_to():
-                        callee_cls, _callee_meth = _xref_names(ref)
-                        if callee_cls in _CRYPTO_APIS:
-                            key = f"{class_name}:{method.name}:{callee_cls}"
-                            if key not in seen:
-                                seen.add(key)
-                                crypto_usages.append({
-                                    "caller_class": class_name,
-                                    "caller_method": str(method.name),
-                                    "crypto_api": _CRYPTO_APIS[callee_cls],
-                                    "api_class": _clean_class_name(callee_cls),
-                                })
+            seen: set[tuple] = set()
+            for class_name, method_name, callee_cls in (
+                    _calls_in_scan(scan) if scan is not None else _calls_in_analysis(_analyze_apk(apk_path)[2])):
+                key = (class_name, method_name, callee_cls)
+                if callee_cls in _CRYPTO_APIS and class_name not in crypto_classes and key not in seen:
+                    seen.add(key)
+                    crypto_usages.append({
+                        "caller_class": class_name,
+                        "caller_method": method_name,
+                        "crypto_api": _CRYPTO_APIS[callee_cls],
+                        "api_class": _clean_class_name(callee_cls),
+                    })
 
             return {
                 "status": "ok",
@@ -874,6 +885,7 @@ class StaticHandler:
                         api: sum(1 for u in crypto_usages if u["crypto_api"] == api)
                         for api in set(u["crypto_api"] for u in crypto_usages)
                     },
+                    **_unexamined(scan or {}),
                 },
             }
         except Exception as exc:  # noqa: BLE001
@@ -1247,6 +1259,36 @@ def _clean_class_name(lform: object) -> str:
     if s.endswith(";"):
         s = s[:-1]
     return s
+
+
+def _format_dex_ref(ref: str) -> str:
+    """'Lcom/x/A;->run(I)V' → 'com.x.A.run', the shape _format_ref gives."""
+    owner, _, member = ref.partition("->")
+    element = owner.lstrip("[")  # an enum's values() calls clone() on its array type
+    dims = "[]" * (len(owner) - len(element))
+    return _format_ref(_clean_class_name(element) + dims, member.partition("(")[0])
+
+
+def _unexamined(scan: dict) -> dict:
+    """What the jar could not read, when there is any."""
+    return {key: scan[key] for key in ("skipped", "unreadable_classes") if scan.get(key)}
+
+
+def _calls_in_scan(scan: dict):
+    """(caller class, caller method, called class) of every method call dexfile-cli found."""
+    for ref in scan["refs"]:
+        owner, _, member = str(ref["target"]).partition("->")
+        if "(" in member and "method" in ref:
+            yield ref["class"], ref["method"].partition("(")[0], owner
+
+
+def _calls_in_analysis(dx):
+    """The same from androguard's analysis."""
+    for cls in dx.get_classes():
+        class_name = _clean_class_name(getattr(cls, "name", cls))
+        for method in cls.get_methods():
+            for ref in method.get_xref_to():
+                yield class_name, str(method.name), _xref_names(ref)[0]
 
 
 def _format_ref(cls_name: object, meth_name: object) -> str:

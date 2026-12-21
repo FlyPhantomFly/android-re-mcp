@@ -1,5 +1,25 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `dex_disassemble` returns the smali of one class or method straight from a dex (`dex_path`) or an APK (`apk_path`): `class_name`, optional `method` and `descriptor`, paged with `offset_lines` and `max_lines`; `api` and `era` pin the read. Needs dexfile-cli 0.8.0.
+- `dex_xrefs` lists the instructions that use a class, method, field or exact string across every dex of an APK, with the calling method, opcode and offset: `class_name` with an optional `method` or `field` and `descriptor`, or `string`; `dex_path` or `apk_path`, `limit`, `api`, `era`. Needs dexfile-cli 0.8.0.
+- `dex_strings` searches DEX strings by regex (`pattern`); `usage` names the methods that use each one; `dex_path` or `apk_path`, `limit`, `api`, `era`. Needs dexfile-cli 0.8.0.
+- `dex_patch` takes `apk_path` (all dexes patched together, only the changed ones written to `output_dir`), `dry_run`, the ops `return-constant`, `add-method`, `add-class` and `delete-class`, and an optional `descriptor` in an op to pick one overload. Needs dexfile-cli 0.8.0.
+- `dex_validate` takes `apk_path` and checks all dexes as one classpath. Needs dexfile-cli 0.8.0.
+
+### Changed
+- `analyze_code`, `find_crypto_usage` and `jni_bindings` read the APK with dexfile-cli when the installed jar is 0.8.0 or newer, and with androguard otherwise. On six real apps both engines found the same crypto call sites, native methods and callers; the jar took 2 to 5 seconds per call.
+- `analyze_code` through dexfile-cli adds each method's `descriptor`, and `total` counts every match instead of stopping at `max_results`.
+- `dex_read_class_outline` with `apk_path` searches all dexes in one JVM when the jar is 0.8.0 or newer.
+- `dex_patch` answers `warning` when the patched dex refers to members its classes no longer have (`new_unresolved_references`).
+
+### Fixed
+- `find_crypto_usage` never reported `SecretKeySpec`: it looked for `javax.crypto.SecretKeySpec`, and the class is `javax.crypto.spec.SecretKeySpec`.
+- `dex_patch` refuses class renames that swap, chain or keep a name when dexfile-cli is older than 0.6.3, which hung on them or sent calls to the wrong class, and warns on any class rename with such a jar.
+- `dex_info` told you to run `dexfile-cli --setup`; the command is `android-re-mcp --setup`.
+
 ## [1.17.1] - 2026-12-21
 
 ### Fixed

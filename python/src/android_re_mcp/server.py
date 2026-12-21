@@ -973,7 +973,7 @@ TOOL_SCHEMAS: list[dict] = [
             "Read-only dex metadata: version, target API, class/method/string "
             "counts, map items. Reads flat dex, dex 041 containers, and "
             "magic-scans wrapped cdex/dex inside vdex or packer-shuffled "
-            "blobs. Needs dexfile-cli.jar (dexfile-cli --setup)."
+            "blobs. Needs dexfile-cli.jar (android-re-mcp --setup)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1072,15 +1072,20 @@ TOOL_SCHEMAS: list[dict] = [
             "replace-const-string, rename (class/method/field), "
             "retarget-invoke, flip-flags, replace-method-body (smali text: "
             "a bare body fragment that carries a .locals or .registers "
-            "directive, or a full .method block — .end method optional). "
-            "Writes a .bak on first in-place modify; per-op results report "
-            "what matched. Fast loop: dex_extract → dex_patch → zip the dex "
-            "back → apk_sign."
+            "directive, or a full .method block — .end method optional), "
+            "return-constant, add-method, add-class, delete-class. "
+            "With apk_path every dex is patched together and only the changed "
+            "ones are written to output_dir; the APK is not touched. dry_run "
+            "reports what would match. With dex_path a .bak is written on the "
+            "first in-place modify; per-op results report what matched. "
+            "Then dex_swap → apk_sign."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "dex_path": {"type": "string"},
+                "dex_path": {"type": "string", "description": "One dex file"},
+                "apk_path": {"type": "string",
+                             "description": "Or: the APK, so a rename also reaches the other dexes (dexfile-cli 0.8.0+)"},
                 "ops": {
                     "type": "array",
                     "description": (
@@ -1089,15 +1094,24 @@ TOOL_SCHEMAS: list[dict] = [
                         "\"new_name\":\"a.b.D\"} | {\"op\":\"retarget-invoke\",\"class\":\"a.b.C\","
                         "\"name\":\"foo\",\"to_class\":\"x.y.Z\"} | {\"op\":\"flip-flags\","
                         "\"class\":\"a.b.C\",\"set\":[\"STATIC\"]} | {\"op\":\"replace-method-body\","
-                        "\"class\":\"a.b.C\",\"method\":\"m\",\"smali\":\"...\"}"),
+                        "\"class\":\"a.b.C\",\"method\":\"m\",\"smali\":\"...\"}. dexfile-cli 0.8.0+ adds "
+                        "{\"op\":\"return-constant\",\"class\":\"a.b.C\",\"method\":\"m\",\"value\":true} | "
+                        "{\"op\":\"add-method\",\"class\":\"a.b.C\",\"smali\":\".method ...\"} | "
+                        "{\"op\":\"add-class\",\"smali\":\".class ...\"} | "
+                        "{\"op\":\"delete-class\",\"class\":\"a.b.C\"}, and an optional "
+                        "\"descriptor\":\"(I)V\" to pick one overload"),
                     "items": {"type": "object"},
                 },
                 "output_path": {"type": "string", "description": "Default: in-place (.bak written first)"},
+                "output_dir": {"type": "string",
+                               "description": "With apk_path: where the changed dexes go; defaults under the data dir"},
+                "dry_run": {"type": "boolean", "default": False,
+                            "description": "Report matches and affected methods, write nothing (dexfile-cli 0.8.0+)"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read AND write"},
                 "allow_ambiguous": {"type": "boolean", "default": False, "description": "Proceed past an ambiguous_odex refusal — prefer era pinning first"},
                 "api": {"type": "integer", "description": "Pin the target-API interpretation on read AND write"},
             },
-            "required": ["dex_path", "ops"],
+            "required": ["ops"],
         },
         "annotations": {
             "readOnlyHint": False,
@@ -1212,6 +1226,94 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "dex_disassemble",
+        "description": (
+            "Smali of one class, or of one method with `method`, straight from "
+            "a dex or an APK: no apktool tree needed. The text can go back "
+            "through dex_patch (replace-method-body, add-class) or "
+            "dex_assemble. Paged by line. Needs dexfile-cli 0.8.0 or newer."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dex_path": {"type": "string", "description": "Absolute path to a dex file"},
+                "apk_path": {"type": "string", "description": "Or: the APK (all classes*.dex searched)"},
+                "class_name": {"type": "string", "description": "Dotted name, e.g. com.example.Foo"},
+                "method": {"type": "string", "description": "Only the methods of this name"},
+                "descriptor": {"type": "string", "description": "One overload of `method`, e.g. (I)V"},
+                "offset_lines": {"type": "integer", "default": 0, "minimum": 0},
+                "max_lines": {"type": "integer", "default": 400, "minimum": 1, "maximum": 2000},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
+                "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
+            },
+            "required": ["class_name"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "dex_xrefs",
+        "description": (
+            "Find the instructions that refer to a class, a method, a field or "
+            "an exact string, across every dex of an APK: caller class and "
+            "method, opcode, code offset. Matches the class the instruction "
+            "names, so a call through a subclass needs the subclass; "
+            "reflection is not seen. Needs dexfile-cli 0.8.0 or newer."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dex_path": {"type": "string", "description": "Absolute path to a dex file"},
+                "apk_path": {"type": "string", "description": "Or: the APK (all classes*.dex searched)"},
+                "class_name": {"type": "string",
+                               "description": "Dotted name; alone it finds every use of the class or its members"},
+                "method": {"type": "string", "description": "A method of class_name (<init> for constructors)"},
+                "field": {"type": "string", "description": "Or: a field of class_name"},
+                "descriptor": {"type": "string", "description": "One overload, e.g. (I)V, or the field's type"},
+                "string": {"type": "string", "description": "Instead of class_name: the exact string"},
+                "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 5000},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
+                "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "dex_strings",
+        "description": (
+            "Strings in the dexes of an APK, filtered by regex. usage=true "
+            "keeps only strings that code or a static field uses and names the "
+            "methods. Needs dexfile-cli 0.8.0 or newer."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dex_path": {"type": "string", "description": "Absolute path to a dex file"},
+                "apk_path": {"type": "string", "description": "Or: the APK (all classes*.dex searched)"},
+                "pattern": {"type": "string", "description": "Java regex, matched anywhere in the string"},
+                "usage": {"type": "boolean", "default": False, "description": "Name the methods that use each string"},
+                "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 5000},
+                "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
+                "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "dex_read_pseudocode",
         "description": (
             "Targeted Java pseudocode for one class via jadx "
@@ -1264,11 +1366,12 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {
                 "dex_path": {"type": "string"},
+                "apk_path": {"type": "string",
+                             "description": "Or: the APK, all dexes as one classpath (dexfile-cli 0.8.0+)"},
                 "max_issues": {"type": "integer", "default": 200},
                 "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read ladder"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era for the read ladder"},
             },
-            "required": ["dex_path"],
         },
         "annotations": {
             "readOnlyHint": True,
@@ -1850,9 +1953,10 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "analyze_code",
         "description": (
-            "Cross-reference method calls across all classes using androguard.\n"
-            "Filter by class prefix and/or method name substring. Builds Androguard's "
-            "whole-APK analysis: a large multi-dex app takes minutes and several GB."
+            "List methods with their callers and callees across all classes.\n"
+            "Filter by class prefix and/or method name substring. Seconds with "
+            "dexfile-cli 0.8.0 or newer; without it Androguard analyses the whole "
+            "APK, which takes minutes and several GB on a large multi-dex app."
         ),
         "inputSchema": {
             "type": "object",
@@ -1876,8 +1980,9 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "find_crypto_usage",
         "description": (
             "Find all javax.crypto / java.security usages in the APK bytecode.\n"
-            "Returns caller class+method and the crypto API referenced. Builds Androguard's "
-            "whole-APK analysis: a large multi-dex app takes minutes and several GB."
+            "Returns caller class+method and the crypto API referenced. Seconds with "
+            "dexfile-cli 0.8.0 or newer; without it Androguard analyses the whole "
+            "APK, which takes minutes and several GB on a large multi-dex app."
         ),
         "inputSchema": {
             "type": "object",
@@ -4473,6 +4578,9 @@ def create_server() -> Server:
         "jni_bindings": jni.jni_bindings,
         "dex_read_pseudocode": dex.dex_read_pseudocode,
         "dex_validate": dex.dex_validate,
+        "dex_disassemble": dex.dex_disassemble,
+        "dex_xrefs": dex.dex_xrefs,
+        "dex_strings": dex.dex_strings,
         "dex_merge": dex.dex_merge,
         # MT-MCP adoption: apk/zip surgery, signatures, resources, build checks
         "apk_read_signature": apkops.apk_read_signature,

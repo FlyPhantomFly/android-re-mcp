@@ -187,7 +187,10 @@ def test_dexfile_cli_used_by_covers_every_jar_tool():
         "dex_info", "dex_extract", "dex_convert", "dex_patch", "dex_assemble",
         "dex_split", "dex_read_class_outline", "dex_validate", "dex_merge",
     }
-    assert set(ct._DEXFILE_CLI_TOOLS) == expected
+    expected |= {"dex_disassemble", "dex_xrefs", "dex_strings"}
+    # these run on the jar from 0.8.0 on and fall back to androguard
+    fallback = {"analyze_code", "find_crypto_usage", "jni_bindings", "vuln_sweep"}
+    assert set(ct._DEXFILE_CLI_TOOLS) == expected | fallback
     handler = DexHandler()
     for name in expected:
         assert callable(getattr(handler, name)), name

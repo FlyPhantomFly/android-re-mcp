@@ -49,11 +49,14 @@ SMALI_B = """.class public Lcom/t/B;
 .end method
 """
 
-# The 13 flags the handler emits (string literals in handlers/dex.py);
+# The flags the handler emits (string literals in handlers/dex.py);
 # --single-class/--no-res are jadx flags, not CLI flags.
 WRAPPER_FLAGS = {
     "allow-ambiguous-odex", "allow-cdex", "api", "args-file", "class", "classes",
     "era", "limit", "max-issues", "ops", "out", "scan", "to",
+    # 0.8.0 and newer; an older jar is refused before it runs
+    "calls", "class-filter", "descriptor", "dry-run", "field", "flag", "method", "method-filter",
+    "regex", "string", "usage",
 }
 
 
@@ -125,6 +128,15 @@ def test_every_tool_path_accepts_its_optional_flags(real_tools, tmp_path):
         ("dex_validate", {"dex_path": str(a), "api": 21, "era": "art", "max_issues": 5}),
         ("dex_merge", {"dex_paths": [str(a), str(b)], "api": 21, "era": "art",
                        "allow_ambiguous": True, "output_path": str(tmp_path / "m.dex")}),
+        ("dex_patch", {"dex_path": str(a), "dry_run": True,
+                       "ops": [{"op": "delete-class", "class": "com.t.A"}]}),
+        ("dex_disassemble", {"dex_path": str(a), "class_name": "com.t.A", "method": "hi",
+                             "descriptor": "()Ljava/lang/String;", "api": 21, "era": "art"}),
+        ("dex_xrefs", {"dex_path": str(a), "class_name": "com.t.A", "method": "hi",
+                       "descriptor": "()Ljava/lang/String;", "limit": 5, "api": 21, "era": "art"}),
+        ("dex_xrefs", {"dex_path": str(a), "class_name": "com.t.A", "field": "f"}),
+        ("dex_xrefs", {"dex_path": str(a), "string": "hi"}),
+        ("dex_strings", {"dex_path": str(a), "pattern": "h", "usage": True, "limit": 5}),
         # allow_cdex is exercised at its own legal api range (28..35); the
         # flag itself must be accepted, which is what this contract checks
         ("dex_merge", {"dex_paths": [str(a), str(b)], "api": 28, "era": "art",

@@ -481,7 +481,7 @@ def test_cdex_and_validate_schemas_are_truthful():
     assert "default" not in convert["target_version"]
     assert "Omit for the smart default" in convert["target_version"]["description"]
     validate = by_name["dex_validate"]["inputSchema"]["properties"]
-    assert "dex_path" in validate and "apk_path" not in validate
+    assert "dex_path" in validate and "apk_path" in validate
 
 
 @ROUNDTRIP

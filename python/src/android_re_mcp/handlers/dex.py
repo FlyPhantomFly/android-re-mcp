@@ -2,8 +2,7 @@
 handlers/dex.py — DEX surgery via the pinned dexfile-cli jar (E-PY-17).
 
 dexfile-cli (https://github.com/FlyPhantomFly/dexfile-cli, MIT) wraps
-com.v7878.dex (DexFile; the vendored build is the 5f12c35 snapshot —
-see dexfile-cli vendor/README.md, which adds milestone dex007–013) — read, convert, patch, assemble and
+com.v7878.dex (DexFile) — read, search, disassemble, convert, patch, assemble and
 split dex files, including dex 041 containers, odex variants, hidden-API
 flags and (read-side) cdex inside packer-shuffled blobs. The jar is a
 pinned SHA-256 ``--setup`` download into ~/tools, invoked exactly like
@@ -34,13 +33,14 @@ from android_re_mcp.handlers import mapping as mapping_mod
 import zipfile
 from pathlib import Path
 
-from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.handlers.apkops import ApkOpsHandler, _coerce_int
 from android_re_mcp import guard
 from android_re_mcp.handlers.apkscan import (
     open_apk,
     _read_entry,
     entry_cap_mb,
+    entry_over_cap,
     read_file_capped,
     sha256_file,
 )
@@ -49,7 +49,13 @@ from android_re_mcp.paths import artifact_key, data_dir, tools_dir
 _JAR_NAME = "dexfile-cli.jar"
 _TIMEOUT = 600  # dex surgery on huge packs; the wrapper's own cap — the CLI has none
 
-_VALID_OPS = ("replace-const-string", "rename", "retarget-invoke", "flip-flags", "replace-method-body")
+_VALID_OPS = ("replace-const-string", "rename", "retarget-invoke", "flip-flags", "replace-method-body",
+              "return-constant", "add-method", "add-class", "delete-class")
+# Ops and commands the jar gained in 0.8.0. The version is read from the jar, not assumed from the pin.
+_OPS_SINCE_0_8 = {"return-constant", "add-method", "add-class", "delete-class"}
+WHOLE_APK = (0, 8, 0)
+_RENAME_FIXES = (0, 6, 3)
+_VERSION_FILE = "io/github/flyphantomfly/dexfilecli/build.properties"
 _VALID_FLAGS = {"PUBLIC", "PRIVATE", "PROTECTED", "STATIC", "FINAL", "SYNCHRONIZED",
                 "VOLATILE", "BRIDGE", "TRANSIENT", "VARARGS", "NATIVE", "INTERFACE",
                 "ABSTRACT", "STRICT", "SYNTHETIC", "ANNOTATION", "ENUM", "CONSTRUCTOR",
@@ -68,7 +74,33 @@ _OP_REQUIREMENTS = {
     "retarget-invoke": ("class", "name", "to_class"),
     "flip-flags": ("class",),
     "replace-method-body": ("class", "method", "smali"),
+    "return-constant": ("class", "method"),
+    "add-method": ("class", "smali"),
+    "add-class": ("smali",),
+    "delete-class": ("class",),
 }
+
+
+def jar_version(jar: str | Path | None = None) -> tuple[int, ...]:
+    """The version of the dexfile-cli jar, () when absent, (0,) for the ones before 0.6.3.
+
+    Read from the jar's own properties file, which costs no JVM start.
+    """
+    path = Path(jar) if jar is not None else tools_dir() / _JAR_NAME
+    if not path.is_file():
+        return ()
+    try:
+        with zipfile.ZipFile(path) as z:
+            text = (_read_entry(z, z.getinfo(_VERSION_FILE), 1) or b"").decode("utf-8", "replace")
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return (0,)
+    match = re.search(r"^version=(\d+)\.(\d+)\.(\d+)", text, re.MULTILINE)
+    return tuple(int(part) for part in match.groups()) if match else (0,)
+
+
+def _flag(name: str, value: object) -> str:
+    """``--flag=value``: a value that starts with '-' stays a value."""
+    return f"{name}={value}"
 
 
 class DexHandler:
@@ -95,6 +127,31 @@ class DexHandler:
                 "hint": "Install a JDK/JRE 17+ (e.g. sudo apt install default-jre).",
             }
         return str(jar), java
+
+    def _require_whole_apk(self, tool: str, what: str | None = None) -> dict | None:
+        """The error for a call the installed jar is too old for, else None."""
+        required = self._require(tool)
+        if isinstance(required, dict):
+            return required
+        version = jar_version(required[0])
+        if version >= WHOLE_APK:
+            return None
+        have = ".".join(map(str, version)) if len(version) == 3 else "0.6.2 or older"
+        return {"status": "missing_tool", "tool": tool,
+                "error": f"{what or tool} needs dexfile-cli 0.8.0 or newer; the installed jar is {have}.",
+                "hint": "Run install_tool dexfile-cli, or android-re-mcp --setup, once this server pins it; "
+                        "or put a newer dexfile-cli.jar in the tools dir."}
+
+    @staticmethod
+    def _input(tool: str, dex_path: str | None, apk_path: str | None) -> str | dict:
+        """The one input path of a tool that takes dex_path or apk_path."""
+        if bool(dex_path) == bool(apk_path):
+            return {"status": "error", "tool": tool, "error": "provide dex_path or apk_path, one of them"}
+        return str(dex_path or apk_path)
+
+    @staticmethod
+    def _pins(api: object, era: object) -> list[str]:
+        return (["--api", str(api)] if api else []) + (["--era", str(era)] if era else [])
 
     # B1: the CLI prints UTF-8 always (0.3.x re-binds stdout/stderr to
     # UTF-8 PrintStreams), but under a C-locale host the JVM launcher
@@ -373,17 +430,40 @@ class DexHandler:
     # ── dex_patch ─────────────────────────────────────────────────────────
 
     def dex_patch(self, args: dict) -> dict:
-        """[TOOL] Targeted dex-model edits (const-string, rename, flags, method bodies)."""
+        """[TOOL] Targeted dex-model edits on one dex, or on every dex of an APK."""
+        apk_path = args.get("apk_path", "")
         dex_path = args.get("dex_path", "")
+        dry_run = bool(args.get("dry_run"))
         ops = args.get("ops")
         error = self._validate_ops(ops)
+        if not error and bool(apk_path) == bool(dex_path):
+            error = "provide dex_path or apk_path, one of them"
+        if not error and apk_path and args.get("output_path"):
+            error = "output_path is for dex_path; the changed dexes of an APK go into output_dir"
         if error:
             return {"status": "error", "tool": "dex_patch", "error": error}
+        new = sorted({op["op"] for op in ops} & _OPS_SINCE_0_8)
+        what = ("patching a whole APK" if apk_path else "dry_run" if dry_run
+                else f"op '{new[0]}'" if new else "'descriptor' or 'annotations' in an op"
+                if any("descriptor" in op or "annotations" in op for op in ops) else None)
+        if what:
+            too_old = self._require_whole_apk("dex_patch", what)
+            if too_old:
+                return too_old
+        old_rename = any(op["op"] == "rename" and op["target"] == "class" for op in ops) \
+            and jar_version() < _RENAME_FIXES
+        if old_rename:
+            error = self._unsafe_class_renames(ops)
+            if error:
+                return {"status": "error", "tool": "dex_patch", "error": error}
 
         out_path = args.get("output_path")
+        if apk_path:
+            out_path = args.get("output_dir") or self._default_dir(apk_path, "_patched")
+            dex_path = apk_path
         # Check the jar/java before any side effect: a missing-tool call must
         # not leave a .bak next to the input.
-        if out_path is None:
+        if out_path is None and not dry_run:
             required = self._require("dex_patch")
             if isinstance(required, dict):
                 return required
@@ -407,6 +487,8 @@ class DexHandler:
                 cli_args += ["--allow-ambiguous-odex"]
             if out_path:
                 cli_args += ["--out", out_path]
+            if dry_run:
+                cli_args += ["--dry-run"]
             result = self._run("dex_patch", cli_args)
         finally:
             if ops_file is not None:
@@ -443,8 +525,34 @@ class DexHandler:
             else:
                 payload["next_step"] = ("zip the patched dex back into an APK copy, "
                                         "then apk_sign")
+            if "next_step" in payload:
+                if dry_run:
+                    payload["next_step"] = "nothing was written; run again without dry_run to apply"
+                elif apk_path:
+                    payload["next_step"] = ("dex_swap each file in 'changed' into one APK copy (its 'dex' is the "
+                                            "entry_name), then apk_sign")
+            if payload.get("new_unresolved_references"):
+                result["status"] = "warning"
+                payload["next_step"] = ("the result refers to members its classes no longer have "
+                                        "(new_unresolved_references); fix the ops before using it")
+            if old_rename:
+                payload["warning"] = ("this dexfile-cli is older than 0.6.3: a class rename can leave the old type "
+                                      "in method signatures and field references. Run dex_xrefs or decompile the "
+                                      "result before using it, or update the jar")
             result["result"] = payload
         return result
+
+    @staticmethod
+    def _unsafe_class_renames(ops: list[dict]) -> str | None:
+        """Class renames that jars before 0.6.3 hang on (swap, same name) or apply twice (chain)."""
+        renames = {op.get("class"): op["new_name"] for op in ops
+                   if op["op"] == "rename" and op["target"] == "class"}
+        for old, new in renames.items():
+            if new in renames:
+                return (f"renaming class '{old}' to '{new}' while '{new}' is itself renamed needs dexfile-cli "
+                        "0.6.3 or newer: older jars hang or send calls to the wrong class. Use separate "
+                        "dex_patch calls, last name first")
+        return None
 
     @staticmethod
     def _validate_ops(ops) -> str | None:
@@ -487,6 +595,9 @@ class DexHandler:
                                     f"names or 0x… hex (supported: {', '.join(sorted(_VALID_FLAGS))})")
             if op_type == "replace-method-body" and not str(op.get("smali", "")).strip():
                 return "replace-method-body needs non-empty smali text (it must carry .locals and the method body)"
+            for key in ("descriptor", "dex"):
+                if key in op and (not isinstance(op[key], str) or not op[key]):
+                    return f"op '{op_type}': '{key}' must be a non-empty string"
         return None
 
     # ── dex_assemble ──────────────────────────────────────────────────────
@@ -558,6 +669,8 @@ class DexHandler:
         skipped_entries: list[str] = []
         if dex_path:
             targets.append(dex_path)
+        elif apk_path and Path(apk_path).is_file() and jar_version() >= WHOLE_APK:
+            targets.append(apk_path)  # the jar searches every classes*.dex in one JVM
         elif apk_path and Path(apk_path).is_file():
             # try every classes*.dex inside the APK until the class is found
             scratch = Path(data_dir()) / "outline" / artifact_key(apk_path)
@@ -618,6 +731,131 @@ class DexHandler:
             last = result
         return last or {"status": "error", "tool": "dex_read_class_outline",
                         "error": "no dex targets to search"}
+
+    # ── dex_disassemble / dex_xrefs / dex_strings ─────────────────────────
+
+    def _read(self, tool: str, command: str, source: str | dict, flags: list[str]) -> dict:
+        """One of the jar's whole-input reads; *source* is what _input answered."""
+        if isinstance(source, dict):
+            return source
+        too_old = self._require_whole_apk(tool)
+        if too_old:
+            return too_old
+        return self._run(tool, [command, source, *flags])
+
+    def dex_disassemble(self, args: dict) -> dict:
+        """[TOOL] Smali of one class or method, paged by line."""
+        tool = "dex_disassemble"
+        if not args.get("class_name"):
+            return {"status": "error", "tool": tool,
+                    "error": "class_name is required (dotted, e.g. com.example.Foo)"}
+        if args.get("descriptor") and not args.get("method"):
+            return {"status": "error", "tool": tool, "error": "descriptor needs method"}
+        flags = [*self._pins(args.get("api"), args.get("era")), _flag("--class", args["class_name"])]
+        if args.get("method"):
+            flags.append(_flag("--method", args["method"]))
+        if args.get("descriptor"):
+            flags.append(_flag("--descriptor", args["descriptor"]))
+        result = self._read(tool, "disassemble", self._input(tool, args.get("dex_path"), args.get("apk_path")), flags)
+        if result.get("status") != "ok":
+            return result
+        out = result["result"]
+        lines = str(out.pop("smali", "")).splitlines()
+        offset = _coerce_int(args.get("offset_lines"), 0, lo=0, hi=2**31 - 1)
+        window = lines[offset:offset + _coerce_int(args.get("max_lines"), 400, lo=1, hi=2000)]
+        out.update({"lines": len(window), "total_lines": len(lines), "offset_lines": offset,
+                    "smali": "\n".join(window)})
+        if offset + len(window) < len(lines):
+            out["truncated"] = True
+            out["hint"] = f"offset_lines={offset + len(window)} for the next page, or pass method"
+        return result
+
+    def _capped(self, result: dict, key: str, hint: str) -> dict:
+        """The jar already stopped at the limit; say how to see the rest."""
+        out = result.get("result")
+        if result.get("status") == "ok" and isinstance(out, dict) and out.get("truncated"):
+            out["hint"] = f"{out['total'] - len(out[key])} more omitted. {hint}"
+        return result
+
+    @staticmethod
+    def _limit(value: object) -> str:
+        limit = _coerce_int(value, 100, lo=1, hi=5000)
+        return str(min(limit, output_cap() or limit))
+
+    def dex_xrefs(self, args: dict) -> dict:
+        """[TOOL] Where bytecode refers to a class, member or string."""
+        tool = "dex_xrefs"
+        class_name, string = args.get("class_name"), args.get("string")
+        method, field, descriptor = args.get("method"), args.get("field"), args.get("descriptor")
+        error = None
+        if bool(class_name) == bool(string):
+            error = "provide class_name (with method or field for one member) or string, one of them"
+        elif string and (method or field or descriptor):
+            error = "string does not go with method, field or descriptor"
+        elif method and field:
+            error = "provide method or field, not both"
+        elif descriptor and not (method or field):
+            error = "descriptor needs method or field"
+        if error:
+            return {"status": "error", "tool": tool, "error": error}
+        flags = [*self._pins(args.get("api"), args.get("era")), "--limit", self._limit(args.get("limit"))]
+        for name, value in (("--class", class_name), ("--method", method), ("--field", field),
+                            ("--descriptor", descriptor), ("--string", string)):
+            if value:
+                flags.append(_flag(name, value))
+        source = self._input(tool, args.get("dex_path"), args.get("apk_path"))
+        return self._capped(self._read(tool, "xrefs", source, flags), "refs",
+                            "narrow with method, field or descriptor, or raise limit")
+
+    def dex_strings(self, args: dict) -> dict:
+        """[TOOL] DEX strings by regex, with the methods that use them on request."""
+        flags = [*self._pins(args.get("api"), args.get("era")), "--limit", self._limit(args.get("limit"))]
+        if args.get("pattern"):
+            flags.append(_flag("--regex", args["pattern"]))
+        if args.get("usage"):
+            flags.append("--usage")
+        source = self._input("dex_strings", args.get("dex_path"), args.get("apk_path"))
+        return self._capped(self._read("dex_strings", "strings", source, flags), "strings",
+                            "narrow with pattern, or raise limit")
+
+    # ── whole-APK scans other handlers build on ───────────────────────────
+
+    def scan_apk(self, command: str, apk_path: str, flags: list[str]) -> dict | None:
+        """The jar's answer over every dex of an APK, or None when the caller must use androguard.
+
+        None when the jar is absent, too old or failed, and for an APK the jar would read
+        differently: a classes*.dex name the runtime does not load, a duplicate entry, or
+        an entry above the server's cap.
+        """
+        if jar_version() < WHOLE_APK or find_cli("java") is None:
+            return None
+        try:
+            with open_apk(apk_path) as z:
+                infos = [i for i in z.infolist()
+                         if i.filename.startswith("classes") and i.filename.endswith(".dex")]
+        except (OSError, ValueError, zipfile.BadZipFile):
+            return None
+        names = [i.filename for i in infos]
+        cap = entry_cap_mb()
+        if (not names or len(set(names)) != len(names) or any(entry_over_cap(i, cap) for i in infos)
+                or not all(re.fullmatch(r"classes(?:[2-9]|[1-9]\d+)?\.dex", n) for n in names)):
+            return None
+        result = self._run(command, [command, apk_path, *flags])
+        return result["result"] if result.get("status") == "ok" else None
+
+    def methods_with_calls(self, apk_path: str, class_filter: str, method_filter: str, limit: int) -> dict | None:
+        flags = ["--calls", "--limit", str(limit)]
+        if class_filter:
+            flags.append(_flag("--class-filter", class_filter))
+        if method_filter:
+            flags.append(_flag("--method-filter", method_filter))
+        return self.scan_apk("methods", apk_path, flags)
+
+    def native_methods(self, apk_path: str) -> dict | None:
+        return self.scan_apk("methods", apk_path, ["--flag", "NATIVE", "--limit", str(2**31 - 1)])
+
+    def class_references(self, apk_path: str, classes: list[str]) -> dict | None:
+        return self.scan_apk("xrefs", apk_path, [_flag("--class", ",".join(classes)), "--limit", str(2**31 - 1)])
 
     # ── dex_read_pseudocode ───────────────────────────────────────────────
 
@@ -784,8 +1022,16 @@ class DexHandler:
 
     def dex_validate(self, args: dict) -> dict:
         """[TOOL] Dex-level diagnostics: linkage + method-body analysis (DexFile ClassPath)."""
-        dex_path = args.get("dex_path") or ""
-        cli_args = ["validate", dex_path]
+        if args.get("apk_path"):
+            source = self._input("dex_validate", args.get("dex_path"), args.get("apk_path"))
+            if isinstance(source, dict):
+                return source
+            too_old = self._require_whole_apk("dex_validate", "validating a whole APK")
+            if too_old:
+                return too_old
+        else:
+            source = args.get("dex_path") or ""
+        cli_args = ["validate", source]
         if args.get("api"):
             cli_args += ["--api", str(args["api"])]
         if args.get("era"):

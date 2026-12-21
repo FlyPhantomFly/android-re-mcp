@@ -149,8 +149,10 @@ For focused reading without decompiling an entire app:
 - `dex_read_class_outline` shows a class's superclass, interfaces, fields, and method signatures straight from the dex file. It is useful when a decompiler disagrees with the bytecode.
 - `dex_read_pseudocode` returns Java pseudocode for one class through a cached jadx run. Use `method` for a single method slice and `offset_lines` or `max_lines` for paging. If class names collide, pass `descriptor` to disambiguate.
 - `search_strings` runs ripgrep over a decompiled folder, dump, or capture directory and returns JSON matches with the full total.
-- `analyze_code` finds callers and callees for classes or methods using androguard. It builds an analysis of the whole APK, so it can be slow and memory heavy on large apps.
-- `find_crypto_usage` lists javax.crypto and java.security call sites with the API used. It uses the same whole-APK analysis as `analyze_code`.
+- `dex_disassemble` shows the smali of one class or method straight from the APK, with no apktool tree.
+- `dex_xrefs` finds the code that uses a class, method, field, or exact string, across all dex files of the APK. `dex_strings` searches the strings and can name the methods that use them.
+- `analyze_code` finds callers and callees for classes or methods. With dexfile-cli 0.8.0 or newer it takes seconds; without it androguard analyses the whole APK, which can be slow and memory heavy on large apps.
+- `find_crypto_usage` lists javax.crypto and java.security call sites with the API used. It uses the same engine as `analyze_code`.
 
 For R8 or ProGuard builds, get the build's `mapping.txt`. `mapping_lookup` resolves an obfuscated class, method, or field name back to its original name. You can also pass `mapping_path` to `dex_read_pseudocode` or `dex_read_class_outline` to attach a clearly marked mapping block while keeping the raw names in the code text.
 
@@ -264,7 +266,7 @@ For smali edits:
 For edits inside an existing dex, use the dex-only path instead of rebuilding resources:
 
 1. `dex_extract` pulls the dex files from the APK.
-2. `dex_patch` applies edits such as `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, or `replace-method-body`. It keeps a `.bak` on the first in-place write and reports per-op matched counts. `dex_assemble` builds a dex from smali when you need a replacement class; `dex_split` and `dex_merge` handle sharding and merging; `dex_convert` handles dex version and container conversion; `dex_validate` runs dex-level diagnostics.
+2. `dex_patch` applies edits such as `replace-const-string`, `rename`, `retarget-invoke`, `flip-flags`, or `replace-method-body`. With dexfile-cli 0.8.0 or newer it also has `return-constant`, `add-method`, `add-class`, and `delete-class`, takes the whole APK (`apk_path`), and can report without writing (`dry_run`). It keeps a `.bak` on the first in-place write and reports per-op matched counts. `dex_assemble` builds a dex from smali when you need a replacement class; `dex_split` and `dex_merge` handle sharding and merging; `dex_convert` handles dex version and container conversion; `dex_validate` runs dex-level diagnostics.
 3. `dex_swap` puts the patched dex back into an APK copy. Other entries stay byte identical.
 4. Sign the result with `apk_sign`, then install it with `adb_install`.
 
