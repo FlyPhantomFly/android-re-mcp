@@ -163,6 +163,9 @@ def _csv(name: str) -> set[str]:
 TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
     # thousands of tokens; off by default).
+    # Convenience device tools an existing tool or an adb_shell recipe covers.
+    "device-extra": ("ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag", "adb_open_uri",
+                     "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power"),
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
 }
@@ -489,6 +492,40 @@ def validate(tool: str, args: Any) -> dict:
                 isinstance(name, str) and name for name in flag_values
             ):
                 raise GuardError("'flags' must be an array of Intent.FLAG_* name strings")
+    # device-extra group
+    if tool == "ui_scroll":
+        if args.get("direction") not in ("up", "down", "left", "right"):
+            raise GuardError("'direction' must be one of up, down, left, right")
+        if args.get("amount") is not None and args["amount"] not in ("small", "medium", "large"):
+            raise GuardError("'amount' must be one of small, medium, large")
+        _int_arg(args, "variance_pct", 0, 20)
+    elif tool in ("ui_long_press", "ui_double_tap"):
+        _int_arg(args, "x", 0, UI_COORD_MAX, required=True)
+        _int_arg(args, "y", 0, UI_COORD_MAX, required=True)
+        if tool == "ui_long_press":
+            _int_arg(args, "duration_ms", 1, 60000)
+    elif tool == "ui_drag":
+        for key in ("x1", "y1", "x2", "y2"):
+            _int_arg(args, key, 0, UI_COORD_MAX, required=True)
+        _int_arg(args, "duration_ms", 1, 60000)
+    elif tool == "adb_open_uri":
+        _text_arg(args, "uri", required=True, single_line=True)
+        if not _URI_SCHEME.match(args["uri"]):
+            raise GuardError("'uri' must have a scheme (https://…, myapp://…)")
+        _match(args, "package", _PACKAGE, "an Android package name")
+        _text_arg(args, "mime_type", single_line=True)
+        _bool_arg(args, "allow_any_scheme")
+    elif tool == "adb_apps":
+        if args.get("filter") is not None and args["filter"] not in ("all", "user", "system"):
+            raise GuardError("'filter' must be one of all, user, system")
+        _text_arg(args, "name_query", single_line=True)
+        _int_arg(args, "max_details", 0, 200)
+    elif tool == "ui_open_panel":
+        if args.get("panel") not in ("notifications", "quick_settings", "collapse"):
+            raise GuardError("'panel' must be one of notifications, quick_settings, collapse")
+    elif tool == "adb_power":
+        if args.get("action") not in ("wake", "sleep"):
+            raise GuardError("'action' must be one of wake, sleep")
     if tool == "ui_scroll_to":
         for key in ("text", "desc", "resource_id", "class_name"):
             _text_arg(args, key, single_line=True)

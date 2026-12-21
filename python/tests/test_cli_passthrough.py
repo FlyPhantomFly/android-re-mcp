@@ -157,6 +157,15 @@ EXEMPT_ARGV = {
     "adb_app_foreground": "dumpsys reads only; the source preference is proven by test_app_and_scroll.py",
     "ui_scroll_to": "the direction swipe argv is asserted per direction in test_app_and_scroll.py; "
                     "criteria args select tree matches, not argv",
+    "ui_scroll": "direction/amount/variance select the swipe argv, asserted per direction in test_device_extra.py",
+    "ui_long_press": "the same-point swipe argv is asserted in test_device_extra.py",
+    "ui_double_tap": "the one-shell double tap is asserted in test_device_extra.py",
+    "ui_drag": "the draganddrop argv is asserted in test_device_extra.py",
+    "adb_open_uri": "delegates to adb_send_intent (test_send_intent.py); the VIEW argv is asserted in test_device_extra.py",
+    "adb_apps": "pm list packages -3/-s and the dumpsys reads are asserted in test_device_extra.py",
+    "ui_open_panel": "the cmd statusbar argv per panel is asserted in test_device_extra.py",
+    "ui_dismiss_keyboard": "dumpsys input_method read and the BACK keyevent are asserted in test_device_extra.py",
+    "adb_power": "the wake/sleep keyevents and dismiss-keyguard are asserted in test_device_extra.py",
     "rasp_identify": "positional only",
     "apk_merge_splits": "single CLI wrapper; the argv contract (-clean-meta/-validate-modules/"
                         "-extractNativeLibs/-vrd and the positional -i/-o) is proven by the "

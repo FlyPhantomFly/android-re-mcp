@@ -1,0 +1,331 @@
+"""The device-extra group: argv, parsing and refusals against a fake adb.
+
+Device output in the fixtures is what f982678d (Android 16) printed on
+2026-12-20: `wm size`, `pm list packages`, `dumpsys package` version lines,
+`dumpsys input_method` mInputShown, `dumpsys window` isKeyguardShowing,
+`dumpsys power` mWakefulness and the `cmd statusbar` usage text.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+
+import pytest
+
+from android_re_mcp import guard
+from android_re_mcp.handlers import device as device_mod
+from android_re_mcp.handlers.device_extra import DeviceExtraHandler
+
+WM_SIZE = "Physical size: 1240x2772\n"
+PM_ALL = "package:com.android.settings\npackage:com.liuzh.deviceinfo\npackage:com.dbs.dbspaylah\n"
+PM_USER = "package:com.dbs.dbspaylah\npackage:com.liuzh.deviceinfo\n"
+PM_SYSTEM = "package:com.android.settings\n"
+DUMPSYS_SETTINGS = (
+    "    versionCode=16000000 minSdk=33 targetSdk=36\n"
+    "    minExtensionVersions=[]\n"
+    "    versionName=16.0.0\n"
+)
+STATUSBAR_USAGE = (
+    "  Usage: adb shell cmd statusbar <command>\n"
+    "    known commands:\n"
+    "     status-bar-insets\n"
+    "     tile-service-add\n"
+)
+
+
+@pytest.fixture
+def fake_adb(monkeypatch, tmp_path):
+    """Install an adb that logs its argv and answers from a state directory."""
+    log = tmp_path / "argv.log"
+    state = tmp_path / "state"
+    state.mkdir()
+
+    def install(**files: str):
+        for name, text in files.items():
+            (state / name).write_text(text)
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        adb = bin_dir / "adb"
+        adb.write_text(f"""#!/bin/sh
+for a in "$@"; do printf '%s\\n' "$a" >> "{log}"; done
+printf '%s\\n' __END__ >> "{log}"
+S="{state}"
+[ "$1" = "-s" ] && shift 2
+[ "$1" = "shell" ] && shift
+case "$*" in
+  "wm size") cat "$S/wm_size" ;;
+  "pm list packages -3") cat "$S/pm_user" ;;
+  "pm list packages -s") cat "$S/pm_system" ;;
+  "pm list packages") cat "$S/pm_all" ;;
+  "dumpsys package "*) cat "$S/dumpsys_package" 2>/dev/null || : ;;
+  "dumpsys input_method")
+    n=$(cat "$S/ime_calls" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$S/ime_calls"
+    if [ -f "$S/ime_$n" ]; then cat "$S/ime_$n"; else cat "$S/ime_last"; fi ;;
+  "dumpsys window")
+    n=$(cat "$S/win_calls" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$S/win_calls"
+    if [ -f "$S/win_$n" ]; then cat "$S/win_$n"; else cat "$S/win_last"; fi ;;
+  "dumpsys power") cat "$S/power" ;;
+  "cmd statusbar "*) cat "$S/statusbar" 2>/dev/null || : ;;
+  "input draganddrop "*) cat "$S/drag" 2>/dev/null || : ;;
+  *) : ;;
+esac
+""")
+        adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+        monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+        return log
+
+    return install
+
+
+def _calls(log) -> list[list[str]]:
+    calls, current = [], []
+    if not log.exists():
+        return calls
+    for line in log.read_text().splitlines():
+        if line == "__END__":
+            calls.append(current)
+            current = []
+        else:
+            current.append(line)
+    return calls
+
+
+def _shell(calls) -> list[list[str]]:
+    """Each call's argv after `adb [-s serial] shell`."""
+    out = []
+    for argv in calls:
+        if argv[:1] == ["-s"]:
+            argv = argv[2:]
+        if argv[:1] == ["shell"]:
+            out.append(argv[1:])
+    return out
+
+
+@pytest.fixture
+def extra():
+    return DeviceExtraHandler(device_mod.DeviceHandler())
+
+
+@pytest.mark.parametrize("direction, check", [
+    ("down", lambda x1, y1, x2, y2: y1 > y2 and x1 == x2),
+    ("up", lambda x1, y1, x2, y2: y1 < y2 and x1 == x2),
+    ("left", lambda x1, y1, x2, y2: x1 < x2 and y1 == y2),
+    ("right", lambda x1, y1, x2, y2: x1 > x2 and y1 == y2),
+])
+def test_ui_scroll_swipes_the_finger_against_the_content_direction(fake_adb, extra, direction, check):
+    log = fake_adb(wm_size=WM_SIZE)
+    out = extra.ui_scroll({"direction": direction, "amount": "medium", "variance_pct": 0})
+    assert out["status"] == "ok", out
+    swipe = [argv for argv in _shell(_calls(log)) if argv[:2] == ["input", "swipe"]]
+    assert len(swipe) == 1
+    x1, y1, x2, y2, duration = map(int, swipe[0][2:])
+    assert check(x1, y1, x2, y2) and duration == 350
+    travel = abs(y1 - y2) if direction in ("up", "down") else abs(x1 - x2)
+    span = 2772 if direction in ("up", "down") else 1240
+    assert abs(travel - span * 0.5) <= 2
+    assert out["output"]["swipe"] == [x1, y1, x2, y2]
+
+
+def test_ui_scroll_amounts_and_clamping(fake_adb, extra):
+    log = fake_adb(wm_size=WM_SIZE)
+    for amount, fraction in (("small", 0.25), ("large", 0.75)):
+        out = extra.ui_scroll({"direction": "down", "amount": amount, "variance_pct": 0})
+        x1, y1, x2, y2 = out["output"]["swipe"]
+        assert abs((y1 - y2) - 2772 * fraction) <= 2
+        assert all(0 <= v < 2772 for v in (y1, y2))
+    assert len([a for a in _shell(_calls(log)) if a[:2] == ["input", "swipe"]]) == 2
+
+
+def test_ui_scroll_without_a_screen_size_errors(fake_adb, extra):
+    fake_adb(wm_size="")
+    out = extra.ui_scroll({"direction": "down"})
+    assert out["status"] == "error" and out["reason"] == "screen_size_unknown"
+
+
+def test_long_press_double_tap_and_drag_argv(fake_adb, extra):
+    log = fake_adb(wm_size=WM_SIZE)
+    assert extra.ui_long_press({"x": 10, "y": 20})["status"] == "ok"
+    assert extra.ui_long_press({"x": 10, "y": 20, "duration_ms": 2500, "serial": "f982678d"})["status"] == "ok"
+    assert extra.ui_double_tap({"x": 5, "y": 6})["status"] == "ok"
+    assert extra.ui_drag({"x1": 1, "y1": 2, "x2": 3, "y2": 4})["status"] == "ok"
+    assert extra.ui_drag({"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration_ms": 900})["status"] == "ok"
+    calls = _calls(log)
+    assert calls[1][:2] == ["-s", "f982678d"]
+    shell = _shell(calls)
+    assert shell[0] == ["input", "swipe", "10", "20", "10", "20", "1000"]
+    assert shell[1] == ["input", "swipe", "10", "20", "10", "20", "2500"]
+    assert shell[2] == ["input tap 5 6 & sleep 0.1; input tap 5 6; wait"]
+    assert shell[3] == ["input", "draganddrop", "1", "2", "3", "4", "500"]
+    assert shell[4] == ["input", "draganddrop", "1", "2", "3", "4", "900"]
+
+
+def test_drag_on_a_build_without_draganddrop_errors(fake_adb, extra):
+    fake_adb(drag="Error: Unknown command: draganddrop\n")
+    out = extra.ui_drag({"x1": 1, "y1": 2, "x2": 3, "y2": 4})
+    assert out["status"] == "error" and out["reason"] == "draganddrop_unsupported"
+
+
+def test_open_uri_sends_a_view_intent_with_a_lowercased_scheme(fake_adb, extra):
+    log = fake_adb()
+    out = extra.adb_open_uri({"uri": "HTTPS://example.com/a?b=c&d=e", "package": "com.android.chrome",
+                              "mime_type": "text/html", "serial": "f982678d"})
+    assert out["status"] == "ok", out
+    assert out["tool"] == "adb_open_uri" and out["output"]["uri"] == "https://example.com/a?b=c&d=e"
+    shell = _shell(_calls(log))
+    am = " ".join(shell[-1])
+    assert "android.intent.action.VIEW" in am
+    assert "'https://example.com/a?b=c&d=e'" in am
+    assert "com.android.chrome" in am and "text/html" in am
+
+
+def test_open_uri_refuses_other_schemes_unless_allowed(fake_adb, extra):
+    log = fake_adb()
+    out = extra.adb_open_uri({"uri": "myapp://open/item/1"})
+    assert out["status"] == "error" and out["reason"] == "scheme_not_allowed"
+    assert _calls(log) == []
+    out = extra.adb_open_uri({"uri": "myapp://open/item/1", "allow_any_scheme": True})
+    assert out["status"] == "ok", out
+    assert "myapp://open/item/1" in " ".join(_shell(_calls(log))[-1])
+
+
+def test_adb_apps_filters_and_versions(fake_adb, extra):
+    log = fake_adb(pm_all=PM_ALL, pm_user=PM_USER, pm_system=PM_SYSTEM, dumpsys_package=DUMPSYS_SETTINGS)
+    out = extra.adb_apps({})["output"]
+    assert out["count"] == 3 and out["packages"][0] == "com.android.settings"
+    assert "name_query" in out["note"]
+    assert extra.adb_apps({"filter": "user"})["output"]["packages"] == [
+        "com.dbs.dbspaylah", "com.liuzh.deviceinfo"]
+    assert extra.adb_apps({"filter": "system"})["output"]["count"] == 1
+    out = extra.adb_apps({"name_query": "SETTINGS"})["output"]
+    assert out["packages"] == [{"package": "com.android.settings", "version_name": "16.0.0",
+                                "version_code": 16000000}]
+    out = extra.adb_apps({"name_query": "com.", "max_details": 1})["output"]
+    assert out["packages"] == sorted(PM_ALL.replace("package:", "").split())
+    assert "max_details" in out["note"]
+    shell = _shell(_calls(log))
+    assert ["pm", "list", "packages", "-3"] in shell and ["pm", "list", "packages", "-s"] in shell
+    assert ["dumpsys", "package", "com.android.settings"] in shell
+    assert sum(1 for a in shell if a[:2] == ["dumpsys", "package"]) == 1
+
+
+def test_open_panel_commands_and_unsupported_build(fake_adb, extra):
+    log = fake_adb(statusbar="")
+    for panel, sub in (("notifications", "expand-notifications"), ("quick_settings", "expand-settings"),
+                       ("collapse", "collapse")):
+        assert extra.ui_open_panel({"panel": panel})["status"] == "ok"
+        assert _shell(_calls(log))[-1] == ["cmd", "statusbar", sub]
+    fake_adb(statusbar=STATUSBAR_USAGE)
+    out = extra.ui_open_panel({"panel": "notifications"})
+    assert out["status"] == "error" and out["reason"] == "statusbar_unsupported"
+
+
+def test_dismiss_keyboard_sends_back_only_when_shown(fake_adb, extra):
+    log = fake_adb(ime_1="      mInputShown=false\n  mIsInputViewShown=true mStatusIcon=0\n",
+                   ime_last="      mInputShown=false\n")
+    out = extra.ui_dismiss_keyboard({})
+    assert out["output"]["keyboard_visible"] is False and out["output"]["dismissed"] is False
+    assert not any(a[:1] == ["input"] for a in _shell(_calls(log)))
+
+    log = fake_adb(ime_1="      mInputShown=true\n", ime_last="      mInputShown=false\n")
+    (log.parent / "state" / "ime_calls").unlink()
+    out = extra.ui_dismiss_keyboard({})
+    assert out["output"] == {"keyboard_visible": False, "dismissed": True}
+    assert ["input", "keyevent", "4"] in _shell(_calls(log))
+
+
+def test_dismiss_keyboard_unknown_state_errors(fake_adb, extra):
+    fake_adb(ime_1="nothing here\n", ime_last="")
+    out = extra.ui_dismiss_keyboard({})
+    assert out["status"] == "error" and out["reason"] == "ime_state_unknown"
+
+
+def test_power_wake_dismisses_a_keyguard_and_reports_it(fake_adb, extra):
+    log = fake_adb(win_1="    isKeyguardShowing=true\n", win_last="    isKeyguardShowing=false\n",
+                   power="  mWakefulness=Awake\n")
+    out = extra.adb_power({"action": "wake"})["output"]
+    assert out["keyguard"] == "dismissed" and out["screen_on"] is True
+    shell = _shell(_calls(log))
+    assert ["input", "keyevent", "KEYCODE_WAKEUP"] in shell and ["wm", "dismiss-keyguard"] in shell
+
+
+def test_power_wake_on_a_secure_keyguard_stays_locked(fake_adb, extra):
+    fake_adb(win_1="    isKeyguardShowing=true\n", win_last="    isKeyguardShowing=true\n",
+             power="  mWakefulness=Awake\n")
+    assert extra.adb_power({"action": "wake"})["output"]["keyguard"] == "locked"
+
+
+def test_power_wake_without_keyguard_and_sleep(fake_adb, extra):
+    log = fake_adb(win_last="    isKeyguardShowing=false\n", power="  mWakefulness=Asleep\n")
+    out = extra.adb_power({"action": "wake"})["output"]
+    assert out["keyguard"] == "none"
+    assert ["wm", "dismiss-keyguard"] not in _shell(_calls(log))
+    out = extra.adb_power({"action": "sleep"})["output"]
+    assert out["screen_on"] is False and "keyguard" not in out
+    assert ["input", "keyevent", "KEYCODE_SLEEP"] in _shell(_calls(log))
+
+
+@pytest.fixture
+def group_on(monkeypatch):
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
+
+
+@pytest.mark.parametrize("tool, args", [
+    ("ui_scroll", {}),
+    ("ui_scroll", {"direction": "sideways"}),
+    ("ui_scroll", {"direction": "down", "amount": "huge"}),
+    ("ui_scroll", {"direction": "down", "variance_pct": 21}),
+    ("ui_long_press", {"x": 1}),
+    ("ui_long_press", {"x": 1, "y": 2, "duration_ms": 0}),
+    ("ui_double_tap", {"x": -1, "y": 2}),
+    ("ui_drag", {"x1": 1, "y1": 2, "x2": 3}),
+    ("ui_drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4, "duration_ms": 60001}),
+    ("adb_open_uri", {}),
+    ("adb_open_uri", {"uri": "no-scheme-here"}),
+    ("adb_open_uri", {"uri": "https://a\nb"}),
+    ("adb_open_uri", {"uri": "https://a", "package": "not a package"}),
+    ("adb_open_uri", {"uri": "https://a", "allow_any_scheme": "yes"}),
+    ("adb_apps", {"filter": "games"}),
+    ("adb_apps", {"max_details": 201}),
+    ("ui_open_panel", {"panel": "recents"}),
+    ("adb_power", {"action": "reboot"}),
+])
+def test_guard_refuses_bad_arguments(group_on, tool, args):
+    with pytest.raises(guard.GuardError):
+        guard.validate(tool, args)
+
+
+def test_guard_accepts_good_arguments(group_on):
+    for tool, args in (
+        ("ui_scroll", {"direction": "down", "amount": "small", "variance_pct": 0}),
+        ("ui_long_press", {"x": 1, "y": 2, "duration_ms": 60000}),
+        ("ui_double_tap", {"x": 0, "y": 0}),
+        ("ui_drag", {"x1": 1, "y1": 2, "x2": 3, "y2": 4}),
+        ("adb_open_uri", {"uri": "content://media/x", "allow_any_scheme": True}),
+        ("adb_apps", {"filter": "user", "name_query": "chrome", "max_details": 0}),
+        ("ui_open_panel", {"panel": "quick_settings"}),
+        ("ui_dismiss_keyboard", {}),
+        ("adb_power", {"action": "sleep", "serial": "f982678d"}),
+    ):
+        guard.validate(tool, args)
+
+
+def test_device_extra_tools_are_refused_while_the_group_is_off():
+    with pytest.raises(guard.GuardError, match="'device-extra' tool group"):
+        guard.validate("ui_scroll", {"direction": "down"})
+
+
+def test_device_extra_queues_behind_the_device_handler(extra):
+    assert extra._SERIALIZE is True and extra._serial_owner is extra.device
+
+
+def test_dismiss_keyboard_waits_for_the_hide_animation(fake_adb, extra, monkeypatch):
+    """Right after BACK the keyboard still reads as shown (seen live on Android 16)."""
+    from android_re_mcp.handlers import device_extra
+
+    monkeypatch.setattr(device_extra, "_IME_POLL_S", 0)
+    log = fake_adb(ime_1="      mInputShown=true\n", ime_2="      mInputShown=true\n",
+                   ime_3="      mInputShown=true\n", ime_last="      mInputShown=false\n")
+    out = extra.ui_dismiss_keyboard({})
+    assert out["output"] == {"keyboard_visible": False, "dismissed": True}
+    assert sum(1 for a in _shell(_calls(log)) if a == ["input", "keyevent", "4"]) == 1

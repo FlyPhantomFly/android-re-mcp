@@ -573,7 +573,9 @@ def _adb_tool_row() -> ToolStatus:
                  "adb_app_clear", "adb_app_foreground",
                  "frida_server_push", "frida_spawn_hluda", "mitm_install_ca",
                  "proxypin_connect", "proxypin_status", "proxypin_tools",
-                 "proxypin_call", "runtime_monitor"],
+                 "proxypin_call", "runtime_monitor", "ui_scroll", "ui_long_press",
+                 "ui_double_tap", "ui_drag", "adb_open_uri", "adb_apps", "ui_open_panel",
+                 "ui_dismiss_keyboard", "adb_power"],
     )
     try:
         _adb_path, _adb_source = adb_resolution()

@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from 124 tools (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` group tools until you enable that group): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 133 tools (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 8 `vuln` and 9 `device-extra` group tools until you enable those groups): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -41,7 +41,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **124 tools over one Android target at a time**:
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **133 tools over one Android target at a time**:
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -246,6 +246,22 @@ Deliberate no-tools: each of these is one existing call or a one-line `adb_shell
 - **Notification shade** = `adb_shell("cmd statusbar expand-notifications")` (quick settings: `adb_shell("cmd statusbar expand-settings")`).
 - **Dismiss the keyboard** = check `adb_shell("dumpsys input_method")` for `mInputShown=true`, then `ui_key("4")` (BACK) — sending BACK without checking would navigate instead.
 - **Wake/sleep the screen** = `ui_key("KEYCODE_WAKEUP")` / `ui_key("KEYCODE_SLEEP")`; after WAKEUP, `adb_shell("wm dismiss-keyguard")` only when the keyguard needs no credentials — never enter credentials for the user.
+
+#### Device extras (9)
+
+These are the opt-in `device-extra` tool group: shortcuts that an existing tool or an `adb_shell` one-liner also covers, listed and callable only with `ANDROID_RE_MCP_TOOL_GROUPS=device-extra` (or `groups = ["device-extra"]` under `[tools]` in config.toml).
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `ui_scroll` | scroll from the screen centre: `direction` (up/down/left/right) names where the content moves, so `down` swipes the finger up; `amount` small/medium/large travels 25/50/75% of the screen, `variance_pct` (0–20, default 5) jitters distance and centre; coordinates are clamped to `wm size`; `serial` selects the device | adb |
+| `ui_long_press` | long-press `x`,`y` for `duration_ms` (1–60000, default 1000) as a same-point `input swipe`; `serial` selects the device | adb |
+| `ui_double_tap` | double-tap `x`,`y`: two `input tap` processes started 100 ms apart in one device shell (99 ms between the downs on Android 16); `serial` selects the device | adb |
+| `ui_drag` | `input draganddrop` from `x1`,`y1` to `x2`,`y2` (a long press, then the move; Android 8+, otherwise `draganddrop_unsupported`); `duration_ms` 1–60000, default 500; `serial` selects the device | adb |
+| `adb_open_uri` | open `uri` with a VIEW intent through `adb_send_intent`; the scheme is lower-cased (Android matches schemes case-sensitively); only http/https unless `allow_any_scheme` (deep links, `tel:`, `content://`, app schemes), else `scheme_not_allowed`; optional `package`, `mime_type`, `serial` | adb |
+| `adb_apps` | list installed packages: `filter` all/user/system (`pm list packages`, `-3`, `-s`); with `name_query` (case-insensitive substring of the package id) and at most `max_details` matches (0–200, default 50) each gets `version_name`/`version_code` from `dumpsys package`; `serial` selects the device | adb |
+| `ui_open_panel` | `panel` notifications, quick_settings or collapse via `cmd statusbar`; a build without the subcommand answers `statusbar_unsupported`; `serial` selects the device | adb |
+| `ui_dismiss_keyboard` | hide the soft keyboard: reads `mInputShown` from `dumpsys input_method`, sends BACK only when it is shown (otherwise BACK would navigate) and waits up to 1 s for the hide; reports `keyboard_visible` and `dismissed`; `serial` selects the device | adb |
+| `adb_power` | `action` wake or sleep (`KEYCODE_WAKEUP`/`KEYCODE_SLEEP`); wake also runs `wm dismiss-keyguard` when a keyguard shows and reports `keyguard` none/dismissed/locked (it never enters credentials, and waking can expose an insecure lock screen); reports `screen_on` from `dumpsys power`; `serial` selects the device | adb |
 
 #### Network (6)
 

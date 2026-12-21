@@ -42,6 +42,7 @@ from mcp.types import (
 from android_re_mcp import __version__, guard
 from android_re_mcp.config import config_permission_warning, config_problem
 from android_re_mcp.handlers.device import DeviceHandler, HermesHandler
+from android_re_mcp.handlers.device_extra import DeviceExtraHandler
 from android_re_mcp.handlers.dynamic import DynamicHandler
 from android_re_mcp.handlers.flutter import FlutterHandler
 from android_re_mcp.handlers.memory import MemoryHandler
@@ -3429,6 +3430,196 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    # ── device-extra group (opt-in: ANDROID_RE_MCP_TOOL_GROUPS=device-extra) ──
+    {
+        "name": "ui_scroll",
+        "description": (
+            "Scroll from the screen centre: `direction` names where the content "
+            "moves (down reveals what is below: the finger swipes up). `amount` "
+            "small/medium/large travels 25/50/75% of the screen; `variance_pct` "
+            "(0-20, default 5) jitters it. For a target use ui_scroll_to."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "direction": {"type": "string", "enum": ["up", "down", "left", "right"]},
+                "amount": {"type": "string", "enum": ["small", "medium", "large"], "default": "medium"},
+                "variance_pct": {"type": "integer", "default": 5},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["direction"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_long_press",
+        "description": "Long-press (x, y) for `duration_ms` (1-60000, default 1000) via a same-point `input swipe`.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer"}, "y": {"type": "integer"},
+                "duration_ms": {"type": "integer", "default": 1000},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["x", "y"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_double_tap",
+        "description": "Double-tap (x, y): two taps 100 ms apart, started in one device shell.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x": {"type": "integer"}, "y": {"type": "integer"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["x", "y"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_drag",
+        "description": (
+            "Drag from (x1,y1) to (x2,y2) with `input draganddrop` (a long press, "
+            "then the move; Android 8+); `duration_ms` 1-60000, default 500."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "x1": {"type": "integer"}, "y1": {"type": "integer"},
+                "x2": {"type": "integer"}, "y2": {"type": "integer"},
+                "duration_ms": {"type": "integer", "default": 500},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["x1", "y1", "x2", "y2"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "adb_open_uri",
+        "description": (
+            "Open a URI with a VIEW intent (adb_send_intent's VIEW recipe). Only "
+            "http/https by default; `allow_any_scheme` permits deep links, tel:, "
+            "content:// and app schemes. The scheme is lower-cased."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "uri": {"type": "string"},
+                "package": {"type": "string", "description": "Restrict to this app"},
+                "mime_type": {"type": "string"},
+                "allow_any_scheme": {"type": "boolean", "default": False},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["uri"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "adb_apps",
+        "description": (
+            "List installed packages (`pm list packages`): `filter` all/user/system. "
+            "With `name_query` (substring of the package id) and at most "
+            "`max_details` matches (0-200, default 50), adds version_name/version_code."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "filter": {"type": "string", "enum": ["all", "user", "system"], "default": "all"},
+                "name_query": {"type": "string"},
+                "max_details": {"type": "integer", "default": 50},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_open_panel",
+        "description": "Open the notification shade or quick settings, or collapse them (`cmd statusbar`).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "panel": {"type": "string", "enum": ["notifications", "quick_settings", "collapse"]},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["panel"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "ui_dismiss_keyboard",
+        "description": "Hide the soft keyboard: sends BACK only when dumpsys input_method shows it (BACK would otherwise navigate).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "adb_power",
+        "description": (
+            "Wake or sleep the screen (KEYCODE_WAKEUP/SLEEP). Wake also dismisses a "
+            "keyguard that needs no credentials (never enters any) and reports "
+            "keyguard none/dismissed/locked; waking can expose an insecure lock screen."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["wake", "sleep"]},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["action"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -3588,12 +3779,15 @@ async def _run_tool(
             else:
                 bound_self = getattr(handler, "__self__", None)
                 if getattr(bound_self, "_SERIALIZE", False):
-                    pool = serial_pools.get(id(bound_self))
+                    # A helper handler can queue behind another (device-extra
+                    # shares the device handler's queue).
+                    owner = getattr(bound_self, "_serial_owner", None) or bound_self
+                    pool = serial_pools.get(id(owner))
                     if pool is None:
                         pool = ThreadPoolExecutor(
                             max_workers=1, thread_name_prefix="mobile-re-serial"
                         )
-                        serial_pools[id(bound_self)] = pool
+                        serial_pools[id(owner)] = pool
                     result = await asyncio.get_running_loop().run_in_executor(
                         pool, handler, args
                     )
@@ -3781,6 +3975,7 @@ def create_server() -> Server:
     rasp = RaspHandler()
     device = DeviceHandler()
     hermes = HermesHandler(device)
+    device_extra = DeviceExtraHandler(device)
     atexit.register(device.shutdown_ui_services)
     atexit.register(device.shutdown_shell_jobs)
     network = NetworkHandler()
@@ -3853,6 +4048,16 @@ def create_server() -> Server:
         "adb_app_clear": device.adb_app_clear,
         "adb_app_foreground": device.adb_app_foreground,
         "ui_scroll_to": device.ui_scroll_to,
+        # device-extra (opt-in group)
+        "ui_scroll": device_extra.ui_scroll,
+        "ui_long_press": device_extra.ui_long_press,
+        "ui_double_tap": device_extra.ui_double_tap,
+        "ui_drag": device_extra.ui_drag,
+        "adb_open_uri": device_extra.adb_open_uri,
+        "adb_apps": device_extra.adb_apps,
+        "ui_open_panel": device_extra.ui_open_panel,
+        "ui_dismiss_keyboard": device_extra.ui_dismiss_keyboard,
+        "adb_power": device_extra.adb_power,
         "adb_install": device.adb_install,
         "adb_pull": device.adb_pull,
         "adb_push": device.adb_push,
