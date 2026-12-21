@@ -32,8 +32,14 @@ def test_every_external_tool_fixture_carries_provenance():
         "apksigner_tampered_verbose.txt",
         "apkleaks_notesdemo.json",
         "notesdemo_apktool_decode.tar.gz",
+        "proc_net_tcp.txt",
+        "proc_net_tcp6.txt",
+        "adb_reverse_list.txt",
+        "dumpsys_connectivity_wifi.txt",
+        "test_ca_a.pem",
+        "test_ca_b.pem",
     ]
-    provenance = "\n".join(p.read_text() for p in FIXTURES.glob("*PROVENANCE*.md"))
+    provenance = "\n".join(p.read_text() for p in FIXTURES.rglob("*PROVENANCE*.md"))
     for name in produced:
         assert name in provenance, f"{name} has no provenance note"
 

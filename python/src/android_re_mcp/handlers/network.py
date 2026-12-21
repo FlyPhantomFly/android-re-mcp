@@ -1,7 +1,7 @@
 """
 handlers/network.py — Network interception handlers.
 
-Tools: mitm_start, mitm_stop, mitm_install_ca, ssl_kill_switch, mitm_read_flows, mitm_export_har
+Tools: mitm_start, mitm_stop, mitm_install_ca, traffic_diagnose, ssl_kill_switch, mitm_read_flows, mitm_export_har
 """
 
 from __future__ import annotations
@@ -46,6 +46,139 @@ def _missing(tool: str) -> dict:
         "tool": tool,
         "error": f"'{tool}' not found. Run android-re-mcp --setup, or install '{tool}' yourself.",
     }
+
+
+def _read_ca_pem(pem: Path) -> tuple[bytes, str]:
+    """Read a CA certificate PEM the way mitm_install_ca and traffic_diagnose
+    both need it: a regular file under 1 MiB, certificate only. Returns
+    ``(data, "")`` or ``(b"", problem)``."""
+    try:
+        info = pem.stat()
+    except OSError as exc:
+        return b"", (f"cannot read CA PEM at {pem}: {exc}. "
+                     f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).")
+    if not stat.S_ISREG(info.st_mode):
+        return b"", (f"pem_path '{pem}' is not a regular file (FIFO/device paths "
+                     "can block or exhaust memory)")
+    if info.st_size > _PEM_MAX_BYTES:
+        return b"", (f"pem_path '{pem}' is {info.st_size} bytes; a CA PEM must be "
+                     f"under {_PEM_MAX_BYTES} bytes")
+    try:
+        with pem.open("rb") as fh:
+            data = fh.read(_PEM_MAX_BYTES + 1)
+    except OSError as exc:
+        return b"", (f"cannot read CA PEM at {pem}: {exc}. "
+                     f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).")
+    if len(data) > _PEM_MAX_BYTES:
+        return b"", f"pem_path '{pem}' grew past {_PEM_MAX_BYTES} bytes while reading"
+    if b"PRIVATE KEY" in data:
+        return b"", ("pem_path contains a PRIVATE KEY block; pass the certificate "
+                     "only (mitmproxy-ca-cert.pem), never the combined CA PEM")
+    if b"BEGIN CERTIFICATE" not in data:
+        return b"", "pem_path contains no CERTIFICATE block"
+    return data, ""
+
+
+# ── traffic_diagnose helpers ──────────────────────────────────────────────
+# Android 14+ (API 34) reads system trust from the Conscrypt APEX; older
+# releases from /system/etc/security/cacerts.
+_APEX_CACERTS = "/apex/com.android.conscrypt/cacerts"
+_SYSTEM_CACERTS = "/system/etc/security/cacerts"
+_APEX_CACERTS_MIN_SDK = 34
+_LISTEN_STATE = "0A"
+# /proc/net/tcp{,6} local addresses that accept a connection to 127.0.0.1
+_LOOPBACK_OR_ANY = {
+    "0100007F", "00000000",
+    "00000000000000000000000000000000",
+    "00000000000000000000000001000000",
+    "0000000000000000FFFF00000100007F",
+}
+_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+_PEM_CERT_RE = re.compile(
+    rb"-----BEGIN CERTIFICATE-----\s*(.+?)\s*-----END CERTIFICATE-----", re.S)
+
+
+def _parse_http_proxy(value: str) -> Optional[tuple[str, int]]:
+    """``settings get global http_proxy`` → (host, port), or None when unset.
+    Android prints ``null`` when the key was never set and ``:0`` after
+    ``settings put global http_proxy :0`` (the usual way to clear it)."""
+    value = (value or "").strip()
+    if value in ("", "null") or ":" not in value:
+        return None
+    host, _, port = value.rpartition(":")
+    host = host.strip("[]")
+    if not host or not port.isdigit() or not 0 < int(port) < 65536:
+        return None
+    return host, int(port)
+
+
+def _parse_reverse_list(text: str) -> dict[int, str]:
+    """``adb reverse --list`` lines (``UsbFfs tcp:8080 tcp:8080``) → device
+    tcp port → host-side spec."""
+    out: dict[int, str] = {}
+    for line in (text or "").splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and parts[-2].startswith("tcp:") and parts[-2][4:].isdigit():
+            out[int(parts[-2][4:])] = parts[-1]
+    return out
+
+
+def _device_listeners(*tables: str) -> dict[int, int]:
+    """/proc/net/tcp and tcp6 → listening port → owner uid, for sockets a
+    connection to 127.0.0.1 reaches (loopback or wildcard binds)."""
+    out: dict[int, int] = {}
+    for table in tables:
+        for line in (table or "").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) < 8 or parts[3] != _LISTEN_STATE:
+                continue
+            addr, _, port_hex = parts[1].partition(":")
+            if addr.upper() not in _LOOPBACK_OR_ANY:
+                continue
+            try:
+                out.setdefault(int(port_hex, 16), int(parts[7]))
+            except ValueError:
+                continue
+    return out
+
+
+def _pem_ders(data: bytes) -> list[bytes]:
+    import base64
+    import binascii
+    ders = []
+    for block in _PEM_CERT_RE.findall(data or b""):
+        try:
+            ders.append(base64.b64decode(b"".join(block.split()), validate=True))
+        except (binascii.Error, ValueError):
+            continue
+    return ders
+
+
+def _host_port_open(host: str, port: int, timeout: float = 1.5) -> tuple[bool, str]:
+    import socket
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True, ""
+    except OSError as exc:
+        return False, str(exc) or type(exc).__name__
+
+
+def _is_host_address(host: str) -> Optional[bool]:
+    """True when ``host`` is an address of this machine, False when it is
+    another address, None when it is not an IP literal."""
+    import ipaddress
+    import socket
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    family = socket.AF_INET6 if ip.version == 6 else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_STREAM) as sock:
+            sock.bind((host, 0))
+        return True
+    except OSError:
+        return False
 
 
 # ssl-kill-switch2 universal Frida script
@@ -266,43 +399,9 @@ class NetworkHandler:
         except GuardError as exc:
             return {"status": "error", "tool": "mitm_install_ca", "error": str(exc)}
         pem = Path(str(pem_path)).expanduser()
-        try:
-            info = pem.stat()
-        except OSError as exc:
-            return {
-                "status": "error",
-                "tool": "mitm_install_ca",
-                "error": f"cannot read CA PEM at {pem}: {exc}. "
-                         f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).",
-            }
-        if not stat.S_ISREG(info.st_mode):
-            return {"status": "error", "tool": "mitm_install_ca",
-                    "error": f"pem_path '{pem}' is not a regular file (FIFO/device paths "
-                             "can block or exhaust memory)"}
-        if info.st_size > _PEM_MAX_BYTES:
-            return {"status": "error", "tool": "mitm_install_ca",
-                    "error": f"pem_path '{pem}' is {info.st_size} bytes; a CA PEM must be "
-                             f"under {_PEM_MAX_BYTES} bytes"}
-        try:
-            with pem.open("rb") as fh:
-                data = fh.read(_PEM_MAX_BYTES + 1)
-        except OSError as exc:
-            return {
-                "status": "error",
-                "tool": "mitm_install_ca",
-                "error": f"cannot read CA PEM at {pem}: {exc}. "
-                         f"Run mitm_start once to generate the default CA ({_MITM_CA_DEFAULT}).",
-            }
-        if len(data) > _PEM_MAX_BYTES:
-            return {"status": "error", "tool": "mitm_install_ca",
-                    "error": f"pem_path '{pem}' grew past {_PEM_MAX_BYTES} bytes while reading"}
-        if b"PRIVATE KEY" in data:
-            return {"status": "error", "tool": "mitm_install_ca",
-                    "error": "pem_path contains a PRIVATE KEY block; pass the certificate "
-                             "only (mitmproxy-ca-cert.pem), never the combined CA PEM"}
-        if b"BEGIN CERTIFICATE" not in data:
-            return {"status": "error", "tool": "mitm_install_ca",
-                    "error": "pem_path contains no CERTIFICATE block"}
+        data, problem = _read_ca_pem(pem)
+        if problem:
+            return {"status": "error", "tool": "mitm_install_ca", "error": problem}
 
         if not _check_tool("openssl"):
             return _missing("openssl")
@@ -449,6 +548,241 @@ class NetworkHandler:
                 "reboot_required": not activated,
                 "note": ("the module merges the staged cert into the system trust store at boot; "
                          "uninstall the module and reboot to restore stock trust"),
+            },
+        }
+
+    # ── traffic_diagnose ───────────────────────────────────────────────────
+
+    def traffic_diagnose(self, args: dict) -> dict:
+        """Check, read-only, why traffic would not reach the proxy: the
+        device's global proxy, what receives it (adb reverse to a host
+        listener, or an on-device proxy app), the CA in the system store
+        (byte-compared, so a stale CA with the same subject is caught), and
+        a VPN that could carry traffic past the proxy. Changes nothing."""
+        from android_re_mcp.guard import GuardError, check_pem_path
+        from android_re_mcp.handlers.device import _adb, _check_adb, _missing_adb
+
+        tool = "traffic_diagnose"
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial") or None
+        expected_port = args.get("port")
+        pem_arg = args.get("pem_path")
+        if pem_arg is not None:
+            try:
+                check_pem_path(str(pem_arg), "pem_path", tool)
+            except GuardError as exc:
+                return {"status": "error", "tool": tool, "reason": "invalid_argument",
+                        "error": str(exc)}
+
+        checks: list[dict] = []
+
+        def add(name: str, result: str, detail: str, fix: str = "") -> None:
+            entry = {"check": name, "result": result, "detail": detail}
+            if fix:
+                entry["fix"] = fix
+            checks.append(entry)
+
+        def shell(command: str):
+            return _adb("shell", command, serial=serial, timeout=30)
+
+        try:
+            sdk_run = shell("getprop ro.build.version.sdk")
+            sdk_text = (sdk_run.stdout or "").strip()
+            if sdk_run.returncode != 0 or not sdk_text.isdigit():
+                detail = (sdk_run.stderr or sdk_run.stdout or "").strip()[:200]
+                return {"status": "error", "tool": tool, "reason": "device_unreachable",
+                        "error": f"adb shell failed: {detail or 'no output'}"}
+            sdk = int(sdk_text)
+            add("device", "pass", f"adb reaches the device (API {sdk})")
+
+            mitm_port = None
+            if self._mitm_proc is not None and self._mitm_proc.poll() is None:
+                args_list = self._mitm_proc.args if isinstance(self._mitm_proc.args, list) else []
+                if "-p" in args_list and args_list.index("-p") + 1 < len(args_list):
+                    port_text = str(args_list[args_list.index("-p") + 1])
+                    mitm_port = int(port_text) if port_text.isdigit() else None
+
+            raw_proxy = (shell("settings get global http_proxy").stdout or "").strip()
+            proxy = _parse_http_proxy(raw_proxy)
+            # the host proxy's port: the caller's, else this server's mitmdump
+            host_expected = expected_port or mitm_port
+            want = host_expected or 8080
+            route = None
+            if proxy is None:
+                add("proxy", "fail",
+                    f"no global HTTP proxy (http_proxy is {raw_proxy or 'empty'!r}); apps connect "
+                    "directly. A proxy set per Wi-Fi network in Settings is not read here",
+                    f"adb reverse tcp:{want} tcp:{want}, then "
+                    f"adb shell settings put global http_proxy 127.0.0.1:{want}")
+            else:
+                host, port = proxy
+                add("proxy", "pass", f"global proxy is {host}:{port}")
+
+                if host in _LOOPBACK_HOSTS:
+                    reverses = _parse_reverse_list(
+                        (_adb("reverse", "--list", serial=serial, timeout=30).stdout or ""))
+                    target = reverses.get(port)
+                    if target and target.startswith("tcp:") and target[4:].isdigit():
+                        host_port = int(target[4:])
+                        route = {"kind": "adb_reverse", "device_port": port, "host_port": host_port}
+                        add("route", "pass",
+                            f"adb reverse forwards device tcp:{port} to host tcp:{host_port}")
+                        is_open, why = _host_port_open("127.0.0.1", host_port)
+                        if not is_open:
+                            add("listener", "fail",
+                                f"nothing accepts connections on host 127.0.0.1:{host_port} ({why})",
+                                f"start the proxy on host port {host_port} (mitm_start port={host_port})")
+                        elif host_expected is not None and host_expected != host_port:
+                            whose = ("this server's mitmdump listens on" if host_expected == mitm_port
+                                     and not expected_port else "the proxy is expected on")
+                            add("listener", "warn",
+                                f"host 127.0.0.1:{host_port} accepts connections, but {whose} "
+                                f"{host_expected}; another program has the traffic",
+                                f"adb reverse tcp:{port} tcp:{host_expected}")
+                        else:
+                            owner = "this server's mitmdump" if mitm_port == host_port else "a host program"
+                            add("listener", "pass",
+                                f"host 127.0.0.1:{host_port} accepts connections ({owner})")
+                    elif target:
+                        route = {"kind": "adb_reverse", "device_port": port, "host_spec": target}
+                        add("route", "warn",
+                            f"adb reverse sends device tcp:{port} to {target}, not a TCP port; "
+                            "the listener is not checked")
+                    else:
+                        tables = [
+                            (shell("cat /proc/net/tcp").stdout or ""),
+                            (shell("cat /proc/net/tcp6").stdout or ""),
+                        ]
+                        uid = _device_listeners(*tables).get(port)
+                        if uid is None:
+                            add("route", "fail",
+                                f"nothing receives 127.0.0.1:{port} on the device: no adb reverse "
+                                "for that port and no app listening on it",
+                                f"adb reverse tcp:{port} tcp:{want}")
+                        else:
+                            listed = shell(f"cmd package list packages --uid {uid}").stdout or ""
+                            pkgs = sorted({m for m in re.findall(r"package:(\S+)", listed)})
+                            route = {"kind": "on_device", "device_port": port, "uid": uid,
+                                     "packages": pkgs}
+                            who = ", ".join(pkgs) if pkgs else f"uid {uid}"
+                            add("route", "pass",
+                                f"no adb reverse for tcp:{port}; an on-device listener owns it ({who})")
+                else:
+                    local = _is_host_address(host)
+                    route = {"kind": "network", "host": host, "port": port,
+                             "host_is_this_machine": local}
+                    is_open, why = _host_port_open(host, port)
+                    where = ("this machine" if local else
+                             "another machine" if local is False else "a host name")
+                    if is_open:
+                        add("listener", "pass",
+                            f"{host}:{port} ({where}) accepts connections from this host")
+                    else:
+                        result = "fail" if local else "warn"
+                        add("listener", result,
+                            f"{host}:{port} ({where}) refuses this host ({why}); mitm_start binds "
+                            "127.0.0.1 only, so a LAN proxy address needs adb reverse instead",
+                            f"adb reverse tcp:{want} tcp:{want} and "
+                            f"adb shell settings put global http_proxy 127.0.0.1:{want}")
+
+            # ── CA in the system store
+            pem = Path(str(pem_arg or _MITM_CA_DEFAULT)).expanduser()
+            ca_info: dict = {"pem_path": str(pem)}
+            if pem_arg is None and not pem.exists():
+                add("ca", "skip",
+                    f"no mitmproxy CA on this host ({pem}); run mitm_start once, or pass "
+                    "pem_path for another proxy's CA. Plain HTTP is unaffected")
+            else:
+                data, problem = _read_ca_pem(pem)
+                if problem:
+                    return {"status": "error", "tool": tool, "reason": "invalid_argument",
+                            "error": problem}
+                host_ders = _pem_ders(data)
+                if not host_ders:
+                    return {"status": "error", "tool": tool, "reason": "invalid_argument",
+                            "error": "pem_path holds no decodable CERTIFICATE block"}
+                ca_info["sha256"] = hashlib.sha256(host_ders[0]).hexdigest()
+                openssl_cli = find_cli("openssl")
+                cert_hash = ""
+                if openssl_cli:
+                    hashed = subprocess.run(
+                        [openssl_cli, "x509", "-inform", "PEM", "-in", str(pem), "-noout",
+                         "-subject_hash_old"],
+                        capture_output=True, text=True, errors="replace", timeout=30,
+                        stdin=subprocess.DEVNULL)
+                    cert_hash = (hashed.stdout or "").strip()
+                    if hashed.returncode != 0 or not re.fullmatch(r"[0-9a-f]{8}", cert_hash):
+                        return {"status": "error", "tool": tool, "reason": "invalid_argument",
+                                "error": "not a parseable PEM certificate: "
+                                         f"{(hashed.stderr or '').strip()[:200]}"}
+                if not cert_hash:
+                    add("ca", "skip", "openssl is not installed, so the store name "
+                                      "(subject_hash_old) cannot be computed",
+                        "install openssl")
+                else:
+                    store = _APEX_CACERTS if sdk >= _APEX_CACERTS_MIN_SDK else _SYSTEM_CACERTS
+                    ca_info.update({"subject_hash_old": cert_hash, "store": store})
+                    names = [n for n in (shell(f"ls {store}").stdout or "").split()
+                             if n.startswith(cert_hash + ".")]
+                    trusted = [n for n in names
+                               if host_ders[0] in _pem_ders(
+                                   (shell(f"cat {store}/{n}").stdout or "").encode())]
+                    if trusted:
+                        add("ca", "pass", f"the CA is in the system store as {store}/{trusted[0]}")
+                    elif names:
+                        add("ca", "fail",
+                            f"{store} holds {', '.join(names)} with the same subject but a "
+                            "different certificate: the device trusts an older CA (was "
+                            "~/.mitmproxy regenerated?)",
+                            "mitm_install_ca with this pem_path, then reboot")
+                    else:
+                        staged = shell("su -c " + shlex.quote(
+                            f"ls {_MITM_MODULE_DEFAULT}/certs/{cert_hash}.0"))
+                        if staged.returncode == 0:
+                            add("ca", "fail",
+                                f"the CA is staged in {_MITM_MODULE_DEFAULT} but not in {store} "
+                                "yet; the module merges it at boot",
+                                "reboot the device (mitm_install_ca reboot=true)")
+                        else:
+                            add("ca", "fail",
+                                f"the CA is not in the system store ({store}); apps that "
+                                "target API 24+ ignore user-installed CAs, so HTTPS fails",
+                                "mitm_install_ca, then reboot")
+
+            # ── VPN
+            conn = shell("dumpsys connectivity").stdout or ""
+            vpn_lines = [ln for ln in conn.splitlines()
+                         if ln.lstrip().startswith("NetworkAgentInfo{") and "Transports: VPN" in ln]
+            if not conn.strip():
+                add("vpn", "skip", "dumpsys connectivity printed nothing")
+            elif vpn_lines:
+                add("vpn", "warn",
+                    f"{len(vpn_lines)} VPN network(s) up: apps routed through a VPN may skip "
+                    "the HTTP proxy (unless the VPN is the capture app itself)",
+                    "turn the VPN off, or capture with the VPN app")
+            else:
+                add("vpn", "pass", "no VPN network is up")
+        except subprocess.TimeoutExpired as exc:
+            return {"status": "error", "tool": tool, "reason": "timeout",
+                    "error": f"a device command hung past {exc.timeout} s: {exc.cmd}",
+                    "output": {"checks": checks}}
+
+        failed = [c for c in checks if c["result"] == "fail"]
+        warned = [c for c in checks if c["result"] == "warn"]
+        return {
+            "status": "ok",
+            "tool": tool,
+            "output": {
+                "verdict": "not_ready" if failed else "ready",
+                "checks": checks,
+                "proxy": ({"host": proxy[0], "port": proxy[1]} if proxy else None),
+                "route": route,
+                "ca": ca_info,
+                "mitm_port": mitm_port,
+                "next_steps": [c["fix"] for c in failed + warned if c.get("fix")],
+                "note": ("checks only, nothing on the device or host was changed; certificate "
+                         "pinning is not detected here (rasp_identify, ssl_kill_switch)"),
             },
         }
 

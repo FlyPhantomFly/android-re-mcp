@@ -8,12 +8,14 @@
 - `dex_strings` searches DEX strings by regex (`pattern`); `usage` names the methods that use each one; `dex_path` or `apk_path`, `limit`, `api`, `era`. Needs dexfile-cli 0.8.0.
 - `dex_patch` takes `apk_path` (all dexes patched together, only the changed ones written to `output_dir`), `dry_run`, the ops `return-constant`, `add-method`, `add-class` and `delete-class`, and an optional `descriptor` in an op to pick one overload. Needs dexfile-cli 0.8.0.
 - `dex_validate` takes `apk_path` and checks all dexes as one classpath. Needs dexfile-cli 0.8.0.
+- `traffic_diagnose` checks, read-only, why device traffic would not reach the proxy and lists the fixes: the global `http_proxy` setting (`:0` and `null` read as unset), what receives it (an `adb reverse` to a host port that accepts connections, or an on-device listener found in `/proc/net/tcp`/`tcp6` with its package), the CA from `pem_path` (default the mitmproxy CA, skipped when absent) byte-compared against the system store (the APEX store on API 34+), so a stale CA with the same subject fails, a CA staged in the system-CA module but not yet booted, and an active VPN; `port` names the host proxy's port (default: this server's running mitmdump) and `serial` selects the device. It is in the default set: 111 tools, 16,420 tokens.
 
 ### Changed
 - `analyze_code`, `find_crypto_usage` and `jni_bindings` read the APK with dexfile-cli when the installed jar is 0.8.0 or newer, and with androguard otherwise. On six real apps both engines found the same crypto call sites, native methods and callers; the jar took 2 to 5 seconds per call.
 - `analyze_code` through dexfile-cli adds each method's `descriptor`, and `total` counts every match instead of stopping at `max_results`.
 - `dex_read_class_outline` with `apk_path` searches all dexes in one JVM when the jar is 0.8.0 or newer.
 - `dex_patch` answers `warning` when the patched dex refers to members its classes no longer have (`new_unresolved_references`).
+- `mitm_install_ca` and `traffic_diagnose` share one CA PEM reader (regular file under 1 MiB, no private key, a CERTIFICATE block); the refusals and their wording are unchanged.
 
 ### Fixed
 - `find_crypto_usage` never reported `SecretKeySpec`: it looked for `javax.crypto.SecretKeySpec`, and the class is `javax.crypto.spec.SecretKeySpec`.

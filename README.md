@@ -9,7 +9,7 @@ android-re-mcp is an MCP server for Android reverse engineering.
 
 You point it at a real device and a target app, then just ask: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from 147 tools (113 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 8 `vuln` and 19 `device-extra` group tools until you turn those groups on, which you can do by asking the assistant): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
+The assistant picks from 148 tools (114 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 8 `vuln` and 19 `device-extra` group tools until you turn those groups on, which you can do by asking the assistant): decompile, hook, trace traffic, dump memory, patch smali or dex, read the resource table, patch native code, sign and reinstall, and walks you through the answer.
 
 One package, on PyPI as `android-re-mcp`.
 
@@ -42,7 +42,7 @@ One package, on PyPI as `android-re-mcp`.
 
 ### What it does exactly
 
-`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **147 tools over one Android target at a time**:
+`pip install "android-re-mcp[all]"` gives you an MCP server, started as `android-re-mcp`, that speaks MCP over stdio (or SSE on 127.0.0.1 with a bearer token) and exposes **148 tools over one Android target at a time**:
 
 - **Static work on the APK file itself** — apktool and jadx decompilation, ripgrep searches across the decompiled folder, androguard manifest parsing and bytecode cross-references, apkid packer/obfuscator identification, apkleaks secret scanning, quark-engine behaviour rules (`quark_scan`), and an orchestrator (`apk_analyze_full`) that runs apkid, apkleaks, the manifest parse and quark in one call and scores the protection tier. (apk-xray — coming soon: [FlyPhantomFly/apk-xray](https://github.com/FlyPhantomFly/apk-xray).)
 - **Dynamic work on a running app** — spawn or attach a process with Frida, inject JavaScript, stream script output back, hook SSL pinning, dump and search process memory, trace storage, crypto and network calls from a built-in script collection you can extend with your own scripts.
@@ -290,7 +290,7 @@ These are the opt-in `device-extra` tool group: shortcuts that an existing tool 
 | `adb_switch_transport` | move the device between USB and Wi-Fi adb: `to` wifi (a USB device only: reads its Wi-Fi IPv4, runs `adb tcpip` on `port`, default 5555, and connects with retries) or usb (from a `host:port` serial; wireless-debugging mDNS serials are refused); it drops the current connection; the same as `adb_transport` to_wifi/to_usb; `serial` selects the device | adb |
 | `adb_power` | `action` wake or sleep (`KEYCODE_WAKEUP`/`KEYCODE_SLEEP`); wake also runs `wm dismiss-keyguard` when a keyguard shows and reports `keyguard` none/dismissed/locked (it never enters credentials, and waking can expose an insecure lock screen); reports `screen_on` from `dumpsys power`; `serial` selects the device | adb |
 
-#### Network (6)
+#### Network (7)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -300,6 +300,7 @@ These are the opt-in `device-extra` tool group: shortcuts that an existing tool 
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
 | `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` | frida |
 | `mitm_install_ca` | stage `pem_path` (default: the server HOME's `~/.mitmproxy/mitmproxy-ca-cert.pem`) into the KernelSU system-CA module at `module_dir` (default `/data/adb/modules/mitm-ca-system`) under its openssl `subject_hash_old` name, sha256-verified, scratch copy removed; refuses a missing module, an unparseable PEM and private-key paths; `reboot: true` reboots, waits for boot and verifies the merged apex store, otherwise it reports `reboot_required`; `serial` selects the device | adb, openssl, root |
+| `traffic_diagnose` | read-only check of why traffic would not reach the proxy, each check pass/warn/fail/skip with a fix in `next_steps`: the global `http_proxy` setting, what receives it (an `adb reverse` to a host listener, or an on-device proxy app found in `/proc/net/tcp`), the CA from `pem_path` (default the mitmproxy CA; skipped when absent) byte-compared against the system store, so a stale CA with the same subject fails, a staged-but-not-booted CA, and an active VPN; `port` is the host proxy's port (default: this server's running mitmdump); `serial` selects the device; it changes nothing and does not detect pinning | adb; openssl for the CA check; root only to see a staged CA |
 
 **HTTPS interception needs the mitmproxy CA on the device.** Plain HTTP works out of the box. Apps overwhelmingly speak HTTPS, and Android distrusts user-added CAs for them — the CA has to live in the system store. One-time setup, and it needs root with KernelSU:
 

@@ -2985,6 +2985,37 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "traffic_diagnose",
+        "description": (
+            "Read-only check of why device traffic would not reach the proxy: the "
+            "global http_proxy setting, what receives it (adb reverse to a host "
+            "listener, or an on-device proxy app found in /proc/net/tcp), the CA "
+            "in the system store (byte-compared, so a stale CA with the same "
+            "subject fails), and a VPN that could bypass the proxy. Returns "
+            "pass/warn/fail/skip per check, a verdict and next_steps; changes "
+            "nothing. Does not detect certificate pinning."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "port": {"type": "integer",
+                         "description": "Host port the proxy listens on; defaults to this "
+                                        "server's running mitmdump, else unchecked (8080 in fixes)"},
+                "pem_path": {"type": "string",
+                             "description": "Host PEM CA to look for in the system store; defaults "
+                                            "to ~/.mitmproxy/mitmproxy-ca-cert.pem of the server HOME "
+                                            "(skipped when absent). Private-key locations are refused."},
+                "serial": {"type": "string", "description": "Device serial (adb -s)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
     # ── ProxyPin bridge (on-device capture app, MCP over loopback HTTP) ───
     {
         "name": "proxypin_connect",
@@ -4526,6 +4557,7 @@ def create_server() -> Server:
         "mitm_start": network.mitm_start,
         "mitm_stop": network.mitm_stop,
         "mitm_install_ca": network.mitm_install_ca,
+        "traffic_diagnose": network.traffic_diagnose,
         "ssl_kill_switch": network.ssl_kill_switch,
         # proxypin — on-device capture app bridge (MCP over loopback HTTP)
         "proxypin_connect": proxypin.proxypin_connect,

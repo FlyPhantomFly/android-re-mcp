@@ -673,6 +673,10 @@ def validate(tool: str, args: Any) -> dict:
             raise GuardError("'module_dir' must not contain '..' segments")
         if "pem_path" in args:
             check_pem_path(args["pem_path"], "pem_path", tool)
+    if tool == "traffic_diagnose":
+        _int_arg(args, "port", 1, 65535)
+        if "pem_path" in args:
+            check_pem_path(args["pem_path"], "pem_path", tool)
     # every 'abi' argument is one of the six spellings, whatever the tool
     # (R7-14.5: il2cpp_dump builds a filename from it; the check used to
     # be frida_server_push-only)
