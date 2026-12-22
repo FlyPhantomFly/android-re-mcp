@@ -68,10 +68,16 @@ module.exports = {ctx, sent, classes, config: (c) => onConfig({payload: c})};
 """
 
 
-def _run(script: str, body: str) -> object:
-    """Load SRC/<script> in the harness, run *body* (JS, may use h.ctx/h.sent/h.config), print its JSON result."""
-    harness = _HARNESS.replace("module.exports = ", "const h = ")
-    code = harness + "\nconst result = (function () {" + body + "})();\nprocess.stdout.write(JSON.stringify(result));\n"
+def _run(script: str, body: str, *, standalone: bool = False) -> object:
+    """Load SRC/<script> in the harness, run *body* (JS, may use h.ctx/h.sent/h.config), print its JSON result.
+
+    *standalone*: *body* is a whole program that loads the script itself (argv's last entry) and prints JSON.
+    """
+    if standalone:
+        code = body
+    else:
+        harness = _HARNESS.replace("module.exports = ", "const h = ")
+        code = harness + "\nconst result = (function () {" + body + "})();\nprocess.stdout.write(JSON.stringify(result));\n"
     out = subprocess.run([NODE, "-e", code, "--", str(SRC / script)], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout)
@@ -122,3 +128,57 @@ def test_network_monitor_decodes_a_webview_post_body():
         return sent.filter((m) => m.data && m.data.operation === "post_url").map((m) => m.data.body);
     """)
     assert body == ["a=1"]
+
+
+# The two OpenCommon exports of /apex/com.android.art/lib64/libdexfile.so on f982678d (Android 16,
+# nm -D); its libart.so exports no OpenCommon at all.
+_OPEN_COMMON = [
+    "_ZN3art13DexFileLoader10OpenCommonENSt3__110shared_ptrINS_16DexFileContainerEEEPKhmRKNS1_12basic_stringIcNS1_"
+    "11char_traitsIcEENS1_9allocatorIcEEEENS1_8optionalIjEEPKNS_10OatDexFileEbbPSC_PNS_22DexFileLoaderErrorCodeE",
+    "_ZN3art13DexFileLoader10OpenCommonEPKhmS2_mRKNSt3__112basic_stringIcNS3_11char_traitsIcEENS3_9allocatorIcEEEEj"
+    "PKNS_10OatDexFileEbbPS9_NS3_10unique_ptrINS_16DexFileContainerENS3_14default_deleteISH_EEEEPNS0_12VerifyResultE",
+]
+
+
+def test_dex_dump_hooks_libdexfile_on_android_16_and_finds_the_base_in_any_of_the_first_arguments():
+    # it hooked the export name in libart.so, which has none on Android 10+, and read only args[0]/args[1]
+    exports = json.dumps(_OPEN_COMMON)
+    result = _run("dex_dump.js", r"""
+        const fs2 = require("fs");
+        const vm2 = require("vm");
+        const memory = new Map();  // address -> Uint8Array
+        const dex = new Uint8Array(0x70); dex.set([0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x39, 0x00]);
+        new DataView(dex.buffer).setUint32(0x20, 0x70, true);
+        memory.set(0x7000, dex);
+        function region(addr) { for (const [base, bytes] of memory) if (addr >= base && addr < base + bytes.length) return [base, bytes]; return null; }
+        function ptr(a) {
+            a = typeof a === "object" ? a.addr : Number(a);
+            return {addr: a, add: (n) => ptr(a + n), isNull: () => a === 0, toString: () => "0x" + a.toString(16),
+                readByteArray(n) { const r = region(a); if (!r) throw new Error("access violation"); return r[1].slice(a - r[0], a - r[0] + n).buffer; },
+                readInt() { const r = region(a); if (!r) throw new Error("access violation"); return new DataView(r[1].buffer).getInt32(a - r[0], true); },
+                readU8() { throw new Error("access violation"); }, readPointer() { throw new Error("access violation"); },
+                readCString: () => "com.x"};
+        }
+        const attached = [], written = [];
+        const mods = {
+            "libdexfile.so": {enumerateExports: () => EXPORTS.map((n, i) => ({name: n, type: "function", address: ptr(0x100 + i)}))},
+            "libart.so": {enumerateExports: () => [], getExportByName: (n) => { throw new Error("unable to find export " + n); }},
+            "libc.so": {getExportByName: (n) => n},
+        };
+        const ctx2 = {
+            Java: {available: true, androidVersion: "16"}, console: {log() {}}, Date, String, JSON, Array, Uint8Array,
+            send() {}, recv() {}, ptr,
+            Process: {pointerSize: 8, getModuleByName: (n) => mods[n]},
+            Memory: {allocUtf8String: () => ptr(1), alloc: () => ptr(2)},
+            NativeFunction: function (name) { return name === "fopen" ? () => ptr(3) : () => 1; },
+            Interceptor: {attach: (addr, cb) => attached.push([addr.addr, cb])},
+            File: function (path) { return {write: (buf) => written.push([path, new Uint8Array(buf).length]), flush() {}, close() {}}; },
+        };
+        vm2.createContext(ctx2);
+        vm2.runInContext(fs2.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx2);
+        // the Android 14+ overload: (this, shared_ptr*, base, size, ...)
+        for (const [, cb] of attached) cb.onEnter([ptr(0x9000), ptr(0x9100), ptr(0x7000), ptr(0x70)]);
+        process.stdout.write(JSON.stringify({attached: attached.map((a) => a[0]), written}));
+    """.replace("EXPORTS", exports), standalone=True)
+    assert result == {"attached": [0x100, 0x101],
+                      "written": [["/data/data/com.x/112_0x7000.dex", 112], ["/data/data/com.x/112_0x7000.dex", 112]]}

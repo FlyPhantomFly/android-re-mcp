@@ -6,7 +6,12 @@
  * Updated: 2025 for Frida 17.0.0 compatibility
  * Dump dex file for packed apks
  * Hook art/runtime/dex_file.cc OpenMemory or OpenCommon
- * Support Version: Android 4.4 up to Android 11.0
+ * Support Version: Android 4.4 up to Android 16
+ *
+ * Android 10+ exports OpenCommon from libdexfile.so, and 14+ has two overloads
+ * whose dex base pointer is not always the first argument: every OpenCommon
+ * export of the library it was found in is hooked, and the first few arguments
+ * are checked for a dex magic.
  */
 
 /* Read a C++ std string (basic_string) to a nomal string */
@@ -55,6 +60,8 @@ function getAndroidVersion() {
   return version;
 }
 
+var g_hookModule = "";  // the library getFunctionName found the export in
+
 function getFunctionName() {
   var i = 0;
   var functionName = "";
@@ -66,6 +73,7 @@ function getFunctionName() {
     // android 5 and later version
     // OpenCommon is in libdexfile.so in android 10 and later
     var soName = g_AndroidOSVersion >= 10 ? "libdexfile.so" : "libart.so";
+    g_hookModule = soName;
 
     // Get the module first
     var targetModule = Process.getModuleByName(soName);
@@ -171,8 +179,8 @@ function checkMagic(dataAddr) {
   try {
     readData = ptr(dataAddr).readByteArray(8);
   } catch (e) {
-    logPrint("Error reading memory at address" + dataAddr);
-    return { found: false, wrongMagic: 0xdeadbeef };
+    // quiet: onEnter tries several arguments, and sizes or flags are not pointers
+    return { found: false, wrongMagic: [] };
   }
   let magic = Array.from(new Uint8Array(readData));
 
@@ -229,7 +237,8 @@ function checkMagic(dataAddr) {
 
 function dumpDexToFile(begin, dexInfo, processName, location) {
   let dexSize = ptr(begin).add(dexInfo.sizeOffset).readInt();
-  let dexPath = "/data/data/" + processName + "/" + dexSize + "." + dexInfo.ext;
+  // the address too: two dex files of one size overwrote each other
+  let dexPath = "/data/data/" + processName + "/" + dexSize + "_" + ptr(begin).toString() + "." + dexInfo.ext;
   var dexFile = new File(dexPath, "wb");
 
   dexFile.write(ptr(begin).readByteArray(dexSize));
@@ -248,11 +257,19 @@ function dumpDex(moduleFuncName, g_processName) {
     return;
   }
 
-  var hookFunction;
+  var hookFunctions = [];
   if (g_AndroidOSVersion > 4) {
-    var artModule = Process.getModuleByName("libart.so");
-    hookFunction = artModule.getExportByName(moduleFuncName);
+    // the module the export was found in: libart.so has no OpenCommon on Android 10+
+    var hookModule = Process.getModuleByName(g_hookModule || "libart.so");
+    var family = moduleFuncName.indexOf("OpenCommon") !== -1 ? "OpenCommon" : "OpenMemory";
+    hookModule.enumerateExports().forEach(function (e) {
+      if (e.type === "function" && e.name.indexOf(family) !== -1 &&
+          !(g_AndroidOSVersion >= 10 && e.name.indexOf("ArtDexFileLoader") !== -1)) {
+        hookFunctions.push(e.address);
+      }
+    });
   } else {
+    var hookFunction;
     try {
       var dvmModule = Process.getModuleByName("libdvm.so");
       hookFunction = dvmModule.getExportByName(moduleFuncName);
@@ -260,28 +277,21 @@ function dumpDex(moduleFuncName, g_processName) {
       var artModule = Process.getModuleByName("libart.so");
       hookFunction = artModule.getExportByName(moduleFuncName);
     }
+    hookFunctions.push(hookFunction);
   }
 
-  Interceptor.attach(hookFunction, {
+  hookFunctions.forEach(function (hookFunction) { Interceptor.attach(hookFunction, {
     onEnter: function (args) {
-      let begin, dexInfo, location;
+      let begin = null, dexInfo = { found: false }, location;
 
-      dexInfo = checkMagic(args[0]);
-      begin = args[0];
-      if (!dexInfo.found) {
-        var wrongMagic0 = dexInfo.wrongMagic;
-        dexInfo = checkMagic(args[1]);
-        begin = args[1];
+      // the base pointer is args[0] or args[1] up to Android 13; args[2] for the
+      // Android 14+ overload that takes (this, shared_ptr<DexFileContainer>, base, ...)
+      for (let a = 0; a < 4 && !dexInfo.found; a++) {
+        dexInfo = checkMagic(args[a]);
+        begin = args[a];
       }
       if (!dexInfo.found) {
-        throw new Error(
-          "Could not identify magic, found invalid values " +
-            wrongMagic0.map((i) => i.toString(16).padStart(2, "0")).join("") +
-            " " +
-            dexInfo.wrongMagic
-              .map((i) => i.toString(16).padStart(2, "0"))
-              .join(""),
-        );
+        return;  // not an in-memory dex this script can read: leave the call alone
       }
 
       for (let i = 0; i < 10; i++) {
@@ -297,7 +307,7 @@ function dumpDex(moduleFuncName, g_processName) {
 
       dumpDexToFile(begin, dexInfo, g_processName, location);
     },
-  });
+  }); });
 }
 
 // Main code

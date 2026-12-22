@@ -13794,11 +13794,13 @@ std_string_c_str (StdString * self)
         logPrint("[*] Android version: " + version);
         return version;
       }
+      var g_hookModule = "";
       function getFunctionName() {
         var i = 0;
         var functionName = "";
         if (g_AndroidOSVersion > 4) {
           var soName = g_AndroidOSVersion >= 10 ? "libdexfile.so" : "libart.so";
+          g_hookModule = soName;
           var targetModule = Process.getModuleByName(soName);
           var artExports = targetModule.enumerateExports();
           for (i = 0; i < artExports.length; i++) {
@@ -13880,8 +13882,7 @@ std_string_c_str (StdString * self)
         try {
           readData = ptr(dataAddr).readByteArray(8);
         } catch (e) {
-          logPrint("Error reading memory at address" + dataAddr);
-          return { found: false, wrongMagic: 3735928559 };
+          return { found: false, wrongMagic: [] };
         }
         let magic = Array.from(new Uint8Array(readData));
         let foundStart = magic.slice(0, 4).map((i) => String.fromCharCode(i)).join("");
@@ -13914,7 +13915,7 @@ std_string_c_str (StdString * self)
       }
       function dumpDexToFile(begin, dexInfo, processName, location) {
         let dexSize = ptr(begin).add(dexInfo.sizeOffset).readInt();
-        let dexPath = "/data/data/" + processName + "/" + dexSize + "." + dexInfo.ext;
+        let dexPath = "/data/data/" + processName + "/" + dexSize + "_" + ptr(begin).toString() + "." + dexInfo.ext;
         var dexFile = new File(dexPath, "wb");
         dexFile.write(ptr(begin).readByteArray(dexSize));
         dexFile.flush();
@@ -13929,11 +13930,17 @@ std_string_c_str (StdString * self)
           logPrint("Error: cannot find correct module function.");
           return;
         }
-        var hookFunction;
+        var hookFunctions = [];
         if (g_AndroidOSVersion > 4) {
-          var artModule = Process.getModuleByName("libart.so");
-          hookFunction = artModule.getExportByName(moduleFuncName);
+          var hookModule = Process.getModuleByName(g_hookModule || "libart.so");
+          var family = moduleFuncName.indexOf("OpenCommon") !== -1 ? "OpenCommon" : "OpenMemory";
+          hookModule.enumerateExports().forEach(function(e) {
+            if (e.type === "function" && e.name.indexOf(family) !== -1 && !(g_AndroidOSVersion >= 10 && e.name.indexOf("ArtDexFileLoader") !== -1)) {
+              hookFunctions.push(e.address);
+            }
+          });
         } else {
+          var hookFunction;
           try {
             var dvmModule = Process.getModuleByName("libdvm.so");
             hookFunction = dvmModule.getExportByName(moduleFuncName);
@@ -13941,33 +13948,31 @@ std_string_c_str (StdString * self)
             var artModule = Process.getModuleByName("libart.so");
             hookFunction = artModule.getExportByName(moduleFuncName);
           }
+          hookFunctions.push(hookFunction);
         }
-        Interceptor.attach(hookFunction, {
-          onEnter: function(args) {
-            let begin, dexInfo, location;
-            dexInfo = checkMagic(args[0]);
-            begin = args[0];
-            if (!dexInfo.found) {
-              var wrongMagic0 = dexInfo.wrongMagic;
-              dexInfo = checkMagic(args[1]);
-              begin = args[1];
-            }
-            if (!dexInfo.found) {
-              throw new Error(
-                "Could not identify magic, found invalid values " + wrongMagic0.map((i) => i.toString(16).padStart(2, "0")).join("") + " " + dexInfo.wrongMagic.map((i) => i.toString(16).padStart(2, "0")).join("")
-              );
-            }
-            for (let i = 0; i < 10; i++) {
-              try {
-                location = readStdString(ptr(args[i]));
-              } catch {
+        hookFunctions.forEach(function(hookFunction2) {
+          Interceptor.attach(hookFunction2, {
+            onEnter: function(args) {
+              let begin = null, dexInfo = { found: false }, location;
+              for (let a = 0; a < 4 && !dexInfo.found; a++) {
+                dexInfo = checkMagic(args[a]);
+                begin = args[a];
               }
-              if (location != null && location.length > 0 && location.includes("/")) {
-                break;
+              if (!dexInfo.found) {
+                return;
               }
+              for (let i = 0; i < 10; i++) {
+                try {
+                  location = readStdString(ptr(args[i]));
+                } catch {
+                }
+                if (location != null && location.length > 0 && location.includes("/")) {
+                  break;
+                }
+              }
+              dumpDexToFile(begin, dexInfo, g_processName2, location);
             }
-            dumpDexToFile(begin, dexInfo, g_processName2, location);
-          }
+          });
         });
       }
       var g_AndroidOSVersion = getAndroidVersion2();

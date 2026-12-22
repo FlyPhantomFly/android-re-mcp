@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- `dex_dump.js` hooks `OpenCommon` in `libdexfile.so` on Android 10 and later (it looked the export up in `libart.so`, which has none, so it never hooked), hooks both Android 14+ overloads, finds the dex base in any of the first four arguments, and names dumps `<size>_<address>` so two of one size no longer overwrite each other.
 - `crypto_monitor.js` reports a cipher's mode (`encrypt`, `decrypt`, ...); the mode was kept on a per-call wrapper, so every Cipher event read `unknown_opmode` (seen on the device).
 - `trace_class.js` only traces: it also made `java.net.Socket.isConnected` always return true in the app it observed, left over from the script it came from.
 - `network_monitor.js` sends a WebView `postUrl` body as text instead of a list of byte values; `network_monitor.js` and `storage_monitor.js` take `MAX_BODY`/`MAX_VALUE` as a numeric string, as their headers show.
