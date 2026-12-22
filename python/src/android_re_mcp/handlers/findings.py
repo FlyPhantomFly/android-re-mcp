@@ -233,6 +233,25 @@ def normalize_finding(package: str, args: dict, *, existing: dict | None = None)
     return finding
 
 
+def _evidence_dropped(before: list, after: list, args: dict) -> int:
+    """How many new evidence entries from *args* the merge left out (the cap is _MAX_EVIDENCE)."""
+    if "evidence" not in args:
+        return 0
+    wanted: list = []
+    for entry in _evidence(args["evidence"]):
+        if entry not in before and entry not in wanted:
+            wanted.append(entry)
+    return sum(1 for entry in wanted if entry not in after)
+
+
+def _with_dropped(output: dict, dropped: int) -> dict:
+    if dropped:
+        output["evidence_dropped"] = dropped
+        output["hint"] = (f"{dropped} new evidence entr{'y was' if dropped == 1 else 'ies were'} not stored: "
+                          f"a finding keeps at most {_MAX_EVIDENCE}; record the rest in another finding")
+    return output
+
+
 def _new_finding(package: str, args: dict) -> dict:
     finding = normalize_finding(package, args)
     now = _now()
@@ -498,8 +517,10 @@ class FindingsHandler:
                     (f for f in data["findings"] if f.get("fingerprint") == candidate["fingerprint"]),
                     None,
                 )
+                dropped = 0
                 if existing is not None:
                     merged = normalize_finding(package, fields, existing=existing)
+                    dropped = _evidence_dropped(existing.get("evidence", []), merged["evidence"], fields)
                     merged["created_at"] = existing.get("created_at") or _now()
                     merged["updated_at"] = _now()
                     existing.clear()
@@ -519,13 +540,13 @@ class FindingsHandler:
         return {
             "status": "ok",
             "tool": "findings_add",
-            "output": {
+            "output": _with_dropped({
                 "package": package,
                 "finding_id": stored["finding_id"],
                 "fingerprint": stored["fingerprint"],
                 "duplicate": duplicate,
                 "finding": stored,
-            },
+            }, dropped),
         }
 
     def findings_list(self, args: dict) -> dict:
@@ -593,6 +614,7 @@ class FindingsHandler:
                 if target is None:
                     raise ValueError(f"finding_id '{finding_id}' not found for package '{package}'")
                 merged = normalize_finding(package, updates, existing=target)
+                dropped = _evidence_dropped(target.get("evidence", []), merged["evidence"], updates)
                 merged["created_at"] = target.get("created_at") or _now()
                 merged["updated_at"] = _now()
                 target.clear()
@@ -607,7 +629,7 @@ class FindingsHandler:
         return {
             "status": "ok",
             "tool": "findings_update",
-            "output": {"package": package, "finding": stored},
+            "output": _with_dropped({"package": package, "finding": stored}, dropped),
         }
 
     def findings_report(self, args: dict) -> dict:

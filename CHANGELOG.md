@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- `findings_add` (merging a duplicate) and `findings_update` report `evidence_dropped` with a hint when the 25-entry evidence cap leaves new entries out; they were dropped without a word.
 - `so_xrefs` resolves x86_64 RIP-relative operands (`lea`, loads and calls through `[rip + disp]`), which it skipped, so most data references in an x86_64 library were missed.
 - A tool result holding a `Path`, `bytes` or `set` is encoded with `str()` instead of raising out of the call; a result that still does not encode comes back as a `tool_exception` error.
 - The SSE bearer gate checks websocket handshakes for the token too (refused with 403) and refuses scope types it does not know; only lifespan passes without one.

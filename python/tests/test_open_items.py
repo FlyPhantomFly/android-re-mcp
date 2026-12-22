@@ -268,3 +268,26 @@ def test_so_xrefs_resolves_rip_relative_operands(tmp_path):
                          ("0x1ff6", "call qword ptr [rip + 0xfe2]"), ("0x102e", "mov eax, dword ptr [rip + 0x14]")):
         out = SoSecHandler().so_xrefs({"so_path": str(so), "address": target})["output"]
         assert [(r["kind"], r["insn"]) for r in out["refs"]] == [("rip-relative", insn)], target
+
+
+# ── 15: evidence past the 25-entry cap is reported, not dropped silently ─────
+
+def test_findings_report_the_evidence_the_cap_left_out():
+    from android_re_mcp.handlers.findings import FindingsHandler
+
+    def entries(start, n):
+        return [{"tool": "search_strings", "location": f"classes.dex @{i}", "provenance": "static_observed"}
+                for i in range(start, start + n)]
+
+    base = {"package": "com.example.cap", "title": "Hard-coded key", "masvs": ["MASVS-CRYPTO-2"],
+            "severity": "high"}
+    first = FindingsHandler().findings_add({**base, "evidence": entries(0, 20)})["output"]
+    assert "evidence_dropped" not in first
+    again = FindingsHandler().findings_add({**base, "evidence": entries(15, 10)})["output"]  # 5 known, 5 new
+    assert again["duplicate"] is True and "evidence_dropped" not in again
+    assert len(again["finding"]["evidence"]) == 25
+    full = FindingsHandler().findings_add({**base, "evidence": entries(30, 3)})["output"]
+    assert full["evidence_dropped"] == 3 and "at most 25" in full["hint"]
+    upd = FindingsHandler().findings_update({"package": "com.example.cap", "finding_id": first["finding_id"],
+                                             "evidence": entries(40, 2) + entries(0, 1)})["output"]
+    assert upd["evidence_dropped"] == 2
