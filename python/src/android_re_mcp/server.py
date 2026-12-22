@@ -2748,6 +2748,34 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "adb_app_pull",
+        "description": (
+            "Pull an installed app off the device: every APK `pm path` lists (base and "
+            "splits) into `<output_dir>/<package>/<versionCode>/` (default output_dir: "
+            "the data folder's `apps/`), with size and sha256 each, plus the version from "
+            "dumpsys. No root needed. Refuses a folder that already holds a pull "
+            "(`output_exists`); a failed pull leaves nothing behind. `merge: true` also "
+            "writes `<package>-merged.apk` there with APKEditor (unsigned; a single-APK app "
+            "has nothing to merge). `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "output_dir": {"type": "string", "description": "Host folder (default: data folder apps/)"},
+                "merge": {"type": "boolean", "description": "Also merge the splits into one APK (default false)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "adb_app_clear",
         "description": (
             "`pm clear <package>` — wipes the app's data (settings, "
@@ -4556,6 +4584,7 @@ def create_server() -> Server:
         "adb_app_launch": device.adb_app_launch,
         "adb_app_stop": device.adb_app_stop,
         "adb_app_clear": device.adb_app_clear,
+        "adb_app_pull": device.adb_app_pull,
         "adb_app_foreground": device.adb_app_foreground,
         "ui_scroll_to": device.ui_scroll_to,
         # device-extra (opt-in group)

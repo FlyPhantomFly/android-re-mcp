@@ -166,6 +166,7 @@ EXEMPT_ARGV = {
     "adb_app_launch": "the resolve/monkey/am argv is proven by test_app_and_scroll.py",
     "adb_app_stop": "the force-stop argv is proven by test_app_and_scroll.py",
     "adb_app_clear": "the pm clear argv is proven by test_app_and_scroll.py",
+    "adb_app_pull": "the pm path, dumpsys and pull argv are asserted in test_app_pull.py",
     "adb_app_foreground": "dumpsys reads only; the source preference is proven by test_app_and_scroll.py",
     "ui_scroll_to": "the direction swipe argv is asserted per direction in test_app_and_scroll.py; "
                     "criteria args select tree matches, not argv",

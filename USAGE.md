@@ -190,6 +190,7 @@ Common device tools:
 - `adb_pull` and `adb_push` move files between host and device.
 - `adb_logcat_start`, `adb_logcat_read`, and `adb_logcat_stop` capture logcat in the background. Use `filter` to narrow the capture.
 - `scrcpy_start` mirrors the device; `scrcpy_screenshot` captures a PNG using adb alone.
+- `adb_app_pull` copies an installed app off the phone, base APK and splits, into a folder named after its version; `merge: true` also builds one unsigned APK from them for `apk_decompile`.
 - `adb_app_launch`, `adb_app_stop`, `adb_app_clear`, and `adb_app_foreground` start an app by package, force-stop it, wipe its data, and report what is on screen. `adb_app_launch` can set a per-app `locale` first.
 - `adb_send_intent` sends an activity, broadcast, or service intent with typed extras and named flags. To open a URL or deep link, send `type` activity, `action` `android.intent.action.VIEW`, and the URI as `data`.
 - `adb_transport` connects or disconnects a wireless device by address, connects the peers wireless debugging advertises (`mdns`), and switches a USB device to Wi-Fi and back (`to_wifi`, `to_usb`).

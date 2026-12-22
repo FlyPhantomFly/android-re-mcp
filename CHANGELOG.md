@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `adb_app_pull` pulls an installed app off the device: every APK `pm path` lists into `<output_dir>/<package>/<versionCode>/` with size and sha256, plus the version; `merge` also writes an unsigned merged APK with APKEditor, and `serial` selects the device. It refuses a folder that already holds a pull, and a failed pull leaves nothing behind.
+
+
 ## [1.18.1] - 2026-12-22
 
 ### Fixed

@@ -79,7 +79,7 @@ _DEXFILE_CLI_TOOLS = [
 _SIGNER_TOOLS = ["apk_sign", "apk_rebuild_sign", "inject_gadget"]
 _APKTOOL_TOOLS = ["apk_decompile", "apk_decompile_java", "android_api_extractor", "inject_gadget",
                   "apk_rebuild_sign"]
-_APKEDITOR_TOOLS = ["apk_merge_splits"]
+_APKEDITOR_TOOLS = ["apk_merge_splits", "adb_app_pull"]
 _JAVA_TOOLS = list(dict.fromkeys([*_SIGNER_TOOLS, *_APKTOOL_TOOLS, *_APKEDITOR_TOOLS, *_DEXFILE_CLI_TOOLS]))
 
 
@@ -586,7 +586,7 @@ def _adb_tool_row() -> ToolStatus:
                  "ui_text", "ui_key", "ui_tap_text", "ui_tap_id",
                  "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to",
                  "adb_send_intent", "adb_app_launch", "adb_app_stop",
-                 "adb_app_clear", "adb_app_foreground",
+                 "adb_app_clear", "adb_app_foreground", "adb_app_pull",
                  "frida_server_push", "frida_spawn_hluda", "mitm_install_ca", "traffic_diagnose",
                  "proxypin_connect", "proxypin_status", "proxypin_tools",
                  "proxypin_call", "runtime_monitor", "ui_scroll", "ui_long_press",

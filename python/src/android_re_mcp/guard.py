@@ -544,7 +544,7 @@ def validate(tool: str, args: Any) -> dict:
         if args.get("port") is not None and action != "to_wifi":
             raise GuardError("'port' is only meaningful for action 'to_wifi'")
         _int_arg(args, "port", 1, 65535)
-    if tool in ("adb_app_launch", "adb_app_stop", "adb_app_clear"):
+    if tool in ("adb_app_launch", "adb_app_stop", "adb_app_clear", "adb_app_pull"):
         _match(args, "package", _PACKAGE, "an Android package name", required=True)
     if tool == "adb_app_launch":
         # The locale reaches the device shell; only a BCP47 list is accepted.

@@ -42,7 +42,7 @@ The server also carries short playbooks as MCP prompts, and it keeps per-app not
 HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md#network-7).
 
 ## What is in it
-The server exposes **148 tools** (114 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 8 `vuln` and 19 `device-extra` group tools until you turn those groups on, for example by asking the assistant to). The full table with every name is in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md).
+The server exposes **149 tools** (115 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 8 `vuln` and 19 `device-extra` group tools until you turn those groups on, for example by asking the assistant to). The full table with every name is in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md).
 Turn the opt-in groups on by asking the assistant (it calls `tool_groups`), or for good with `ANDROID_RE_MCP_TOOL_GROUPS` or `[tools] groups` in config.toml.
 
 The main areas:
@@ -52,7 +52,7 @@ The main areas:
 | Static analysis | `apk_decompile`, `apk_analyze_full`, `manifest_parse`, `search_strings`, `quark_scan` | apktool, jadx, ripgrep, androguard, apkid, apkleaks, quark-engine |
 | Bytecode deep-dive | `analyze_code`, `dex_read_pseudocode`, `dex_read_class_outline`, `dex_disassemble`, `dex_xrefs`, `dex_strings` | dexfile-cli, androguard, jadx |
 | Frida | `frida_spawn`, `frida_attach`, `frida_inject`, `frida_run_script`, `frida_memdump`, `objection_run` | Frida, a rooted phone or a gadget |
-| Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_logcat_*`, `adb_ui_dump`, `ui_tap`/`ui_swipe`/`ui_text`/`ui_key`, `adb_send_intent`, `adb_app_*`, `adb_shell_start`, `scrcpy_*`; the `ui` group adds selector taps and waits, `device-extra` gestures, batches and annotated screenshots | adb, scrcpy; Pillow for screenshot extras |
+| Device | `adb_devices`, `adb_shell`, `adb_install`, `adb_pull`, `adb_push`, `adb_app_pull`, `adb_logcat_*`, `adb_ui_dump`, `ui_tap`/`ui_swipe`/`ui_text`/`ui_key`, `adb_send_intent`, `adb_app_*`, `adb_shell_start`, `scrcpy_*`; the `ui` group adds selector taps and waits, `device-extra` gestures, batches and annotated screenshots | adb, scrcpy; Pillow for screenshot extras |
 | Network | `mitm_start`, `mitm_read_flows`, `mitm_export_har`, `traffic_diagnose`, `ssl_kill_switch` | mitmproxy; `traffic_diagnose` needs adb; `ssl_kill_switch` needs frida |
 | Patching and signing | `smali_patch`, `inject_gadget`, `apk_sign`, `apk_rebuild_sign` | apktool, uber-apk-signer, Java |
 | DEX surgery | `dex_info`, `dex_convert`, `dex_patch`, `dex_assemble`, `dex_split`, `dex_merge`, `dex_validate`, `dex_swap` | dexfile-cli |

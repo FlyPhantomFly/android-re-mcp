@@ -20,8 +20,10 @@ import os
 import queue
 import re
 import secrets
+import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 import weakref
@@ -50,9 +52,12 @@ from android_re_mcp.clitools import (
     find_adb,
     find_cli,
 )
-from android_re_mcp.paths import artifact_key, scratch_dir
+from android_re_mcp.handlers.apkeditor import _sha256_file
+from android_re_mcp.paths import artifact_key, data_dir, scratch_dir
 
 _TIMEOUT = 120
+# One APK can run to hundreds of MB over USB 2.
+_PULL_TIMEOUT = 600
 # `adb connect` to an unreachable host otherwise blocks until _TIMEOUT, and
 # device calls share one worker queue, so every other device tool waits too.
 _ADB_CONNECT_TIMEOUT = 15
@@ -5856,6 +5861,101 @@ class DeviceHandler:
             "(reason=foreground_not_found)",
             reason="foreground_not_found",
         )
+
+    def adb_app_pull(self, args: dict) -> dict:
+        """Pull an installed app's base APK and splits, optionally merged into one APK."""
+        if not _check_adb():
+            return _missing_adb()
+        serial = args.get("serial")
+        package = args["package"]
+        listing = _adb("shell", "pm", "path", package, serial=serial, timeout=30)
+        remotes = [line[len("package:"):].strip()
+                   for line in (listing.stdout or "").splitlines()
+                   if line.startswith("package:") and line[len("package:"):].strip()]
+        if not remotes:
+            detail = ((listing.stdout or "") + (listing.stderr or "")).strip()[:200]
+            return _ui_error(
+                "adb_app_pull",
+                f"pm path {package} listed no APK: the package is not installed for this "
+                f"user{f' ({detail})' if detail else ''}",
+                reason="package_not_found",
+                hint="Check the name with adb_shell('pm list packages <part of the name>')",
+            )
+        names = [remote.rsplit("/", 1)[-1] for remote in remotes]
+        if len(set(names)) != len(names) or any(not n.endswith(".apk") for n in names):
+            return _ui_error("adb_app_pull",
+                             f"pm path {package} listed APKs this tool cannot name uniquely: {names}",
+                             reason="unexpected_listing", output={"remote": remotes})
+
+        info = _adb("shell", "dumpsys", "package", package, serial=serial, timeout=30)
+        code = re.search(r"\bversionCode=(\d+)", info.stdout or "")
+        label = re.search(r"\bversionName=(\S+)", info.stdout or "")
+        version_code = code.group(1) if code else None
+        version_name = label.group(1) if label else None
+
+        base = Path(args.get("output_dir") or (data_dir() / "apps"))
+        folder = base / package / (version_code or "unknown")
+        if folder.exists() and any(folder.iterdir()):
+            return _ui_error(
+                "adb_app_pull",
+                f"{folder} already holds a pull of this version; pass another output_dir "
+                "or remove that folder first",
+                reason="output_exists", output={"folder": str(folder)},
+            )
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        # Pull into a fresh sibling, then rename: a failed pull leaves no half folder.
+        staging = Path(tempfile.mkdtemp(prefix=f".{folder.name}-", dir=folder.parent))
+        files: list[dict] = []
+        try:
+            for remote, name in zip(remotes, names, strict=True):
+                local = staging / name
+                proc = _adb("pull", remote, str(local), serial=serial, timeout=_PULL_TIMEOUT)
+                if proc.returncode != 0 or not local.is_file():
+                    detail = ((proc.stderr or "") + (proc.stdout or "")).strip()[:200]
+                    return _ui_error(
+                        "adb_app_pull",
+                        f"adb pull {remote} failed: {detail or f'exited {proc.returncode}'}",
+                        reason="pull_failed",
+                        output={"pulled": [f["name"] for f in files], "failed": name},
+                    )
+                files.append({"name": name, "remote": remote, "size": local.stat().st_size,
+                              "sha256": _sha256_file(local)})
+            if folder.exists():
+                folder.rmdir()  # empty, checked above
+            staging.rename(folder)
+        finally:
+            if staging.exists():
+                shutil.rmtree(staging, ignore_errors=True)
+
+        output: dict = {
+            "package": package,
+            "version_name": version_name,
+            "version_code": version_code,
+            "folder": str(folder),
+            "files": [{**f, "path": str(folder / f["name"])} for f in files],
+        }
+        if args.get("merge"):
+            if len(files) == 1:
+                output["merged"] = None
+                output["note"] = "the app ships a single APK; nothing to merge"
+            else:
+                from android_re_mcp.handlers.apkeditor import ApkEditorHandler
+
+                merged_path = folder / f"{package}-merged.apk"
+                merged = ApkEditorHandler().apk_merge_splits(
+                    {"input_path": str(folder), "output_apk": str(merged_path)})
+                if merged.get("status") != "ok":
+                    output["merged"] = None
+                    return {
+                        "status": merged.get("status", "error"),
+                        "tool": "adb_app_pull",
+                        "error": f"the APKs were pulled, but the merge failed: {merged.get('error')}",
+                        "reason": "merge_failed" if merged.get("status") == "error" else merged.get("status"),
+                        "output": output,
+                    }
+                output["merged"] = {"path": str(merged_path), "signed": False,
+                                    "note": "unsigned; sign with apk_sign before installing"}
+        return {"status": "ok", "tool": "adb_app_pull", "output": output}
 
     # ── ui_scroll_to (WP11) ──────────────────────────────────────────────
 

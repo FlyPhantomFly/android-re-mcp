@@ -14,7 +14,7 @@ from android_re_mcp import server as server_mod
 
 # Tools listed on a default install before groups existed (every schema but
 # install_tool). Adding a default tool means bumping this on purpose.
-DEFAULT_TOOL_COUNT = 114
+DEFAULT_TOOL_COUNT = 115
 
 FAKE_GROUPS = {
     "proxypin": ("proxypin_connect", "proxypin_status", "proxypin_tools", "proxypin_call"),
