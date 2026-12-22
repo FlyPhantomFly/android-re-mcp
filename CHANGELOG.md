@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.18.1] - 2026-12-22
 
 ### Fixed
 - `dex_dump.js` hooks `OpenCommon` in `libdexfile.so` on Android 10 and later (it looked the export up in `libart.so`, which has none, so it never hooked), hooks both Android 14+ overloads, finds the dex base in any of the first four arguments, and names dumps `<size>_<address>` so two of one size no longer overwrite each other.
@@ -53,6 +53,11 @@
 - Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.
 - The test suite clears every `ANDROID_RE_MCP_*` setting the code reads, ignores frida-server files in the host's `/opt/frida`, and never reads the host's real adb forwards; one such setting in the shell (`ANDROID_RE_MCP_FRIDA_ENDPOINT`, say) failed Frida tests. The Frida tools look up the stealth forward's owner only when `serial` is given.
 - Docs: Frida `serial` and `ambiguous_device`, `frida_detach`'s `unread_discarded`, the findings `evidence_dropped` cap, `check_tools`' optional rows, the empty `windows` of a one-shot dump, the SSE token on WebSocket requests, and `ui_key`'s keycode range (the tool description still said numbers were sent as given); `scripts/mcp_probe.py`'s usage example now parses.
+
+### Verification
+- 2026-12-22: suite 2418 passed + 8 skipped; with adb, mitmproxy, jadx and the other optional tools hidden, CI-like 2357 + 69 and jar 2383 + 43 with all 23 required nodes, on dexfile-cli 0.8.2; ruff, schema (148, 0 drift), docs-sync three modes and the release check clean.
+- dexfile-cli 0.8.2 was rebuilt from its tag in two clean clones (one under a JDK 21 launcher) and by its own CI with the pinned sha256; `--setup` downloaded and verified the published jar, and `dex_strings`, `find_crypto_usage` and `dex_info` answered through a stdio server with it.
+- On `f982678d` (Android 16, KernelSU): `trace_class` hooked 386 Activity methods and the app stayed up, `dex_dump.js` dumped a dex identical to the APK's `classes.dex`, `ui_text` typed non-ASCII through ADBKeyboard, and `mitm_install_ca` installed the CA across a reboot.
 
 ## [1.18.0] - 2026-12-21
 
