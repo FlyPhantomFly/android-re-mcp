@@ -17,7 +17,11 @@ import pytest
 
 from android_re_mcp.handlers.sosec import SoSecHandler
 
-capstone = pytest.importorskip("capstone")
+try:
+    import capstone
+except ImportError:  # the tests that decode skip one by one
+    capstone = None
+needs_capstone = pytest.mark.skipif(capstone is None, reason="capstone is not installed")
 
 from test_sosec import RET, _add_imm, _adrp, _elf64  # noqa: E402
 
@@ -45,6 +49,7 @@ def _movk(rd, imm16, shift):
     return struct.pack("<I", 0xF2800000 | ((shift // 16) << 21) | (imm16 << 5) | rd)
 
 
+@needs_capstone
 def test_movz_movk_built_constants_are_not_resolved_and_the_note_says_so(tmp_path):
     blob = _elf64([(".text", _movz(0, 0x2000) + _movk(0, 0x0, 16) + RET, 0x1000, 0x6)])
     out = _xrefs(blob, tmp_path, "0x2000")
@@ -78,6 +83,7 @@ def test_no_shipped_text_claims_movz_movk_resolution():
 
 # ── adrp pairing ────────────────────────────────────────────────────────────
 
+@needs_capstone
 def test_adrp_add_into_a_different_register_is_a_pair(tmp_path):
     code = _adrp(0x1000, 0x2000, reg=8) + _add_imm(0, 8, 0x20)  # adrp x8, 0x2000 ; add x0, x8, #0x20
     out = _xrefs(_elf64([(".text", code, 0x1000, 0x6)]), tmp_path, "0x2020")
@@ -85,6 +91,7 @@ def test_adrp_add_into_a_different_register_is_a_pair(tmp_path):
     assert out["refs"][0]["insn"] == "add x0, x8, #0x20" and out["refs"][0]["address"] == 0x1004
 
 
+@needs_capstone
 def test_two_adds_from_one_adrp_both_resolve(tmp_path):
     code = _adrp(0x1000, 0x2000, reg=8) + _add_imm(0, 8, 0x20) + _add_imm(1, 8, 0x30)
     blob = _elf64([(".text", code, 0x1000, 0x6)])
@@ -92,6 +99,7 @@ def test_two_adds_from_one_adrp_both_resolve(tmp_path):
     assert _xrefs(blob, tmp_path, "0x2030")["total"] == 1
 
 
+@needs_capstone
 def test_an_add_that_overwrites_the_page_register_ends_the_pairing(tmp_path):
     code = _adrp(0x1000, 0x2000, reg=8) + _add_imm(8, 8, 0x20) + _add_imm(1, 8, 0x30)
     blob = _elf64([(".text", code, 0x1000, 0x6)])
@@ -99,16 +107,19 @@ def test_an_add_that_overwrites_the_page_register_ends_the_pairing(tmp_path):
     assert _xrefs(blob, tmp_path, "0x2030")["total"] == 0, "x8 held 0x2020 by then, not the page"
 
 
+@needs_capstone
 def test_an_add_from_another_register_is_not_a_pair(tmp_path):
     code = _adrp(0x1000, 0x2000, reg=8) + _add_imm(0, 9, 0x20)
     assert _xrefs(_elf64([(".text", code, 0x1000, 0x6)]), tmp_path, "0x2020")["total"] == 0
 
 
+@needs_capstone
 def test_the_same_register_pair_still_works(tmp_path):
     code = _adrp(0x1000, 0x2000, reg=0) + _add_imm(0, 0, 0x10)
     assert _xrefs(_elf64([(".text", code, 0x1000, 0x6)]), tmp_path, "0x2010")["total"] == 1
 
 
+@needs_capstone
 def test_a_shifted_immediate_is_not_misread_as_its_shift_amount(tmp_path):
     shifted = struct.pack("<I", 0x91400000 | (1 << 10) | (0 << 5) | 0)  # add x0, x0, #1, lsl #12
     code = _adrp(0x1000, 0x2000, reg=0) + shifted
@@ -139,6 +150,7 @@ def _arm_text(raw):
 
 
 @pytest.mark.parametrize("text", [t for t, raw in ARM.items() if raw is not None])
+@needs_capstone
 def test_the_encodings_in_this_file_are_what_they_say(text):
     assert _arm_text(ARM[text]) == text
 
@@ -154,23 +166,27 @@ def _gadgets(blob, tmp_path, **args):
 
 @pytest.mark.parametrize("terminator", ["pop {r4, pc}", "popne {r4, pc}", "pop {pc}", "bx lr", "mov pc, lr",
                                         "ldr pc, [r3, #4]"])
+@needs_capstone
 def test_arm32_return_idioms_end_a_gadget(tmp_path, terminator):
     texts, out = _gadgets(_arm_so(ARM["mov r0, r1"], ARM[terminator]), tmp_path)
     assert texts == [f"mov r0, r1; {terminator}"], texts
     assert out["arch"] == "arm"
 
 
+@needs_capstone
 def test_a_pop_that_does_not_load_pc_is_not_a_return(tmp_path):
     texts, _ = _gadgets(_arm_so(ARM["mov r0, r1"], ARM["pop {r4, r5}"], ARM["mov r0, r2"]), tmp_path)
     assert texts == []
 
 
+@needs_capstone
 def test_a_return_ends_the_run_of_the_next_gadget(tmp_path):
     blob = _arm_so(ARM["mov r0, r1"], ARM["pop {r4, pc}"], ARM["mov r0, r2"], ARM["pop {r4, pc}"])
     texts, _ = _gadgets(blob, tmp_path)
     assert texts == ["mov r0, r1; pop {r4, pc}", "mov r0, r2; pop {r4, pc}"]
 
 
+@needs_capstone
 def test_a_conditional_branch_ends_the_run(tmp_path):
     bne = struct.pack("<I", 0x1AFFFFFE)  # bne . (branch to itself at 0x1004)
     assert _arm_text(bne).startswith("bne")
@@ -179,6 +195,7 @@ def test_a_conditional_branch_ends_the_run(tmp_path):
     assert texts == ["mov r0, r2; bx lr"], texts
 
 
+@needs_capstone
 def test_arm32_results_carry_the_arm_mode_note_and_arm64_results_do_not(tmp_path):
     arm = _run("rop_gadgets", _arm_so(ARM["mov r0, r1"], ARM["bx lr"]), tmp_path)["output"]
     assert "ARM mode only" in arm["note"] and "Thumb" in arm["note"]
@@ -189,6 +206,7 @@ def test_arm32_results_carry_the_arm_mode_note_and_arm64_results_do_not(tmp_path
     assert "ARM mode" not in _xrefs(_elf64([(".text", RET, 0x1000, 0x6)]), tmp_path, "0x1000")["note"]
 
 
+@needs_capstone
 def test_arm32_bl_xrefs_are_found(tmp_path):
     bl = struct.pack("<I", 0xEB00000D)  # at 0x1004 -> 0x1004 + 8 + 13 * 4 = 0x1040
     out = _xrefs(_arm_so(ARM["mov r0, r1"], bl), tmp_path, "0x1040")
@@ -197,6 +215,7 @@ def test_arm32_bl_xrefs_are_found(tmp_path):
 
 # ── a real ELF32 file end to end ────────────────────────────────────────────
 
+@needs_capstone
 def test_a_real_elf32_armeabi_v7a_library_gets_the_pop_pc_gadget(tmp_path):
     from test_sosec_elf32 import build_elf32
 

@@ -15,7 +15,11 @@ import pytest
 from android_re_mcp.handlers import sosec
 from android_re_mcp.handlers.sosec import SoSecHandler
 
-capstone = pytest.importorskip("capstone")
+try:
+    import capstone
+except ImportError:  # the tests that decode skip one by one
+    capstone = None
+needs_capstone = pytest.mark.skipif(capstone is None, reason="capstone is not installed")
 
 SHF_ALLOC, SHF_EXEC = 0x2, 0x4
 
@@ -77,6 +81,7 @@ def test_elf32_section_flags_come_from_sh_flags():
     assert [s["name"] for s in sosec._exec_sections(blob)] == [".text"]
 
 
+@needs_capstone
 def test_so_xrefs_finds_a_branch_in_an_elf32_arm_library(tmp_path):
     bl = struct.pack("<I", 0xEB00000D)  # at 0x1004 -> 0x1004 + 8 + 13 * 4 = 0x1040
     so = _so(tmp_path, build_elf32([(".text", ARM_MOV_R0_R1 + bl, 0x1000, SHF_ALLOC | SHF_EXEC)]))
@@ -85,6 +90,7 @@ def test_so_xrefs_finds_a_branch_in_an_elf32_arm_library(tmp_path):
     assert out["arch"] == "arm"
 
 
+@needs_capstone
 def test_so_xrefs_finds_a_call_in_an_elf32_x86_library(tmp_path):
     call = bytes.fromhex("e83b000000")  # call 0x1040 from 0x1000
     so = _so(tmp_path, build_elf32([(".text", call + b"\xc3", 0x1000, SHF_ALLOC | SHF_EXEC)], machine=3))
@@ -92,12 +98,14 @@ def test_so_xrefs_finds_a_call_in_an_elf32_x86_library(tmp_path):
     assert out["total"] == 1 and out["refs"][0]["insn"].startswith("call") and out["arch"] == "x86"
 
 
+@needs_capstone
 def test_rop_gadgets_finds_a_gadget_in_an_elf32_arm_library(tmp_path):
     so = _so(tmp_path, build_elf32([(".text", ARM_MOV_R0_R1 + ARM_BX_LR, 0x1000, SHF_ALLOC | SHF_EXEC)]))
     out = SoSecHandler().rop_gadgets({"so_path": so})["output"]
     assert [g["gadget"] for g in out["gadgets"]] == ["mov r0, r1; bx lr"]
 
 
+@needs_capstone
 def test_data_only_sections_are_still_not_scanned_as_code(tmp_path):
     so = _so(tmp_path, build_elf32([(".rodata", ARM_MOV_R0_R1 + ARM_BX_LR, 0x1000, SHF_ALLOC)]))
     assert SoSecHandler().rop_gadgets({"so_path": so})["output"]["total"] == 0

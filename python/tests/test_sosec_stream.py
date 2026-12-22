@@ -12,7 +12,11 @@ import random
 
 import pytest
 
-capstone = pytest.importorskip("capstone")
+try:
+    import capstone
+except ImportError:  # the tests that decode skip one by one
+    capstone = None
+needs_capstone = pytest.mark.skipif(capstone is None, reason="capstone is not installed")
 
 from android_re_mcp.handlers import sosec  # noqa: E402
 from android_re_mcp.handlers.sosec import SoSecHandler  # noqa: E402
@@ -61,6 +65,7 @@ def new_stream(machine, data, start, size, base, window=None):
 @pytest.mark.parametrize("machine", MACHINES)
 @pytest.mark.parametrize("window", [1, 3, 4, 7, 16, 100, 4096, None])
 @pytest.mark.parametrize("seed", [1, 2, 3])
+@needs_capstone
 def test_the_stream_equals_the_old_one_wherever_a_window_ends(machine, window, seed):
     rnd = random.Random(seed)
     chunk = mixed_bytes(machine, rnd, 1500 + seed)  # not a multiple of 4: the tail is a partial word
@@ -74,6 +79,7 @@ def test_the_stream_equals_the_old_one_wherever_a_window_ends(machine, window, s
 
 @pytest.mark.parametrize("machine", MACHINES)
 @pytest.mark.parametrize("size", [0, 1, 2, 3, 4, 5])
+@needs_capstone
 def test_a_section_shorter_than_an_instruction_ends_cleanly(machine, size):
     data = bytes.fromhex("e8010203040506")
     md, _ = sosec._capstone_for(machine)
@@ -101,6 +107,7 @@ class CountingMd:
         return self.md.disasm_lite(code, offset)
 
 
+@needs_capstone
 def test_data_in_a_section_costs_no_extra_capstone_calls():
     """F-63: one call per resync, each copying the rest of the section, made data quadratic."""
     data = random.Random(5).randbytes(64 * 1024)  # random words: about half do not decode
@@ -114,6 +121,7 @@ def test_data_in_a_section_costs_no_extra_capstone_calls():
     assert counting.longest <= 16 * 1024 + sosec._MAX_INSN_LEN  # and none sees more than its window
 
 
+@needs_capstone
 def test_the_reader_decodes_a_window_at_a_time():
     """F-64: nothing past the first window is decoded until the caller asks for it."""
     data = random.Random(6).randbytes(1024 * 1024)
@@ -136,6 +144,7 @@ def test_with_context_hands_out_the_neighbours_the_old_indexing_did():
                 assert got == want, (n, before, after)
 
 
+@needs_capstone
 def test_a_long_section_does_not_stay_in_memory():
     """F-64: 128K instructions used to be 128K dicts at once (about 60 MB); now only a window's worth."""
     import tracemalloc
@@ -183,6 +192,7 @@ def _mixed_library(seed=9, words=4000):
     return _elf64([(".text", bytes(body), base, 0x6)]), targets
 
 
+@needs_capstone
 def test_the_tools_give_the_same_answer_whatever_the_window(tmp_path, monkeypatch):
     blob, targets = _mixed_library()
     so = tmp_path / "libmixed.so"
@@ -210,6 +220,7 @@ def _gadgets(tmp_path, blob, **args):
 
 
 @pytest.mark.parametrize("depth", [1, 3, 20])
+@needs_capstone
 def test_a_gadget_reaches_back_exactly_depth_instructions(tmp_path, depth):
     """The run before a terminator is `depth` long (the old slice insns[i - depth:i], now a bounded deque)."""
     blob = _lib(NOP * 30, RET)
@@ -218,6 +229,7 @@ def test_a_gadget_reaches_back_exactly_depth_instructions(tmp_path, depth):
     assert gadget["address"] == 0x1000 + (30 - depth) * 4
 
 
+@needs_capstone
 def test_a_branch_inside_the_look_back_ends_the_run(tmp_path):
     blob = _lib(NOP * 3, _bl(0x100C, 0x1000), NOP * 2, RET)
     gadget = _gadgets(tmp_path, blob, depth=10)[-1]
@@ -225,6 +237,7 @@ def test_a_branch_inside_the_look_back_ends_the_run(tmp_path):
 
 
 @pytest.mark.parametrize("gap, found", [(0, True), (3, True), (4, False)])
+@needs_capstone
 def test_adrp_pairs_with_an_add_up_to_four_instructions_later(tmp_path, gap, found):
     """The look-ahead is the four instructions after the adrp: the add may be the first or the fourth, not the fifth."""
     base, target = 0x1000, 0x5230
