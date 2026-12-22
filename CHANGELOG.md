@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- A tool result holding a `Path`, `bytes` or `set` is encoded with `str()` instead of raising out of the call; a result that still does not encode comes back as a `tool_exception` error.
 - The SSE bearer gate checks websocket handshakes for the token too (refused with 403) and refuses scope types it does not know; only lifespan passes without one.
 - A one-shot UI dump marks an enabled EditText (and its AutoComplete kin) `editable`; uiautomator's one-shot dumper writes no editable attribute, so only the resident service reported it.
 - `tappable` (ui_tap_selector dry runs, the hit-test note on taps) counts windows drawn above the node's own in a resident dump, so a button under a dialog window is no longer reported tappable.
@@ -27,6 +28,7 @@
 - `proxypin_call` accepts a ProxyPin tool whose schema gives a list of types (`["string", "null"]`); the argument check raised an exception.
 
 ### Changed
+- CI runs the docs-sync check with `--strict-review`, so review items fail the build as they do locally.
 - `check_tools` rows carry `optional`; a missing optional row (medusa, which no tool runs) no longer makes the status `degraded`, and `summary.missing_optional` counts them.
 - Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.
 

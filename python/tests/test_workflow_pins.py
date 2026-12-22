@@ -48,3 +48,10 @@ def test_jar_download_uses_a_socket_timeout_with_sha_and_cleanup():
     assert "part.replace(target)" in text
     assert "part.unlink(missing_ok=True)" in text
     assert "sha256" in text
+
+
+def test_ci_runs_docs_sync_with_strict_review():
+    """Review items failed only locally; CI ran the plain docs-sync check."""
+    ci = (WORKFLOWS / "ci.yml").read_text(encoding="utf-8")
+    runs = [line.strip() for line in ci.splitlines() if "check_docs_sync.py" in line and "--ratchet" not in line]
+    assert runs and all("--strict-review" in line for line in runs), runs

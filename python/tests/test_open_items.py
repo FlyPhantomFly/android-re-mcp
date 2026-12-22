@@ -221,3 +221,24 @@ def test_the_resident_editable_attribute_still_wins():
            'clickable="true" enabled="true" editable="false" bounds="[0,0][10,10]"/></hierarchy>')
     parsed, _tree = dev._parse_ui_xml(dev._ui_xml_text(xml), "adb_ui_dump")
     assert "editable" not in parsed["elements"][0]
+
+
+# ── 18: a result that json cannot encode as is ───────────────────────────────
+
+def test_run_tool_encodes_a_result_holding_a_path_or_bytes():
+    import asyncio
+    import json
+    from pathlib import Path
+
+    from android_re_mcp import server
+
+    out = asyncio.run(server._run_tool(
+        "check_tools", {}, {"check_tools": lambda args: {"status": "ok", "path": Path("/x/y"), "raw": {1, 2}}}, {}))
+    body = json.loads(out.content[0].text)
+    assert out.isError is False and body["path"] == "/x/y"
+
+    looped: dict = {"status": "ok"}
+    looped["self"] = looped
+    out = asyncio.run(server._run_tool("check_tools", {}, {"check_tools": lambda args: looped}, {}))
+    body = json.loads(out.content[0].text)
+    assert out.isError is True and body["reason"] == "tool_exception"

@@ -4215,8 +4215,17 @@ async def _run_tool(
                 "error": f"{_sanitize_error(exc)} (reason=tool_exception)",
             }
 
+    try:
+        # a Path, bytes or set in a result is written as its str()
+        text = json.dumps(result, indent=2, default=str)
+    except (TypeError, ValueError, RecursionError) as exc:  # a circular result
+        logger.exception("Tool %s returned a result that does not encode", name)
+        is_error = True
+        structured = {"status": "error", "reason": "tool_exception"}
+        text = json.dumps({"status": "error", "tool": name, "reason": "tool_exception",
+                           "error": f"{_sanitize_error(exc)} (reason=tool_exception)"}, indent=2)
     return CallToolResult(
-        content=[TextContent(type="text", text=json.dumps(result, indent=2))],
+        content=[TextContent(type="text", text=text)],
         isError=is_error,
         structuredContent=structured,
     )
