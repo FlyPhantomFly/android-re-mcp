@@ -1,0 +1,43 @@
+# compiler: R8
+# compiler_version: 9.2.4-dev
+# min_api: 21
+# compiler_hash: 084a89126ae0596c599143df57a654646af28313
+# common_typos_disable
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+# pg_map_id: bb311a8479fc97ee08d5cbf905fa220eead1211f33283c9c54ceb5bb3f58713d
+# pg_map_hash: SHA-256 bb311a8479fc97ee08d5cbf905fa220eead1211f33283c9c54ceb5bb3f58713d
+com.example.Main -> com.example.Main:
+# {"id":"sourceFile","fileName":"Main.java"}
+    java.util.function.Supplier kept -> a
+      # {"id":"com.android.tools.r8.residualsignature","signature":"Lb;"}
+    1:3:void main(java.lang.String[]):9:11 -> main
+    4:4:java.lang.String com.example.Worker.work(com.example.Worker,java.lang.String,int):25:25 -> main
+    4:4:void main(java.lang.String[]):11 -> main
+    5:7:java.lang.String com.example.Worker.work(com.example.Worker,java.lang.String,int):27:29 -> main
+    5:7:void main(java.lang.String[]):11 -> main
+    8:8:java.lang.String com.example.Worker.work(com.example.Worker,java.lang.String,int):32:32 -> main
+    8:8:void main(java.lang.String[]):11 -> main
+    9:10:void main(java.lang.String[]):11:12 -> main
+    11:11:java.lang.String com.example.Worker.work(com.example.Worker,java.lang.String,int):25:25 -> main
+    11:11:void main(java.lang.String[]):12 -> main
+    12:14:java.lang.String com.example.Worker.work(com.example.Worker,java.lang.String,int):27:29 -> main
+    12:14:void main(java.lang.String[]):12 -> main
+    15:15:java.lang.String com.example.Worker.work(com.example.Worker,java.lang.String,int):32:32 -> main
+    15:15:void main(java.lang.String[]):12 -> main
+    16:16:void main(java.lang.String[]):12:12 -> main
+com.example.Main$0 -> a:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    1:5:java.lang.Object Main$0.m(java.util.function.Supplier):0:0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+com.example.Main$1 -> b:
+# {"id":"sourceFile","fileName":"R8$$SyntheticClass"}
+# {"id":"com.android.tools.r8.synthesized"}
+    java.lang.String[] com.example.Main$$InternalSyntheticLambda$1$3c0b83e556d1be98eda3e4d19fe35323b07567c24cf27d3370a25db2e48d4d4e$0.f$0 -> a
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:6:void Main$1.<init>(java.lang.String[]):0:0 -> <init>
+      # {"id":"com.android.tools.r8.synthesized"}
+    1:1:java.lang.String com.example.Main.lambda$main$0(java.lang.String[]):9:9 -> get
+      # {"id":"com.android.tools.r8.residualsignature","signature":"()Ljava/lang/Object;"}
+com.example.Worker -> R8$$REMOVED$$CLASS$$0:
+# {"id":"sourceFile","fileName":"Main.java"}

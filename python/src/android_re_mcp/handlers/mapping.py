@@ -215,8 +215,8 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
         line = raw.rstrip()
         if not line.strip():
             continue
-        if line.startswith("#"):
-            body = line.lstrip("#").strip()
+        if line.lstrip().startswith("#"):  # R8 indents the comments that belong to a class or member
+            body = line.lstrip("# \t")
             match = re.match(r"^([A-Za-z_][\w-]*):?\s+(.+)$", body)
             if match and match.group(1) in _HEADER_KEYS:
                 parsed.header[match.group(1)] = match.group(2).strip()

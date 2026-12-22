@@ -418,9 +418,8 @@ def node_matches(
             return False
     if class_name is not None:
         if exact:
-            # Accept the full view class or the short form (Button).
-            want_short = class_name.rsplit(".", 1)[-1]
-            if node.cls != class_name and node.short_class != want_short:
+            # A full name means that class; the short form (Button) any package's.
+            if class_name != (node.cls if "." in class_name else node.short_class):
                 return False
         elif not (_contains_ci(node.cls, class_name)
                   or _contains_ci(node.short_class, class_name)):

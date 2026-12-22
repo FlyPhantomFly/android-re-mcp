@@ -355,7 +355,8 @@ class FrameworkStringsHandler:
                             break
                         decoded_sources += 1
                         try:
-                            raw = path.read_bytes()[:_MAX_SOURCE_BYTES]
+                            with path.open("rb") as fh:
+                                raw = fh.read(_MAX_SOURCE_BYTES + 1)  # one over, so a cut file counts as truncated
                         except OSError as exc:
                             notes.append(f"decoded file unreadable: {path.name}: {exc}")
                             continue

@@ -60,8 +60,8 @@ def test_top_findings_reads_the_real_apkleaks_fixture():
     from android_re_mcp.handlers.static import _top_findings
 
     data = json.loads((FIXTURES / "apkleaks_notesdemo.json").read_text())
-    out = _top_findings({"secrets": {"findings": data}})
-    assert any("hardcoded secret" in f for f in out), out
+    # the report's one result is LinkFinder's, which lists paths and URLs
+    assert _top_findings({"secrets": {"findings": data}}) == []
 
 
 def test_parser_fixtures_are_not_empty():

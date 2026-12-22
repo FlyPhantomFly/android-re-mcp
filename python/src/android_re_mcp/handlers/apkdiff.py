@@ -39,7 +39,7 @@ from android_re_mcp.handlers.apkscan import (
     read_entry_ex,
     skip_reason_text,
 )
-from android_re_mcp.handlers.static import _load_androguard
+from android_re_mcp.handlers.static import _load_androguard, manifest_flag, sdk_level
 
 _LIST_CAP = 20
 
@@ -155,17 +155,15 @@ def _secret_delta(
     return new_only, changed, old_only
 
 
-def _truthy(value: object, default: bool = False) -> bool:
-    """A manifest flag's effective value: Android's *default* when the attribute is absent."""
-    return default if value is None else str(value).strip().lower() == "true"
+def _truthy(apk, name: str, default: bool = False) -> bool:
+    """An <application> flag's effective value: Android's *default* when the attribute is absent."""
+    value = apk.get_attribute_value("application", name)
+    return default if value is None else manifest_flag(apk, value) is True
 
 
 def _cleartext_default(apk) -> bool:
     """usesCleartextTraffic is true unless set, for apps that target API 27 or lower."""
-    try:
-        return int(apk.get_target_sdk_version() or apk.get_min_sdk_version() or 1) < 28
-    except (TypeError, ValueError):
-        return False
+    return sdk_level(apk.get_target_sdk_version() or apk.get_min_sdk_version(), 1) < 28
 
 
 def _manifest_facts(apk_path: str) -> dict | None:
@@ -187,7 +185,7 @@ def _manifest_facts(apk_path: str) -> dict | None:
         if app is not None:
             for tag in _COMPONENT_TAGS:
                 for el in app.findall(tag):
-                    if str(el.get(_ANDROID_NS + "exported") or "").strip().lower() != "true":
+                    if not manifest_flag(apk, el.get(_ANDROID_NS + "exported")):
                         continue
                     raw = el.get(_ANDROID_NS + "name")
                     name = "(anonymous)" if not raw else (pkg + raw if raw.startswith(".") else raw)
@@ -198,9 +196,9 @@ def _manifest_facts(apk_path: str) -> dict | None:
             "version_code": str(apk.get_androidversion_code() or "") or None,
             "min_sdk": str(apk.get_min_sdk_version() or "") or None,
             "target_sdk": str(apk.get_target_sdk_version() or "") or None,
-            "debuggable": _truthy(apk.get_attribute_value("application", "debuggable")),
-            "allow_backup": _truthy(apk.get_attribute_value("application", "allowBackup"), default=True),
-            "cleartext": _truthy(apk.get_attribute_value("application", "usesCleartextTraffic"),
+            "debuggable": _truthy(apk, "debuggable"),
+            "allow_backup": _truthy(apk, "allowBackup", default=True),
+            "cleartext": _truthy(apk, "usesCleartextTraffic",
                                  default=_cleartext_default(apk)),
             "permissions": sorted(p for p in apk.get_permissions() if p),
             "exported_components": sorted(exported),

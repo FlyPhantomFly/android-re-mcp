@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+### Fixed
+- `manifest_parse`, `vuln_sweep` and `apk_diff` resolve manifest flags given as a resource (`android:exported="@bool/…"`, `debuggable`, `allowBackup`, `usesCleartextTraffic`); they were read as false, so an exported or debuggable app could look closed.
+- `manifest_parse` and `vuln_sweep` read an APK whose SDK level is a preview codename instead of failing.
+- `apk_analyze_full` counts real apkleaks matches in `top_findings` (the package name and LinkFinder's paths were counted as secrets), and reports `framework: null` and `protection_tier: "unknown"` when apkid gave no output instead of claiming an unprotected native app.
+- `zip_test` reports the bytes after the archive in `trailing_bytes`; it was always 0.
+- `mapping_lookup` no longer counts R8's indented member comments as malformed lines.
+- `native_crypto_constants` and `native_patch_string` no longer give a `.bss` address to bytes of a section that is not loaded.
+- `native_disasm` resolves the documented `name@plt` target.
+- `resource_table_list` without aapt2 and `apk_sign` without Java answer `missing_tool`.
+- `smali_patch` answers with an error for a smali file that is not UTF-8.
+- A full class name in the UI selectors no longer matches a class of the same short name in another package.
+- `framework_strings` marks a decoded file cut at 64 MB as truncated.
+
 ### Changed
 - Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.
 

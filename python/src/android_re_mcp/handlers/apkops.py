@@ -296,7 +296,7 @@ class ApkOpsHandler:
             with open(zip_path, "rb") as fh:
                 fh.seek(0, os.SEEK_END)
                 size = fh.tell()
-                fh.seek(max(0, size - _CRC_CHUNK), os.SEEK_END)
+                fh.seek(max(0, size - _CRC_CHUNK))
                 tail = fh.read()  # the EOCD lives in the last 64 KB; 1 MB is plenty
             with zipfile.ZipFile(zip_path) as z:
                 infos = z.infolist()
@@ -1116,7 +1116,7 @@ class ApkOpsHandler:
                     "error": f"apk_path '{apk_path}' not found"}
         aapt2 = self._find_aapt2()
         if not aapt2:
-            return {"status": "error", "tool": "resource_table_list",
+            return {"status": "missing_tool", "tool": "resource_table_list",
                     "error": "aapt2 not found — the table view needs Android build-tools",
                     "hint": "install build-tools and put aapt2 on PATH, or ANDROID_HOME/Android/Sdk "
                             "with build-tools/<ver>/aapt2"}

@@ -262,9 +262,11 @@ def test_cleartext_default_follows_the_target_sdk(target, expected):
 
 
 def test_diff_flags_use_androids_default_for_an_absent_attribute():
-    assert apkdiff._truthy(None, default=True) is True
-    assert apkdiff._truthy(None) is False
-    assert apkdiff._truthy("false", default=True) is False
+    attrs = {"allowBackup": "false"}
+    apk = types.SimpleNamespace(get_attribute_value=lambda _tag, name: attrs.get(name))
+    assert apkdiff._truthy(apk, "usesCleartextTraffic", default=True) is True
+    assert apkdiff._truthy(apk, "debuggable") is False
+    assert apkdiff._truthy(apk, "allowBackup", default=True) is False
 
 
 def test_postman_urls_join_the_base_and_keep_absolute_ones():

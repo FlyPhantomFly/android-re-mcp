@@ -297,12 +297,13 @@ def patched_children(monkeypatch):
         )
         monkeypatch.setattr(
             static_mod.StaticHandler, "apk_identify",
-            lambda self, args: apkid or {"status": "ok", "output": {}},
+            lambda self, args: apkid or {"status": "ok", "output": {"files": []}},
         )
         monkeypatch.setattr(
             static_mod.StaticHandler, "apk_scan_secrets",
             lambda self, args: secrets
-            or {"status": "ok", "output": {"findings": {"URLs": ["https://x.example"]}}},
+            or {"status": "ok", "output": {"findings": {
+                "package": "p", "results": [{"name": "Google_API_Key", "matches": ["AIzaExample"]}]}}},
         )
         monkeypatch.setattr(
             static_mod.StaticHandler, "quark_scan",
@@ -363,7 +364,8 @@ def test_apk_analyze_full_error_when_everything_fails(patched_children):
         "manifest": "error",
         "quark": "missing_tool",
     }
-    assert out["output"]["protection_tier"] == "none"
+    assert out["output"]["protection_tier"] == "unknown"
+    assert out["output"]["framework"] is None
 
 
 def test_apk_analyze_full_reports_missing_file():

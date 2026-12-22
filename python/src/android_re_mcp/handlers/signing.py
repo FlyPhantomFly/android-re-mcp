@@ -10,7 +10,7 @@ import logging
 import subprocess
 from pathlib import Path
 
-from android_re_mcp.clitools import jvm_text
+from android_re_mcp.clitools import find_cli, jvm_text
 from android_re_mcp.config import config_problem, load_config, signer_jar
 from android_re_mcp.paths import artifact_key, scratch_dir
 
@@ -53,7 +53,7 @@ def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
     its own command and silently ignored the configured keystore.
     """
     cfg = _load_config()
-    cmd = ["java", "-jar", cfg.get("jar_path", "uber-apk-signer.jar"), "--apks", apk_path]
+    cmd = [find_cli("java") or "java", "-jar", cfg.get("jar_path", "uber-apk-signer.jar"), "--apks", apk_path]
     if out_dir:
         cmd += ["--out", out_dir]
     ks = cfg.get("keystore_path", "")
@@ -143,6 +143,10 @@ class SigningHandler:
             proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "uber-apk-signer", "error": "Timeout after 120s"}
+        except FileNotFoundError:
+            return {"status": "missing_tool", "tool": "uber-apk-signer",
+                    "error": "java not found on PATH; uber-apk-signer needs it.",
+                    "hint": "Install a JDK/JRE 17+ (e.g. sudo apt install default-jre)."}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "uber-apk-signer", "error": str(exc)}
 

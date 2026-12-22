@@ -562,11 +562,11 @@ class StaticHandler:
                 "version_code": apk.get_androidversion_code(),
                 "min_sdk": _as_int(apk.get_min_sdk_version()),
                 "target_sdk": _as_int(apk.get_target_sdk_version()),
-                "debuggable": _as_bool(
-                    apk.get_attribute_value("application", "debuggable")
+                "debuggable": manifest_flag(
+                    apk, apk.get_attribute_value("application", "debuggable")
                 ),
-                "allow_backup": _as_bool(
-                    apk.get_attribute_value("application", "allowBackup")
+                "allow_backup": manifest_flag(
+                    apk, apk.get_attribute_value("application", "allowBackup")
                 ),
                 "network_security_config": apk.get_attribute_value(
                     "application", "networkSecurityConfig"
@@ -1261,6 +1261,30 @@ def _as_bool(value: object) -> bool | None:
     return str(value).strip().lower() in ("true", "1")
 
 
+def manifest_flag(apk, value: object) -> bool | None:
+    """A manifest boolean, with a resource reference (``@7F010001``) resolved through resources.arsc.
+
+    A value that differs per configuration counts as true when any of them is true. None means the
+    attribute is absent, or is a reference that does not resolve.
+    """
+    text = str(value).strip()
+    if value is None or not text.startswith("@"):
+        return _as_bool(value)
+    try:
+        found = apk.get_android_resources().get_resolved_res_configs(int(text[1:], 16))
+    except Exception:  # noqa: BLE001 — no resource table, or a framework reference
+        return None
+    return any(str(item[1]).strip().lower() == "true" for item in found) if found else None
+
+
+def sdk_level(value: object, default: int = 0) -> int:
+    """An SDK level for comparisons; a preview codename is above every released level."""
+    text = str(value or "").strip()
+    if not text:
+        return default
+    return int(text) if text.isdigit() else 10000  # Build.VERSION_CODES.CUR_DEVELOPMENT
+
+
 def _as_int(value: object) -> int | None:
     """SDK levels arrive as ints on 3.x and strings on 4.x — normalise."""
     try:
@@ -1380,14 +1404,14 @@ def _component_entries(apk) -> list[dict]:
 
     * ``explicit``            — android:exported given, value wins
     * ``auto-intent-filter``  — no attribute, has intent filter, targetSdk < 31
-    * ``auto-pre-17``         — provider with targetSdk < 17 (auto-exported)
+    * ``auto-pre-17``         — provider with minSdk or targetSdk < 17 (auto-exported)
     * ``default-false``       — no attribute and no default that makes it exported
     """
     try:
         root = apk.get_android_manifest_xml()
         package = str(apk.get_package())
-        min_sdk = int(apk.get_min_sdk_version() or 0)
-        target_sdk = int(apk.get_target_sdk_version() or min_sdk)  # Android's own default
+        min_sdk = sdk_level(apk.get_min_sdk_version())
+        target_sdk = sdk_level(apk.get_target_sdk_version(), min_sdk)  # Android's own default
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"cannot read manifest: {exc}") from exc
 
@@ -1404,7 +1428,7 @@ def _component_entries(apk) -> list[dict]:
             has_filter = el.find("intent-filter") is not None
             explicit = el.get(_ANDROID_NS + "exported")
             if explicit is not None:
-                exported, mode = _as_bool(explicit) or False, "explicit"
+                exported, mode = manifest_flag(apk, explicit) or False, "explicit"
             elif tag == "provider":
                 exported = min_sdk < 17 or target_sdk < 17
                 mode = "auto-pre-17" if exported else "default-false"
@@ -1437,7 +1461,9 @@ def _top_findings(stage_outputs: dict) -> list[str]:
     secrets_out = stage_outputs.get("secrets", {})
     findings_dict = secrets_out.get("findings", {})
     if isinstance(findings_dict, dict):
-        count = sum(len(v) if isinstance(v, list) else 1 for v in findings_dict.values())
+        # {"package": ..., "results": [{"name", "matches"}]}; LinkFinder lists URLs and paths, not secrets
+        count = sum(len(item.get("matches") or []) for item in findings_dict.get("results") or []
+                    if isinstance(item, dict) and str(item.get("name")).lower() != "linkfinder")
         if count:
             findings.append(f"{count} hardcoded secret(s)")
     quark_out = stage_outputs.get("quark", {})
@@ -1455,7 +1481,9 @@ def _apkid_matches(apkid_output: dict) -> str:
 
 
 def _derive_framework(apkid_output: dict) -> str | None:
-    """Best-effort framework identification from apkid output."""
+    """Best-effort framework identification from apkid output; None when apkid gave none."""
+    if not apkid_output:
+        return None
     raw = _apkid_matches(apkid_output)
     if "flutter" in raw:
         return "Flutter"
@@ -1469,8 +1497,10 @@ def _derive_framework(apkid_output: dict) -> str | None:
 
 
 def _derive_protection_tier(apkid_output: dict, manifest_result: dict | None = None) -> str:
-    """Estimate protection tier from apkid + manifest analysis."""
+    """Estimate protection tier from apkid + manifest analysis; "unknown" without apkid output."""
     del manifest_result  # kept for future manifest-based signals
+    if not apkid_output:
+        return "unknown"
     raw = _apkid_matches(apkid_output)
     if any(k in raw for k in ["guardsquare", "dexguard", "arxan", "promon", "zimperium"]):
         return "enterprise"

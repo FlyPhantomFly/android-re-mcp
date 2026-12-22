@@ -842,7 +842,12 @@ class NativeHandler:
         if not re.fullmatch(SYMBOL_PATTERN, target):
             return {"status": "error", "tool": "native_disasm",
                     "error": "target must be a symbol name, an 0x offset, or a symbol with an @plt suffix"}
-        seek = f"sym.{target}" if not target.startswith("0x") else target
+        if target.startswith("0x"):
+            seek = target
+        elif target.endswith("@plt"):
+            seek = f"sym.imp.{target.removesuffix('@plt')}"  # radare2's own name for a PLT stub
+        else:
+            seek = f"sym.{target}"
 
         if mode == "graph":
             r2_cmds = f"aaa; agf @ {seek}"

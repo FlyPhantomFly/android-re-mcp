@@ -108,7 +108,11 @@ class PatcherHandler:
                 "hint": "Check the class name using search_strings() first.",
             }
 
-        original = smali_file.read_text(encoding="utf-8")
+        try:
+            original = smali_file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            return {"status": "error", "tool": "smali_patch",
+                    "error": f"cannot read '{smali_file}' as UTF-8 smali: {exc}"}
 
         try:
             if method_name:

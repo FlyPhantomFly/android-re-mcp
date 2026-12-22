@@ -175,17 +175,6 @@ def _attr(element, name: str) -> str | None:
     return value
 
 
-def _bool_attr(value: object) -> bool | None:
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if text == "true":
-        return True
-    if text == "false":
-        return False
-    return None
-
-
 def _parse_xml_bytes(data: bytes):
     """Parse plain XML or Android binary AXML into an element tree node."""
     stripped = data.lstrip()
@@ -286,7 +275,7 @@ def _manifest_extras(apk_path: str) -> dict:
     stage. Parses the declared network security config XML (raw or binary AXML).
     """
     tool = "manifest_extras"
-    from android_re_mcp.handlers.static import _load_androguard
+    from android_re_mcp.handlers.static import _load_androguard, manifest_flag, sdk_level
 
     loaded = _load_androguard()
     if loaded is None:
@@ -302,8 +291,8 @@ def _manifest_extras(apk_path: str) -> dict:
         root = apk.get_android_manifest_xml()
         app = root.find("application")
         package = str(apk.get_package() or "")
-        min_sdk = int(apk.get_min_sdk_version() or 0)
-        target_sdk = int(apk.get_target_sdk_version() or min_sdk)  # Android's own default
+        min_sdk = sdk_level(apk.get_min_sdk_version())
+        target_sdk = sdk_level(apk.get_target_sdk_version(), min_sdk)  # Android's own default
     except Exception as exc:  # noqa: BLE001
         return {"status": "error", "tool": tool, "error": f"cannot read manifest: {exc}"}
 
@@ -325,7 +314,7 @@ def _manifest_extras(apk_path: str) -> dict:
                 has_filter = element.find("intent-filter") is not None
                 explicit = element.get(_ANDROID_NS + "exported")
                 if explicit is not None:
-                    exported = _bool_attr(explicit) or False
+                    exported = manifest_flag(apk, explicit) or False
                     mode = "explicit"
                 elif tag == "provider":
                     exported = min_sdk < 17 or target_sdk < 17
@@ -352,8 +341,8 @@ def _manifest_extras(apk_path: str) -> dict:
                     "permissions": permissions,
                     "protected": bool(permissions),
                     "authorities": element.get(_ANDROID_NS + "authorities"),
-                    "grant_uri_permissions": _bool_attr(
-                        element.get(_ANDROID_NS + "grantUriPermissions")
+                    "grant_uri_permissions": manifest_flag(
+                        apk, element.get(_ANDROID_NS + "grantUriPermissions")
                     ) is True,
                 })
 
@@ -402,9 +391,9 @@ def _manifest_extras(apk_path: str) -> dict:
         nsc_note = "declared network security config was not found or could not be parsed"
     output = {
         "attrs": {
-            "debuggable": _bool_attr(attrs.get("debuggable")),
-            "allowBackup": _bool_attr(attrs.get("allowBackup")),
-            "usesCleartextTraffic": _bool_attr(attrs.get("usesCleartextTraffic")),
+            "debuggable": manifest_flag(apk, attrs.get("debuggable")),
+            "allowBackup": manifest_flag(apk, attrs.get("allowBackup")),
+            "usesCleartextTraffic": manifest_flag(apk, attrs.get("usesCleartextTraffic")),
             "networkSecurityConfig": str(raw_nsc) if raw_nsc else None,
             "fullBackupContent": attrs.get("fullBackupContent"),
             "dataExtractionRules": attrs.get("dataExtractionRules"),

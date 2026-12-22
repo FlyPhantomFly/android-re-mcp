@@ -90,7 +90,7 @@ def _elf_sections(data: bytes) -> list[dict] | None:
             end = strtab.find(b"\x00", name_off)
             name = "" if end == -1 else strtab[name_off:end].decode("latin-1")
             sh_type = int.from_bytes(data[base + 4:base + 8], "little")
-            if sh_type == 0:  # SHT_NULL
+            if sh_type in (0, 8):  # SHT_NULL; SHT_NOBITS (.bss) has a size but no bytes in the file
                 continue
             if is64:
                 flags = int.from_bytes(data[base + 8:base + 16], "little")
