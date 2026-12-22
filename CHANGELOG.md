@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- `check_tools` finds the frida-server file `frida_server_push` pushes (`frida-server-<ver>-android-<abi>[.xz]`); it looked for a bare `~/tools/frida-server`, which the push never takes.
 - `manifest_parse`, `vuln_sweep` and `apk_diff` resolve manifest flags given as a resource (`android:exported="@bool/…"`, `debuggable`, `allowBackup`, `usesCleartextTraffic`); they were read as false, so an exported or debuggable app could look closed.
 - `manifest_parse` and `vuln_sweep` read an APK whose SDK level is a preview codename instead of failing.
 - `apk_analyze_full` counts real apkleaks matches in `top_findings` (the package name and LinkFinder's paths were counted as secrets), and reports `framework: null` and `protection_tier: "unknown"` when apkid gave no output instead of claiming an unprotected native app.
@@ -19,6 +20,7 @@
 - `proxypin_call` accepts a ProxyPin tool whose schema gives a list of types (`["string", "null"]`); the argument check raised an exception.
 
 ### Changed
+- `check_tools` rows carry `optional`; a missing optional row (medusa, which no tool runs) no longer makes the status `degraded`, and `summary.missing_optional` counts them.
 - Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.
 
 ## [1.18.0] - 2026-12-21

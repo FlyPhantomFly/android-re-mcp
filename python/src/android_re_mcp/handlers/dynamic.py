@@ -45,6 +45,37 @@ def _tools_dir() -> Path:
     """Late-bound tools dir (1.10.0 froze it at import time, before the
     test fixtures' isolated HOME applied)."""
     return tools_dir()
+
+
+def find_frida_server(frida_version: Optional[str], android_abi: Optional[str] = None,
+                      hluda: bool = False) -> Optional[Path]:
+    """The local server binary frida_server_push would push, else None.
+
+    Looks in the tools dir, then /opt/frida, for the release file names
+    (frida-server-<ver>-android-<abi>[.xz], or hluda-server-* with *hluda*).
+    The version matches on dot-separated tokens, so 16.1.1 never matches
+    16.1.11; a version or ABI of None matches any (check_tools has no device).
+    """
+    version_re = (re.compile(rf"(?<![\d.]){re.escape(frida_version)}(?![\d.])")
+                  if frida_version else None)
+    for d in (_tools_dir(), Path("/opt/frida")):
+        if not d.is_dir():
+            continue
+        for f in sorted(d.iterdir()):
+            lower = f.name.lower()
+            if not f.is_file() or ("hluda" in lower) != hluda:
+                continue
+            if not hluda and "frida-server" not in lower:
+                continue
+            # "android-arm" also starts "android-arm64", and "android-x86" "android-x86_64"
+            if not re.search(rf"{android_abi or 'android-[a-z0-9_]+'}(?![A-Za-z0-9_])", f.name):
+                continue
+            if version_re is not None and not version_re.search(f.name):
+                continue
+            return f
+    return None
+
+
 _MAX_RANGE_MB = 1024
 _DEFAULT_DUMP_TOTAL_MB = 512
 _MAX_DUMP_TOTAL_MB = 4096
@@ -801,27 +832,7 @@ class DynamicHandler:
         # (hluda-server-* vs frida-server-*) — 1.10.0 pushed a stock server
         # with hluda: true. The version must match on dot-separated tokens:
         # a substring test made 16.1.1 match 16.1.11.
-        version_re = re.compile(rf"(?<![\d.]){re.escape(frida_version)}(?![\d.])")
-        search_dirs = [_tools_dir(), Path("/opt/frida")]
-        server_binary: Optional[Path] = None
-        for d in search_dirs:
-            if not d.exists():
-                continue
-            for f in d.iterdir():
-                lower = f.name.lower()
-                if not f.is_file():
-                    continue
-                if use_hluda and "hluda" not in lower:
-                    continue
-                if not use_hluda and "frida-server" not in lower:
-                    continue
-                # "android-arm" also starts "android-arm64", and "android-x86" "android-x86_64"
-                if not re.search(rf"{android_abi}(?![A-Za-z0-9_])", f.name) or not version_re.search(f.name):
-                    continue
-                server_binary = f
-                break
-            if server_binary:
-                break
+        server_binary = find_frida_server(frida_version, android_abi, hluda=use_hluda)
 
         if server_binary is None:
             if use_hluda:

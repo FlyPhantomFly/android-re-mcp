@@ -35,6 +35,7 @@ class ToolStatus:
     install_hint: str = ""
     used_by: Optional[list[str]] = None   # MCP tool names that invoke this entry
     java_version: Optional[str] = None    # JVM running a java_jar entry
+    optional: bool = False                # no tool needs it: missing does not degrade the status
 
     def to_dict(self) -> dict:
         return {
@@ -47,6 +48,7 @@ class ToolStatus:
             "install_hint": self.install_hint,
             "used_by": self.used_by or [],
             "java_version": self.java_version,
+            "optional": self.optional,
         }
 
 
@@ -294,6 +296,12 @@ def _check_hermes_decoder() -> ToolStatus:
         install_hint="install hermes-decomp (https://github.com/SymbioticSec/hermes-decomp) or "
                      "pip install hermes-dec (installs hbc-decompiler) into the server's environment",
     )
+
+
+def _optional(row: ToolStatus) -> ToolStatus:
+    """Mark a row no MCP tool needs: its absence does not degrade check_tools."""
+    row.optional = True
+    return row
 
 
 def _check_medusa(used_by: Optional[list[str]] = None, probe: bool = True) -> ToolStatus:
@@ -554,7 +562,7 @@ def check_all_tools(read_only: bool = False) -> dict:
     Return shape:
     {
         "status": "ok" | "degraded" | "error",
-        "summary": {"total": N, "available": N, "missing": N},
+        "summary": {"total": N, "available": N, "missing": N, "missing_optional": N},
         "tools": { "<name>": { ToolStatus dict } }
     }
     """
@@ -620,7 +628,10 @@ def _check_all_tools(read_only: bool) -> dict:
         except Exception:  # noqa: BLE001
             pass
 
-    frida_server_paths = [str(tools_dir / "frida-server")]
+    from android_re_mcp.handlers.dynamic import find_frida_server
+
+    # the file frida_server_push would push (any ABI: there is no device here)
+    frida_server = find_frida_server(frida_version)
     frida_gadget_paths = list(tools_dir.glob("gadgets/frida-gadget-*.so")) if tools_dir.exists() else []
 
     checks: list[ToolStatus] = [
@@ -692,10 +703,16 @@ def _check_all_tools(read_only: bool) -> dict:
                       used_by=["objection_run"]),
 
         # ── Device binaries on device (optional — need to be pushed) ──────
-        _check_file(
-            "frida-server (host binary)",
-            frida_server_paths,
-            hint=f"Extract matching frida-server-{frida_version or '<ver>'} into ~/tools/",
+        ToolStatus(
+            name="frida-server (host binary)",
+            kind="binary",
+            available=frida_server is not None,
+            path=str(frida_server) if frida_server else None,
+            error=None if frida_server else (
+                f"No frida-server-{frida_version or '<ver>'}-android-<abi>[.xz] in {tools_dir}/ or /opt/frida/"),
+            install_hint=(f"Save frida-server-{frida_version or '<ver>'}-android-<abi>.xz from "
+                          "https://github.com/frida/frida/releases into ~/tools/ (frida_server_push "
+                          "decompresses it)"),
             used_by=["frida_server_push", "frida_spawn_hluda"],
         ),
         ToolStatus(
@@ -786,7 +803,7 @@ def _check_all_tools(read_only: bool) -> dict:
         ),
 
         # ── Dynamic frameworks (optional) ─────────────────────────────────
-        _check_medusa(),
+        _optional(_check_medusa()),  # no tool runs it
 
         # ── MCP SDK ────────────────────────────────────────────────────────
         _check_python_module("mcp", hint="pip install 'mcp>=1.30,<2'"),
@@ -814,15 +831,20 @@ def _check_all_tools(read_only: bool) -> dict:
             used_by=["apk_sign", "apk_rebuild_sign", "inject_gadget", "frida_*", "proxypin_*"],
         ))
 
-    tools_dict = {s.name: s.to_dict() for s in checks}
+    return _rollup(checks)
+
+
+def _rollup(checks: list[ToolStatus]) -> dict:
+    """The check_tools answer for these rows; a missing optional row is listed but does not degrade it."""
     available = sum(1 for s in checks if s.available)
     missing = len(checks) - available
-    overall = "ok" if missing == 0 else ("degraded" if available > 0 else "error")
-
+    missing_required = sum(1 for s in checks if not s.available and not s.optional)
+    overall = "ok" if missing_required == 0 else ("degraded" if available > 0 else "error")
     return {
         "status": overall,
-        "summary": {"total": len(checks), "available": available, "missing": missing},
-        "tools": tools_dict,
+        "summary": {"total": len(checks), "available": available, "missing": missing,
+                    "missing_optional": missing - missing_required},
+        "tools": {s.name: s.to_dict() for s in checks},
     }
 
 

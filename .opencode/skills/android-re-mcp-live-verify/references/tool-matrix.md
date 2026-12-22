@@ -50,7 +50,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `adb_transport` | `{"action":"mdns"}` | `ok`; a no-op while a device is attached (do not run `to_wifi` without the user's say-so: it drops USB) |
 | `scrcpy_screenshot` | `{"output_path":".../screen.png"}` | `ok`, PNG exists |
 | `scrcpy_start` | `{"no_display":true,"max_fps":1}` | starts a process; stop it yourself |
-| `check_tools` | `{}` | inventory; `degraded` only for optional/absent entries |
+| `check_tools` | `{}` | inventory; `degraded` when a row a tool needs is missing, never for an `optional` row |
 | `install_tool` | `{"tool_name":"smali"}` | refused by default (off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1`) |
 | `memory_write` / `memory_read` | a package name + text | `ok`; bytes_written is UTF-8 |
 | `objection_run` | `{"package":"<pkg>","command":"env"}` with `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` on a stealth-only device | `ok` when the endpoint is reachable; a jailed-device failure carries the endpoint remedy |
