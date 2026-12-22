@@ -82,3 +82,65 @@ def test_shell_prune_survives_a_job_pruned_by_another_reader():
     handler._shell_jobs = jobs
     handler._shell_prune_finished()  # raised KeyError
     assert len(jobs) <= DeviceHandler._SHELL_MAX_FINISHED
+
+
+# ── 7: newlines survive the resident dump and keep one report line ───────────
+
+def test_the_service_writes_newlines_as_character_references():
+    from pathlib import Path
+
+    source = (Path(__file__).parents[1] / "src/android_re_mcp/assets/UiDumpService.java").read_text()
+    body = source[source.index("private static String attr("):]
+    for ref in ("&#10;", "&#13;", "&#9;"):
+        assert ref in body
+    assert "case '\\uFFFF'" in body
+
+
+def test_a_text_with_a_newline_keeps_one_report_line(monkeypatch):
+    from android_re_mcp.handlers import device as dev
+
+    xml = ("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<hierarchy rotation=\"0\" windows=\"1\">"
+           "<window id=\"1\" type=\"APPLICATION\" pkg=\"com.x\" title=\"\" layer=\"0\" active=\"true\" focused=\"true\">\n"
+           "<node index=\"0\" text=\"Line one&#10;Line two\" class=\"android.widget.TextView\" package=\"com.x\" "
+           "content-desc=\"\" clickable=\"true\" bounds=\"[0,0][100,50]\"/>\n</window>\n</hierarchy>\n")
+    parsed, tree = dev._parse_ui_xml(dev._ui_xml_text(xml), "adb_ui_dump")
+    assert parsed["elements"][0]["text"] == "Line one\nLine two"
+    parsed["_tree"] = tree
+    handler = dev.DeviceHandler()
+    monkeypatch.setattr(handler, "_dump_ui", lambda serial, tool: parsed)
+    monkeypatch.setattr(handler, "_screen_info", lambda serial: "")
+    report = handler.adb_ui_dump({})["output"]["report"]
+    line = next(line for line in report.splitlines() if "Line one" in line)
+    assert '"Line one\\nLine two"' in line
+
+
+def test_the_service_attr_round_trips_through_the_dump_parser(tmp_path):
+    """Compile UiDumpService.attr() as it is in the source and parse what it writes."""
+    import re
+    import subprocess
+    from pathlib import Path
+
+    import pytest
+
+    from android_re_mcp.clitools import find_cli
+    from android_re_mcp.handlers import device as dev
+
+    javac, java = find_cli("javac"), find_cli("java")
+    if not javac or not java:
+        pytest.skip("needs a JDK")
+    source = (Path(__file__).parents[1] / "src/android_re_mcp/assets/UiDumpService.java").read_text()
+    method = re.search(r"    private static String attr\(String value\) \{.*?\n    \}\n", source, re.S).group(0)
+    (tmp_path / "Attr.java").write_text(
+        "public class Attr {\n" + method +
+        "    public static void main(String[] a) throws Exception {\n"
+        "        String text = \"Line one\\nLine two\\r\\tend\\uFFFF\\u0001\";\n"
+        "        String xml = \"<?xml version='1.0' encoding='UTF-8' ?><hierarchy rotation=\\\"0\\\">\"\n"
+        "            + \"<node index=\\\"0\\\" text=\\\"\" + attr(text) + \"\\\" class=\\\"android.widget.TextView\\\" \"\n"
+        "            + \"package=\\\"com.x\\\" content-desc=\\\"\\\" bounds=\\\"[0,0][10,10]\\\"/></hierarchy>\";\n"
+        "        java.nio.file.Files.write(java.nio.file.Paths.get(a[0]), xml.getBytes(\"UTF-8\"));\n"
+        "    }\n}\n")
+    subprocess.run([javac, "-d", str(tmp_path), str(tmp_path / "Attr.java")], check=True, capture_output=True)
+    subprocess.run([java, "-cp", str(tmp_path), "Attr", str(tmp_path / "out.xml")], check=True, capture_output=True)
+    xml = (tmp_path / "out.xml").read_text(encoding="utf-8")
+    parsed, _tree = dev._parse_ui_xml(dev._ui_xml_text(xml), "adb_ui_dump")
+    assert parsed["elements"][0]["text"] == "Line one\nLine two\r\tend\ufffd "

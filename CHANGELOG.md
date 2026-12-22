@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- The resident UI service keeps newlines and tabs in node text as character references, and replaces U+FFFE/U+FFFF, which made the whole dump unparseable; the compact `adb_ui_dump` report shows a newline as `\n` so each element stays on one line.
 - Background shell jobs are listed, added and pruned under one lock; two jobs ending at once could make pruning raise `KeyError` in a reader thread.
 - `ui_key` refuses a numeric keycode outside Android's 1-341 instead of sending it; `input keyevent` exits 0 and does nothing for one.
 - `check_tools` finds the frida-server file `frida_server_push` pushes (`frida-server-<ver>-android-<abi>[.xz]`); it looked for a bare `~/tools/frida-server`, which the push never takes.

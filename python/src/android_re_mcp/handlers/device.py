@@ -697,7 +697,11 @@ _SCREEN_INFO_TTL = 300.0
 
 
 def _report_label(value: str, cap: int = 100) -> str:
-    """A quoted report label, cut at *cap* characters (100 by default)."""
+    """A quoted report label, cut at *cap* characters (100 by default).
+
+    A newline in the text shows as \\n, so each element keeps one report line.
+    """
+    value = value.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "\\n")
     if len(value) > cap:
         value = value[:cap] + "...truncated"
     return f'"{value}"'

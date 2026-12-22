@@ -725,8 +725,16 @@ public final class UiDumpService {
                 case '>': out.append("&gt;"); break;
                 case '"': out.append("&quot;"); break;
                 case '\'': out.append("&apos;"); break;
+                // A parser turns a literal newline or tab in an attribute into a
+                // space; a character reference keeps it (one-shot dumps keep them too).
+                case '\n': out.append("&#10;"); break;
+                case '\r': out.append("&#13;"); break;
+                case '\t': out.append("&#9;"); break;
+                // XML 1.0 has no U+FFFE or U+FFFF: one would fail the whole dump.
+                case '\uFFFE':
+                case '\uFFFF': out.append('\uFFFD'); break;
                 default:
-                    if (c < 0x20 && c != '\t') {
+                    if (c < 0x20) {
                         out.append(' ');
                     } else {
                         out.append(c);
