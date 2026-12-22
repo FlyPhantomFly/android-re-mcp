@@ -14,6 +14,7 @@ node_modules/
 !python/tests/fixtures/notesdemo_split.apks
 !python/tests/fixtures/jni_fixture.dex
 !python/tests/fixtures/libjni_fixture.so
+!python/tests/fixtures/libjni_addend.so
 
 # apktool / decompiled output folders
 *_decompiled/

@@ -6,6 +6,8 @@
 #   python/tests/fixtures/libjni_fixture.so — an arm64 shared library with
 #       JNI-shaped exports and a static JNINativeMethod table in
 #       .data.rel.ro (NDK aarch64 clang)
+#   python/tests/fixtures/libjni_addend.so — an arm64 shared library whose
+#       table pointers are R_AARCH64_ABS64 relocations with an addend
 #
 # Both artifacts are committed so the tests run hermetically in CI (no SDK,
 # no NDK). They are our own fixtures — hence the explicit .gitignore
@@ -35,6 +37,7 @@ mv "$HERE/classes.dex" "$HERE/jni_fixture.dex"
 
 # ── arm64 JNI library ─────────────────────────────────────────────────────
 "$CC" -shared -O2 -o "$HERE/libjni_fixture.so" "$HERE/jni-src/jni_lib.c"
+"$CC" -shared -O2 -o "$HERE/libjni_addend.so" "$HERE/jni-src/jni_addend.c"
 
 echo "built $(ls -l "$HERE/jni_fixture.dex" | awk '{print $5}') bytes dex, " \
      "$(ls -l "$HERE/libjni_fixture.so" | awk '{print $5}') bytes .so"

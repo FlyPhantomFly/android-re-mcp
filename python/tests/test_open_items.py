@@ -291,3 +291,21 @@ def test_findings_report_the_evidence_the_cap_left_out():
     upd = FindingsHandler().findings_update({"package": "com.example.cap", "finding_id": first["finding_id"],
                                              "evidence": entries(40, 2) + entries(0, 1)})["output"]
     assert upd["evidence_dropped"] == 2
+
+
+# ── 16: a symbol relocation's addend is part of the pointer ──────────────────
+
+def test_jni_table_pointers_from_abs64_relocations_keep_their_addend():
+    """libjni_addend.so (build_jni_fixture.sh, NDK 27.2 aarch64 clang): readelf -r shows
+    R_AARCH64_ABS64 exported_names + 4, exported_sigs + 2 and addend_fn + 0 for the one table row."""
+    from pathlib import Path
+
+    import pytest
+
+    pytest.importorskip("elftools")
+    from android_re_mcp.handlers import jni
+
+    rows, unknowns = jni._jni_tables(Path(__file__).parent / "fixtures" / "libjni_addend.so")
+    assert unknowns == []
+    assert [(r["name"], r["descriptor"], r["fn_address"], r["fn_executable"]) for r in rows] == [
+        ("addendName", "(I)V", 0x16e8, True)]

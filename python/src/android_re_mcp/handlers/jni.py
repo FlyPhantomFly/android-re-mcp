@@ -470,11 +470,20 @@ def _jni_tables(so_path: Path) -> tuple[list[dict[str, Any]], list[str]]:
                             value = struct.unpack(word_fmt, blob)[0] if blob and len(blob) == word else None
                             relocs[offset] = (value, "relative")
                     elif rtype in absolute:
+                        # S + A: a pointer into an exported array carries its offset in the
+                        # addend (RELA) or in the relocated word (REL)
                         sym_idx = rel["r_info_sym"]
                         value = None
                         if symtab is not None and sym_idx:
                             sym = symtab.get_symbol(sym_idx)
-                            value = sym["st_value"] or None
+                            if sym["st_value"]:  # 0: an undefined (imported) symbol, unknown here
+                                if has_addend:
+                                    addend = rel.entry["r_addend"]
+                                else:
+                                    blob = read_at(offset, word)
+                                    addend = (struct.unpack(word_fmt, blob)[0]
+                                              if blob and len(blob) == word else 0)
+                                value = (sym["st_value"] + addend) & ((1 << (8 * word)) - 1)
                         relocs[offset] = (value, "symbol")
                     elif any(lo <= offset < hi for lo, hi in scanned_ranges):
                         unsupported_relocs[rtype] = unsupported_relocs.get(rtype, 0) + 1
