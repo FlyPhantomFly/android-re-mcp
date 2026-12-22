@@ -37,6 +37,7 @@
 - `adb_shell_output` pages past a multi-byte character split at the end of the kept head (past 512 KiB of output); the cursor stopped there and every later read came back empty.
 - `apk_scan_secrets` answers with an error for a file apkleaks cannot open; apkleaks exits 0 and prints "Done with nothing", which read as a clean scan.
 - `proxypin_call` accepts a ProxyPin tool whose schema gives a list of types (`["string", "null"]`); the argument check raised an exception.
+- `mitm_install_ca` with `reboot` keeps its own error when a boot_id read hangs; only the `getprop` poll was guarded, so a stalled read ended as a generic `tool_exception`.
 
 ### Changed
 - CI runs the docs-sync check with `--strict-review`, so review items fail the build as they do locally.

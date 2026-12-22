@@ -270,6 +270,44 @@ def test_reboot_boot_poll_survives_a_hung_adb_shell(env, fake_device, fake_opens
     assert out["output"]["reboot_required"] is True
 
 
+def test_reboot_boot_poll_survives_a_hung_boot_id_read(env, fake_device, fake_openssl, monkeypatch):
+    """The boot_id read after a successful getprop could hang too; it used
+    to escape as a raw TimeoutExpired."""
+    import subprocess as _sp
+
+    dev = fake_device()
+
+    def adb(*args, serial=None, timeout=None):
+        joined = " ".join(args)
+        if dev.boot_id == "boot-2" and "cat /proc/sys/kernel/random/boot_id" in joined:
+            raise _sp.TimeoutExpired(cmd=["adb", "shell"], timeout=timeout or 30)
+        return dev(*args, serial=serial, timeout=timeout)
+
+    monkeypatch.setattr(device_mod, "_adb", adb)
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(env), "reboot": True})
+    assert out["status"] == "error", out
+    assert "did not finish booting" in out["error"], out
+    assert out["output"]["reboot_required"] is True
+
+
+def test_reboot_survives_a_hung_boot_id_read_before_the_reboot(env, fake_device, fake_openssl, monkeypatch):
+    """Without the old boot_id the poll still waits for boot_completed."""
+    import subprocess as _sp
+
+    dev = fake_device()
+
+    def adb(*args, serial=None, timeout=None):
+        joined = " ".join(args)
+        if dev.boot_id == "boot-1" and "cat /proc/sys/kernel/random/boot_id" in joined:
+            raise _sp.TimeoutExpired(cmd=["adb", "shell"], timeout=timeout or 30)
+        return dev(*args, serial=serial, timeout=timeout)
+
+    monkeypatch.setattr(device_mod, "_adb", adb)
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(env), "reboot": True})
+    assert out["status"] == "ok", out
+    assert out["output"]["rebooted"] is True
+
+
 def test_combined_certificate_and_private_key_is_refused(env, fake_device, fake_openssl):
     combined = env.with_name("combined.pem")
     combined.write_bytes(CERT_PEM + b"-----BEGIN PRIVATE KEY-----\nsecret\n"

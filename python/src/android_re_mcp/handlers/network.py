@@ -52,6 +52,17 @@ def _missing(tool: str) -> dict:
     }
 
 
+def _boot_id(serial: Optional[str]) -> Optional[str]:
+    """The device's boot_id, or None when adb hangs past its timeout."""
+    from android_re_mcp.handlers.device import _adb
+
+    try:
+        done = _adb("shell", "cat /proc/sys/kernel/random/boot_id", serial=serial, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    return (done.stdout or "").strip()
+
+
 def _read_ca_pem(pem: Path) -> tuple[bytes, str]:
     """Read a CA certificate PEM the way mitm_install_ca and traffic_diagnose
     both need it: a regular file under 1 MiB, certificate only. Returns
@@ -535,8 +546,7 @@ class NetworkHandler:
 
         rebooted = False
         if args.get("reboot"):
-            boot_before = (_adb("shell", "cat /proc/sys/kernel/random/boot_id",
-                                serial=serial, timeout=30).stdout or "").strip()
+            boot_before = _boot_id(serial)
             rb = _adb("reboot", serial=serial, timeout=30)
             if rb.returncode != 0:
                 detail = (rb.stderr or rb.stdout or "").strip()[:160]
@@ -563,8 +573,9 @@ class NetworkHandler:
                     # a wedged device makes `adb shell` hang past its own
                     # timeout; count the poll and keep the honest failure path
                     continue
-                boot_after = (_adb("shell", "cat /proc/sys/kernel/random/boot_id",
-                                   serial=serial, timeout=30).stdout or "").strip()
+                boot_after = _boot_id(serial)
+                if boot_after is None:
+                    continue
                 # adb reboot returns before the old system goes down; a boot_id
                 # change is the proof this is the new boot, not stale state.
                 if ((boot.stdout or "").strip() == "1"
