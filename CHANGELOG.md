@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- A one-shot UI dump marks an enabled EditText (and its AutoComplete kin) `editable`; uiautomator's one-shot dumper writes no editable attribute, so only the resident service reported it.
 - `tappable` (ui_tap_selector dry runs, the hit-test note on taps) counts windows drawn above the node's own in a resident dump, so a button under a dialog window is no longer reported tappable.
 - Starting the resident UI service removes the forwards to its device port that a server killed with SIGKILL left behind.
 - The resident UI service keeps newlines and tabs in node text as character references, and replaces U+FFFE/U+FFFF, which made the whole dump unparseable; the compact `adb_ui_dump` report shows a newline as `\n` so each element stays on one line.

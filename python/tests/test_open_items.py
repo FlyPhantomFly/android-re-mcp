@@ -184,3 +184,40 @@ def test_ui_tap_selector_dry_run_reports_a_button_under_a_dialog(monkeypatch):
     out = handler.ui_tap_selector({"text": "Buy", "dry_run": True})
     assert out["status"] == "ok"
     assert [m["tappable"] for m in out["output"]["matches"]] == [False]
+
+
+# ── 9: the one-shot dump reports an EditText as editable ─────────────────────
+
+# A node line from a real one-shot `uiautomator dump` on f982678d (Android 16), with only the
+# class (and text) changed: the one-shot dumper writes no editable attribute.
+_ONE_SHOT_NODE = ('<node index="0" text="{text}" resource-id="android:id/button1" class="{cls}" '
+                  'package="com.oplus.ota" content-desc="" checkable="false" checked="false" clickable="true" '
+                  'enabled="{enabled}" focusable="true" focused="false" scrollable="false" long-clickable="false" '
+                  'password="false" selected="false" bounds="[140,2324][1100,2478]" drawing-order="1" hint="" />')
+
+
+def _one_shot(**node):
+    from android_re_mcp.handlers import device as dev
+
+    xml = ("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">"
+           + _ONE_SHOT_NODE.format(**node) + "</hierarchy>")
+    parsed, _tree = dev._parse_ui_xml(dev._ui_xml_text(xml), "adb_ui_dump")
+    return parsed["elements"][0]
+
+
+def test_a_one_shot_edittext_is_editable():
+    assert _one_shot(text="Search", cls="android.widget.EditText", enabled="true").get("editable") == "true"
+    assert _one_shot(text="q", cls="android.widget.AutoCompleteTextView", enabled="true").get("editable") == "true"
+    # a disabled field, and a button, are not
+    assert "editable" not in _one_shot(text="Search", cls="android.widget.EditText", enabled="false")
+    assert "editable" not in _one_shot(text="Later", cls="android.widget.Button", enabled="true")
+
+
+def test_the_resident_editable_attribute_still_wins():
+    from android_re_mcp.handlers import device as dev
+
+    xml = ("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?><hierarchy rotation=\"0\">"
+           '<node index="0" text="read only" class="android.widget.EditText" package="com.x" content-desc="" '
+           'clickable="true" enabled="true" editable="false" bounds="[0,0][10,10]"/></hierarchy>')
+    parsed, _tree = dev._parse_ui_xml(dev._ui_xml_text(xml), "adb_ui_dump")
+    assert "editable" not in parsed["elements"][0]

@@ -27,6 +27,16 @@ INTERACTIVE_CLASSES = frozenset({
     "android.widget.SeekBar",
 })
 
+# Text fields by the class name accessibility reports (AppCompat and Material
+# fields report android.widget.EditText). A one-shot `uiautomator dump` has no
+# editable attribute, so an enabled node of one of these classes counts as editable.
+EDIT_TEXT_CLASSES = frozenset({
+    "android.widget.EditText",
+    "android.widget.AutoCompleteTextView",
+    "android.widget.MultiAutoCompleteTextView",
+    "android.inputmethodservice.ExtractEditText",
+})
+
 # The standard uiautomator attribute set, plus the attributes the resident
 # service may add (editable, hint) and tolerate (Naf, stale). The flat
 # element list keeps string values.
@@ -252,6 +262,8 @@ def build_nodes(node_el, parent: Optional[UiNode], window: Optional[dict],
         # uiautomator always emits enabled; a one-shot dump without it means
         # the attribute was lost — treat as enabled, never silently disabled.
         node.enabled = True
+    if "editable" not in attrs and node.enabled and node.cls in EDIT_TEXT_CLASSES:
+        node.editable = True
     if parent is not None:
         parent.children.append(node)
     out.append(node)
