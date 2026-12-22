@@ -349,3 +349,6 @@ KEYCODE_NAMES = frozenset({
     "KEYCODE_ZOOM_IN",
     "KEYCODE_ZOOM_OUT",
 })
+
+# The highest KeyEvent code in the same jar (KEYCODE_CONTEXTUAL_QUERY); 0 is KEYCODE_UNKNOWN.
+KEYCODE_MAX = 341

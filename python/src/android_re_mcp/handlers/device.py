@@ -39,7 +39,7 @@ from android_re_mcp.guard import (
     HBC_MODULES_PATTERN, UI_COORD_MAX, UI_KEYCODE_PATTERN, control_char_report,
     is_mdns_address as guard_is_mdns_address, ui_key_name,
 )
-from android_re_mcp.keycodes import KEYCODE_NAMES
+from android_re_mcp.keycodes import KEYCODE_MAX, KEYCODE_NAMES
 from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers import uitree
 from android_re_mcp.handlers.caps import output_cap
@@ -471,7 +471,10 @@ def _normalize_keycode(value) -> tuple[Optional[str], Optional[str]]:
     if not _KEYCODE_RE.fullmatch(value):
         return None, "'key' must be KEYCODE_HOME, a bare key name like HOME, or a numeric keycode"
     if value.isdigit():
-        return value, None
+        # `input keyevent` exits 0 and does nothing for a code no KeyEvent constant has
+        if not 1 <= int(value) <= KEYCODE_MAX:
+            return None, f"'key' {value} is not an Android keycode (1-{KEYCODE_MAX})"
+        return str(int(value)), None
     name = ui_key_name(value)
     if name not in KEYCODE_NAMES:
         # `input keyevent` exits 0 and does nothing for a name it does not know

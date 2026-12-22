@@ -46,3 +46,17 @@ def test_a_missing_optional_row_does_not_degrade_check_tools():
 def test_medusa_is_the_optional_row():
     rows = check_tools.check_all_tools(read_only=True)["tools"]
     assert [name for name, row in rows.items() if row["optional"]] == ["medusa"]
+
+
+# ── 5: ui_key refuses a numeric code no KeyEvent constant has ────────────────
+
+def test_ui_key_refuses_a_numeric_code_android_does_not_have():
+    from android_re_mcp.handlers.device import DeviceHandler, _normalize_keycode
+
+    assert _normalize_keycode("66") == ("66", None)
+    assert _normalize_keycode("341") == ("341", None)  # KEYCODE_CONTEXTUAL_QUERY, the last in android-37.2
+    for bad in ("0", "342", "99999"):
+        key, error = _normalize_keycode(bad)
+        assert key is None and "1-341" in error, bad
+    out = DeviceHandler().ui_key({"key": "342"})
+    assert out["status"] == "error" and out["reason"] == "invalid_argument"
