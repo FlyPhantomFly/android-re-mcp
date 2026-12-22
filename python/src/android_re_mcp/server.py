@@ -4445,6 +4445,7 @@ def create_server() -> Server:
     atexit.register(device.shutdown_ui_services)
     atexit.register(device.shutdown_shell_jobs)
     network = NetworkHandler()
+    atexit.register(network.shutdown)
     proxypin = ProxyPinHandler()
     signing = SigningHandler()
     memory = MemoryHandler()

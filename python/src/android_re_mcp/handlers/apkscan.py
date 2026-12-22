@@ -20,6 +20,8 @@ from __future__ import annotations
 import copy
 import os
 import re
+import struct
+import shutil
 import zipfile
 from pathlib import Path
 
@@ -106,6 +108,37 @@ def open_apk(path) -> ApkZip:
         return ApkZip(path)
     except NotImplementedError as exc:
         raise UnsupportedZip(str(exc)) from exc
+
+
+def clear_encryption_flags(src, dst) -> bool:
+    """Copy *src* to *dst* without its entries' encryption flags, for a reader that refuses them (Java's zip code).
+
+    False, and no copy, when no entry carries the flag or the file is not a readable zip. Only the flag bits
+    change, so a really encrypted entry still fails to decompress.
+    """
+    try:
+        with open_apk(src) as zf:
+            if not any(info.flag_bits & 0x1 for info in zf.infolist()):
+                return False
+            flag_offsets = [info.header_offset + 6 for info in zf.infolist() if info.flag_bits & 0x1]
+            position, count = zf.start_dir, len(zf.infolist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+    shutil.copyfile(src, dst)
+    with open(dst, "r+b") as fh:
+        for _ in range(count):
+            fh.seek(position)
+            record = fh.read(46)
+            if record[:4] != b"PK\x01\x02":
+                break
+            flag_offsets.append(position + 8)
+            position += 46 + sum(struct.unpack("<HHH", record[28:34]))
+        for offset in flag_offsets:
+            fh.seek(offset)
+            flags = fh.read(1)
+            fh.seek(offset)
+            fh.write(bytes([flags[0] & ~0x1]))
+    return True
 
 
 def read_entry_ex(

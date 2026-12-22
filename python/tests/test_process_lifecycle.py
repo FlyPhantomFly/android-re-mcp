@@ -161,6 +161,8 @@ def test_mitm_start_does_not_leak_the_stderr_handle(monkeypatch):
 
     monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
     monkeypatch.setattr(network_mod.time, "sleep", lambda seconds: None)
+    states = iter([False, True])  # free before the start, listening after it
+    monkeypatch.setattr(network_mod, "_host_port_open", lambda *a, **k: (next(states), ""))
     monkeypatch.setattr(network_mod.subprocess, "Popen", popen)
     out = NetworkHandler().mitm_start({"port": 8080})
     assert out["status"] == "ok"

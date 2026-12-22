@@ -40,6 +40,15 @@
 - `resource_xref` missed framework ids in smali, which are written without the leading zero.
 - `dex_patch`, `dex_swap`, `zip_update` and the native patchers overwrote their input without a `.bak` when the output path named it.
 - `flutter_version`, `apk_read_signature`, resource lookups and `jni_bindings` reported a corrupt entry as missing or above the size cap.
+- The dex tools read an APK with fake zip encryption through dexfile-cli, which refused it; the jar now gets a temporary copy without the flag.
+- `dex_swap` raised an exception for an unreadable APK, `hermes_decode` said such an APK has no bundle, and `apk_build_check` called a corrupt manifest too large.
+- The JWT pattern in `framework_strings` and `apk_diff` took quadratic time on a long run of `eyJ`, so a crafted file could hang the scan.
+- `mitm_start` answered `ok` when its port was taken, because mitmdump needs longer than the fixed one-second wait to fail; it now refuses a port in use (`port_in_use`) and waits until the proxy listens (`listening`).
+- `mitm_start` left a dead proxy and its capture path behind after a failed start, and the proxy kept running, holding its port, after the server exited; it now stops with the server.
+- `ssl_kill_switch` stayed attached to the app after a failed injection.
+- `adb_shell_output` could answer `exited` with `done` before the last output had been read, so the end of a short command went missing on a busy host.
+- Cancelling a UI tool just as it started `adb` could hang until everything `adb` had started exited; the whole process group is now killed.
+- `adb_logcat_start` during a running capture ignored a new `filter` or `serial` without saying so; it now names the active ones and warns.
 - `zip_update` and `dex_swap` failed with `password required` on APKs with fake zip encryption, which `zip_test` reports and `zip_extract` reads; both now read them as Android does.
 - `inject_gadget` replaced a `gadget_path` that does not exist with an auto-detected gadget, `apk_rebuild_sign` accepted a `smali_dir` that is not a folder, and `hermes_decode` fell back to the APK when `bundle_path` was wrong; each is now an error naming the path.
 - `android_api_extractor` reported Retrofit `@HTTP` annotations as the verb `HTTP` without their method and path.
@@ -51,6 +60,7 @@
 - 2026-12-21 on `f982678d` (Android 16, SELinux Enforcing), through an MCP stdio session with the released dexfile-cli 0.8.0: a two-dex test app showed `paid premium=false`, and after `dex_patch` with `apk_path` (a method and a class rename across dexes, `return-constant`, a static string), `dex_swap`, `apk_sign` and `adb_install` it showed `gold vip=true`. Limelight, with a method added, a class renamed and an edited `dex_disassemble` body put back, started and logged from the added method. Both apps were uninstalled afterwards.
 - dexfile-cli 0.8.0 was rebuilt from its tag and by its own CI with the pinned sha256, and the installer downloaded and verified the published jar.
 - 2026-12-21 on `f982678d` (Android 16, KernelSU, SELinux Enforcing, Frida 17.32.1): a spawned Settings ran the `rasp_bypass` root hooks, took a posted config and returned script errors through the bridge. `Java.registerClass` segfaults Settings on this phone, in the shipped `ssl_pinning_universal` bundle too, so the TrustManager replacement is not verified there.
+- 2026-12-21 last review before the merge: suite 2360 passed + 8 skipped; CI-like 2316 + 52 and jar 2342 + 26 with all 23 required nodes; tampered archives through every APK tool raised no exception; bad-input sweep 1383 calls, 0 escaped; ruff, schema (148, 0 drift) and docs-sync clean.
 
 ## [1.17.1] - 2026-12-21
 

@@ -37,6 +37,7 @@ from android_re_mcp.handlers.caps import cap_items, output_cap
 from android_re_mcp.handlers.apkops import ApkOpsHandler, _coerce_int
 from android_re_mcp import guard
 from android_re_mcp.handlers.apkscan import (
+    clear_encryption_flags,
     open_apk,
     _read_entry,
     entry_cap_mb,
@@ -210,6 +211,19 @@ class DexHandler:
         required = self._require(tool)
         if isinstance(required, dict):
             return required
+        source = cli_args[1] if len(cli_args) > 1 else ""
+        if zipfile.is_zipfile(source):
+            # Java's zip reader refuses the encryption flag packers fake; Android and open_apk ignore it
+            with tempfile.TemporaryDirectory(prefix="dex-in-", dir=data_dir()) as scratch:
+                plain = str(Path(scratch) / Path(source).name)
+                if clear_encryption_flags(source, plain):
+                    return self._run_jar(tool, required, [cli_args[0], plain, *cli_args[2:]],
+                                         shown=(plain, source))
+        return self._run_jar(tool, required, cli_args)
+
+    def _run_jar(self, tool: str, required: tuple[str, str], cli_args: list[str],
+                 shown: tuple[str, str] | None = None) -> dict:
+        """One jar call. *shown*: a path in the answer to replace, and the caller's own path for it."""
         jar, java = required
         env, cli_args, route_args_file = self._prepare_run(cli_args)
 
@@ -263,6 +277,8 @@ class DexHandler:
                 Path(args_file).unlink(missing_ok=True)
 
         stdout = proc.stdout.strip()
+        if shown:
+            stdout = stdout.replace(shown[0], json.dumps(shown[1], ensure_ascii=False)[1:-1])
         if proc.returncode == 0 and stdout and not stdout.startswith(("{", "[")):
             # a 1.10.0 'ok' whose result was an error dict: the CLI printed
             # something else — report it honestly instead
@@ -1146,7 +1162,10 @@ class DexHandler:
         if not dex_path or not Path(dex_path).is_file():
             return {"status": "error", "tool": "dex_swap", "error": f"dex_path '{dex_path}' not found"}
 
-        entry = args.get("entry_name") or self._find_dex_entry(apk_path, dex_path)
+        try:
+            entry = args.get("entry_name") or self._find_dex_entry(apk_path, dex_path)
+        except (zipfile.BadZipFile, OSError) as exc:
+            return {"status": "error", "tool": "dex_swap", "error": f"cannot read apk_path: {exc}"}
         if not entry:
             with zipfile.ZipFile(apk_path) as z:
                 dexes = sorted(n for n in z.namelist()

@@ -19,6 +19,8 @@ from android_re_mcp.handlers.network import NetworkHandler
 
 
 class FakeScript:
+    exports_sync = types.SimpleNamespace(run=lambda source: None)  # the Java bridge bundle's entry point
+
     def __init__(self, src):
         self.src = src
         self.loaded = False
@@ -236,11 +238,9 @@ def test_ssl_kill_switch_uses_the_endpoint_and_keeps_the_session(monkeypatch):
     remote = devices["remote"]
     monkeypatch.setenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", "127.0.0.1:27043")
 
-    class Rec:
-        pass
-
-    h = Rec()
-    NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
+    h = NetworkHandler()
+    out = h.ssl_kill_switch({"package": "com.example.app"})
+    assert out["status"] == "ok", out
     # the remote (endpoint) device was used — it spawned nothing, but its
     # attach was called; a kept reference exists on the handler
     assert getattr(h, "_frida_session", None) is not None, "no session reference kept"
@@ -266,11 +266,9 @@ def test_ssl_kill_switch_falls_back_to_pid(monkeypatch):
     remote.enumerate_applications = lambda: [_FakeApp("com.example.app", 4321)]
     remote.enumerate_processes = lambda: []
 
-    class Rec:
-        pass
-
-    h = Rec()
-    NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
+    h = NetworkHandler()
+    out = h.ssl_kill_switch({"package": "com.example.app"})
+    assert out["status"] == "ok", out
     assert getattr(h, "_frida_session", None) is not None, "no session after pid fallback"
     assert calls == ["com.example.app", "pid:4321"], calls
 
@@ -312,10 +310,7 @@ def test_ssl_kill_switch_console_lines_land_in_messages(monkeypatch):
     monkeypatch.setattr(dyn, "_get_frida_device", lambda timeout=10: device)
     monkeypatch.setattr(dyn, "attach_with_pid_fallback", lambda dev, pkg: session)
 
-    class Rec:
-        pass
-
-    h = Rec()
+    h = NetworkHandler()
     out = NetworkHandler.ssl_kill_switch(h, {"package": "com.example.app"})
     assert out["status"] == "ok"
     assert any("[SSL-KS] TrustManager replaced" in m for m in out["output"]["messages"]), (
@@ -358,10 +353,7 @@ def test_ssl_kill_switch_note_is_native_only_when_java_bridge_is_absent(monkeypa
     monkeypatch.setattr(dyn, "_get_frida_device", lambda timeout=10: device)
     monkeypatch.setattr(dyn, "attach_with_pid_fallback", lambda dev, pkg: session)
 
-    class Rec:
-        pass
-
-    out = NetworkHandler.ssl_kill_switch(Rec(), {"package": "com.example.app"})
+    out = NetworkHandler.ssl_kill_switch(NetworkHandler(), {"package": "com.example.app"})
     assert "Native-layer" in out["output"]["note"], out
     assert "no Java-layer pinning to hook" in out["output"]["note"]
 

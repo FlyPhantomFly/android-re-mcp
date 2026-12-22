@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from android_re_mcp.clitools import find_cli
+from android_re_mcp.handlers.apkscan import open_apk
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.handlers.zipstruct import apkeditor_markers
 from android_re_mcp.paths import scratch_dir
@@ -231,18 +232,18 @@ class ApkEditorHandler:
         names: list[str] = []
         try:
             if source.is_file():
-                with zipfile.ZipFile(source) as z:
+                with open_apk(source) as z:
                     members = [i for i in z.infolist()
                                if i.filename.lower().endswith(".apk")]
                     for info in members:
                         # Stream the member; a 64 MiB read cap truncated the
                         # EOCD and mislabelled ordinary modern base APKs as
                         # "not a readable zip".
-                        with z.open(info) as fh, zipfile.ZipFile(fh) as module:
+                        with z.open(info) as fh, open_apk(fh) as module:
                             names.extend(module.namelist())
             else:
                 for path in sorted(source.glob("*.apk")):
-                    with zipfile.ZipFile(path) as module:
+                    with open_apk(path) as module:
                         names.extend(module.namelist())
         except (zipfile.BadZipFile, OSError):
             return None
@@ -253,7 +254,7 @@ class ApkEditorHandler:
         splits: list[dict[str, Any]] = []
         try:
             if source.is_file():
-                with zipfile.ZipFile(source) as z:
+                with open_apk(source) as z:
                     members = [i for i in z.infolist()
                                if i.filename.lower().endswith(".apk")]
                     for info in members:
@@ -264,7 +265,7 @@ class ApkEditorHandler:
                         })
             else:
                 for path in sorted(source.glob("*.apk")):
-                    with zipfile.ZipFile(path) as z:
+                    with open_apk(path) as z:
                         splits.append({
                             "name": path.name, "size": path.stat().st_size,
                             **self._module_stats_from_names(z.namelist()),
@@ -275,7 +276,7 @@ class ApkEditorHandler:
 
     def _module_stats(self, z: zipfile.ZipFile, info: zipfile.ZipInfo) -> dict:
         try:
-            with z.open(info) as fh, zipfile.ZipFile(fh) as module:
+            with z.open(info) as fh, open_apk(fh) as module:
                 return self._module_stats_from_names(module.namelist())
         except zipfile.BadZipFile:
             return {}
@@ -291,7 +292,7 @@ class ApkEditorHandler:
     def _inventory_output(self, output: Path) -> dict:
         stats: dict[str, Any] = {}
         try:
-            with zipfile.ZipFile(output) as z:
+            with open_apk(output) as z:
                 names = z.namelist()
                 dex = [(n, z.getinfo(n).file_size) for n in names
                        if n.startswith("classes") and n.endswith(".dex")]
@@ -327,7 +328,7 @@ class ApkEditorHandler:
             return None, {"aapt2": "failed"}, ["aapt2 could not run on the merged output"]
         if proc.returncode != 0:
             try:
-                with zipfile.ZipFile(output) as z:
+                with open_apk(output) as z:
                     readable = "AndroidManifest.xml" in z.namelist()
             except (zipfile.BadZipFile, OSError):
                 readable = False

@@ -64,7 +64,8 @@ _SECRET_PATTERNS: list[tuple[str, re.Pattern[str], str]] = [
     ("GitHub Token", re.compile(r"gh[pousr]_[A-Za-z0-9_]{36,}"), "CRITICAL"),
     (
         "JWT Token",
-        re.compile(r"eyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
+        # the header is bounded: a long run of "eyJ" without a dot took quadratic time
+        re.compile(r"eyJ[A-Za-z0-9_\-]{10,2048}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),
         "HIGH",
     ),
     ("PEM Private Key", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "CRITICAL"),

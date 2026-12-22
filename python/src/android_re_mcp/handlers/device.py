@@ -40,7 +40,7 @@ from android_re_mcp.guard import (
     is_mdns_address as guard_is_mdns_address, ui_key_name,
 )
 from android_re_mcp.keycodes import KEYCODE_NAMES
-from android_re_mcp.handlers.apkscan import _read_entry, entry_cap_mb, open_apk
+from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex, skip_reason_text
 from android_re_mcp.handlers import uitree
 from android_re_mcp.handlers.caps import output_cap
 from android_re_mcp.handlers.signing import is_fresh, snapshot_dir
@@ -836,17 +836,34 @@ def _adb_cmd(*args: str, serial: Optional[str] = None) -> list[str]:
     return cmd + list(args)
 
 
+def _kill_late_start(starting) -> None:
+    """Kill a process whose caller was cancelled while it was starting."""
+    if starting.cancelled() or starting.exception() is not None:
+        return
+    proc = starting.result()
+    _kill_process_group(proc)
+    _schedule_reap(proc)
+
+
 async def _adb_async(*args: str, serial: Optional[str] = None,
                      timeout: Optional[float] = _TIMEOUT) -> subprocess.CompletedProcess:
     """Async adb runner with process-group kill on timeout/cancellation."""
     cmd = _adb_cmd(*args, serial=serial)
-    proc = await asyncio.create_subprocess_exec(
+    starting = asyncio.ensure_future(asyncio.create_subprocess_exec(
         *cmd,
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,
-    )
+    ))
+    try:
+        proc = await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        # Cancelled inside the start, asyncio kills only adb itself and then waits for whatever
+        # else holds the pipes. Let the start finish, and kill the whole group.
+        starting.add_done_callback(_kill_late_start)
+        await asyncio.wait({starting}, timeout=1.0)
+        raise
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
@@ -988,6 +1005,8 @@ class DeviceHandler:
         self._logcat_queue: queue.Queue[str] = queue.Queue(maxsize=50_000)
         self._logcat_thread: Optional[threading.Thread] = None
         self._logcat_running = False
+        self._logcat_filter: Optional[str] = None
+        self._logcat_serial: Optional[str] = None
         self._sync_ui_lock = threading.RLock()
         self._ui_services: dict[str, dict] = {}
         # Per-serial result of the `cmd clipboard set` capability probe:
@@ -1061,6 +1080,7 @@ class DeviceHandler:
     _SHELL_RING_TOTAL = 1 * 1024 * 1024        # per-job ring buffer (head+tail)
     _SHELL_MAX_RUNNING = 8
     _SHELL_MAX_FINISHED = 8
+    _SHELL_DRAIN_S = 2.0
     _SHELL_POLL_INTERVAL = 0.1
 
     def _shell_read_cap_bytes(self) -> int:
@@ -1142,6 +1162,7 @@ class DeviceHandler:
             reader = threading.Thread(
                 target=self._shell_reader, args=(job,), daemon=True,
             )
+            job["reader"] = reader
             reader.start()
             watchdog = threading.Thread(
                 target=self._shell_watchdog, args=(job,), daemon=True,
@@ -1216,6 +1237,9 @@ class DeviceHandler:
         while True:
             code = proc.poll()
             if code is not None:
+                # "exited" tells the caller the output is complete, so the reader drains the pipe first.
+                # Bounded: a background child can hold the pipe open long after the command ended.
+                job["reader"].join(timeout=self._SHELL_DRAIN_S)
                 with job["lock"]:
                     if job["state"] == "running":
                         job["state"] = "exited"
@@ -1844,9 +1868,15 @@ class DeviceHandler:
         if not _check_adb():
             return _missing_adb()
         if self._logcat_running:
-            return {"status": "ok", "tool": "adb", "output": {"message": "logcat already running"}}
+            output = {"message": "logcat already running", "filter": self._logcat_filter,
+                      "serial": self._logcat_serial}
+            if (args.get("filter") or self._logcat_filter) != self._logcat_filter \
+                    or (args.get("serial") or self._logcat_serial) != self._logcat_serial:
+                output["warning"] = ("the running capture keeps its own filter and device; "
+                                     "adb_logcat_stop first to change them")
+            return {"status": "ok", "tool": "adb", "output": output}
 
-        filter_str = args.get("filter", "*:V")
+        filter_str = args.get("filter") or "*:V"
         serial = args.get("serial")
 
         cmd = [_adb_bin()]
@@ -1877,6 +1907,7 @@ class DeviceHandler:
                         "error": f"adb logcat exited during startup (rc {proc.returncode}): {tail}"}
 
             self._logcat_proc = proc
+            self._logcat_filter, self._logcat_serial = filter_str, serial
             self._logcat_running = True
             self._logcat_queue = queue.Queue(maxsize=50_000)
 
@@ -2040,7 +2071,10 @@ class DeviceHandler:
         if bundle_path_arg:
             bundle_file = Path(bundle_path_arg)
         elif apk_path and Path(apk_path).exists():
-            bundle_file = self._extract_hermes_bundle(Path(apk_path))
+            try:
+                bundle_file = self._extract_hermes_bundle(Path(apk_path))
+            except ValueError as exc:
+                return {"status": "error", "tool": "hermes_decode", "error": str(exc)}
             if bundle_file is None:
                 return {
                     "status": "error",
@@ -2268,7 +2302,11 @@ class DeviceHandler:
         return "unknown", None
 
     def _extract_hermes_bundle(self, apk_path: Path) -> Optional[Path]:
-        """Extract the Hermes .bundle file from an APK into a private scratch folder."""
+        """Extract the Hermes .bundle file from an APK into a private scratch folder.
+
+        None when the APK has no bundle; ValueError when the APK or its bundle cannot be read.
+        """
+        unread = ""
         bundle_candidates = [
             "assets/index.android.bundle",
             "assets/index.bundle",
@@ -2281,8 +2319,9 @@ class DeviceHandler:
                 # Explicit candidates first
                 for candidate in bundle_candidates:
                     if candidate in names:
-                        data = _read_entry(zf, zf.getinfo(candidate), entry_cap_mb())
+                        data, why = read_entry_ex(zf, zf.getinfo(candidate), entry_cap_mb())
                         if data is None:
+                            unread = f"{candidate} is {skip_reason_text(why, entry_cap_mb())}"
                             continue
                         out_dir.mkdir(parents=True, exist_ok=True)
                         dst = out_dir / Path(candidate).name
@@ -2293,15 +2332,18 @@ class DeviceHandler:
                     if name.startswith("assets/") and (
                         name.endswith(".bundle") or name.endswith(".hbc")
                     ):
-                        data = _read_entry(zf, zf.getinfo(name), entry_cap_mb())
+                        data, why = read_entry_ex(zf, zf.getinfo(name), entry_cap_mb())
                         if data is None:
+                            unread = f"{name} is {skip_reason_text(why, entry_cap_mb())}"
                             continue
                         out_dir.mkdir(parents=True, exist_ok=True)
                         dst = out_dir / Path(name).name
                         dst.write_bytes(data)
                         return dst
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"the APK could not be read: {exc}") from exc
+        if unread:
+            raise ValueError(f"the Hermes bundle could not be read: {unread}")
         return None
 
     def _hermes_success(self, bundle: Path, out_js: Path, out_dir: Path,

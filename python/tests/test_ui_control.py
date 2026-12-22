@@ -15,6 +15,7 @@ import re
 import os
 import stat
 import textwrap
+import subprocess
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -105,6 +106,14 @@ def _calls(log) -> list[list[str]]:
         else:
             current.append(line)
     return calls
+
+
+async def _until(reached, timeout: float = 15.0) -> None:
+    """Wait for a state instead of sleeping a fixed time, which a busy host outlasts."""
+    deadline = time.monotonic() + timeout
+    while not reached():
+        assert time.monotonic() < deadline, "the expected state was never reached"
+        await asyncio.sleep(0.02)
 
 
 def _fake_clock(monkeypatch):
@@ -615,13 +624,14 @@ def test_ui_wait_for_timeout_condition_is_structured_error_through_mcp(
     # UI_XML matches "Add note", so waiting for an absent label hits the deadline.
     result = _mcp_result(
         "ui_wait_for",
-        {"text": "Never", "timeout_s": 0.25, "interval_ms": 50},
+        # one dump, then the long pause: the deadline never lands inside a dump
+        {"text": "Never", "timeout_s": 3, "interval_ms": 10000},
     )
     assert result.isError is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "timeout_condition"
-    assert "timed out after 0.25s" in body["error"]
+    assert "timed out after 3s" in body["error"]
     assert "reason=timeout_condition" in body["error"]
     assert result.structuredContent == {
         "status": "error", "reason": "timeout_condition",
@@ -659,7 +669,7 @@ def test_ui_wait_for_cancellation_kills_dump_cleans_up_and_returns_promptly(
 
     async def go():
         task = asyncio.create_task(handler(request))
-        await asyncio.sleep(0.25)
+        await _until(lambda: any("dump" in call for call in _calls(log)))
         started = time.monotonic()
         task.cancel()
         try:
@@ -671,6 +681,30 @@ def test_ui_wait_for_cancellation_kills_dump_cleans_up_and_returns_promptly(
     cancel_elapsed = asyncio.run(go())
     assert cancel_elapsed < 2.0, f"cancellation cleanup stalled: {cancel_elapsed:.2f}s"
     assert ["shell", "pkill", "-x", "uiautomator"] in _calls(log)
+
+
+def test_cancelling_adb_while_it_starts_kills_its_children(monkeypatch, tmp_path):
+    """asyncio alone killed only adb and waited 30 s for the child holding the pipes."""
+    log = _script_adb(monkeypatch, tmp_path, "sleep 30\n", name="bin-cancel-start")
+
+    async def go():
+        task = asyncio.create_task(device_mod._adb_async("devices"))
+        real_popen, spawned = subprocess.Popen, []
+        monkeypatch.setattr(subprocess, "Popen", lambda *a, **k: spawned.append(1) or real_popen(*a, **k))
+        while not spawned:
+            await asyncio.sleep(0)
+        # Spawned, but asyncio has not connected its pipes: block the loop until adb has a child.
+        deadline = time.monotonic() + 10
+        while not _calls(log) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        started = time.monotonic()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return time.monotonic() - started
+
+    assert asyncio.run(go()) < 5.0
 
 
 def test_ui_wait_for_async_does_not_block_the_event_loop(monkeypatch, tmp_path):
@@ -2463,7 +2497,7 @@ def test_ui_resident_async_cancellation_uses_async_dispose_and_cleans_up(
         task = asyncio.create_task(
             handler.ui_wait_for_async({"text": "Never", "timeout_s": 30})
         )
-        await asyncio.sleep(0.25)
+        await _until(lambda: "/dump" in service.requests)
         started = time.monotonic()
         task.cancel()
         try:
@@ -2496,7 +2530,7 @@ def test_ui_resident_async_cancellation_returns_promptly(
         task = asyncio.create_task(
             handler.ui_wait_for_async({"text": "Never", "timeout_s": 30})
         )
-        await asyncio.sleep(0.25)
+        await _until(lambda: "/dump" in service.requests)
         started = time.monotonic()
         task.cancel()
         try:

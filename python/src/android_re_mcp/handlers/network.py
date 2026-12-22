@@ -25,6 +25,9 @@ from android_re_mcp.paths import captures_dir
 
 logger = logging.getLogger(__name__)
 
+# How long mitm_start waits for mitmdump to listen; it returns as soon as it does.
+_MITM_STARTUP_S = 15
+
 # Defaults for mitm_install_ca: the CA mitmdump generates for the server
 # HOME, and the system-CA module from the verified setup (README:
 # "HTTPS interception needs the mitmproxy CA on the device"). adb cannot
@@ -320,13 +323,15 @@ class NetworkHandler:
                 },
             }
 
-        port = int(args.get("port", 8080))
+        port = int(args.get("port") or 8080)
+        if _host_port_open("127.0.0.1", port, timeout=0.5)[0]:
+            return {"status": "error", "tool": "mitmproxy", "reason": "port_in_use",
+                    "error": f"port {port} is already in use on this host (reason=port_in_use); "
+                             "stop that program or pass another port"}
         capture_dir = captures_dir()
         # ns: stop+start in the same second would otherwise truncate the
         # previous capture file
         capture_path = str(capture_dir / f"capture_{time.time_ns()}.mitm")
-        self._mitm_capture_path = capture_path
-        self._mitm_port = port
 
         try:
             err_file = capture_dir / "mitm.err"
@@ -340,19 +345,32 @@ class NetworkHandler:
                     stderr=err_fh,
                     stdin=subprocess.DEVNULL,
                 )
-            time.sleep(1)  # Give mitmproxy a moment to bind
+            # it takes seconds to bind, or to fail to: a fixed one-second wait called a failed start started
+            listening = False
+            deadline = time.monotonic() + _MITM_STARTUP_S
+            while self._mitm_proc.poll() is None and not listening and time.monotonic() < deadline:
+                time.sleep(0.2)
+                listening = _host_port_open("127.0.0.1", port, timeout=0.5)[0]
             if self._mitm_proc.poll() is not None:
                 # 1.10.0 reported started: true after the fixed sleep without
                 # checking; a proxy that died on startup now answers honestly
                 tail = err_file.read_text(errors="replace")[-300:] if err_file.exists() else ""
+                code = self._mitm_proc.returncode
+                self._mitm_proc = None  # nothing runs, so mitm_stop has nothing to stop
                 return {"status": "error", "tool": "mitmproxy",
-                        "error": f"mitmdump exited during startup (rc {self._mitm_proc.returncode}): {tail}"}
+                        "error": f"mitmdump exited during startup (rc {code}): {tail}"}
+            self._mitm_capture_path = capture_path
+            self._mitm_port = port
             return {
                 "status": "ok",
                 "tool": "mitmproxy",
                 "output": {
                     "started": True,
                     "pid_alive": True,
+                    "listening": listening,
+                    **({} if listening else {"warning": (
+                        f"mitmdump runs but did not listen within {_MITM_STARTUP_S} s; "
+                        "check with traffic_diagnose")}),
                     "port": port,
                     "capture_path": capture_path,
                     "pid": self._mitm_proc.pid,
@@ -364,6 +382,11 @@ class NetworkHandler:
             }
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "mitmproxy", "error": str(exc)}
+
+    def shutdown(self) -> None:
+        """Stop the proxy with the server: nothing could stop it later, and it would keep the port."""
+        if self._mitm_proc is not None and self._mitm_proc.poll() is None:
+            self.mitm_stop({})
 
     # ── mitm_stop ──────────────────────────────────────────────────────────
 
@@ -826,6 +849,7 @@ class NetworkHandler:
                 "error": "frida Python module not installed.",
             }
 
+        session = None
         try:
             from android_re_mcp.handlers.dynamic import (
                 _get_frida_device,
@@ -880,6 +904,7 @@ class NetworkHandler:
             if not hooked and (script_errors or native_only):
                 why = script_errors[0] if script_errors else (
                     "no native SSL_CTX_set_verify export and no Java runtime in this process")
+                self._drop_ssl_session(session)
                 return {"status": "error", "tool": "ssl_kill_switch", "reason": "no_hook_installed",
                         "error": f"no pinning hook was installed: {why} (reason=no_hook_installed)",
                         "output": {"package": package, "messages": messages}}
@@ -900,7 +925,17 @@ class NetworkHandler:
                 },
             }
         except Exception as exc:  # noqa: BLE001
+            if session is not None:
+                self._drop_ssl_session(session)
             return {"status": "error", "tool": "ssl_kill_switch", "error": str(exc)}
+
+    def _drop_ssl_session(self, session) -> None:
+        """Detach after a failed injection, so a failed call leaves nothing in the app."""
+        try:
+            session.detach()
+        except Exception:  # noqa: BLE001 — the app may be gone already
+            pass
+        self._frida_session = self._ssl_kill_script = None
 
     # ── mitm_read_flows — Gap #4 ───────────────────────────────────────────
 

@@ -359,7 +359,11 @@ class DynamicHandler:
                 "output": {"package": package, "attached": True, **result},
             }
         except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": "frida", "error": str(exc)}
+            result = {"status": "error", "tool": "frida", "error": str(exc)}
+            if self._frida_session is not None:  # attached, and only the script failed
+                result["hint"] = ("the session is attached without a script: correct the script and call "
+                                  "frida_inject, or frida_detach")
+            return result
 
     def frida_inject(self, args: dict) -> dict:
         """Inject a script into the currently attached session."""

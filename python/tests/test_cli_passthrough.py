@@ -333,6 +333,8 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
         monkeypatch.setattr(native_mod.subprocess, "run", fake_r2)
     elif tool == "mitm_start":
         monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
+        states = iter([False, True])  # free before the start, listening after it
+        monkeypatch.setattr(network_mod, "_host_port_open", lambda *a, **k: (next(states), ""))
         monkeypatch.setattr(network_mod.time, "sleep", lambda seconds: None)
 
         def fake_mitm_popen(cmd, **kwargs):

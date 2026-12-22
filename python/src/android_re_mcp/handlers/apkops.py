@@ -856,8 +856,13 @@ class ApkOpsHandler:
                                          "message": "AndroidManifest.xml is not in the APK",
                                          "fix_hint": "rebuild it; a split bundle needs apk_merge_splits"})
                     else:
-                        data = _read_entry(z, z.getinfo("AndroidManifest.xml"), entry_cap_mb())
-                        if data is None:
+                        data, why = read_entry_ex(z, z.getinfo("AndroidManifest.xml"), entry_cap_mb())
+                        if data is None and why != "over_cap":
+                            blockers.append({
+                                "code": "MANIFEST_UNREADABLE",
+                                "message": f"AndroidManifest.xml is {skip_reason_text(why)}",
+                                "fix_hint": "the entry is damaged; rebuild the APK"})
+                        elif data is None:
                             blockers.append({
                                 "code": "MANIFEST_OVER_CAP",
                                 "message": (f"AndroidManifest.xml is above the "

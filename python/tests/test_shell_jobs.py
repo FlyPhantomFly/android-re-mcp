@@ -338,3 +338,16 @@ def test_shell_output_without_a_process_id_lists_the_jobs(sh_adb, handler):
     import pytest
     with pytest.raises(guard.GuardError):
         guard.validate("adb_shell_kill", {})
+
+
+def test_a_job_is_not_exited_before_its_output_is_read(sh_adb, handler, monkeypatch):
+    """The watchdog saw the exit first and reported a finished job with no output."""
+    append = handler._shell_append
+
+    def slow_append(job, chunk):
+        time.sleep(0.5)
+        append(job, chunk)
+
+    monkeypatch.setattr(handler, "_shell_append", slow_append)
+    result = handler._shell_start({"command": "echo tail"})
+    assert _read_all(handler, result["output"]["process_id"]) == "tail\n"

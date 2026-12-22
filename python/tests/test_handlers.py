@@ -85,6 +85,8 @@ def test_mitm_listens_on_loopback_only(monkeypatch):
 
     monkeypatch.setattr(network_mod, "_check_tool", lambda n: True)
     monkeypatch.setattr(network_mod.subprocess, "Popen", fake_popen)
+    states = iter([False, True])  # free before the start, listening after it
+    monkeypatch.setattr(network_mod, "_host_port_open", lambda *a, **k: (next(states), ""))
     monkeypatch.setattr(network_mod.time, "sleep", lambda s: None)
     out = network_mod.NetworkHandler().mitm_start({"port": 8080})
     assert out["status"] == "ok"
