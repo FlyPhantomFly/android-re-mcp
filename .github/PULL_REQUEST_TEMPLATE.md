@@ -21,7 +21,7 @@
 ## Checklist
 
 - [ ] Tool registered in `server.py` (`TOOL_SCHEMAS` and `_dispatch`) (if new tool)
-- [ ] Tool added to the README tools table and to `check_tools` `used_by` (if new tool)
+- [ ] Tool added to the `TOOLS.md` table and to `check_tools` `used_by` (if new tool)
 - [ ] Pattern added beside its scanner (`_SECRET_PATTERNS` in `handlers/apkdiff.py`, `_GOOGLE_PATTERNS` in `handlers/googleservices.py`) (if new pattern)
 - [ ] `scripts/check_schema_structure.py` and `scripts/check_docs_sync.py` are clean
 - [ ] CHANGELOG.md updated

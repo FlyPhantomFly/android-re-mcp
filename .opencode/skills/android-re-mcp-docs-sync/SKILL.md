@@ -1,6 +1,6 @@
 ---
 name: android-re-mcp-docs-sync
-description: Check that android-re-mcp README tool rows, schema descriptions, and CHANGELOG entries agree with the actual tool arguments. Use after any schema or handler change, before a release, or when asked whether the README documents every argument, whether table rows are well-formed, or whether the changelog mentions a change. Read-only; reports each gap with file and line. Complements android-re-mcp-release-check, which covers versions and counts.
+description: Check that android-re-mcp TOOLS.md tool rows, schema descriptions, and CHANGELOG entries agree with the actual tool arguments. Use after any schema or handler change, before a release, or when asked whether TOOLS.md documents every argument, whether table rows are well-formed, or whether the changelog mentions a change. Read-only; reports each gap with file and line. Complements android-re-mcp-release-check, which covers versions and counts.
 ---
 
 # Android RE MCP Docs Sync
@@ -28,7 +28,7 @@ is no separate copy in this skill directory.
 - Default: checks arguments added since the last git tag, plus the
   `api`/`era`/`allow_ambiguous`/`scan`/`allow_cdex`/`allow_unloadable`
   controls. This is the release-window audit and stays actionable.
-- `--all-properties`: checks every schema property. The README is now
+- `--all-properties`: checks every schema property. TOOLS.md is
   argument-complete (0 failures at this revision).
 - `--ratchet FILE`: combines with `--all-properties`; failures listed in the
   tracked JSON allowlist are reported as `ratchet-allowed`, while any new
@@ -40,7 +40,7 @@ is no separate copy in this skill directory.
 
 | Check | Class | Rule |
 | --- | --- | --- |
-| Argument coverage | Fail | The tool's README row names each release-window property (or the property is exempt as a path/content/positional value) |
+| Argument coverage | Fail | The tool's TOOLS.md row names each release-window property (or the property is exempt as a path/content/positional value) |
 | Row shape | Fail | A table row has the same cell count as its header |
 | Joined phrase | Review | “optional” is not separated from the preceding clause by punctuation |
 | Verbatim claim | Review | A row claiming "verbatim" also mentions era/ambiguity |
@@ -70,7 +70,7 @@ comparison; fetch tags (`git fetch --tags --unshallow`) before relying on it.
 ## Honesty rules
 
 - A review item is not a failure; say whether you accept it or will fix it.
-- Do not rename a README row to “fix” a checker false positive; fix the rule.
+- Do not rename a TOOLS.md row to “fix” a checker false positive; fix the rule.
 - This skill does not edit docs unless the user asks. Report first.
 
 ## References

@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 _MITM_STARTUP_S = 15
 
 # Defaults for mitm_install_ca: the CA mitmdump generates for the server
-# HOME, and the system-CA module from the verified setup (README:
+# HOME, and the system-CA module from the verified setup (TOOLS.md:
 # "HTTPS interception needs the mitmproxy CA on the device"). adb cannot
 # write /data/adb, so the PEM travels through the world-writable scratch and
 # is copied into place by su, then sha256-verified.
@@ -498,7 +498,7 @@ class NetworkHandler:
                 "status": "error",
                 "tool": "mitm_install_ca",
                 "error": f"no KernelSU system-CA module at {module_dir} ({detail or 'ls failed'}). "
-                         "Install FlyPhantomFly/mitm-ca-system first (README: HTTPS interception setup).",
+                         "Install FlyPhantomFly/mitm-ca-system first (TOOLS.md, Network: HTTPS interception setup).",
             }
 
         already = _su(f"sha256sum {shlex.quote(module_dir + '/certs/' + cert_file)}")

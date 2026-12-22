@@ -11,7 +11,7 @@ An MCP server (PyPI package `android-re-mcp`, source under `python/src/android_r
 - `python/src/android_re_mcp/guard.py` — argument checks that run before every handler (paths, class names, devices, package names), and the opt-in tool groups (`TOOL_GROUPS`, `GROUP_REQUIRES`, the per-session override `tool_groups` sets).
 - `python/src/android_re_mcp/setup/` — `check_tools.py` (inventory) and `install_tool.py` (SHA-pinned downloads; the pins live in `_PINNED` and the `_*_VERSION` constants).
 - `python/tests/` — hermetic fixtures plus jar/device-gated tests.
-- `README.md` is the public contract (tool table, counts, install claims); `CHANGELOG.md` is the release history. Keep both true.
+- `README.md` is the overview (counts, install claims) and `TOOLS.md` the reference (a row per tool, every setting); `CHANGELOG.md` is the release history. Keep them true.
 
 ## Environment
 
@@ -60,7 +60,7 @@ For any new or changed tool:
 3. Guard coverage for new path/output arguments (`PATH_KEYS`, `WRITE_KEYS`, `OUTPUT_SUFFIXES`) and any new identifier shape.
 4. `check_tools` `used_by` lists for every binary/jar/python dependency.
 5. A jar-free passthrough test for each new argument, and a behavior test (jar/device-gated when it needs the real tool).
-6. README tool row, CHANGELOG entry, and the `.agents` routing skill if the user-facing workflow changed.
+6. `TOOLS.md` tool row, CHANGELOG entry, and the `.agents` routing skill if the user-facing workflow changed.
 7. Re-run the schema, registry and docs-sync checks above.
 
 The `android-re-mcp-catalog-edit` skill carries the detailed procedure.

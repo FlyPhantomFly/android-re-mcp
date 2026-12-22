@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Read-only README/CHANGELOG versus TOOL_SCHEMAS sync check.
+"""Read-only TOOLS.md/CHANGELOG versus TOOL_SCHEMAS sync check.
 
 Hard failures (exit 1):
-  * a tool has no README table row
+  * a tool has no TOOLS.md table row
   * a table row has a different cell count than its header
-  * a schema property is not mentioned in the tool's README row
+  * a schema property is not mentioned in the tool's TOOLS.md row
     (release-window properties plus the era/ambiguity controls by default;
     every property with ``--all-properties``)
   * the [Unreleased] changelog block does not name a property added since
     the last tag
   * USAGE.md (when present) names a tool, Frida script, ANDROID_RE_MCP_*
     variable or knowledge:// resource that does not exist, or README.md
-    does not link it
+    does not link it or TOOLS.md
 
 Review items (exit 0 unless --strict-review):
   * an "optional" clause runs into the preceding text ("counts optional")
@@ -54,12 +54,12 @@ _NUMBER_WORDS = {
 
 
 def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
-    """The README's Frida script claims must match the shipped catalogue.
+    """The TOOLS.md Frida script claims must match the shipped catalogue.
 
     The drifted claims are the failure modes: the tool row's digit
     ("11 ship with the package"), the scripts paragraph's spelled-out
     count and its enumeration of script names. A new or removed
-    catalogue script without a README update fails here.
+    catalogue script without a TOOLS.md update fails here.
     """
     index = repo / "python" / "src" / "android_re_mcp" / "frida_scripts" / "index.py"
     if not index.is_file():
@@ -74,18 +74,18 @@ def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
         reviews.append({"message": f"cannot read the Frida script catalogue: {exc}"})
         return
     count = len(SCRIPT_CATALOGUE)
-    readme = (repo / "README.md").read_text(encoding="utf-8")
+    reference = (repo / "TOOLS.md").read_text(encoding="utf-8")
 
-    if f"{count} ship with the package" not in readme:
+    if f"{count} ship with the package" not in reference:
         failures.append({
-            "message": (f"README does not state that {count} Frida scripts ship "
+            "message": (f"TOOLS.md does not state that {count} Frida scripts ship "
                         "(the tool row's count drifted from the catalogue)")})
     word = _NUMBER_WORDS.get(count)
-    if word and f"{word.capitalize()} scripts ship with the package" not in readme:
+    if word and f"{word.capitalize()} scripts ship with the package" not in reference:
         failures.append({
-            "message": (f"README's scripts paragraph does not say '{word} scripts ship "
+            "message": (f"The TOOLS.md scripts paragraph does not say '{word} scripts ship "
                         "with the package' (the count drifted from the catalogue)")})
-    paragraph = re.search(r"scripts ship with the package \(([^)]*)\)", readme)
+    paragraph = re.search(r"scripts ship with the package \(([^)]*)\)", reference)
     if paragraph:
         listed = {n.strip().strip("`").rstrip(",")
                   for n in paragraph.group(1).split(",") if n.strip()}
@@ -95,14 +95,14 @@ def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
             unknown = sorted(listed - expected)
             detail = []
             if missing:
-                detail.append(f"missing from the README enumeration: {missing}")
+                detail.append(f"missing from the TOOLS.md enumeration: {missing}")
             if unknown:
-                detail.append(f"in the README but not in the catalogue: {unknown}")
+                detail.append(f"in TOOLS.md but not in the catalogue: {unknown}")
             failures.append({
-                "message": "README's Frida script enumeration does not match the "
+                "message": "The TOOLS.md Frida script enumeration does not match the "
                            "catalogue: " + "; ".join(detail)})
     elif not word:
-        failures.append({"message": "README's scripts paragraph (scripts ship with "
+        failures.append({"message": "The TOOLS.md scripts paragraph (scripts ship with "
                                     "the package (...)) not found"})
 
 
@@ -125,8 +125,11 @@ def check_usage_guide(repo: Path, schemas: list[dict], failures: list) -> None:
         return
     text = usage.read_text(encoding="utf-8")
     readme = repo / "README.md"
-    if readme.is_file() and "(USAGE.md)" not in readme.read_text(encoding="utf-8"):
-        failures.append({"file": "USAGE", "message": "README.md does not link USAGE.md"})
+    if readme.is_file():
+        readme_text = readme.read_text(encoding="utf-8")
+        for name in ("USAGE.md", "TOOLS.md"):
+            if f"({name})" not in readme_text:
+                failures.append({"file": "README", "message": f"README.md does not link {name}"})
     tools = {s["name"] for s in schemas}
     families = {name.split("_")[0] for name in tools}
     props = {p for s in schemas for p in s["inputSchema"].get("properties", {})}
@@ -193,12 +196,12 @@ def split_cells(line: str) -> list[str] | None:
     return [part.strip() for part in parts[1:-1]]
 
 
-def readme_rows(readme: Path) -> tuple[dict[str, tuple[int, str, list[str]]], list[dict]]:
+def tool_rows(reference: Path) -> tuple[dict[str, tuple[int, str, list[str]]], list[dict]]:
     """Return tool -> (line, row text, cells), plus malformed-row findings."""
     rows: dict[str, tuple[int, str, list[str]]] = {}
     malformed: list[dict] = []
     header: list[str] | None = None
-    lines = readme.read_text(encoding="utf-8").splitlines()
+    lines = reference.read_text(encoding="utf-8").splitlines()
 
     for index, line in enumerate(lines):
         cells = split_cells(line)
@@ -248,7 +251,7 @@ def failure_key(item: dict) -> str:
         return f"{tool}:{prop.group(1)}"
     if tool:
         return f"{tool}:{message}"
-    return f"{item.get('file', 'README')}:{item.get('line', '?')}:{message}"
+    return f"{item.get('file', 'TOOLS.md')}:{item.get('line', '?')}:{message}"
 
 
 def ratchet_unexpected(failures: list[dict], allowed: set[str]) -> list[dict]:
@@ -349,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
     load_schemas, load_schemas_source, handler_flags = _schema_helpers(repo)
 
     schemas = load_schemas(repo / "python/src/android_re_mcp/server.py")
-    rows, malformed = readme_rows(repo / "README.md")
+    rows, malformed = tool_rows(repo / "TOOLS.md")
     flags = handler_flags(repo / "python/src/android_re_mcp/handlers")
     failures: list[dict] = [{"line": item["line"], "message": item["message"],
                              "row": item["row"]} for item in malformed]
@@ -388,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
         name = schema["name"]
         row = rows.get(name)
         if row is None:
-            failures.append({"tool": name, "message": "no README table row"})
+            failures.append({"tool": name, "message": "no TOOLS.md table row"})
             continue
         lineno, row_text, _cells = row
         props = schema["inputSchema"].get("properties", {})
@@ -405,7 +408,7 @@ def main(argv: list[str] | None = None) -> int:
                     {
                         "tool": name,
                         "line": lineno,
-                        "message": f"README row does not mention `{prop}`",
+                        "message": f"TOOLS.md row does not mention `{prop}`",
                     }
                 )
         if joined_optional_is_defect(row_text):
@@ -488,12 +491,12 @@ def main(argv: list[str] | None = None) -> int:
             f"compared-to: {tag_or_error}"
         )
         for item in failures:
-            where = item.get("tool") or f"{item.get('file', 'README')}:{item.get('line', '?')}"
+            where = item.get("tool") or f"{item.get('file', 'TOOLS.md')}:{item.get('line', '?')}"
             if item.get("line") and item.get("tool"):
-                where = f"{item['tool']} (README:{item['line']})"
+                where = f"{item['tool']} (TOOLS.md:{item['line']})"
             print(f"FAIL {where}: {item['message']}")
         for item in reviews:
-            line = f" (README:{item['line']})" if item.get("line") else ""
+            line = f" (TOOLS.md:{item['line']})" if item.get("line") else ""
             print(f"REVIEW {item['tool']}{line}: {item['message']}")
     if failures:
         return 1

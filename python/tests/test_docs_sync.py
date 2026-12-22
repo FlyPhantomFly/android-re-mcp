@@ -87,7 +87,7 @@ def test_joined_optional_review_accepts_is_optional():
 
 def test_ratchet_rejects_new_failures_and_allows_listed_ones():
     checker = _checker()
-    failures = [{"tool": "demo", "message": "README row does not mention `newarg`"}]
+    failures = [{"tool": "demo", "message": "TOOLS.md row does not mention `newarg`"}]
     assert checker.ratchet_unexpected(failures, set()) == failures
     assert checker.ratchet_unexpected(failures, {"demo:newarg"}) == []
 
@@ -167,7 +167,7 @@ def test_freshness_check_scans_unreleased_names(tmp_path):
 
 
 def _strict_repo(tmp_path: Path, props: dict, row_text: str, exempt: dict) -> Path:
-    """A one-tool repo for strict-coverage tests: server.py, README, CHANGELOG,
+    """A one-tool repo for strict-coverage tests: server.py, TOOLS.md, CHANGELOG,
     git, and scripts/docs_sync_exempt.json holding `exempt` verbatim."""
     repo = tmp_path / "repo"
     server = repo / "python" / "src" / "android_re_mcp" / "server.py"
@@ -179,7 +179,7 @@ def _strict_repo(tmp_path: Path, props: dict, row_text: str, exempt: dict) -> Pa
     server_text = ('TOOL_SCHEMAS = [{"name": "demo", "inputSchema": {"type": "object", '
                    '"properties": {' + props_literal + '}}}]' + chr(10))
     server.write_text(server_text)
-    (repo / "README.md").write_text(
+    (repo / "TOOLS.md").write_text(
         "| Tool | What it does | Needs |\n| --- | --- | --- |\n"
         f"| `demo` | {row_text} | nothing |\n",
         encoding="utf-8",
@@ -220,7 +220,7 @@ def test_new_content_property_fails_strict_mode(tmp_path):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         checker.main(["--repo", str(repo), "--all-properties"])
-    assert "README row does not mention `content`" in out.getvalue()
+    assert "TOOLS.md row does not mention `content`" in out.getvalue()
 
 
 def test_exempt_pair_passes_strict_mode(tmp_path):
@@ -271,7 +271,7 @@ def test_tag_failure_is_a_hard_error_on_ci(tmp_path, monkeypatch):
     assert "::error::" in message and "cannot compare" in message
 
 
-def _usage_repo(tmp_path: Path, usage: str, readme: str = "See [USAGE.md](USAGE.md).\n") -> Path:
+def _usage_repo(tmp_path: Path, usage: str, readme: str = "See [USAGE.md](USAGE.md) and [TOOLS.md](TOOLS.md).\n") -> Path:
     """A repo with USAGE.md, README.md, a Frida catalogue and a source file for the usage check."""
     repo = tmp_path / "repo"
     pkg = repo / "python" / "src" / "android_re_mcp"
@@ -328,8 +328,13 @@ def test_usage_guide_flags_stale_names(tmp_path):
 
 
 def test_usage_guide_must_be_linked_from_readme(tmp_path):
-    repo = _usage_repo(tmp_path, "Nothing to check.\n", readme="No link here.\n")
+    repo = _usage_repo(tmp_path, "Nothing to check.\n", readme="See [TOOLS.md](TOOLS.md).\n")
     assert _usage_failures(repo) == ["README.md does not link USAGE.md"]
+
+
+def test_tool_reference_must_be_linked_from_readme(tmp_path):
+    repo = _usage_repo(tmp_path, "Nothing to check.\n", readme="See [USAGE.md](USAGE.md).\n")
+    assert _usage_failures(repo) == ["README.md does not link TOOLS.md"]
 
 
 def test_usage_guide_is_optional(tmp_path):

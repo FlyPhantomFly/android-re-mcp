@@ -32,7 +32,8 @@ Keep the JSON as evidence. If the repo has uncommitted changes, say so in the lo
 
 Read these before judging the code:
 
-- `README.md` — tool tables, counts, install/setup claims.
+- `README.md` — counts, install/setup claims.
+- `TOOLS.md` — tool tables, settings.
 - `CHANGELOG.md` — the newest entry and the "Unreleased" section.
 - `python/pyproject.toml` — version, extras, dependency pins, test config.
 - `CONTRIBUTING.md` / `SECURITY.md` — stated conventions.

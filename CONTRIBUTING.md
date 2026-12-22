@@ -17,7 +17,7 @@ The server needs Python 3.11 or newer. There is no formatter run over the code, 
 ## Adding a tool
 1. Create or extend a handler module and add a method that takes `args: dict` and returns `{"status": ..., "tool": ..., "output": ...}` (`ok` / `error` / `missing_tool`).
 2. Register the method in `server.py`: the `TOOL_SCHEMAS` list (with its MCP `annotations`: read-only, destructive, idempotent, open-world) and the `_dispatch` mapping (same tool name). The default set should stay a complete workflow; a heavy or niche extra goes in an opt-in group in `guard.TOOL_GROUPS` instead, and an extra property on a default tool goes in `guard.GROUP_PROPERTIES` and `server.GROUP_SCHEMA_EXTRAS`.
-3. Add a row to the tools table in `README.md`, a `used_by` entry in `setup/check_tools.py` for every program or library it runs, and a line to `CHANGELOG.md`. `python scripts/check_schema_structure.py --repo .` and `python scripts/check_docs_sync.py --repo .` must stay clean.
+3. Add a row to the matching table in `TOOLS.md`, a `used_by` entry in `setup/check_tools.py` for every program or library it runs, and a line to `CHANGELOG.md`. `python scripts/check_schema_structure.py --repo .` and `python scripts/check_docs_sync.py --repo .` must stay clean.
 
 Return structured JSON, degrade honestly (a missing section reports the real reason), and never raise past the handler. If the tool wraps an external program, look it up with `find_cli` from `android_re_mcp.clitools` (it also finds console scripts in the server's own virtualenv) and return `missing_tool` with a hint pointing at `android-re-mcp --setup`; build argument arrays, never shell strings; validate every path with the guard (absolute, exists, inside an allowed dir).
 

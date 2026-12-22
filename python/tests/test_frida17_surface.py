@@ -32,7 +32,7 @@ SUFFIXES = {".py", ".js", ".md", ".sh"}
 
 def _targets() -> list[Path]:
     files = {p for p in SRC.rglob("*") if p.is_file() and p.suffix in SUFFIXES}
-    for extra in (ROOT / "README.md", ROOT / "python" / "README.md", ROOT / "AGENTS.md"):
+    for extra in (ROOT / "README.md", ROOT / "TOOLS.md", ROOT / "python" / "README.md", ROOT / "AGENTS.md"):
         if extra.is_file():
             files.add(extra)
     for folder in ("docs", ".agents", ".opencode"):

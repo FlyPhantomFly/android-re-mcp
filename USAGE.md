@@ -1,6 +1,6 @@
 # Using android-re-mcp
 
-This guide walks through a typical android-re-mcp session: installing the server and its tools, connecting a client, doing static analysis, using a device, and patching an app. The complete tool reference and all settings are in [README.md](README.md). For agent-focused routing rules, see [.agents/skills/android-re-mcp/SKILL.md](.agents/skills/android-re-mcp/SKILL.md).
+This guide walks through a typical android-re-mcp session: installing the server and its tools, connecting a client, doing static analysis, using a device, and patching an app. The complete tool reference and all settings are in [TOOLS.md](TOOLS.md). For agent-focused routing rules, see [.agents/skills/android-re-mcp/SKILL.md](.agents/skills/android-re-mcp/SKILL.md).
 
 ## What you need
 
@@ -248,7 +248,7 @@ The network tools start mitmproxy on the host and read its capture file.
 4. Use the app, then call `mitm_read_flows` to read structured flows. Use `filter_url`, `filter_method`, and `max_flows` to narrow large captures.
 5. Call `mitm_export_har` if you want a HAR for Chrome DevTools or Burp. Call `mitm_stop` when finished and note the capture path it reports.
 
-Plain HTTP works as soon as the proxy is set. HTTPS needs the mitmproxy CA trusted by the app as a system CA. `mitm_start` creates the CA in `~/.mitmproxy` under the server's HOME. On a rooted KernelSU device with the system CA module installed, `mitm_install_ca` stages the PEM file into the module and verifies its hash. It refuses a missing module, an unparseable PEM file, and private key paths. Without `reboot: true` it reports `reboot_required`; with `reboot: true` it reboots, waits for boot, and verifies the merged store. See the HTTPS interception section in [README.md](README.md) for the module setup. Certificate pinning in the app still needs `ssl_kill_switch` or a pinning bypass script.
+Plain HTTP works as soon as the proxy is set. HTTPS needs the mitmproxy CA trusted by the app as a system CA. `mitm_start` creates the CA in `~/.mitmproxy` under the server's HOME. On a rooted KernelSU device with the system CA module installed, `mitm_install_ca` stages the PEM file into the module and verifies its hash. It refuses a missing module, an unparseable PEM file, and private key paths. Without `reboot: true` it reports `reboot_required`; with `reboot: true` it reboots, waits for boot, and verifies the merged store. See the HTTPS interception steps in [TOOLS.md](TOOLS.md#network-7) for the module setup. Certificate pinning in the app still needs `ssl_kill_switch` or a pinning bypass script.
 
 On-device capture is available through [ProxyPin](https://github.com/wanghongenpin/proxypin) if the app is installed. `proxypin_connect` reaches its built-in MCP server through an adb forward, starting the app if needed. `proxypin_status` checks the endpoint and app state, `proxypin_tools` lists its live tools, and `proxypin_call` invokes one with a validated arguments object. The pinned build is ProxyPin 1.4.1 ([release](https://github.com/wanghongenpin/proxypin/releases/tag/v1.4.1), [APK](https://github.com/wanghongenpin/proxypin/releases/download/v1.4.1/proxypin-android-1.4.1.apk)). A running copy with a different version is reported as a pin mismatch.
 
@@ -338,7 +338,8 @@ If `mitm_start` answers `port_in_use`, stop the old proxy with `mitm_stop` or pi
 
 ## Where to look next
 
-- [README.md](README.md) has the complete tool tables, every argument, install extras, settings, and companion MCP servers.
+- [TOOLS.md](TOOLS.md) has the complete tool tables, every argument, all settings, and companion MCP servers.
+- [README.md](README.md) is the overview, with the install extras.
 - [python/README.md](python/README.md) is the shorter package README shown on PyPI.
 - [.agents/skills/android-re-mcp/SKILL.md](.agents/skills/android-re-mcp/SKILL.md) has the agent routing rules, recovery ladder, and honesty boundaries. The three reference files beside it go deeper into application artifacts, connection recovery, and which tool group fits which request.
 - [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add a tool or detection pattern and how to run the checks.

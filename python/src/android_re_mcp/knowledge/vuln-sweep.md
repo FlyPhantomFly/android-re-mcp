@@ -216,7 +216,7 @@ weakness they evaluate.
   (running package) or `frida_run_script` with `ssl_pinning_universal`, plus
   `mitm_start` / `mitm_read_flows` / `mitm_export_har`. HTTPS interception
   needs the mitmproxy CA staged (root; `mitm_install_ca`) and the device proxy /
-  `adb reverse` setup from the README. `network_monitor` logs OkHttp,
+  `adb reverse` setup from TOOLS.md (Network). `network_monitor` logs OkHttp,
   HttpURLConnection, WebView.loadUrl and DNS activity.
 - **Limits:** Java hooks do not cover Dart/Flutter, native BoringSSL or custom
   sockets, and the absence of a Java trust manager does not prove pinning is

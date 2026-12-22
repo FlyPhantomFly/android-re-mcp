@@ -28,8 +28,8 @@ sends one the handler drops.
    argument.
 5. **Every tool carries MCP `annotations`, and the default set stays a complete
    workflow.** `test_annotations.py` fails on a tool without them. A heavy or
-   niche extra goes in an opt-in group (`guard.TOOL_GROUPS`, plus a README
-   note); a property that only a group should list goes in
+   niche extra goes in an opt-in group (`guard.TOOL_GROUPS`, plus a
+   TOOLS.md note); a property that only a group should list goes in
    `guard.GROUP_PROPERTIES` and `server.GROUP_SCHEMA_EXTRAS`, so the default
    definition stays unchanged. Recount with `scripts/count_tool_tokens.py`.
 
@@ -88,7 +88,7 @@ cd "$repo"
 python scripts/check_docs_sync.py --repo .
 ```
 
-The README row for the tool must name every argument added since the last tag
+The TOOLS.md row for the tool must name every argument added since the last tag
 (plus the era/ambiguity controls), and the `[Unreleased]` changelog block must
 name every added schema property. Both are hard failures now. Fix prose only
 when asked; otherwise report the gap.
@@ -109,6 +109,6 @@ a named test exercises it.
 
 - `android-re-mcp-schema-check` skill — structural and handler drift checks.
 - `android-re-mcp-passthrough-tests` skill — jar-free argv coverage.
-- `android-re-mcp-docs-sync` skill — README/changelog sync.
+- `android-re-mcp-docs-sync` skill — TOOLS.md/changelog sync.
 - `android-re-mcp-claim-verification` skill — verify the final report.
 - `android-re-mcp-audit` skill — read-only follow-up if the checks reveal wider drift.

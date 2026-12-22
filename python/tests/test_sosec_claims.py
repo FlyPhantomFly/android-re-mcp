@@ -60,7 +60,7 @@ def test_movz_movk_built_constants_are_not_resolved_and_the_note_says_so(tmp_pat
 
 def _mentions_of_movz_movk():
     """(file, line number, that line and the next: docstrings wrap mid-sentence)."""
-    files = [*PYTHON_DIR.joinpath("src/android_re_mcp").rglob("*.py"), REPO / "README.md",
+    files = [*PYTHON_DIR.joinpath("src/android_re_mcp").rglob("*.py"), REPO / "README.md", REPO / "TOOLS.md",
              *REPO.joinpath("docs").glob("*.md")]
     for path in files:
         lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -70,7 +70,7 @@ def _mentions_of_movz_movk():
 
 
 def test_no_shipped_text_claims_movz_movk_resolution():
-    """Every mention in the schema text, README, source and docs is a statement that it is NOT followed."""
+    """Every mention in the schema text, README, TOOLS.md, source and docs is a statement that it is NOT followed."""
     hits = list(_mentions_of_movz_movk())
     assert hits, "the limit should still be written down"
     for name, number, window in hits:
