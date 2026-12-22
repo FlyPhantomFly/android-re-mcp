@@ -57,6 +57,7 @@ _TYPE_CHECKS = {
     "boolean": lambda v: isinstance(v, bool),
     "array": lambda v: isinstance(v, list),
     "object": lambda v: isinstance(v, dict),
+    "null": lambda v: v is None,
 }
 
 
@@ -569,7 +570,11 @@ def _validate_arguments(schema: dict, arguments: Any) -> Optional[str]:
         if not isinstance(prop, dict):
             continue
         expected = prop.get("type")
-        check = _TYPE_CHECKS.get(expected)
-        if check and not check(value):
-            return f"'{key}' must be {expected}"
+        # JSON Schema allows a list of types (["string", "null"]); a list is not
+        # a dict key, so look each one up and accept a value any of them fits.
+        types = expected if isinstance(expected, list) else [expected]
+        checks = [_TYPE_CHECKS[t] for t in types if isinstance(t, str) and t in _TYPE_CHECKS]
+        if checks and not any(check(value) for check in checks):
+            label = expected if isinstance(expected, str) else " or ".join(map(str, types))
+            return f"'{key}' must be {label}"
     return None

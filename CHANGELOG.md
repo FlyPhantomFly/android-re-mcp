@@ -14,6 +14,8 @@
 - `smali_patch` answers with an error for a smali file that is not UTF-8.
 - A full class name in the UI selectors no longer matches a class of the same short name in another package.
 - `framework_strings` marks a decoded file cut at 64 MB as truncated.
+- `adb_shell_output` pages past a multi-byte character split at the end of the kept head (past 512 KiB of output); the cursor stopped there and every later read came back empty.
+- `proxypin_call` accepts a ProxyPin tool whose schema gives a list of types (`["string", "null"]`); the argument check raised an exception.
 
 ### Changed
 - Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.

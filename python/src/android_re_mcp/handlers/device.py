@@ -1294,9 +1294,16 @@ class DeviceHandler:
             start = tail_start  # the cursor is inside the dropped middle
         end = min(start + cap, total)
         # Serve one contiguous run: the head, or the tail, never both, so a
-        # read never silently joins the two sides of the dropped gap.
-        if start < head_end:
+        # read never silently joins the two sides of the dropped gap. With
+        # nothing dropped the two are one run, so a read may cross from one to
+        # the other (a character split at the head's end then completes).
+        at_gap = False
+        if start < head_end and tail_start == head_end:
+            data = (head + tail)[start:end]
+        elif start < head_end:
             data = head[start:min(end, head_end)]
+            # a sequence cut by the dropped middle never completes: flush it
+            at_gap = start + len(data) >= head_end
         elif start < total:
             data = tail[start - tail_start:end - tail_start]
         else:
@@ -1304,7 +1311,7 @@ class DeviceHandler:
         if not data:
             return "", start, 0
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        flush = final and start + len(data) >= total
+        flush = (final and start + len(data) >= total) or at_gap
         text = decoder.decode(data, final=flush)
         pending = len(decoder.getstate()[0])
         return text, start, len(data) - pending

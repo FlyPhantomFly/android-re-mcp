@@ -167,3 +167,43 @@ def test_a_decoded_file_cut_at_the_cap_is_marked_truncated(monkeypatch, tmp_path
         {"apk_path": str(FIXTURES / "manifest_resource_flags.apk"), "decoded_dir": str(tmp_path)})["output"]
     entry = next(s for s in out["sources"] if s["source"] == "decoded:big.txt")
     assert entry["truncated"] is True and entry["bytes_scanned"] == 64
+
+
+def test_proxypin_argument_check_takes_a_list_of_types():
+    # JSON Schema allows "type": ["string", "null"], and ProxyPin's schema comes from the live app.
+    from android_re_mcp.handlers.proxypin import _validate_arguments
+
+    schema = {"properties": {"q": {"type": ["string", "null"]}}}
+    assert _validate_arguments(schema, {"q": "x"}) is None
+    assert _validate_arguments(schema, {"q": None}) is None
+    assert _validate_arguments(schema, {"q": 3}) == "'q' must be string or null"
+
+
+def _shell_job(half: int) -> dict:
+    import threading
+
+    return {"head": bytearray(), "tail": bytearray(), "half": half, "total": 0, "lock": threading.Lock()}
+
+
+def _read_all(handler, job) -> str:
+    text, offset = "", 0
+    for _ in range(20):  # a cursor that stops moving would loop for ever
+        chunk, start, consumed = handler._shell_serve(job, offset, 100, final=True)
+        if not consumed:
+            break
+        text, offset = text + chunk, start + consumed
+    assert offset == job["total"], f"the cursor stuck at {offset} of {job['total']}"
+    return text
+
+
+def test_shell_output_pages_past_a_character_split_at_the_head_end():
+    # The head keeps the first `half` bytes; here the 2-byte "é" straddles its end.
+    from android_re_mcp.handlers.device import DeviceHandler
+
+    handler = DeviceHandler()
+    whole = _shell_job(8)
+    handler._shell_append(whole, ("a" * 7 + "é" + "bcd").encode())
+    assert _read_all(handler, whole) == "aaaaaaaébcd"  # nothing dropped: the character comes back whole
+    gap = _shell_job(8)
+    handler._shell_append(gap, ("a" * 7 + "é" + "x" * 20).encode())
+    assert _read_all(handler, gap) == "aaaaaaa\ufffd" + "x" * 8  # the dropped middle cut it
