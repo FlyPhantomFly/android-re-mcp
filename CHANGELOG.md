@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- Background shell jobs are listed, added and pruned under one lock; two jobs ending at once could make pruning raise `KeyError` in a reader thread.
 - `ui_key` refuses a numeric keycode outside Android's 1-341 instead of sending it; `input keyevent` exits 0 and does nothing for one.
 - `check_tools` finds the frida-server file `frida_server_push` pushes (`frida-server-<ver>-android-<abi>[.xz]`); it looked for a bare `~/tools/frida-server`, which the push never takes.
 - `manifest_parse`, `vuln_sweep` and `apk_diff` resolve manifest flags given as a resource (`android:exported="@bool/…"`, `debuggable`, `allowBackup`, `usesCleartextTraffic`); they were read as false, so an exported or debuggable app could look closed.

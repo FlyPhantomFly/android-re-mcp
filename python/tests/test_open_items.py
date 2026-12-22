@@ -60,3 +60,25 @@ def test_ui_key_refuses_a_numeric_code_android_does_not_have():
         assert key is None and "1-341" in error, bad
     out = DeviceHandler().ui_key({"key": "342"})
     assert out["status"] == "error" and out["reason"] == "invalid_argument"
+
+
+# ── 6: pruning finished shell jobs while another reader prunes ───────────────
+
+def test_shell_prune_survives_a_job_pruned_by_another_reader():
+    from android_re_mcp.handlers.device import DeviceHandler
+
+    class Racing(dict):
+        """items() hands out a snapshot, then another reader thread pops a job."""
+
+        def items(self):
+            snapshot = list(super().items())
+            self.pop(snapshot[0][0], None)
+            return snapshot
+
+    handler = DeviceHandler()
+    jobs = Racing()
+    for jid in range(1, DeviceHandler._SHELL_MAX_FINISHED + 3):
+        jobs[jid] = {"state": "exited", "started": float(jid)}
+    handler._shell_jobs = jobs
+    handler._shell_prune_finished()  # raised KeyError
+    assert len(jobs) <= DeviceHandler._SHELL_MAX_FINISHED

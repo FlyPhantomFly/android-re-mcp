@@ -1022,6 +1022,8 @@ class DeviceHandler:
         # WP14 background shell jobs: process_id → job dict.
         self._shell_jobs: dict[int, dict] = {}
         self._shell_job_counter = 0
+        # Reader threads prune finished jobs while calls list and add them.
+        self._shell_jobs_lock = threading.Lock()
 
     @asynccontextmanager
     async def _ui_guard(self) -> AsyncIterator[None]:
@@ -1118,8 +1120,9 @@ class DeviceHandler:
             return _ui_error("adb_shell_start", error, reason="invalid_argument")
         serial = args.get("serial")
         with self._sync_ui_lock:
-            running = [job for job in self._shell_jobs.values()
-                       if job["state"] == "running"]
+            with self._shell_jobs_lock:
+                running = [job for job in self._shell_jobs.values()
+                           if job["state"] == "running"]
             if len(running) >= self._SHELL_MAX_RUNNING:
                 return _ui_error(
                     "adb_shell_start",
@@ -1161,7 +1164,8 @@ class DeviceHandler:
                 "total": 0,       # bytes written (absolute stream length)
                 "lock": threading.Lock(),
             }
-            self._shell_jobs[job["process_id"]] = job
+            with self._shell_jobs_lock:
+                self._shell_jobs[job["process_id"]] = job
             reader = threading.Thread(
                 target=self._shell_reader, args=(job,), daemon=True,
             )
@@ -1262,14 +1266,16 @@ class DeviceHandler:
             time.sleep(0.1)
 
     def _shell_prune_finished(self) -> None:
-        finished = sorted(
-            (jid for jid, job in list(self._shell_jobs.items())
-             if job["state"] != "running"),
-            key=lambda jid: self._shell_jobs[jid]["started"],
-        )
-        excess = len(finished) - self._SHELL_MAX_FINISHED
-        for jid in finished[:max(0, excess)]:
-            self._shell_jobs.pop(jid, None)
+        with self._shell_jobs_lock:
+            # sort the (id, job) pairs: a job another reader pruned meanwhile is not looked up again
+            finished = sorted(
+                ((jid, job) for jid, job in list(self._shell_jobs.items())
+                 if job["state"] != "running"),
+                key=lambda pair: pair[1]["started"],
+            )
+            excess = len(finished) - self._SHELL_MAX_FINISHED
+            for jid, _job in finished[:max(0, excess)]:
+                self._shell_jobs.pop(jid, None)
 
     def _shell_serve(self, job: dict, offset: int, cap: int,
                      final: bool = False) -> tuple[str, int, int]:
@@ -1425,7 +1431,9 @@ class DeviceHandler:
     def _shell_list(self, args: dict) -> dict:  # noqa: ARG002
         """adb_shell_output without a process_id: every kept job."""
         jobs = []
-        for process_id, job in sorted(list(self._shell_jobs.items())):
+        with self._shell_jobs_lock:
+            kept = sorted(self._shell_jobs.items())
+        for process_id, job in kept:
             entry = {
                 "process_id": process_id,
                 "command": job["command"],
@@ -1445,7 +1453,9 @@ class DeviceHandler:
 
     def shutdown_shell_jobs(self) -> None:
         """Kill every running background shell job (server shutdown)."""
-        for job in list(self._shell_jobs.values()):
+        with self._shell_jobs_lock:
+            kept = list(self._shell_jobs.values())
+        for job in kept:
             if job["state"] == "running":
                 with job["lock"]:
                     job["state"] = "killed"
