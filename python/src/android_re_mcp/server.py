@@ -4330,12 +4330,37 @@ def _bearer_ok(auth_header: bytes, token: str) -> bool:
 def _check_auth_header(scope: dict, token: str) -> bool:
     """True when the request may proceed (R4-2).
 
-    Non-HTTP scopes (lifespan, websocket shutdown) carry no headers and
-    are not authenticated — same gate as before the check was extracted.
+    Only lifespan passes unauthenticated: it carries no headers and no
+    client. A websocket handshake needs the token like any HTTP request
+    (Starlette would route one to a websocket route if one were added),
+    and a scope type this gate does not know is refused.
     """
-    if scope.get("type") != "http" or not token:
+    kind = scope.get("type")
+    if not token or kind == "lifespan":
         return True
-    return _bearer_ok(dict(scope["headers"]).get(b"authorization", b""), token)
+    if kind not in ("http", "websocket"):
+        return False
+    return _bearer_ok(dict(scope.get("headers") or []).get(b"authorization", b""), token)
+
+
+class _BearerAuth:
+    """ASGI gate in front of the SSE app: every request carries the bearer token."""
+
+    def __init__(self, app, token: str) -> None:  # noqa: ANN001
+        self.app = app
+        self.token = token
+
+    async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
+        if _check_auth_header(scope, self.token):
+            await self.app(scope, receive, send)
+            return
+        if scope.get("type") == "websocket":
+            # closing before accept refuses the handshake (the server answers 403)
+            await send({"type": "websocket.close", "code": 1008})
+        elif scope.get("type") == "http":
+            from starlette.responses import PlainTextResponse
+
+            await PlainTextResponse("unauthorized", status_code=401)(scope, receive, send)
 
 
 def _sanitize_error(exc: BaseException) -> str:
@@ -4852,7 +4877,7 @@ def create_server() -> Server:
         import uvicorn
         from mcp.server.sse import SseServerTransport
         from starlette.applications import Starlette
-        from starlette.responses import PlainTextResponse, Response
+        from starlette.responses import Response
         from starlette.routing import Mount, Route
 
         token = os.environ.get("ANDROID_RE_MCP_TOKEN", "")
@@ -4889,23 +4914,14 @@ def create_server() -> Server:
                 )
             return Response()
 
-        class BearerAuth:
-            def __init__(self, app) -> None:  # noqa: ANN001
-                self.app = app
-
-            async def __call__(self, scope, receive, send) -> None:  # noqa: ANN001
-                if not _check_auth_header(scope, token):
-                    await PlainTextResponse("unauthorized", status_code=401)(scope, receive, send)
-                    return
-                await self.app(scope, receive, send)
-
-        app = BearerAuth(
+        app = _BearerAuth(
             Starlette(
                 routes=[
                     Route("/sse", endpoint=handle_sse),
                     Mount("/messages/", app=sse.handle_post_message),
                 ]
-            )
+            ),
+            token,
         )
         config = uvicorn.Config(app, host=host, port=port, log_level="warning")
         try:

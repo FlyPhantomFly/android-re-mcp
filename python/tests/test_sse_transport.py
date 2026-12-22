@@ -71,6 +71,41 @@ def test_lifespan_scope_without_headers_is_not_authenticated():
     assert _check_auth_header({"type": "lifespan", "headers": None}, "tok123") is True
 
 
+def test_a_websocket_handshake_needs_the_token_too():
+    # it passed every non-http scope, so a websocket route would have been open
+    assert _check_auth_header({"type": "websocket", "headers": []}, "tok123") is False
+    assert _check_auth_header({"type": "websocket", "headers": [(b"authorization", b"Bearer tok123")]},
+                              "tok123") is True
+    assert _check_auth_header({"type": "something-new"}, "tok123") is False
+
+
+def test_the_gate_refuses_a_websocket_without_reaching_the_app():
+    import asyncio
+
+    from android_re_mcp.server import _BearerAuth
+
+    reached, sent = [], []
+
+    async def app(scope, receive, send):
+        reached.append(scope["type"])
+
+    async def send(message):
+        sent.append(message)
+
+    async def receive():
+        return {"type": "websocket.connect"}
+
+    gate = _BearerAuth(app, "tok123")
+    asyncio.run(gate({"type": "websocket", "headers": []}, receive, send))
+    assert reached == [] and sent == [{"type": "websocket.close", "code": 1008}]
+    asyncio.run(gate({"type": "http", "headers": []}, receive, send))
+    assert reached == [] and sent[-1]["type"] == "http.response.body"
+    assert any(m.get("status") == 401 for m in sent)
+    asyncio.run(gate({"type": "websocket", "headers": [(b"authorization", b"Bearer tok123")]}, receive, send))
+    asyncio.run(gate({"type": "lifespan"}, receive, send))
+    assert reached == ["websocket", "lifespan"]
+
+
 def test_bearer_ok_handles_all_manners_of_garbage():
     for garbage in (b"", b"x", b"Bearer", b"Bearer ", b"\x00" * 64, b"Bearer \x80\x81"):
         assert isinstance(_bearer_ok(garbage, "tok"), bool)
