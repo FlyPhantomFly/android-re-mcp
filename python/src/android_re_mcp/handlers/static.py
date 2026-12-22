@@ -362,6 +362,14 @@ class StaticHandler:
             }
         # apkleaks deletes its report when nothing matched and says so
         if not Path(out_json).exists() and "Done with nothing" in (proc.stdout or ""):
+            if "Decompiling APK" not in (proc.stdout or ""):
+                # apkleaks 2.6.3 exits 0 on a file it cannot open: it prints the zip error, then the
+                # same "Done with nothing" line, without ever decompiling, so nothing was scanned
+                plain = _re.sub(r"\x1b\[[0-9;]*m", "", proc.stdout or "").split("** Done with nothing")[0]
+                said = [line.strip() for line in plain.splitlines() if line.strip()]
+                return {"status": "error", "tool": "apkleaks",
+                        "error": f"apkleaks could not read the APK: {said[-1] if said else 'no reason given'}",
+                        "detail": detail}
             return {"status": "ok", "tool": "apkleaks",
                     "output": {"findings": {"results": []}, "report_path": None},
                     "raw": proc.stdout}

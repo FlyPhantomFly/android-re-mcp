@@ -15,6 +15,7 @@
 - A full class name in the UI selectors no longer matches a class of the same short name in another package.
 - `framework_strings` marks a decoded file cut at 64 MB as truncated.
 - `adb_shell_output` pages past a multi-byte character split at the end of the kept head (past 512 KiB of output); the cursor stopped there and every later read came back empty.
+- `apk_scan_secrets` answers with an error for a file apkleaks cannot open; apkleaks exits 0 and prints "Done with nothing", which read as a clean scan.
 - `proxypin_call` accepts a ProxyPin tool whose schema gives a list of types (`["string", "null"]`); the argument check raised an exception.
 
 ### Changed

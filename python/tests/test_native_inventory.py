@@ -370,10 +370,12 @@ def test_disasm_target_refuses_radare2_iterators(monkeypatch):
 
 
 def test_disasm_target_accepts_plain_symbol_offset_and_plt(monkeypatch):
-    for good in ("foo", "_Z3barv", "0x1234", "0xdeadbeef", "foo@plt"):
+    # radare2 names a PLT stub sym.imp.<name>, so foo@plt seeks there
+    for good, seek in (("foo", "sym.foo"), ("_Z3barv", "sym._Z3barv"), ("0x1234", "0x1234"),
+                       ("0xdeadbeef", "0xdeadbeef"), ("foo@plt", "sym.imp.foo")):
         out, captured = _disasm_target(monkeypatch, good)
         assert out["status"] == "ok", f"{good!r} was refused: {out.get('error')}"
-        assert good in captured["argv"][-2]  # argv: r2, options, -c, cmds, the library
+        assert f"@ {seek};" in captured["argv"][-2]  # argv: r2, options, -c, cmds, the library
         assert "@@" not in captured["argv"][-2]
 
 

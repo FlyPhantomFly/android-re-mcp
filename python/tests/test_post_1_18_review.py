@@ -207,3 +207,17 @@ def test_shell_output_pages_past_a_character_split_at_the_head_end():
     gap = _shell_job(8)
     handler._shell_append(gap, ("a" * 7 + "é" + "x" * 20).encode())
     assert _read_all(handler, gap) == "aaaaaaa\ufffd" + "x" * 8  # the dropped middle cut it
+
+
+def test_secret_scan_of_a_file_apkleaks_cannot_open_is_an_error(tmp_path, monkeypatch):
+    apk = tmp_path / "a.apk"
+    apk.write_bytes(b"garbage")
+    monkeypatch.setattr(static_mod, "_find_cli", lambda name: name)
+    # what real apkleaks 2.6.3 prints after its banner for that file, with exit status 0
+    said = ("\x1b[0m\n\x1b[93mFile is not a zip file\n\x1b[0m\x1b[93m\n"
+            "** Done with nothing. \u00af\\_(\u30c4)_/\u00af\n\x1b[0m")
+    monkeypatch.setattr(static_mod.subprocess, "run",
+                        lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, said, ""))
+    out = static_mod.StaticHandler().apk_scan_secrets({"apk_path": str(apk)})
+    assert out["status"] == "error", out
+    assert out["error"] == "apkleaks could not read the APK: File is not a zip file"

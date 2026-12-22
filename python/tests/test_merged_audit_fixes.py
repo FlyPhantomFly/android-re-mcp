@@ -124,8 +124,12 @@ def test_secret_scan_of_a_clean_apk_is_not_an_error(tmp_path, monkeypatch):
     apk = tmp_path / "a.apk"
     apk.write_bytes(b"PK")
     monkeypatch.setattr(static, "_find_cli", lambda name: name)
-    # the last lines real apkleaks 2.6.3 prints when nothing matched (it also removes -o)
-    said = "\x1b[93m\n** Done with nothing. \u00af\\_(\u30c4)_/\u00af\n\x1b[0m"
+    # what real apkleaks 2.6.3 prints after its banner for a readable APK with no matches (it also
+    # removes -o): a zip holding only assets/a.txt
+    said = ("\x1b[0m\nINFO  - loading ...\nWARN  - No classes to decompile; decoding resources only\n"
+            "INFO  - processing ...\nINFO  - progress: 0 of 1 (0%)\n" + " " * 61 + "\nINFO  - done\n"
+            "\x1b[94m** Decompiling APK...\n\x1b[0m\x1b[94m\n** Scanning against ''\n\x1b[0m\x1b[93m\n"
+            "** Done with nothing. \u00af\\_(\u30c4)_/\u00af\n\x1b[0m")
     monkeypatch.setattr(static.subprocess, "run",
                         lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, said, ""))
     out = static.StaticHandler().apk_scan_secrets({"apk_path": str(apk)})
