@@ -165,6 +165,10 @@ def _get_frida_device(timeout: int = 10, serial: str | None = None):
     if endpoint:
         return frida.get_device_manager().add_remote_device(endpoint)
     try:
+        owner = _stealth_forward_owner()
+        if serial and owner and owner != serial:
+            # the forwarded stealth server runs on another device
+            raise RuntimeError(f"stealth forward belongs to {owner}")
         stealth = frida.get_device_manager().add_remote_device(_STEALTH_ENDPOINT)
         stealth.enumerate_processes()  # add_remote_device is lazy
         return stealth
@@ -181,6 +185,24 @@ def _get_frida_device(timeout: int = 10, serial: str | None = None):
             raise RuntimeError(f"more than one USB device ({', '.join(usb)}): pass serial "
                                "(reason=ambiguous_device)") from None
         return frida.get_usb_device(timeout=timeout)
+
+
+def _stealth_forward_owner() -> str | None:
+    """The serial whose ``adb forward`` serves the stealth port, or None when unknown."""
+    from android_re_mcp.handlers.device import _adb, _check_adb
+
+    port = "tcp:" + _STEALTH_ENDPOINT.rpartition(":")[2]
+    try:
+        if not _check_adb():
+            return None
+        listing = _adb("forward", "--list", timeout=10).stdout or ""
+    except Exception:  # noqa: BLE001 — no answer: keep the stealth probe as before
+        return None
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[1] == port:
+            return parts[0]
+    return None
 
 
 def _serial_kw(args: dict) -> dict:
@@ -577,6 +599,8 @@ class DynamicHandler:
             if not host:
                 host, port = endpoint, "27042"
             cmd += ["-N", "-h", host, "-P", port]
+        elif args.get("serial"):
+            cmd += ["-S", str(args["serial"])]
         cmd += ["-n", package, "run", command]
         try:
             proc = subprocess.run(
@@ -696,6 +720,7 @@ class DynamicHandler:
             "package": package,
             "script": content,
             **({"config": extra_config} if extra_config else {}),
+            **_serial_kw(args),
         }
         return self.frida_spawn(spawn_args)
 

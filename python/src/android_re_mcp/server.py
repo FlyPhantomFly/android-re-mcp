@@ -467,6 +467,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "package": {"type": "string"},
                 "command": {"type": "string"},
+                "serial": {"type": "string", "description": "Device serial (objection -S), needed when more than one device is connected; a configured endpoint is used first"},
             },
             "required": ["package", "command"],
         },
@@ -529,6 +530,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "package": {"type": "string"},
                 "script_name": {"type": "string", "description": "Name from frida_list_scripts"},
+                "serial": {"type": "string", "description": "Device serial for the USB fallback, needed when more than one device is connected (a configured or stealth endpoint that answers is used first)"},
                 "config": {
                     "type": "object",
                     "description": "Posted as {'type':'config',…} after load (E-PY-6 protocol; shipped scripts re-scan on receipt).",

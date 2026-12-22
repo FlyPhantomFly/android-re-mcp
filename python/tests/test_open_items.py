@@ -400,3 +400,83 @@ def test_frida_tools_refuse_to_guess_between_two_usb_devices(monkeypatch):
     assert out["status"] == "error" and "ambiguous_device" in out["error"] and picked == []
     DynamicHandler().frida_attach({"package": "com.android.settings", "serial": "f982678d"})
     assert picked == ["f982678d"]
+
+
+def test_frida_run_script_passes_serial_to_spawn(monkeypatch):
+    from android_re_mcp.handlers.dynamic import DynamicHandler
+
+    seen = []
+    handler = DynamicHandler()
+    monkeypatch.setattr(handler, "frida_spawn", lambda args: seen.append(args) or {"status": "ok"})
+    handler.frida_run_script({"package": "com.v7878.helloworld", "script_name": "dex_dump", "serial": "f982678d"})
+    assert seen and seen[0]["serial"] == "f982678d"  # was dropped, so two devices made it unusable
+
+
+def test_objection_run_names_the_device_by_serial(monkeypatch):
+    import types
+
+    from android_re_mcp.handlers import dynamic
+
+    ran = []
+    monkeypatch.setattr(dynamic, "_check_tool", lambda name: True)
+    monkeypatch.setattr(dynamic, "frida_endpoint", lambda: None)
+    monkeypatch.setattr(dynamic.subprocess, "run",
+                        lambda cmd, **kw: ran.append(cmd) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))
+    dynamic.DynamicHandler().objection_run({"package": "com.example", "command": "env", "serial": "f982678d"})
+    cmd = ran[0]
+    assert cmd[cmd.index("-S") + 1] == "f982678d" and cmd.index("-S") < cmd.index("run")
+
+
+def _stealth_fake(monkeypatch, forward_owner):
+    import sys
+    import types
+
+    from android_re_mcp.handlers import device as device_mod
+    from android_re_mcp.handlers import dynamic
+
+    picked = []
+
+    class Device:
+        def __init__(self, ident):
+            self.id, self.type, self.name = ident, "usb", ident
+
+        def attach(self, target):
+            picked.append(self.id)
+            raise RuntimeError("stop after the device choice")
+
+        def enumerate_processes(self):
+            return []
+
+    class Manager:
+        def add_remote_device(self, endpoint, **kw):  # the forward answers, whichever device owns it
+            return Device("stealth")
+
+    fake = types.ModuleType("frida")
+    fake.__version__ = "17.32.1"
+    fake.get_device_manager = lambda: Manager()
+    fake.enumerate_devices = lambda: [Device("emulator-5554"), Device("f982678d")]
+    fake.get_usb_device = lambda timeout=0: Device("emulator-5554")
+    fake.get_device = lambda ident, timeout=0: Device(ident)
+    monkeypatch.setitem(sys.modules, "frida", fake)
+    monkeypatch.setattr(dynamic, "frida_endpoint", lambda: None)
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    listing = f"{forward_owner} tcp:31337 tcp:31337\nemulator-5554 tcp:27142 tcp:27042\n"
+    monkeypatch.setattr(device_mod, "_adb", lambda *a, serial=None, timeout=None: types.SimpleNamespace(
+        returncode=0, stdout=listing if a[:2] == ("forward", "--list") else "", stderr=""))
+    return picked
+
+
+def test_frida_serial_skips_a_stealth_forward_owned_by_another_device(monkeypatch):
+    from android_re_mcp.handlers.dynamic import DynamicHandler
+
+    picked = _stealth_fake(monkeypatch, "emulator-5554")
+    DynamicHandler().frida_attach({"package": "com.android.settings", "serial": "f982678d"})
+    assert picked == ["f982678d"]  # was "stealth": the emulator's server
+
+
+def test_frida_serial_uses_its_own_stealth_forward(monkeypatch):
+    from android_re_mcp.handlers.dynamic import DynamicHandler
+
+    picked = _stealth_fake(monkeypatch, "f982678d")
+    DynamicHandler().frida_attach({"package": "com.android.settings", "serial": "f982678d"})
+    assert picked == ["stealth"]

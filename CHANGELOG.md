@@ -37,6 +37,8 @@
 - `adb_shell_output` pages past a multi-byte character split at the end of the kept head (past 512 KiB of output); the cursor stopped there and every later read came back empty.
 - `apk_scan_secrets` answers with an error for a file apkleaks cannot open; apkleaks exits 0 and prints "Done with nothing", which read as a clean scan.
 - `proxypin_call` accepts a ProxyPin tool whose schema gives a list of types (`["string", "null"]`); the argument check raised an exception.
+- `frida_run_script` passes `serial` on to the spawn, and `objection_run` takes `serial` (objection `-S`); the first dropped it and the second had none, so neither could name a device with two connected.
+- With `serial`, the Frida tools skip the stealth endpoint when its `adb forward` belongs to another device; they used that device's server.
 - `mitm_install_ca` with `reboot` keeps its own error when a boot_id read hangs; only the `getprop` poll was guarded, so a stalled read ended as a generic `tool_exception`.
 
 ### Changed

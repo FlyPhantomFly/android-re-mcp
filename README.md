@@ -182,13 +182,13 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_spawn` | spawn an app (`package`) with Frida and optionally inject a `script`; `config` is posted after load; `serial` picks the USB device when more than one is connected (without it the call refuses to guess) | frida, rooted device or gadget |
+| `frida_spawn` | spawn an app (`package`) with Frida and optionally inject a `script`; `config` is posted after load; `serial` picks the USB device when more than one is connected (without it the call refuses to guess), and skips a stealth forward that belongs to another device | frida, rooted device or gadget |
 | `frida_attach` | attach to an already-running process by `package`; optional `script` and `config`; `serial` as for `frida_spawn` | same |
 | `frida_inject` | inject another `script` into the live session; optional `config` is posted after load | active session |
 | `frida_read_output` | drain what the hooking session printed (capped per call; the rest stays buffered) | active session |
 | `frida_detach` | detach cleanly | active session |
 | `frida_status` | frida version, devices, server responsiveness (of the `serial` device when more than one is connected), current session state — the "am I attached?" no-op read | frida |
-| `objection_run` | run any objection command against a package; on a stealth-only device set `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337`, otherwise objection's USB discovery fails and the result names that remedy | objection |
+| `objection_run` | run any objection command against a package; on a stealth-only device set `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337`, otherwise objection's USB discovery fails and the result names that remedy; `serial` names the device (objection `-S`) when no endpoint is set | objection |
 
 #### Frida script library (3)
 
@@ -196,7 +196,7 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 | --- | --- | --- |
 | `frida_list_scripts` | list available hook scripts by category (ssl_pinning, root_detection, frida_detection, crypto, memory, hooks, storage, network, dump), including your own | nothing |
 | `frida_get_script` | read the JS source of a named script (`name`; 11 ship with the package; yours override) | nothing |
-| `frida_run_script` | spawn + inject a named built-in `script_name` for `package`, with `config` sent as `{'type':'config', …}` after load | frida |
+| `frida_run_script` | spawn + inject a named built-in `script_name` for `package`, with `config` sent as `{'type':'config', …}` after load; `serial` as for `frida_spawn` | frida |
 
 The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in, and a plain script that uses `Java` (from `rasp_bypass`, or your own in `frida_spawn`/`frida_attach`/`frida_inject`) is evaluated inside a bundled copy of the bridge — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the stealth endpoint (`127.0.0.1:31337`, where the root start command `frida_server_push` returns runs the server) and fall back to normal USB discovery (27042) only when it is not answering. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
 
