@@ -242,3 +242,29 @@ def test_run_tool_encodes_a_result_holding_a_path_or_bytes():
     out = asyncio.run(server._run_tool("check_tools", {}, {"check_tools": lambda args: looped}, {}))
     body = json.loads(out.content[0].text)
     assert out.isError is True and body["reason"] == "tool_exception"
+
+
+# ── 14: so_xrefs resolves x86_64 [rip+disp] operands ─────────────────────────
+
+# the encodings capstone 5.0.7 prints as the comments say (checked when this test was written)
+_RIP_CODE = bytes.fromhex(
+    "488d05f40f0000"   # 0x1000 lea rax, [rip + 0xff4]            -> 0x1ffb
+    "488b05f0ffffff"   # 0x1007 mov rax, qword ptr [rip - 0x10]   -> 0xffe
+    "ff15e20f0000"     # 0x100e call qword ptr [rip + 0xfe2]      -> 0x1ff6
+    "8b0514000000")    # 0x1014 mov eax, dword ptr [rip + 0x14]   -> 0x102e
+
+
+def test_so_xrefs_resolves_rip_relative_operands(tmp_path):
+    import pytest
+
+    pytest.importorskip("capstone")
+    from test_sosec import _elf64
+
+    from android_re_mcp.handlers.sosec import SoSecHandler
+
+    so = tmp_path / "libx.so"
+    so.write_bytes(_elf64([(".text", _RIP_CODE, 0x1000, 0x6)], machine=62))
+    for target, insn in (("0x1ffb", "lea rax, [rip + 0xff4]"), ("0xffe", "mov rax, qword ptr [rip - 0x10]"),
+                         ("0x1ff6", "call qword ptr [rip + 0xfe2]"), ("0x102e", "mov eax, dword ptr [rip + 0x14]")):
+        out = SoSecHandler().so_xrefs({"so_path": str(so), "address": target})["output"]
+        assert [(r["kind"], r["insn"]) for r in out["refs"]] == [("rip-relative", insn)], target

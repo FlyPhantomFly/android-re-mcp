@@ -17,8 +17,8 @@ Every heavy list rides the E-PY-15 caps (cap_items) with the honest total
 and a narrowing hint; nothing here cuts mid-JSON.
 
 Honest limits (documented in each tool):
-  * so_xrefs is scan-based: branch targets and adrp+add pairs are
-    resolved; literal-pool data references, adrp+ldr/str data accesses,
+  * so_xrefs is scan-based: branch targets, adrp+add pairs and x86_64
+    [rip+disp] operands are resolved; literal-pool data references, adrp+ldr/str data accesses,
     GOT/PLT indirection and addresses built with movz/movk are not
     followed (the last was claimed here once and never implemented).
   * rop_gadgets decodes the forward instruction stream (resyncing past
@@ -344,6 +344,7 @@ _ARM_MODE_NOTE = {"arm": (" ARM32 is decoded in ARM mode only: Thumb and Thumb-2
                           "armeabi-v7a library, is not decoded as such, so results there are incomplete "
                           "and may include instructions that are really Thumb data.")}
 
+_RIP_REL = re.compile(r"\[rip ([+-]) (0x[0-9a-fA-F]+|\d+)\]")  # x86_64: capstone's `[rip + 0xff4]`
 _ADD_IMM = re.compile(r"^(\w+), (\w+), #(0x[0-9a-fA-F]+|\d+)$")  # add Xd, Xn, #imm (no shift)
 
 _HEX_TAIL = re.compile(r"(0x[0-9a-fA-F]+)(?!.*0x[0-9a-fA-F]+)")
@@ -527,7 +528,17 @@ class SoSecHandler:
                     if dest == target:
                         refs.append({"address": insn["address"], "insn": f"{mnem} {insn['op_str']}".strip(),
                                      "kind": "branch", "section": section["name"]})
-                # 2. adrp Xn, page + `add Xd, Xn, #lo12` -> the computed address. Xd may be another register
+                # 2. x86_64 RIP-relative operand: the next instruction's address plus the displacement
+                # (lea of a string, a load of a global, a call through the GOT)
+                if arch == "x86_64":
+                    rip = _RIP_REL.search(insn["op_str"])
+                    if rip is not None:
+                        disp = int(rip.group(2), 0)
+                        ea = insn["address"] + insn["size"] + (disp if rip.group(1) == "+" else -disp)
+                        if ea == target:
+                            refs.append({"address": insn["address"], "insn": f"{mnem} {insn['op_str']}".strip(),
+                                         "kind": "rip-relative", "section": section["name"]})
+                # 3. adrp Xn, page + `add Xd, Xn, #lo12` -> the computed address. Xd may be another register
                 # (the page register stays live for a second add) and the pairing ends when anything
                 # overwrites Xn; a shifted immediate is not matched (the old parse read its shift amount).
                 if arch == "arm64" and mnem == "adrp":
@@ -557,7 +568,8 @@ class SoSecHandler:
             out["shown"] = info["shown"]
             out["truncated"] = True
             out["hint"] = info["hint"]
-        note = ("scan-based: branch targets and adrp+add pairs are resolved; literal pools, adrp+ldr/str "
+        note = ("scan-based: branch targets, adrp+add pairs and x86_64 [rip+disp] operands are resolved; "
+                "literal pools, adrp+ldr/str "
                 "data accesses, GOT/PLT indirection and movz/movk-built constants are not followed."
                 + _ARM_MODE_NOTE.get(arch, ""))
         return {"status": "ok", "tool": "so_xrefs", "output": {**out, "note": note}}

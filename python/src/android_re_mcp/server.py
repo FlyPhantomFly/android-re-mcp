@@ -766,7 +766,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "so_xrefs",
         "description": (
             "Find code references to an address in a .so file (or an APK's "
-            "lib/<abi>): branch targets and adrp+add pairs resolved by a "
+            "lib/<abi>): branch targets, adrp+add pairs and x86_64 [rip+disp] "
+            "operands resolved by a "
             "capstone scan — literal pools, adrp+ldr/str accesses, GOT/PLT "
             "indirection and movz/movk-built constants are not followed; "
             "ARM32 is decoded in ARM mode only (no Thumb). Needs capstone ([native])."
