@@ -115,8 +115,9 @@ def test_network_and_storage_monitors_take_a_numeric_string_limit():
     for script, var in (("network_monitor.js", "MAX_BODY"), ("storage_monitor.js", "MAX_VALUE")):
         got = _run(script, f"""h.config({{{var}: "12"}}); const a = h.ctx.{var};
                                h.config({{{var.lower()}: 40}}); const b = h.ctx.{var};
-                               h.config({{{var}: "x"}}); return [a, b, h.ctx.{var}];""")
-        assert got == [12, 40, 40], script
+                               h.config({{{var}: "x"}}); const c = h.ctx.{var};
+                               h.config({{{var}: "-5"}}); return [a, b, c, h.ctx.{var}];""")
+        assert got == [12, 40, 40, 40], script  # a negative limit sliced the end off instead
 
 
 def test_trace_class_only_traces():
@@ -215,3 +216,43 @@ def test_dex_dump_hooks_libdexfile_on_android_16_and_finds_the_base_in_any_of_th
     """.replace("EXPORTS", exports), standalone=True)
     assert result == {"attached": [0x100, 0x101],
                       "written": [["/data/data/com.x/112_0x7000.dex", 112], ["/data/data/com.x/112_0x7000.dex", 112]]}
+
+
+_SCAN = r"""
+const vm = require("vm"), fs = require("fs");
+const sent = [];
+let onConfig = null;
+const RANGES = %s;
+const ctx = {
+    send: (m) => sent.push(m), recv: (n, cb) => { onConfig = cb; }, String, JSON, unescape, encodeURIComponent,
+    Process: {enumerateRanges: () => RANGES.map((r) => ({base: r, size: 16, protection: "rw-"}))},
+    // as frida 17.32.1's Memory.scan does (checked on a local process): an unreadable range calls
+    // onError when one is given, then onComplete either way
+    Memory: {scan: (base, size, pattern, cb) => {
+        if (base === "gone" && cb.onError) cb.onError("access violation accessing " + base);
+        cb.onComplete();
+    }},
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+onConfig({payload: {SEARCH_STRING: "needle"}});
+process.stdout.write(JSON.stringify(sent.filter((m) => m.type === "scan_complete")));
+"""
+
+
+def _memory_scan(ranges: list[str]) -> list:
+    script = SRC.parent / "memory_scan.js"  # pure-native: ships as-is, no src/ copy
+    out = subprocess.run([NODE, "-e", _SCAN % json.dumps(ranges), "--", str(script)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_memory_scan_completes_when_a_range_fails_mid_scan():
+    # not a bug: frida still calls onComplete after an unreadable range, so the count stays right
+    assert [m["scanned_ranges"] for m in _memory_scan(["a", "gone", "b"])] == [3]
+
+
+def test_memory_scan_completes_with_no_ranges():
+    # no range never reached scan_complete: frida_find_bytes waited 60 s and said the scan was cut short
+    assert [m["scanned_ranges"] for m in _memory_scan([])] == [0]

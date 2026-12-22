@@ -67,8 +67,9 @@ def find_frida_server(frida_version: Optional[str], android_abi: Optional[str] =
                 continue
             if not hluda and "frida-server" not in lower:
                 continue
-            # "android-arm" also starts "android-arm64", and "android-x86" "android-x86_64"
-            if not re.search(rf"{android_abi or 'android-[a-z0-9_]+'}(?![A-Za-z0-9_])", f.name):
+            # the name ends at the ABI or its .xz: "android-arm" also starts "android-arm64", and a
+            # .sha256 or .asc file saved beside the server is not one
+            if not re.search(rf"{android_abi or 'android-[a-z0-9_]+'}(\.xz)?$", f.name):
                 continue
             if version_re is not None and not version_re.search(f.name):
                 continue

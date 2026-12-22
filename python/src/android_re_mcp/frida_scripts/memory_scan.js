@@ -78,6 +78,11 @@ function scan() {
     var ranges = Process.enumerateRanges("rw-");
     var pending = ranges.length;
     var scanned = 0;
+    if (pending === 0) {
+        // nothing to scan: say so now instead of leaving the caller waiting for a range to finish
+        send({ type: "scan_complete", scanned_ranges: 0, matches: 0 });
+        return;
+    }
 
     function _oneRangeDone() {
         pending--;

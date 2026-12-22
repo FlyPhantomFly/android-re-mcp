@@ -13872,7 +13872,7 @@ std_string_c_str (StdString * self)
         if (typeof c.CAPTURE_BODY === "string") CAPTURE_BODY = c.CAPTURE_BODY;
         else if (typeof c.capture_body === "string") CAPTURE_BODY = c.capture_body;
         var max = c.MAX_BODY !== void 0 ? c.MAX_BODY : c.max_body;
-        if (max !== void 0 && !isNaN(parseInt(max, 10))) MAX_BODY = parseInt(max, 10);
+        if (max !== void 0 && parseInt(max, 10) >= 0) MAX_BODY = parseInt(max, 10);
         recv("config", _onConfig);
       }
       recv("config", _onConfig);

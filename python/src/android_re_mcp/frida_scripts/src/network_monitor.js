@@ -123,7 +123,7 @@ function _onConfig(message) {
     else if (typeof c.capture_body === "string") CAPTURE_BODY = c.capture_body;
     // a number, or a numeric string as the header shows ('512')
     var max = c.MAX_BODY !== undefined ? c.MAX_BODY : c.max_body;
-    if (max !== undefined && !isNaN(parseInt(max, 10))) MAX_BODY = parseInt(max, 10);
+    if (max !== undefined && parseInt(max, 10) >= 0) MAX_BODY = parseInt(max, 10);
     recv("config", _onConfig);
 }
 recv("config", _onConfig);

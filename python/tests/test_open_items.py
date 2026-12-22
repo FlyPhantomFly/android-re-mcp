@@ -30,6 +30,15 @@ def test_find_frida_server_keeps_the_version_and_abi_rules(tmp_path, monkeypatch
     assert dynamic_mod.find_frida_server("16.1.11", "android-arm64", hluda=True) is None
 
 
+def test_find_frida_server_skips_checksum_and_signature_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(dynamic_mod, "_tools_dir", lambda: tmp_path)
+    for name in ("frida-server-17.32.1-android-arm64.xz.asc", "frida-server-17.32.1-android-arm64.xz.sha256"):
+        (tmp_path / name).write_bytes(b"x")
+    assert dynamic_mod.find_frida_server("17.32.1", "android-arm64") is None  # was the .asc file
+    (tmp_path / "frida-server-17.32.1-android-arm64.xz").write_bytes(b"x")
+    assert dynamic_mod.find_frida_server("17.32.1", "android-arm64").name == "frida-server-17.32.1-android-arm64.xz"
+
+
 # ── 2: a missing optional row does not degrade check_tools ──────────────────
 
 def test_a_missing_optional_row_does_not_degrade_check_tools():

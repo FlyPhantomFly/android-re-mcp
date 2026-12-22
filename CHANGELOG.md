@@ -41,6 +41,9 @@
 - `frida_run_script` passes `serial` on to the spawn, and `objection_run` takes `serial` (objection `-S`); the first dropped it and the second had none, so neither could name a device with two connected.
 - With `serial`, the Frida tools skip the stealth endpoint when its `adb forward` belongs to another device; they used that device's server.
 - `mitm_install_ca` with `reboot` keeps its own error when a boot_id read hangs; only the `getprop` poll was guarded, so a stalled read ended as a generic `tool_exception`.
+- `frida_server_push` and `check_tools` take only a server file whose name ends at the ABI or its `.xz`; a `.asc` or `.sha256` file saved beside the server was picked and would have been pushed.
+- `memory_scan.js` (behind `frida_find_bytes`) reports `scan_complete` when a process has no `rw-` range; the tool waited 60 s and said the scan was cut short.
+- `network_monitor.js` and `storage_monitor.js` ignore a negative `MAX_BODY`/`MAX_VALUE`, which cut the end off each value instead of capping it.
 
 ### Changed
 - CI runs the docs-sync check with `--strict-review`, so review items fail the build as they do locally.

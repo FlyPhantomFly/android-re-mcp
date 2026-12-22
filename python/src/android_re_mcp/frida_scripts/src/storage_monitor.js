@@ -150,7 +150,7 @@ function _onConfig(message) {
     else if (typeof c.capture_values === "string") CAPTURE_VALUES = c.capture_values;
     // a number, or a numeric string as the header shows ('256')
     var max = c.MAX_VALUE !== undefined ? c.MAX_VALUE : c.max_value;
-    if (max !== undefined && !isNaN(parseInt(max, 10))) MAX_VALUE = parseInt(max, 10);
+    if (max !== undefined && parseInt(max, 10) >= 0) MAX_VALUE = parseInt(max, 10);
     recv("config", _onConfig);
 }
 recv("config", _onConfig);
