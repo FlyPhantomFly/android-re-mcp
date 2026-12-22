@@ -356,6 +356,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "package": {"type": "string"},
                 "script": {"type": "string", "description": "Frida JS script content"},
+                "serial": {"type": "string", "description": "Device serial for the USB fallback, needed when more than one device is connected (a configured or stealth endpoint that answers is used first)"},
                 "config": {
                     "type": "object",
                     "description": "Posted as {'type':'config',…} after load (scripts using recv('config')).",
@@ -378,6 +379,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "package": {"type": "string"},
                 "script": {"type": "string", "description": "Optional script to load right after attach"},
+                "serial": {"type": "string", "description": "Device serial for the USB fallback, needed when more than one device is connected (a configured or stealth endpoint that answers is used first)"},
                 "config": {
                     "type": "object",
                     "description": "Posted as {'type':'config',…} after load (scripts using recv('config')).",
@@ -447,7 +449,9 @@ TOOL_SCHEMAS: list[dict] = [
             "script loaded, queued messages). Chain 'status → decide "
             "attach vs spawn'."
         ),
-        "inputSchema": {"type": "object", "properties": {}},
+        "inputSchema": {"type": "object", "properties": {
+            "serial": {"type": "string", "description": "Device serial for the USB fallback, needed when more than one device is connected (a configured or stealth endpoint that answers is used first)"},
+        }},
         "annotations": {
             "readOnlyHint": True,
             "destructiveHint": False,
@@ -552,6 +556,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "package": {"type": "string"},
                 "script": {"type": "string", "description": "Frida JS script (optional)"},
+                "serial": {"type": "string", "description": "Device serial for the USB fallback, needed when more than one device is connected (a configured or stealth endpoint that answers is used first)"},
                 "port": {"type": "integer", "default": 27043, "description": "hluda listen port"},
                 "config": {
                     "type": "object",
@@ -2942,6 +2947,7 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {
                 "package": {"type": "string"},
+                "serial": {"type": "string", "description": "Device serial for the USB fallback, needed when more than one device is connected (a configured or stealth endpoint that answers is used first)"},
             },
             "required": ["package"],
         },

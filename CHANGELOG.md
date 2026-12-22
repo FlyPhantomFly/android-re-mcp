@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- `frida_spawn`, `frida_attach`, `frida_spawn_hluda`, `frida_status` and `ssl_kill_switch` take `serial`, and without it refuse (`ambiguous_device`) when more than one USB device is connected; they took whichever device frida listed first, so with an emulator connected they injected into the emulator instead of the phone.
 - `frida_detach` discards the queued output with the held-back lines and reports `unread_discarded`; it cleared only the held-back lines, so a later `frida_read_output` returned the newer half of the output alone.
 - `native_patch_string` and `native_patch_instructions` keep the patched library's file mode (a new output file takes the source's); the atomic write left it at the umask's 0644.
 - `jni_bindings` table attribution adds a symbol relocation's addend (RELA) or implicit addend (REL) to the symbol value; a table row pointing into an exported array was read from the array's start and dropped.

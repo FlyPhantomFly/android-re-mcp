@@ -182,12 +182,12 @@ Heavy list outputs are token-conserved: a search, a strings dump, logcat and Fri
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `frida_spawn` | spawn an app (`package`) with Frida and optionally inject a `script`; `config` is posted after load | frida, rooted device or gadget |
-| `frida_attach` | attach to an already-running process by `package`; optional `script` and `config` | same |
+| `frida_spawn` | spawn an app (`package`) with Frida and optionally inject a `script`; `config` is posted after load; `serial` picks the USB device when more than one is connected (without it the call refuses to guess) | frida, rooted device or gadget |
+| `frida_attach` | attach to an already-running process by `package`; optional `script` and `config`; `serial` as for `frida_spawn` | same |
 | `frida_inject` | inject another `script` into the live session; optional `config` is posted after load | active session |
 | `frida_read_output` | drain what the hooking session printed (capped per call; the rest stays buffered) | active session |
 | `frida_detach` | detach cleanly | active session |
-| `frida_status` | frida version, devices, server responsiveness, current session state — the "am I attached?" no-op read | frida |
+| `frida_status` | frida version, devices, server responsiveness (of the `serial` device when more than one is connected), current session state — the "am I attached?" no-op read | frida |
 | `objection_run` | run any objection command against a package; on a stealth-only device set `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337`, otherwise objection's USB discovery fails and the result names that remedy | objection |
 
 #### Frida script library (3)
@@ -205,7 +205,7 @@ The 10 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (all six guard spellings accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command binds 127.0.0.1 on the device with an `adb forward` line for the host (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
-| `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 (`port`) when one is running, optionally loading a `script` (with `config` posted to it); if the server is not running, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
+| `frida_spawn_hluda` | spawn `package` through a renamed hluda/StrongR-Frida server on 27043 (`port`) when one is running (else the default device, `serial` choosing among several), optionally loading a `script` (with `config` posted to it); if the server is not running, the result says the hluda-level bypass is NOT active and falls back to the default stealth-first device. StrongR-Frida has built binaries only through 16.1.11 — its 17.x tags are source-only, so a Frida 17 client needs a locally built server | hluda server running on the device (optional; not installed by default) |
 
 #### Process memory (2)
 
@@ -298,7 +298,7 @@ These are the opt-in `device-extra` tool group: shortcuts that an existing tool 
 | `mitm_stop` | stop it, report the capture path | — |
 | `mitm_read_flows` | parse the capture into JSON: method, URL, bodies, status; `max_flows`, `filter_url` and `filter_method` narrow it | mitmproxy |
 | `mitm_export_har` | export the capture as HAR for DevTools/Burp | mitmproxy |
-| `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package`; the Java hooks need a Java process (the server supplies `frida-java-bridge`), and a run that installs no hook is an error (`no_hook_installed`) | frida |
+| `ssl_kill_switch` | inject the ssl-kill-switch2 script (OkHttp, TrustKit, native SSL) into a running `package` (on `serial` when more than one device is connected); the Java hooks need a Java process (the server supplies `frida-java-bridge`), and a run that installs no hook is an error (`no_hook_installed`) | frida |
 | `mitm_install_ca` | stage `pem_path` (default: the server HOME's `~/.mitmproxy/mitmproxy-ca-cert.pem`) into the KernelSU system-CA module at `module_dir` (default `/data/adb/modules/mitm-ca-system`) under its openssl `subject_hash_old` name, sha256-verified, scratch copy removed; refuses a missing module, an unparseable PEM and private-key paths; `reboot: true` reboots, waits for boot and verifies the merged apex store, otherwise it reports `reboot_required`; `serial` selects the device | adb, openssl, root |
 | `traffic_diagnose` | read-only check of why traffic would not reach the proxy, each check pass/warn/fail/skip with a fix in `next_steps`: the global `http_proxy` setting, what receives it (an `adb reverse` to a host listener, or an on-device proxy app found in `/proc/net/tcp`), the CA from `pem_path` (default the mitmproxy CA; skipped when absent) byte-compared against the system store, so a stale CA with the same subject fails, a staged-but-not-booted CA, and an active VPN; `port` is the host proxy's port (default: this server's running mitmdump); `serial` selects the device; it changes nothing and does not detect pinning | adb; openssl for the CA check; root only to see a staged CA |
 

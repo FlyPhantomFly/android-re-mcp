@@ -359,3 +359,44 @@ def test_frida_detach_discards_all_unread_output_and_says_so(monkeypatch):
     out = handler.frida_detach({})["output"]
     assert out["detached"] is True and out["unread_discarded"] == 4
     assert handler.frida_read_output({})["output"]["messages"] == []  # was ["line 5"]: a tail without its head
+
+
+# ── found on f982678d: Frida tools picked the first USB device ───────────────
+
+def test_frida_tools_refuse_to_guess_between_two_usb_devices(monkeypatch):
+    import sys
+    import types
+
+    from android_re_mcp.handlers.dynamic import DynamicHandler
+
+    picked = []
+
+    class Device:
+        def __init__(self, ident):
+            self.id, self.type, self.name = ident, "usb", ident
+
+        def attach(self, target):
+            picked.append(self.id)
+            raise RuntimeError("stop after the device choice")
+
+        def enumerate_processes(self):
+            return []
+
+    class Manager:
+        def add_remote_device(self, endpoint, **kw):  # the stealth 127.0.0.1:31337 is not forwarded
+            raise RuntimeError("unable to connect to remote frida-server")
+
+    fake = types.ModuleType("frida")
+    fake.__version__ = "17.32.1"
+    fake.get_device_manager = lambda: Manager()
+    # the order frida listed them on the host where this was found
+    fake.enumerate_devices = lambda: [Device("emulator-5554"), Device("f982678d")]
+    fake.get_usb_device = lambda timeout=0: Device("emulator-5554")
+    fake.get_device = lambda ident, timeout=0: Device(ident)
+    monkeypatch.setitem(sys.modules, "frida", fake)
+    monkeypatch.delenv("ANDROID_RE_MCP_FRIDA_ENDPOINT", raising=False)
+
+    out = DynamicHandler().frida_attach({"package": "com.android.settings"})
+    assert out["status"] == "error" and "ambiguous_device" in out["error"] and picked == []
+    DynamicHandler().frida_attach({"package": "com.android.settings", "serial": "f982678d"})
+    assert picked == ["f982678d"]

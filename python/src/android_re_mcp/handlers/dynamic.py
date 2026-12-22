@@ -171,7 +171,22 @@ def _get_frida_device(timeout: int = 10, serial: str | None = None):
     except Exception:  # noqa: BLE001 — no stealth server: normal USB fallback
         if serial:
             return frida.get_device(serial, timeout=timeout)
+        # get_usb_device takes the first one: with an emulator and a phone both
+        # connected that injected into whichever frida listed first
+        try:
+            usb = [d.id for d in frida.enumerate_devices() if d.type == "usb"]
+        except Exception:  # noqa: BLE001 — cannot list: get_usb_device reports its own error
+            usb = []
+        if len(usb) > 1:
+            raise RuntimeError(f"more than one USB device ({', '.join(usb)}): pass serial "
+                               "(reason=ambiguous_device)") from None
         return frida.get_usb_device(timeout=timeout)
+
+
+def _serial_kw(args: dict) -> dict:
+    """``{"serial": ...}`` for _get_frida_device when the call names a device, else nothing."""
+    serial = args.get("serial")
+    return {"serial": serial} if serial else {}
 
 
 def quiet_log_handler(queue=None):
@@ -320,7 +335,7 @@ class DynamicHandler:
         script_config = args.get("config") or None
 
         try:
-            device = _get_frida_device()
+            device = _get_frida_device(**_serial_kw(args))
             pid = device.spawn([package])
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "frida", "error": str(exc)}
@@ -370,7 +385,7 @@ class DynamicHandler:
         script_config = args.get("config") or None
         try:
             self._detach_existing()
-            device = _get_frida_device()
+            device = _get_frida_device(**_serial_kw(args))
             session = attach_with_pid_fallback(device, package)
             self._frida_device = device
             self._frida_session = session
@@ -468,7 +483,7 @@ class DynamicHandler:
             output["hint"] = "call frida_read_output before frida_detach to keep a session's output"
         return {"status": "ok", "tool": "frida", "output": output}
 
-    def frida_status(self, args: dict) -> dict:  # noqa: ARG002
+    def frida_status(self, args: dict) -> dict:
         """No-op read: frida version, devices, and the handler's own state.
 
         Everything is best-effort: a section that cannot be introspected is
@@ -511,7 +526,7 @@ class DynamicHandler:
         info["frida_endpoint"] = endpoint or "auto (stealth 127.0.0.1:31337, then USB)"
 
         try:
-            device = _get_frida_device(timeout=5)
+            device = _get_frida_device(timeout=5, **_serial_kw(args))
             # A single cheap RPC proves frida-server is alive and answering;
             # enumerate_processes would be much heavier.
             front = device.get_frontmost_application()
@@ -727,7 +742,7 @@ class DynamicHandler:
             # Fall back to the standard device discovery (hluda may still be
             # reachable over USB or via the configured endpoint).
             try:
-                device = _get_frida_device(timeout=10)
+                device = _get_frida_device(timeout=10, **_serial_kw(args))
                 server_used = "default-device-fallback"
             except Exception as exc2:  # noqa: BLE001
                 return {"status": "error", "tool": "frida_hluda", "error": str(exc2)}

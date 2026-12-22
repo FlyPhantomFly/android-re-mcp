@@ -864,7 +864,7 @@ class NetworkHandler:
             # fallback. Both come from the shared helpers now, and the
             # session/script are kept on the handler so the hook is not
             # garbage-collected mid-session.
-            device = _get_frida_device(timeout=10)
+            device = _get_frida_device(timeout=10, **({"serial": args["serial"]} if args.get("serial") else {}))
             session = attach_with_pid_fallback(device, package)
             script = attach_log_handler(create_agent(session, _SSL_KILL_SWITCH_SCRIPT))
             messages: list[str] = []
