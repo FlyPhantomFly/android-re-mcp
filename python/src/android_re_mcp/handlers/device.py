@@ -3745,7 +3745,7 @@ class DeviceHandler:
             # it, say), the tap still ran — the caller decides what to do.
             node = self._tree_node_for_element(tree, element)
             if node is not None and not uitree.is_tappable(
-                self._tree_root_for(tree, node), node,
+                self._tree_root_for(tree, node), node, tree,
             ):
                 output["tappable"] = False
         return {
@@ -5392,7 +5392,7 @@ class DeviceHandler:
             for node in capped:
                 element = node.element()
                 root = self._tree_root_for(tree, node)
-                element["tappable"] = uitree.is_tappable(root, node)
+                element["tappable"] = uitree.is_tappable(root, node, tree)
                 element["name"] = uitree.element_name(node)
                 matches.append(element)
             output = {

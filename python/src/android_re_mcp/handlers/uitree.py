@@ -539,14 +539,23 @@ def is_descendant(candidate: UiNode, ancestor: UiNode) -> bool:
     return False
 
 
-def is_tappable(root: UiNode, node: UiNode) -> bool:
+def is_tappable(root: UiNode, node: UiNode, windows: Optional[list[UiNode]] = None) -> bool:
     """Whether a tap at the node's centre reaches it or one of its children.
 
     A late overlay sibling covering the centre makes this False; a
     clickable child at the centre keeps it True (the tap still acts within
-    the element's bounds).
+    the element's bounds). With *windows* (every window root of a resident
+    dump), a window drawn above the node's own (higher layer) that takes a
+    tap at the centre also makes it False: a dialog or bubble over the app.
     """
     x, y = node.center()
+    own = (root.window or {}).get("layer")
+    if windows and own is not None:
+        for other in windows:
+            layer = (other.window or {}).get("layer")
+            if (other is not root and layer is not None and layer > own
+                    and tap_target(other, x, y) is not None):
+                return False
     target = tap_target(root, x, y)
     if target is None:
         return False

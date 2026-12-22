@@ -144,3 +144,43 @@ def test_the_service_attr_round_trips_through_the_dump_parser(tmp_path):
     xml = (tmp_path / "out.xml").read_text(encoding="utf-8")
     parsed, _tree = dev._parse_ui_xml(dev._ui_xml_text(xml), "adb_ui_dump")
     assert parsed["elements"][0]["text"] == "Line one\nLine two\r\tend\ufffd "
+
+
+# ── 8: a window drawn above covers a node ────────────────────────────────────
+
+_TWO_WINDOWS = (
+    "<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>\n<hierarchy rotation=\"0\" windows=\"2\">"
+    "<window id=\"7\" type=\"1\" pkg=\"com.x\" title=\"App\" layer=\"{app}\" active=\"false\" focused=\"false\">"
+    "<node index=\"0\" text=\"\" class=\"android.widget.FrameLayout\" package=\"com.x\" content-desc=\"\" "
+    "clickable=\"false\" enabled=\"true\" bounds=\"[0,0][1080,2400]\">"
+    "<node index=\"0\" text=\"Buy\" class=\"android.widget.Button\" package=\"com.x\" content-desc=\"\" "
+    "clickable=\"true\" enabled=\"true\" bounds=\"[100,1000][980,1200]\"/></node></window>"
+    "<window id=\"9\" type=\"1\" pkg=\"com.x\" title=\"Dialog\" layer=\"{dialog}\" active=\"true\" focused=\"true\">"
+    "<node index=\"0\" text=\"\" class=\"android.widget.FrameLayout\" package=\"com.x\" content-desc=\"\" "
+    "clickable=\"true\" enabled=\"true\" bounds=\"[50,800][1030,1600]\">"
+    "<node index=\"0\" text=\"OK\" class=\"android.widget.Button\" package=\"com.x\" content-desc=\"\" "
+    "clickable=\"true\" enabled=\"true\" bounds=\"[400,1400][680,1550]\"/></node></window></hierarchy>\n")
+
+
+def test_a_node_under_a_dialog_window_is_not_tappable():
+    from android_re_mcp.handlers import device as dev
+    from android_re_mcp.handlers import uitree
+
+    for app, dialog, expected in ((0, 1, False), (1, 0, True)):
+        _parsed, tree = dev._parse_ui_xml(dev._ui_xml_text(_TWO_WINDOWS.format(app=app, dialog=dialog)), "t")
+        buy = next(n for root in tree for n in uitree.iter_nodes(root) if n.text == "Buy")
+        root = dev.DeviceHandler._tree_root_for(tree, buy)
+        assert uitree.is_tappable(root, buy) is True  # its own window alone says yes
+        assert uitree.is_tappable(root, buy, tree) is expected, (app, dialog)
+
+
+def test_ui_tap_selector_dry_run_reports_a_button_under_a_dialog(monkeypatch):
+    from android_re_mcp.handlers import device as dev
+
+    parsed, tree = dev._parse_ui_xml(dev._ui_xml_text(_TWO_WINDOWS.format(app=0, dialog=1)), "ui_tap_selector")
+    parsed["_tree"] = tree
+    handler = dev.DeviceHandler()
+    monkeypatch.setattr(handler, "_dump_ui", lambda serial, tool, **kw: parsed)
+    out = handler.ui_tap_selector({"text": "Buy", "dry_run": True})
+    assert out["status"] == "ok"
+    assert [m["tappable"] for m in out["output"]["matches"]] == [False]
