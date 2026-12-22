@@ -309,3 +309,31 @@ def test_jni_table_pointers_from_abs64_relocations_keep_their_addend():
     assert unknowns == []
     assert [(r["name"], r["descriptor"], r["fn_address"], r["fn_executable"]) for r in rows] == [
         ("addendName", "(I)V", 0x16e8, True)]
+
+
+# ── 17: a patched .so keeps its file mode ────────────────────────────────────
+
+def test_a_patched_library_keeps_its_mode(tmp_path):
+    import os
+    import stat
+
+    from test_sosec import _elf64_phdr
+
+    from android_re_mcp.handlers.sosec import SoSecHandler
+
+    so = tmp_path / "libtarget.so"
+    so.write_bytes(_elf64_phdr([(1, 5, b"hello\n\x00")]))
+    os.chmod(so, 0o755)
+    old_umask = os.umask(0o022)
+    try:
+        out = SoSecHandler().native_patch_string({
+            "so_path": str(so), "expected_text": "hello", "replacement_text": "bye"})
+        assert out["status"] == "ok", out
+        assert stat.S_IMODE(so.stat().st_mode) == 0o755  # in place
+        copy = tmp_path / "libcopy.so"
+        out = SoSecHandler().native_patch_string({
+            "so_path": str(so), "expected_text": "bye", "replacement_text": "hey", "output_path": str(copy)})
+        assert out["status"] == "ok", out
+        assert stat.S_IMODE(copy.stat().st_mode) == 0o755  # a new file takes the source's mode
+    finally:
+        os.umask(old_umask)

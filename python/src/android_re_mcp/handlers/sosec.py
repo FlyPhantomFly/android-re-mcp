@@ -34,6 +34,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
+import stat
 from collections import deque
 from itertools import islice
 from pathlib import Path
@@ -202,6 +203,9 @@ def _write_patched(source: Path, patched: bytes, out_path: Optional[str], tool: 
     tmp = target.with_name(target.name + f".patch-{os.getpid()}.tmp")
     try:
         tmp.write_bytes(patched)
+        # the new file would get the umask's mode: keep the replaced file's (a 0755 .so stays 0755)
+        mode_from = target if target.exists() else source
+        os.chmod(tmp, stat.S_IMODE(mode_from.stat().st_mode))
         os.replace(tmp, target)
     except OSError as exc:
         tmp.unlink(missing_ok=True)
