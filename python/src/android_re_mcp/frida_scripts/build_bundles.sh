@@ -9,7 +9,7 @@
 # the raw source.
 #
 # Prerequisites: node + frida-compile (pipx-installed frida-tools ships
-# it) and a checkout of the bridge: `npm install frida-java-bridge`.
+# it); the script installs frida-java-bridge 7.1.0 itself.
 #
 # Usage:  cd python/src/android_re_mcp/frida_scripts && bash build_bundles.sh
 set -euo pipefail
@@ -30,7 +30,8 @@ cd "$WORK"
 if [ ! -d node_modules/frida-java-bridge ]; then
     echo "[*] Installing frida-java-bridge..."
     npm init -y >/dev/null
-    npm install frida-java-bridge >/dev/null 2>&1
+    # pinned: the shipped bundles rebuild byte for byte with this version
+    npm install frida-java-bridge@7.1.0 >/dev/null 2>&1
 fi
 
 for f in "$HERE"/src/*.js; do

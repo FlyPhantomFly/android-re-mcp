@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Fixed
+- `crypto_monitor.js` reports a cipher's mode (`encrypt`, `decrypt`, ...); the mode was kept on a per-call wrapper, so every Cipher event read `unknown_opmode` (seen on the device).
+- `trace_class.js` only traces: it also made `java.net.Socket.isConnected` always return true in the app it observed, left over from the script it came from.
+- `network_monitor.js` sends a WebView `postUrl` body as text instead of a list of byte values; `network_monitor.js` and `storage_monitor.js` take `MAX_BODY`/`MAX_VALUE` as a numeric string, as their headers show.
+- `build_bundles.sh` pins frida-java-bridge 7.1.0, with which the shipped bundles rebuild byte for byte; it installed whatever npm had that day.
 - `frida_spawn`, `frida_attach`, `frida_spawn_hluda`, `frida_status` and `ssl_kill_switch` take `serial`, and without it refuse (`ambiguous_device`) when more than one USB device is connected; they took whichever device frida listed first, so with an emulator connected they injected into the emulator instead of the phone.
 - `frida_detach` discards the queued output with the held-back lines and reports `unread_discarded`; it cleared only the held-back lines, so a later `frida_read_output` returned the newer half of the output alone.
 - `native_patch_string` and `native_patch_instructions` keep the patched library's file mode (a new output file takes the source's); the atomic write left it at the umask's 0644.

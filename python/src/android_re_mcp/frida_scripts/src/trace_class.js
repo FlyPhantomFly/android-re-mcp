@@ -110,17 +110,11 @@ function uniqBy(array, key) {
 
 var TARGET_CLASS = "java.net.Socket";
 
+// Tracing only: the WhatsApp script this came from also made Socket.isConnected
+// always return true, which changed the app it was meant to observe.
 var Main = function() {
     Java.perform(function () { // avoid java.lang.ClassNotFoundException
         traceClass(TARGET_CLASS);
-
-        if (TARGET_CLASS === 'java.net.Socket') {
-            Java.use('java.net.Socket').isConnected.overload().implementation = function () {
-                LOG('Socket.isConnected.overload', { c: Color.Light.Cyan });
-                printBacktrace();
-                return true;
-            }
-        }
     });
 };
 

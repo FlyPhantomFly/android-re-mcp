@@ -13815,22 +13815,33 @@ std_string_c_str (StdString * self)
         }
         try {
           var Cipher = frida_java_bridge_default.use("javax.crypto.Cipher");
+          var JSystem = frida_java_bridge_default.use("java.lang.System");
           var MODE_NAMES = { 1: "encrypt", 2: "decrypt", 3: "wrap", 4: "unwrap" };
+          var modes = {};
+          var modeCount = 0;
+          var remember = function(cipher, opmode) {
+            if (modeCount >= 4096) {
+              modes = {};
+              modeCount = 0;
+            }
+            modes[JSystem.identityHashCode(cipher)] = opmode;
+            modeCount++;
+          };
           Cipher.init.overload("int", "java.security.Key").implementation = function(opmode, key) {
-            this._mr_mode = opmode;
+            remember(this, opmode);
             return this.init(opmode, key);
           };
           Cipher.init.overload("int", "java.security.Key", "java.security.spec.AlgorithmParameterSpec").implementation = function(opmode, key, spec) {
-            this._mr_mode = opmode;
+            remember(this, opmode);
             return this.init(opmode, key, spec);
           };
           Cipher.init.overload("int", "java.security.Key", "java.security.SecureRandom").implementation = function(opmode, key, rnd) {
-            this._mr_mode = opmode;
+            remember(this, opmode);
             return this.init(opmode, key, rnd);
           };
           Cipher.doFinal.overload("[B").implementation = function(input) {
             var out = this.doFinal(input);
-            var opmode = this._mr_mode;
+            var opmode = modes[JSystem.identityHashCode(this)];
             _report(MODE_NAMES[opmode] || "unknown_opmode", {
               transform: this.getAlgorithm ? this.getAlgorithm() : "?",
               input_bytes: INCLUDE_HEX === "true" ? _b(input) : "<hex-off>",

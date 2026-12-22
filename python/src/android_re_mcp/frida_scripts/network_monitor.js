@@ -13841,7 +13841,7 @@ std_string_c_str (StdString * self)
             return this.loadUrl(url, headers);
           };
           WebView.postUrl.overload("java.lang.String", "[B").implementation = function(url, data) {
-            _report({ layer: "webview", operation: "post_url", url: _cap(url), body: CAPTURE_BODY === "true" ? _cap(String.$new ? frida_java_bridge_default.use("java.lang.String").$new(data).toString() : _cap(data)) : void 0 });
+            _report({ layer: "webview", operation: "post_url", url: _cap(url), body: CAPTURE_BODY === "true" ? _cap(frida_java_bridge_default.use("java.lang.String").$new(data).toString()) : void 0 });
             return this.postUrl(url, data);
           };
         } catch (e) {
@@ -13871,8 +13871,8 @@ std_string_c_str (StdString * self)
         var c = message && (message.payload || message.args) || message || {};
         if (typeof c.CAPTURE_BODY === "string") CAPTURE_BODY = c.CAPTURE_BODY;
         else if (typeof c.capture_body === "string") CAPTURE_BODY = c.capture_body;
-        if (typeof c.MAX_BODY === "number") MAX_BODY = c.MAX_BODY;
-        else if (typeof c.max_body === "number") MAX_BODY = c.max_body;
+        var max = c.MAX_BODY !== void 0 ? c.MAX_BODY : c.max_body;
+        if (max !== void 0 && !isNaN(parseInt(max, 10))) MAX_BODY = parseInt(max, 10);
         recv("config", _onConfig);
       }
       recv("config", _onConfig);

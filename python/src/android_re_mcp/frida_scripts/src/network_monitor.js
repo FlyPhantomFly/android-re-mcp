@@ -92,7 +92,7 @@ Java.perform(function () {
             return this.loadUrl(url, headers);
         };
         WebView.postUrl.overload("java.lang.String", "[B").implementation = function (url, data) {
-            _report({ layer: "webview", operation: "post_url", url: _cap(url), body: CAPTURE_BODY === "true" ? _cap(String.$new ? Java.use("java.lang.String").$new(data).toString() : _cap(data)) : undefined });
+            _report({ layer: "webview", operation: "post_url", url: _cap(url), body: CAPTURE_BODY === "true" ? _cap(Java.use("java.lang.String").$new(data).toString()) : undefined });
             return this.postUrl(url, data);
         };
     } catch (e) {}
@@ -121,8 +121,9 @@ function _onConfig(message) {
     var c = (message && (message.payload || message.args)) || message || {};
     if (typeof c.CAPTURE_BODY === "string") CAPTURE_BODY = c.CAPTURE_BODY;
     else if (typeof c.capture_body === "string") CAPTURE_BODY = c.capture_body;
-    if (typeof c.MAX_BODY === "number") MAX_BODY = c.MAX_BODY;
-    else if (typeof c.max_body === "number") MAX_BODY = c.max_body;
+    // a number, or a numeric string as the header shows ('512')
+    var max = c.MAX_BODY !== undefined ? c.MAX_BODY : c.max_body;
+    if (max !== undefined && !isNaN(parseInt(max, 10))) MAX_BODY = parseInt(max, 10);
     recv("config", _onConfig);
 }
 recv("config", _onConfig);

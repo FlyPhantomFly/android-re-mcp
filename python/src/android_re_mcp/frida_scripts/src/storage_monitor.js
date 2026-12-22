@@ -148,8 +148,9 @@ function _onConfig(message) {
     var c = (message && (message.payload || message.args)) || message || {};
     if (typeof c.CAPTURE_VALUES === "string") CAPTURE_VALUES = c.CAPTURE_VALUES;
     else if (typeof c.capture_values === "string") CAPTURE_VALUES = c.capture_values;
-    if (typeof c.MAX_VALUE === "number") MAX_VALUE = c.MAX_VALUE;
-    else if (typeof c.max_value === "number") MAX_VALUE = c.max_value;
+    // a number, or a numeric string as the header shows ('256')
+    var max = c.MAX_VALUE !== undefined ? c.MAX_VALUE : c.max_value;
+    if (max !== undefined && !isNaN(parseInt(max, 10))) MAX_VALUE = parseInt(max, 10);
     recv("config", _onConfig);
 }
 recv("config", _onConfig);

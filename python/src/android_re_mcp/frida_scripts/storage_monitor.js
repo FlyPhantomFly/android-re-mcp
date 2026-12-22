@@ -13879,8 +13879,8 @@ std_string_c_str (StdString * self)
         var c = message && (message.payload || message.args) || message || {};
         if (typeof c.CAPTURE_VALUES === "string") CAPTURE_VALUES = c.CAPTURE_VALUES;
         else if (typeof c.capture_values === "string") CAPTURE_VALUES = c.capture_values;
-        if (typeof c.MAX_VALUE === "number") MAX_VALUE = c.MAX_VALUE;
-        else if (typeof c.max_value === "number") MAX_VALUE = c.max_value;
+        var max = c.MAX_VALUE !== void 0 ? c.MAX_VALUE : c.max_value;
+        if (max !== void 0 && !isNaN(parseInt(max, 10))) MAX_VALUE = parseInt(max, 10);
         recv("config", _onConfig);
       }
       recv("config", _onConfig);

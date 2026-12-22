@@ -13794,12 +13794,6 @@ std_string_c_str (StdString * self)
           input = colorPrefix + kwargs["c"] + colorSuffix + input + Color.RESET;
         console[logLevel](input);
       };
-      var printBacktrace = function() {
-        frida_java_bridge_default.perform(function() {
-          var android_util_Log = frida_java_bridge_default.use("android.util.Log"), java_lang_Exception = frida_java_bridge_default.use("java.lang.Exception");
-          LOG(android_util_Log.getStackTraceString(java_lang_Exception.$new()), { c: Color.Gray });
-        });
-      };
       function traceClass(targetClass) {
         var hook;
         try {
@@ -13872,13 +13866,6 @@ std_string_c_str (StdString * self)
       var Main = function() {
         frida_java_bridge_default.perform(function() {
           traceClass(TARGET_CLASS);
-          if (TARGET_CLASS === "java.net.Socket") {
-            frida_java_bridge_default.use("java.net.Socket").isConnected.overload().implementation = function() {
-              LOG("Socket.isConnected.overload", { c: Color.Light.Cyan });
-              printBacktrace();
-              return true;
-            };
-          }
         });
       };
       frida_java_bridge_default.perform(Main);

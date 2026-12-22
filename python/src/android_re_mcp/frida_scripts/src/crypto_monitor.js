@@ -54,25 +54,35 @@ Java.perform(function () {
         };
     } catch (e) {}
 
-    // Cipher — mode stashed at init, then plaintext/ciphertext reported
+    // Cipher — mode stashed at init, then plaintext/ciphertext reported. Every call
+    // gets a fresh wrapper for `this`, so the mode is kept by the object's identity
+    // (a property set on the wrapper in init was gone by doFinal: always unknown_opmode).
     try {
         var Cipher = Java.use("javax.crypto.Cipher");
+        var JSystem = Java.use("java.lang.System");
         var MODE_NAMES = { 1: "encrypt", 2: "decrypt", 3: "wrap", 4: "unwrap" };
+        var modes = {};
+        var modeCount = 0;
+        var remember = function (cipher, opmode) {
+            if (modeCount >= 4096) { modes = {}; modeCount = 0; }  // bounded: a long session makes many ciphers
+            modes[JSystem.identityHashCode(cipher)] = opmode;
+            modeCount++;
+        };
         Cipher.init.overload("int", "java.security.Key").implementation = function (opmode, key) {
-            this._mr_mode = opmode;
+            remember(this, opmode);
             return this.init(opmode, key);
         };
         Cipher.init.overload("int", "java.security.Key", "java.security.spec.AlgorithmParameterSpec").implementation = function (opmode, key, spec) {
-            this._mr_mode = opmode;
+            remember(this, opmode);
             return this.init(opmode, key, spec);
         };
         Cipher.init.overload("int", "java.security.Key", "java.security.SecureRandom").implementation = function (opmode, key, rnd) {
-            this._mr_mode = opmode;
+            remember(this, opmode);
             return this.init(opmode, key, rnd);
         };
         Cipher.doFinal.overload("[B").implementation = function (input) {
             var out = this.doFinal(input);
-            var opmode = this._mr_mode;
+            var opmode = modes[JSystem.identityHashCode(this)];
             _report(MODE_NAMES[opmode] || "unknown_opmode", {
                 transform: this.getAlgorithm ? this.getAlgorithm() : "?",
                 input_bytes: INCLUDE_HEX === "true" ? _b(input) : "<hex-off>",
