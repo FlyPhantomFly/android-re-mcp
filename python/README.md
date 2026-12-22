@@ -8,7 +8,7 @@ pip install "android-re-mcp[all]"
 android-re-mcp --setup
 ```
 It needs Python 3.11 or newer. The base install is just the MCP server. The `[all]` extra adds Frida, androguard, apkid, apkleaks, mitmproxy, quark-engine, capstone, keystone and Pillow, and you can pick parts instead: `frida`, `static`, `network`, `analysis`, `native`, `ui` (Pillow, for the `device-extra` screenshot tools). If Frida is already pinned in your environment, install without extras and the server will not touch it.
-`--setup` downloads pinned, checksum-verified copies of apktool, jadx, uber-apk-signer, Il2CppDumper, dexfile-cli 0.8.0 and APKEditor 1.4.9 into `~/tools`; on Windows it also downloads scrcpy 5.1. adb comes from your package manager (`sudo apt install adb`), and on Linux and macOS so do scrcpy and radare2.
+`--setup` downloads pinned, checksum-verified copies of apktool, jadx, uber-apk-signer, Il2CppDumper, dexfile-cli 0.8.2 and APKEditor 1.4.9 into `~/tools`; on Windows it also downloads scrcpy 5.1. adb comes from your package manager (`sudo apt install adb`), and on Linux and macOS so do scrcpy and radare2.
 
 ## Connect it
 Claude Code:

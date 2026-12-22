@@ -46,6 +46,7 @@
 - `network_monitor.js` and `storage_monitor.js` ignore a negative `MAX_BODY`/`MAX_VALUE`, which cut the end off each value instead of capping it.
 
 ### Changed
+- Pinned dexfile-cli 0.8.2 (`1e60ee0b…`, was 0.8.0). A pinned `--api`/`--era` the dex cannot be read with is a usage error instead of a crash, an APK is read by the dex names ART loads (a `classes1.dex` could hide `classes.dex`), and `methods` counts a class in two dexes once. Run `android-re-mcp --setup` to update the jar.
 - The README is a short overview; the tool tables, settings, safety details and companion servers moved to `TOOLS.md`, with the default tools first and the opt-in groups after them. `check_docs_sync.py` reads the tool rows there.
 - CI runs the docs-sync check with `--strict-review`, so review items fail the build as they do locally.
 - `check_tools` rows carry `optional`; a missing optional row (medusa, which no tool runs) no longer makes the status `degraded`, and `summary.missing_optional` counts them.

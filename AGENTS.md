@@ -67,7 +67,7 @@ The `android-re-mcp-catalog-edit` skill carries the detailed procedure.
 
 ## Pins and releases
 
-- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.8.0, APKEditor 1.4.9, uber-apk-signer 1.3.0, jadx 1.5.6, Il2CppDumper v108.0 (c01ns fork, net8), scrcpy 5.1 (Windows). Version constants and SHA-256s live in `setup/install_tool.py`; the installer message, README and CHANGELOG must name the same version.
+- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.8.2, APKEditor 1.4.9, uber-apk-signer 1.3.0, jadx 1.5.6, Il2CppDumper v108.0 (c01ns fork, net8), scrcpy 5.1 (Windows). Version constants and SHA-256s live in `setup/install_tool.py`; the installer message, README and CHANGELOG must name the same version.
 - `python/src/android_re_mcp/assets/ui_service.jar` (the resident UI service) is built from `assets/UiDumpService.java` by `scripts/build_ui_service.py` with JDK 17, build-tools 37.0.0 and the android-36 platform; the build is reproducible. Rebuild it whenever the Java changes, and run `python scripts/build_ui_service.py --check` before a release (`test_ui_service_jar.py` does the same where that toolchain exists).
 - Handlers run the pinned apktool jar with `java -jar`; a system `apktool` on PATH does not change what runs. `[apktool] jar_path` in the user config is the only override.
 - Release checklist: bump `python/pyproject.toml`, the CHANGELOG top entry and both supported rows in `SECURITY.md`, update the suite count from a real run, run the release-check skill, then tag. Do not push, tag or publish unless the user explicitly asks.
