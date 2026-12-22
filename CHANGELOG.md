@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.18.0] - 2026-12-21
 
 ### Added
 - `dex_disassemble` returns the smali of one class or method straight from a dex (`dex_path`) or an APK (`apk_path`): `class_name`, optional `method` and `descriptor`, paged with `offset_lines` and `max_lines`; `api` and `era` pin the read.
@@ -60,7 +60,7 @@
 - 2026-12-21 on `f982678d` (Android 16, SELinux Enforcing), through an MCP stdio session with the released dexfile-cli 0.8.0: a two-dex test app showed `paid premium=false`, and after `dex_patch` with `apk_path` (a method and a class rename across dexes, `return-constant`, a static string), `dex_swap`, `apk_sign` and `adb_install` it showed `gold vip=true`. Limelight, with a method added, a class renamed and an edited `dex_disassemble` body put back, started and logged from the added method. Both apps were uninstalled afterwards.
 - dexfile-cli 0.8.0 was rebuilt from its tag and by its own CI with the pinned sha256, and the installer downloaded and verified the published jar.
 - 2026-12-21 on `f982678d` (Android 16, KernelSU, SELinux Enforcing, Frida 17.32.1): a spawned Settings ran the `rasp_bypass` root hooks, took a posted config and returned script errors through the bridge. `Java.registerClass` segfaults Settings on this phone, in the shipped `ssl_pinning_universal` bundle too, so the TrustManager replacement is not verified there.
-- 2026-12-21 last review before the merge: suite 2360 passed + 8 skipped; CI-like 2316 + 52 and jar 2342 + 26 with all 23 required nodes; tampered archives through every APK tool raised no exception; bad-input sweep 1383 calls, 0 escaped; ruff, schema (148, 0 drift) and docs-sync clean.
+- 2026-12-21 last review before the merge: suite 2360 passed + 8 skipped; with adb, mitmproxy, jadx and the other optional tools hidden, CI-like 2299 + 69 and jar 2325 + 43 with all 23 required nodes; tampered archives through every APK tool raised no exception; bad-input sweep 1383 calls, 0 escaped; ruff, schema (148, 0 drift) and docs-sync clean.
 
 ## [1.17.1] - 2026-12-21
 
