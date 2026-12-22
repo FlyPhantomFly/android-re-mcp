@@ -35,6 +35,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `ui_swipe` | `{"x1":2,"y1":2,"x2":2,"y2":2,"duration_ms":100,"serial":"<serial>"}` | `ok` |
 | `ui_text` | `{"text":"armcp"}` | `ok` only meaningful with an editable field focused |
 | `ui_key` | `{"key":"KEYCODE_HOME"}` | `ok` (leaves the app; relaunch after) |
+| `ui_key` (range) | `{"key":"999"}` | `error`: not an Android keycode (1-341); nothing is sent |
 | `ui_tap_text` | `{"text":"<label seen in adb_ui_dump>","serial":"<serial>"}` | `ok` with x/y/bounds; error when no exact match |
 | `ui_tap_id` | `{"resource_id":"<id seen in adb_ui_dump>","serial":"<serial>"}` | `ok` with x/y/bounds; error when no exact match |
 | `ui_wait_for` | `{"text":"<label seen in adb_ui_dump>","timeout_s":5,"serial":"<serial>"}` | `ok` with element; error on timeout |
@@ -53,7 +54,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `check_tools` | `{}` | inventory; `degraded` when a row a tool needs is missing, never for an `optional` row |
 | `install_tool` | `{"tool_name":"smali"}` | refused by default (off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1`) |
 | `memory_write` / `memory_read` | a package name + text | `ok`; bytes_written is UTF-8 |
-| `objection_run` | `{"package":"<pkg>","command":"env"}` with `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` on a stealth-only device | `ok` when the endpoint is reachable; a jailed-device failure carries the endpoint remedy |
+| `objection_run` | `{"package":"<pkg>","command":"env"}` (add `serial` when two devices are connected) with `ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337` on a stealth-only device | `ok` when the endpoint is reachable; a jailed-device failure carries the endpoint remedy |
 
 ## Opt-in groups (`ANDROID_RE_MCP_TOOL_GROUPS=all`)
 
@@ -166,13 +167,13 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | --- | --- | --- |
 | `frida_status` | `{}` | `ok`; `frida_server_responsive` true |
 | `frida_server_push` | `{"abi":"arm64-v8a"}` | `ok` when a matching server exists; otherwise `missing_tool` with the release URL |
-| `frida_spawn` | `{"package":"<pkg>","script":"console.log('x')"}` | `ok` only on an attachable server; a jailed server honestly fails |
+| `frida_spawn` | `{"package":"<pkg>","script":"console.log('x')","serial":"<serial>"}` | `ok` only on an attachable server; a jailed server honestly fails |
 | `frida_attach` | same, app already running | `ok` |
 | `frida_inject` | `{"script":"send('x');"}` | `ok` after attach |
 | `frida_read_output` | `{}` | `ok`; drains/queues |
-| `frida_detach` | `{}` | `ok` |
+| `frida_detach` | `{}` | `ok`; `unread_discarded` counts output that was never read |
 | `frida_list_scripts`, `frida_get_script` | `{}` / `{"name":"ssl_pinning_universal"}` | `ok` |
-| `frida_run_script` | `{"package":...,"script_name":"ssl_pinning_universal"}` | `ok`; spawn path |
+| `frida_run_script` | `{"package":...,"script_name":"trace_class","config":{"CLASS_NAME":"android.app.Activity"},"serial":"<serial>"}` | `ok`; spawn path; `frida_read_output` then pages `trace_class` events and the app stays up |
 | `frida_memdump` | `{"package":...,"max_range_mb":1,"output_dir":...}` | `ok`; 562 ranges on a real app |
 | `frida_find_bytes` | `{"search_string":"something"}` | `ok`; empty matches are valid |
 | `frida_spawn_hluda` | `{"package":...}` | `ok` only when a locally built hluda server answers on 27043; StrongR-Frida has no published 17.x binaries, so the result says the hluda-level bypass is NOT active and falls back to the stealth default |

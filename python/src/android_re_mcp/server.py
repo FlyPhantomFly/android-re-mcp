@@ -2499,7 +2499,7 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Send a key event via adb `input keyevent`; `key` is an Android KeyEvent "
             "name (KEYCODE_ENTER or ENTER) or a numeric keycode. Unknown names are refused "
-            "(input keyevent silently ignores them); numbers are sent as given. "
+            "(input keyevent silently ignores them), and so are numbers outside 1-341. "
             "`serial` selects the device (optional)."
         ),
         "inputSchema": {

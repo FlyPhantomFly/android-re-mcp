@@ -95,7 +95,7 @@ For VS Code / Copilot Chat, add this to `.vscode/mcp.json` (the top-level key is
 }
 ```
 
-Use the full path to the command when the server is in a virtual environment. Standard input/output (stdio) is the default transport and opens no network port. The optional server-sent events transport (`--transport sse`) listens on `127.0.0.1:8765` by default (`--port` changes it); binding another host with `--host` requires `ANDROID_RE_MCP_TOKEN`, which clients send as a bearer token.
+Use the full path to the command when the server is in a virtual environment. Standard input/output (stdio) is the default transport and opens no network port. The optional server-sent events transport (`--transport sse`) listens on `127.0.0.1:8765` by default (`--port` changes it); binding another host with `--host` requires `ANDROID_RE_MCP_TOKEN`, which clients send as a bearer token. Once the token is set, every HTTP and WebSocket request must carry it.
 
 ## How a session is structured
 

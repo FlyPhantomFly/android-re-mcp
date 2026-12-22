@@ -156,8 +156,10 @@ def _get_frida_device(timeout: int = 10, serial: str | None = None):
     """Stealth-first device selection.
 
     Explicit endpoint (env/config) wins. Otherwise probe the stealth
-    endpoint the setup script creates; if it is not answering, fall back to
-    frida's normal USB discovery (27042), or to the USB device named by *serial*.
+    endpoint the setup script creates; if it is not answering, or *serial* names
+    a device other than the one whose adb forward serves it, fall back to
+    frida's normal USB discovery (27042): the device named by *serial*, else the
+    only USB device (two or more are refused as ambiguous_device).
     """
     import frida  # type: ignore[import]
 
