@@ -32,6 +32,7 @@ def _logcat_proc(output: str, alive: bool = True):
 
 def _patch_adb(monkeypatch, procs):
     monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
     monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
     queue_of_procs = list(procs)
     monkeypatch.setattr(device_mod.subprocess, "Popen", lambda cmd, **kw: queue_of_procs.pop(0))
@@ -69,6 +70,7 @@ def test_logcat_filter_becomes_multiple_argv_elements(monkeypatch):
         return _logcat_proc("")
 
     monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
     monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(device_mod.subprocess, "Popen", popen)
     h = DeviceHandler()
@@ -86,6 +88,7 @@ def test_logcat_single_spec_stays_one_element(monkeypatch):
         return _logcat_proc("")
 
     monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
     monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(device_mod.subprocess, "Popen", popen)
     h = DeviceHandler()
@@ -102,6 +105,7 @@ def test_logcat_start_merges_stderr_into_the_captured_stream(monkeypatch):
         return _logcat_proc("")
 
     monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
     monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
     monkeypatch.setattr(device_mod.subprocess, "Popen", popen)
     DeviceHandler().adb_logcat_start({})

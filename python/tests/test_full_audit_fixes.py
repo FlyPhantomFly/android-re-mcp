@@ -333,7 +333,8 @@ def test_captures_with_bad_bodies_and_a_cut_end_are_still_read(tmp_path):
     assert len(first["flows"]) == 1 and first["truncated"] is True
 
 
-def test_a_second_mitm_start_says_where_the_first_one_is():
+def test_a_second_mitm_start_says_where_the_first_one_is(monkeypatch):
+    monkeypatch.setattr(network, "_check_tool", lambda name: True)
     handler = network.NetworkHandler()
     handler._mitm_proc = types.SimpleNamespace(poll=lambda: None, pid=7)
     handler._mitm_port, handler._mitm_capture_path = 8081, "/c/flows.mitm"

@@ -284,6 +284,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
                 "ui_tap", "ui_swipe", "ui_text", "ui_key",
                 "ui_tap_text", "ui_tap_id", "ui_wait_for"):
         monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+        monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
 
         def fake_adb(*args, serial=None, timeout=120):  # noqa: ARG001
             cmd = ["adb"] + (["-s", serial] if serial else []) + list(args)
@@ -298,6 +299,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
         monkeypatch.setattr(device_mod, "_adb", fake_adb)
     elif tool == "adb_logcat_start":
         monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+        monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
         monkeypatch.setattr(device_mod.time, "sleep", lambda seconds: None)
 
         def fake_popen(cmd, **kwargs):
@@ -317,6 +319,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
         monkeypatch.setattr(device_mod.subprocess, "Popen", fake_scrcpy_popen)
     elif tool == "scrcpy_screenshot":
         monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+        monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
 
         def fake_run(cmd, **kwargs):
             calls["argv"] = cmd
@@ -345,6 +348,7 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
     elif tool == "mitm_install_ca":
         monkeypatch.setattr(network_mod, "_check_tool", lambda name: True)
         monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+        monkeypatch.setattr(device_mod, "_adb_bin", lambda: "adb")
         monkeypatch.setattr(network_mod.time, "sleep", lambda seconds: None)
         # several adb calls per run: record the whole history (concatenated)
         # so argv fragments from any call match; openssl is not recorded.
