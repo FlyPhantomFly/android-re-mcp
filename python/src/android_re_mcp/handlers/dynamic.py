@@ -450,8 +450,23 @@ class DynamicHandler:
         self._frida_session = None
         self._frida_script = None
         self._attached_package = None
-        self._pending_output = []  # E-PY-15: held-back lines die with the session
-        return {"status": "ok", "tool": "frida", "output": {"detached": True}}
+        # E-PY-15: unread lines die with the session, the queued ones too: clearing only the
+        # held-back lines let a later read return the newer half of the output alone. A new
+        # queue also keeps the old script's late messages out of the next session.
+        unread = len(self._pending_output)
+        while True:
+            try:
+                self._output_queue.get_nowait()
+            except queue.Empty:
+                break
+            unread += 1
+        self._output_queue = queue.Queue()
+        self._pending_output = []
+        output: dict = {"detached": True}
+        if unread:
+            output["unread_discarded"] = unread
+            output["hint"] = "call frida_read_output before frida_detach to keep a session's output"
+        return {"status": "ok", "tool": "frida", "output": output}
 
     def frida_status(self, args: dict) -> dict:  # noqa: ARG002
         """No-op read: frida version, devices, and the handler's own state.

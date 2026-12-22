@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
+- `frida_detach` discards the queued output with the held-back lines and reports `unread_discarded`; it cleared only the held-back lines, so a later `frida_read_output` returned the newer half of the output alone.
 - `native_patch_string` and `native_patch_instructions` keep the patched library's file mode (a new output file takes the source's); the atomic write left it at the umask's 0644.
 - `jni_bindings` table attribution adds a symbol relocation's addend (RELA) or implicit addend (REL) to the symbol value; a table row pointing into an exported array was read from the array's start and dropped.
 - `findings_add` (merging a duplicate) and `findings_update` report `evidence_dropped` with a hint when the 25-entry evidence cap leaves new entries out; they were dropped without a word.

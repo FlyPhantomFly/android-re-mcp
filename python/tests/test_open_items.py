@@ -337,3 +337,25 @@ def test_a_patched_library_keeps_its_mode(tmp_path):
         assert stat.S_IMODE(copy.stat().st_mode) == 0o755  # a new file takes the source's mode
     finally:
         os.umask(old_umask)
+
+
+# ── 19: frida_detach drops the queued lines with the held-back ones ──────────
+
+def test_frida_detach_discards_all_unread_output_and_says_so(monkeypatch):
+    from android_re_mcp.handlers.dynamic import DynamicHandler
+
+    monkeypatch.setenv("ANDROID_RE_MCP_MAX_OUTPUT_LINES", "2")
+
+    class Session:
+        def detach(self):
+            pass
+
+    handler = DynamicHandler()
+    handler._frida_session = Session()
+    for i in range(5):
+        handler._output_queue.put(f"line {i}")
+    assert handler.frida_read_output({})["output"]["messages"] == ["line 0", "line 1"]  # 3 held back
+    handler._output_queue.put("line 5")  # arrives after the read
+    out = handler.frida_detach({})["output"]
+    assert out["detached"] is True and out["unread_discarded"] == 4
+    assert handler.frida_read_output({})["output"]["messages"] == []  # was ["line 5"]: a tail without its head
