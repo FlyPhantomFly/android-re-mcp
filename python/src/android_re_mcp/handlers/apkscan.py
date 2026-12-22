@@ -95,9 +95,17 @@ class ApkZip(zipfile.ZipFile):
         return super().open(name, mode, pwd=pwd, force_zip64=force_zip64)
 
 
+class UnsupportedZip(zipfile.BadZipFile, NotImplementedError):
+    """A tampered "version needed to extract": zipfile raises a bare NotImplementedError, which callers that
+    handle BadZipFile would let through."""
+
+
 def open_apk(path) -> ApkZip:
     """Open an APK for reading with ApkZip."""
-    return ApkZip(path)
+    try:
+        return ApkZip(path)
+    except NotImplementedError as exc:
+        raise UnsupportedZip(str(exc)) from exc
 
 
 def read_entry_ex(

@@ -419,6 +419,10 @@ def check_pem_path(value: Any, key: str, tool: str) -> None:
 _BUNDLE_OK = frozenset({"zip_test", "zip_extract", "zip_update"})
 
 
+# These take any port and check it themselves; elsewhere the server listens on the port, so it stays above 1023.
+_ANY_PORT = frozenset({"adb_transport", "adb_switch_transport", "traffic_diagnose"})
+
+
 def refuse_bundle(value: str, key: str) -> None:
     """Refuse a split-APK bundle or an app bundle where an APK is expected (pass-4 F-71).
 
@@ -429,7 +433,8 @@ def refuse_bundle(value: str, key: str) -> None:
     try:
         with zipfile.ZipFile(Path(value).expanduser()) as archive:
             names = archive.namelist()
-    except (OSError, zipfile.BadZipFile, ValueError):
+    except (OSError, zipfile.BadZipFile, ValueError, NotImplementedError):
+        # NotImplementedError: a tampered "version needed to extract", which every handler reports itself
         return
     if "AndroidManifest.xml" in names:
         return
@@ -811,14 +816,13 @@ def validate(tool: str, args: Any) -> dict:
         if tool == "adb_shell_output":
             _int_arg(args, "offset", 0, 2 ** 40)
             _number_arg(args, "wait_seconds", 0, 30)
-    for key in ("port",):
-        if key in args and tool != "adb_transport":
-            try:
-                port = int(args[key])
-            except (TypeError, ValueError) as exc:
-                raise GuardError("'port' must be an integer") from exc
-            if not 1024 <= port <= 65535:
-                raise GuardError("'port' must be between 1024 and 65535")
+    if "port" in args and tool not in _ANY_PORT:
+        try:
+            port = int(args["port"])
+        except (TypeError, ValueError) as exc:
+            raise GuardError("'port' must be an integer") from exc
+        if not 1024 <= port <= 65535:
+            raise GuardError("'port' must be between 1024 and 65535")
     return args
 
 

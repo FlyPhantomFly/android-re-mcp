@@ -15,6 +15,7 @@ Conventions carried over from that plan:
 
 from __future__ import annotations
 
+import base64
 import glob
 import hashlib
 import json
@@ -244,11 +245,12 @@ class ApkOpsHandler:
             return []
 
     @staticmethod
-    def _openssl_cert_details(openssl: str, cert_der: bytes) -> dict:
+    def _openssl_cert_details(openssl: str, pkcs7_der: bytes) -> dict:
+        """The signer certificate inside a META-INF signature block (PKCS#7)."""
         try:
             proc = subprocess.run(
                 [openssl, "pkcs7", "-inform", "DER", "-print_certs", "-text"],
-                input=cert_der, capture_output=True, timeout=30,
+                input=pkcs7_der, capture_output=True, timeout=30,
             )
             # a failed openssl used to yield an all-None detail dict —
             # name the failure instead (sweep B: honest status)
@@ -265,14 +267,17 @@ class ApkOpsHandler:
 
         subject = grab(r"Subject:\s*(.+?)(?:\n|$)")
         issuer = grab(r"Issuer:\s*(.+?)(?:\n|$)")
-        serial = grab(r"Serial Number:\s*\n?\s*([0-9a-fA-F:]+)")
+        # a short serial prints as "4096 (0x1000)", a long one as colon-separated hex on the next line
+        serial = grab(r"Serial Number:\s*-?\d+ \(-?0x([0-9a-fA-F]+)\)") \
+            or grab(r"Serial Number:\s*\n?\s*([0-9a-fA-F:]+)")
         not_before = grab(r"Not Before:\s*(.+)")
         not_after = grab(r"Not After\s*:\s*(.+)")
         key_alg = grab(r"Public Key Algorithm:\s*(.+)")
         key_bits = grab(r"(?:Public-Key|Public Key):\s*\((\d+) bit\)")
         sig_alg = grab(r"Signature Algorithm:\s*(.+)")
-        # sha256 of the cert itself (not the signature block)
-        sha256 = hashlib.sha256(cert_der).hexdigest()
+        # The digest apksigner and keytool print: over the certificate, not the signature block around it.
+        pem = re.search(r"-----BEGIN CERTIFICATE-----(.+?)-----END CERTIFICATE-----", text, re.DOTALL)
+        sha256 = hashlib.sha256(base64.b64decode(pem.group(1))).hexdigest() if pem else None
         return {"subject": subject, "issuer": issuer,
                 "serial_hex": serial.replace(":", "") if serial else None,
                 "not_before": not_before, "not_after": not_after,
