@@ -301,6 +301,21 @@ def _parse_forward_port(stdout: Optional[str]) -> Optional[int]:
     return None
 
 
+def _stale_service_forwards(listing: Optional[str], serial: Optional[str]) -> list[int]:
+    """Local ports of `adb forward --list` lines that reach the service port on *serial*.
+
+    After the prepare step kills any earlier service these lead nowhere; a server
+    killed with SIGKILL never removed its own.
+    """
+    ports = []
+    for line in (listing or "").splitlines():
+        parts = line.split()
+        if (len(parts) == 3 and parts[0] == serial and parts[2] == f"tcp:{_UI_SERVICE_PORT}"
+                and parts[1].startswith("tcp:") and parts[1][4:].isdigit()):
+            ports.append(int(parts[1][4:]))
+    return ports
+
+
 def _parse_pid(stdout: Optional[str]) -> Optional[str]:
     for line in reversed((stdout or "").splitlines()):
         value = line.strip()
@@ -2855,6 +2870,28 @@ class DeviceHandler:
             if current is record or (current is not None and current.get("port") == port):
                 self._ui_services.pop(key, None)
 
+    def _ui_service_drop_stale_forwards_sync(self, serial: Optional[str], deadline: float) -> None:
+        """Best effort: remove forwards to the (just killed) service port left by an earlier server."""
+        try:
+            budget = min(_UI_SERVICE_CLEANUP_TIMEOUT, deadline - time.monotonic())
+            if budget <= 0:
+                return
+            device = serial
+            if device is None:
+                got = _adb("get-serialno", timeout=budget)
+                device = (got.stdout or "").strip() if got.returncode == 0 else None
+            listing = _adb("forward", "--list", timeout=budget)
+            if not device or listing.returncode != 0:
+                return
+            # a snapshot without the lock: the async start runs this in a worker thread
+            owned = {r.get("port") for r in list(self._ui_services.values())}
+            for port in _stale_service_forwards(listing.stdout, device):
+                if port not in owned and time.monotonic() < deadline:
+                    _adb("forward", "--remove", f"tcp:{port}", serial=serial,
+                         timeout=min(budget, max(0.05, deadline - time.monotonic())))
+        except Exception:  # noqa: BLE001 - cleanup must never fail a dump
+            logger.debug("stale forward cleanup failed", exc_info=True)
+
     def shutdown_ui_services(self) -> None:
         """Shut down every lazily started resident UI service and its forward."""
         with self._sync_ui_lock:
@@ -2887,6 +2924,7 @@ class DeviceHandler:
             prepared = _adb("shell", _UI_SERVICE_PREPARE, serial=serial, timeout=remaining)
             if prepared.returncode != 0:
                 return None, None
+            self._ui_service_drop_stale_forwards_sync(serial, deadline)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None, self._deadline_result(tool)
@@ -2959,6 +2997,7 @@ class DeviceHandler:
                                         timeout=remaining)
             if prepared.returncode != 0:
                 return None, None
+            await asyncio.to_thread(self._ui_service_drop_stale_forwards_sync, serial, deadline)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None, self._deadline_result(tool)

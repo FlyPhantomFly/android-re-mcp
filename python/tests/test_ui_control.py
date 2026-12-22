@@ -2403,6 +2403,42 @@ def test_ui_resident_service_serves_dumps_and_shuts_down(
     assert handler._ui_services == {}
 
 
+def test_ui_resident_service_start_removes_forwards_a_killed_server_left(
+    monkeypatch, tmp_path, fake_ui_service
+):
+    """A server killed with SIGKILL leaves its forward to device port 19876 behind."""
+    service = fake_ui_service()
+    # `adb forward --list` lines as the real adb prints them (device run, reports/open-items-2026-12-21.md)
+    listing = ("emulator-5554 tcp:27142 tcp:27042\n"
+               "f982678d tcp:19810 tcp:19810\n"
+               "f982678d tcp:40737 tcp:19876\n"
+               "f982678d tcp:41709 tcp:19876\n"
+               "emulator-5554 tcp:45000 tcp:19876\n")
+    body = _resident_adb_body(service.port).replace(
+        "  *) exit 0 ;;\n",
+        "  *\" get-serialno \"*) printf '%s\\n' f982678d ;;\n"
+        f"  *\" forward --list \"*) printf '%s' '{listing}' ;;\n"
+        "  *) exit 0 ;;\n")
+    log = _script_adb(monkeypatch, tmp_path, body, name="bin-resident-stale")
+    monkeypatch.setenv("ANDROID_RE_MCP_UI_RESIDENT_SERVICE", "1")
+    handler = device_mod.DeviceHandler()
+    try:
+        assert handler._dump_ui(None, "adb_ui_dump", timeout=5)["status"] == "ok"
+        removed = [c[2] for c in _calls(log) if c[:2] == ["forward", "--remove"]]
+        assert removed == ["tcp:40737", "tcp:41709"]
+    finally:
+        handler.shutdown_ui_services()
+    # the async start does the same
+    log.write_text("")
+    handler = device_mod.DeviceHandler()
+    try:
+        assert asyncio.run(handler._dump_ui_async(None, "adb_ui_dump", timeout=5))["status"] == "ok"
+        removed = [c[2] for c in _calls(log) if c[:2] == ["forward", "--remove"]]
+        assert removed == ["tcp:40737", "tcp:41709"]
+    finally:
+        handler.shutdown_ui_services()
+
+
 def test_ui_resident_service_disabled_uses_only_one_shot(
     monkeypatch, tmp_path, fake_ui_service
 ):
