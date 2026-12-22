@@ -685,7 +685,7 @@ def validate(tool: str, args: Any) -> dict:
     # every 'abi' argument is one of the six spellings, whatever the tool
     # (R7-14.5: il2cpp_dump builds a filename from it; the check used to
     # be frida_server_push-only)
-    if "abi" in args and args["abi"] not in _ABIS:
+    if "abi" in args and (not isinstance(args["abi"], str) or args["abi"] not in _ABIS):
         raise GuardError("'abi' must be one of " + ", ".join(sorted(_ABIS)))
     if tool == "framework_strings":
         _int_arg(args, "min_len", 1, 128)

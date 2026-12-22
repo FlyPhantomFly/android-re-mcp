@@ -811,7 +811,8 @@ class DynamicHandler:
                     continue
                 if not use_hluda and "frida-server" not in lower:
                     continue
-                if android_abi not in f.name or not version_re.search(f.name):
+                # "android-arm" also starts "android-arm64", and "android-x86" "android-x86_64"
+                if not re.search(rf"{android_abi}(?![A-Za-z0-9_])", f.name) or not version_re.search(f.name):
                     continue
                 server_binary = f
                 break

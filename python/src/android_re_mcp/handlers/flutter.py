@@ -215,7 +215,7 @@ class FlutterHandler:
             return {
                 "status": "error",
                 "tool": "flutter_version",
-                "error": "libflutter.so not found in APK — is this actually a Flutter app?",
+                "error": source or "libflutter.so not found in APK — is this actually a Flutter app?",
                 "hint": "Run apk_identify to confirm framework first.",
             }
 
@@ -225,6 +225,7 @@ class FlutterHandler:
 
     def _extract_libflutter(self, apk_path: str, abi: str) -> tuple[Optional[bytes], str]:
         try:
+            unread = ""
             with open_apk(apk_path) as zf:
                 target = f"lib/{abi}/libflutter.so"
                 cap = entry_cap_mb()
@@ -235,12 +236,14 @@ class FlutterHandler:
                 # Try other ABIs
                 for name in zf.namelist():
                     if _LIBFLUTTER_ENTRY.match(name):
-                        data = _read_entry(zf, zf.getinfo(name), cap)
+                        data, why = read_entry_ex(zf, zf.getinfo(name), cap)
                         if data is not None:
                             return data, name
+                        unread = f"{name} is {skip_reason_text(why, cap)}"
         except Exception as exc:  # noqa: BLE001
             logger.warning("APK extract failed: %s", exc)
-        return None, ""
+            return None, f"the APK could not be read: {exc}"
+        return None, unread
 
     def _analyze_libflutter(self, data: bytes, trusted_name: bool = False) -> dict:
         """Extract version information from libflutter binary.

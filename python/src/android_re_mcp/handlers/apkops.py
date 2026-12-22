@@ -146,10 +146,10 @@ class ApkOpsHandler:
                     details = []
                     cap = entry_cap_mb()
                     for name in meta_signers[:4]:
-                        cert_der = _read_entry(z, z.getinfo(name), cap)
+                        cert_der, why = read_entry_ex(z, z.getinfo(name), cap)
                         if cert_der is None:
                             out.setdefault("notes", []).append(
-                                f"{name}: skipped, above the entry cap")
+                                f"{name}: skipped, {skip_reason_text(why, cap)}")
                             continue
                         detail = self._openssl_cert_details(openssl, cert_der)
                         detail["file"] = name
@@ -685,7 +685,7 @@ class ApkOpsHandler:
                     "zip": zip_path, "output": str(target), "results": results,
                     "final_sha256": sha256_file(target), "errors": errors,
                     "note": "no op was applied, so the file was not changed — see errors"}}
-            if out_path is None:
+            if out_path is None or (target.exists() and target.samefile(zip_path)):
                 bak = target.with_name(target.name + ".bak")
                 if not bak.exists():
                     shutil.copy2(zip_path, bak)
@@ -1070,7 +1070,9 @@ class ApkOpsHandler:
         from androguard.core.axml import ARSCParser
 
         with open_apk(apk_path) as z:
-            data = _read_entry(z, z.getinfo("resources.arsc"), entry_cap_mb())
+            data, why = read_entry_ex(z, z.getinfo("resources.arsc"), entry_cap_mb())
+            if data is None and why != "over_cap":
+                raise ValueError(f"resources.arsc is {skip_reason_text(why)}")
             if data is None:
                 raise PayloadTooLarge(
                     f"resources.arsc is above the {entry_cap_mb()} MB entry cap "
@@ -1326,7 +1328,8 @@ class ApkOpsHandler:
                              "run apk_decompile first"}
 
         hex_full = f"0x{rid:08x}"
-        hex_plain = f"{rid:08x}"
+        # smali writes a framework id without its leading zero (0x1080000)
+        use = re.compile(rf"(?:0x0*{rid:x}|{rid:08x})(?![0-9a-f])")
         matches = []
         base = Path(smali_dir)
         hit_cap = False
@@ -1336,7 +1339,7 @@ class ApkOpsHandler:
             try:
                 for lineno, line in enumerate(
                         path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-                    if hex_full in line.lower() or hex_plain in line.lower():
+                    if use.search(line.lower()):
                         matches.append({"file": str(path.relative_to(base)), "line": lineno,
                                         "snippet": line.strip()[:240]})
                         if len(matches) >= _XREF_MATCH_CAP:

@@ -303,17 +303,18 @@ def collect_libraries(apk_path: str, abis: Optional[list[str]] = None,
                     if (not abis or lib["abi"] in abis)
                     and (not library_paths or lib["path"] in library_paths)]
         examined: list[dict[str, Any]] = []
-        from android_re_mcp.handlers.apkscan import _read_entry
+        from android_re_mcp.handlers.apkscan import read_entry_ex, skip_reason_text
 
         for lib in selected:
             info = z.getinfo(lib["path"])
-            data = _read_entry(z, info, entry_cap_mb())
+            data, why = read_entry_ex(z, info, entry_cap_mb())
             if data is None:
                 examined.append({
                     "path": lib["path"], "abi": lib["abi"], "size": lib["size"],
                     "sha256": None, "exports": [], "export_count": 0,
                     "jni_export_count": 0, "_jni_exports": [],
-                    "export_error": "library member is above the entry cap — not examined",
+                    "export_error": ("library member is above the entry cap — not examined" if why == "over_cap"
+                                     else f"library member is {skip_reason_text(why)} — not examined"),
                     "table_rows": [], "table_unknowns": [],
                 })
                 continue

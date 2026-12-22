@@ -486,7 +486,9 @@ class PatcherHandler:
 
         if _gadgets_dir().exists():
             for f in sorted(_gadgets_dir().glob(f"frida-gadget-*-{arch}*.so"), reverse=True):
-                return f
+                # "android-arm*" also globs arm64 files, "android-x86*" x86_64 ones
+                if re.search(rf"{arch}(?![A-Za-z0-9_])", f.name):
+                    return f
 
         return None
 

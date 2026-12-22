@@ -271,6 +271,9 @@ class DexHandler:
         try:
             parsed = json.loads(stdout) if stdout else {}
         except json.JSONDecodeError:
+            if proc.returncode == 0:
+                return {"status": "error", "tool": tool,
+                        "error": f"dexfile-cli printed broken JSON: {stdout[:300]}"}
             parsed = {"error": (stdout or jvm_text(proc.stderr))[:800]}
         if isinstance(parsed, list):  # parsed.get would raise on an array
             parsed = {"error": "unexpected JSON-array output from dexfile-cli",
@@ -470,7 +473,9 @@ class DexHandler:
             dex_path = apk_path
         # Check the jar/java before any side effect: a missing-tool call must
         # not leave a .bak next to the input.
-        if out_path is None and not dry_run:
+        in_place = out_path is None or (
+            not apk_path and Path(out_path).exists() and Path(dex_path).is_file() and Path(out_path).samefile(dex_path))
+        if in_place and not dry_run:
             required = self._require("dex_patch")
             if isinstance(required, dict):
                 return required
@@ -1177,7 +1182,7 @@ class DexHandler:
 
         out_path = args.get("output_apk")
         bak_note = None
-        if out_path is None:
+        if out_path is None or (Path(out_path).exists() and Path(out_path).samefile(apk_path)):
             out_path = apk_path
             bak = Path(apk_path + ".bak")
             if not bak.exists():

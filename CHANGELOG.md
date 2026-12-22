@@ -33,6 +33,13 @@
 - `apk_read_signature` reported the sha256 of the whole PKCS#7 signature block instead of the signer certificate, and a wrong serial number for short serials.
 - An APK with a tampered "version needed to extract" raised a bare `NotImplementedError` in the guard and in tools that only handle a bad zip.
 - `adb_switch_transport` and `traffic_diagnose` refused ports below 1024, which they check themselves.
+- `apk_scan_secrets` reported an error for an APK with nothing to find.
+- `frida_server_push` and `inject_gadget` could take the arm64 file for `armeabi-v7a`, and the x86_64 file for `x86`.
+- `mitm_install_ca` reported a stale CA with the same subject as active in the system store.
+- Broken JSON from dexfile-cli with a zero exit came back as `ok`.
+- `resource_xref` missed framework ids in smali, which are written without the leading zero.
+- `dex_patch`, `dex_swap`, `zip_update` and the native patchers overwrote their input without a `.bak` when the output path named it.
+- `flutter_version`, `apk_read_signature`, resource lookups and `jni_bindings` reported a corrupt entry as missing or above the size cap.
 - `zip_update` and `dex_swap` failed with `password required` on APKs with fake zip encryption, which `zip_test` reports and `zip_extract` reads; both now read them as Android does.
 - `inject_gadget` replaced a `gadget_path` that does not exist with an auto-detected gadget, `apk_rebuild_sign` accepted a `smali_dir` that is not a folder, and `hermes_decode` fell back to the APK when `bundle_path` was wrong; each is now an error naming the path.
 - `android_api_extractor` reported Retrofit `@HTTP` annotations as the verb `HTTP` without their method and path.

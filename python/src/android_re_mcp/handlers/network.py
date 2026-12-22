@@ -469,8 +469,8 @@ class NetworkHandler:
 
         already = _su(f"sha256sum {shlex.quote(module_dir + '/certs/' + cert_file)}")
         staged_now = not (already.returncode == 0 and sha in (already.stdout or ""))
-        live = _su(f"ls {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
-        activated = live.returncode == 0
+        live = _su(f"sha256sum {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
+        activated = live.returncode == 0 and sha in (live.stdout or "")
 
         if staged_now:
             scratch = (f"/data/local/tmp/mitm_install_ca.{os.getpid()}."
@@ -558,8 +558,8 @@ class NetworkHandler:
                                "sha256": sha, "rebooted": True,
                                "reboot_required": True},
                 }
-            live = _su(f"ls {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
-            activated = live.returncode == 0
+            live = _su(f"sha256sum {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
+            activated = live.returncode == 0 and sha in (live.stdout or "")
 
         return {
             "status": "ok",

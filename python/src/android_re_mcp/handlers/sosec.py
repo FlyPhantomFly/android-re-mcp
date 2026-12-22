@@ -195,7 +195,7 @@ def _write_patched(source: Path, patched: bytes, out_path: Optional[str], tool: 
     else:
         target = source
     bak = None
-    if out_path is None:
+    if out_path is None or (target.exists() and target.samefile(source)):
         bak = target.with_name(target.name + ".bak")
         if not bak.exists():
             shutil.copy2(target, bak)

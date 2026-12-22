@@ -29,7 +29,8 @@ SCRATCH_PREFIX = "/data/local/tmp/mitm_install_ca."
 class FakeDevice:
     """Dispatches on the adb argv, records every call, answers the su probes."""
 
-    def __init__(self, *, staged=False, activated=False, module_present=True):
+    def __init__(self, *, staged=False, activated=False, module_present=True, live_sha=CERT_SHA):
+        self.live_sha = live_sha
         self.calls: list[list[str]] = []
         self.staged = staged
         self.activated = activated
@@ -64,9 +65,9 @@ class FakeDevice:
                     out = f"{CERT_SHA}  {MODULE}/certs/{CERT_FILE}\n"
                     return SimpleNamespace(returncode=0, stdout=out, stderr="")
                 return SimpleNamespace(returncode=1, stdout="", stderr="No such file or directory")
-            if f"ls /apex/com.android.conscrypt/cacerts/{CERT_FILE}" in joined:
+            if f"sha256sum /apex/com.android.conscrypt/cacerts/{CERT_FILE}" in joined:
                 if self.activated:
-                    return SimpleNamespace(returncode=0, stdout=f"/apex/.../{CERT_FILE}\n", stderr="")
+                    return SimpleNamespace(returncode=0, stdout=f"{self.live_sha}  /apex/.../{CERT_FILE}\n", stderr="")
                 return SimpleNamespace(returncode=1, stdout="", stderr="No such file or directory")
             if "getprop sys.boot_completed" in joined:
                 self.reboot_polls += 1
@@ -145,6 +146,14 @@ def test_stages_the_cert_and_verifies_the_copy(env, fake_device, fake_openssl):
         "scratch cleanup is a separate command, run even on failure"
     assert any("sha256sum" in c for c in joined), "the device copy must be sha256-verified"
     assert not any(c[0] == "reboot" for c in dev.calls), "no reboot without the argument"
+
+
+def test_a_stale_ca_under_the_same_name_is_not_active(env, fake_device, fake_openssl):
+    fake_device(activated=True, live_sha="0" * 64)
+    out = NetworkHandler().mitm_install_ca({"pem_path": str(env)})
+    assert out["status"] == "ok", out
+    assert out["output"]["activated_in_apex_store"] is False
+    assert out["output"]["reboot_required"] is True
 
 
 # ── honest refusals ───────────────────────────────────────────────────────

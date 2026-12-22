@@ -328,6 +328,7 @@ class StaticHandler:
         # ever written or deleted.
         out_json = str(scratch_dir("apkleaks")
                        / f"{artifact_key(apk_path)}.json")
+        Path(out_json).unlink(missing_ok=True)
 
         try:
             proc = subprocess.run(
@@ -359,6 +360,11 @@ class StaticHandler:
                          "(apkleaks decompiles the APK with it)."),
                 "detail": detail,
             }
+        # apkleaks deletes its report when nothing matched and says so
+        if not Path(out_json).exists() and "Done with nothing" in (proc.stdout or ""):
+            return {"status": "ok", "tool": "apkleaks",
+                    "output": {"findings": {"results": []}, "report_path": None},
+                    "raw": proc.stdout}
         try:
             with open(out_json) as fh:
                 findings = json.load(fh)
