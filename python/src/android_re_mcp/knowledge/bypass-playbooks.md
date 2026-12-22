@@ -8,7 +8,7 @@ Always start at Level 1 and escalate only when the previous level fails.
 ## SSL Pinning Bypass
 
 ### Level 1 — Standard Frida hook (OkHttp + TrustManager)
-Use `ssl_kill_switch` tool or inject ssl-kill-switch2.js manually.
+Use the `ssl_kill_switch` tool, or `frida_run_script` with `ssl_pinning_universal` (or `ssl_multiple_unpinning`).
 - Covers: OkHttp v3/v4, TrustKit, Conscrypt
 - Fails when: network security config NSC pinning, native SSL
 
@@ -26,11 +26,10 @@ Process.enumerateModules().forEach(function(m) {
 ```
 
 ### Level 4 — Certificate replacement
-Install Burp/mitmproxy cert as system CA (requires root):
-```
-adb push cert.pem /system/etc/security/cacerts/<hash>.0
-adb shell chmod 644 /system/etc/security/cacerts/<hash>.0
-```
+Install the mitmproxy (or Burp) CA as a system CA (requires root).
+Android 14 and later read the APEX store (`/apex/com.android.conscrypt/cacerts`), and `/system` is read-only, so copying a file into `/system/etc/security/cacerts` does not work.
+Use `mitm_install_ca`: it stages the PEM into the KernelSU system-CA module, and `reboot: true` reboots and verifies the merged store.
+`traffic_diagnose` then confirms the CA, proxy and reverse.
 
 ### Level 5 — Flutter / Dart SSL bypass
 Flutter ignores system CAs. Use Frida to hook `dart::bin::SSLFilter::Connect`

@@ -10,7 +10,7 @@ Look for:
 
 ## Bypass Escalation
 
-**Level 1**: `ssl_kill_switch(package)` — inject universal bypass via Frida
+**Level 1**: `ssl_kill_switch(package)`, or `frida_run_script(package, "ssl_pinning_universal")`
 
 **Level 2**: If NSC pinning:
 - `apk_decompile(apk_path)` → edit `res/xml/network_security_config.xml`
@@ -18,7 +18,7 @@ Look for:
 
 **Level 3**: Native SSL bypass — hook `SSL_CTX_set_verify`
 
-**Level 4**: Install mitmproxy cert as system CA (requires root)
+**Level 4**: Install the mitmproxy CA as a system CA (requires root): `mitm_install_ca` with `reboot: true`, then `traffic_diagnose`; Android 14+ reads the APEX store, so copying into `/system/etc/security/cacerts` does not work
 
 **Level 5 (Flutter)**: Use dart-specific Frida script targeting `dart::bin::SSLFilter`
 

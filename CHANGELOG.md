@@ -5,6 +5,11 @@
 ### Added
 - `adb_app_pull` pulls an installed app off the device: every APK `pm path` lists into `<output_dir>/<package>/<versionCode>/` with size and sha256, plus the version; `merge` also writes an unsigned merged APK with APKEditor, and `serial` selects the device. It refuses a folder that already holds a pull, and a failed pull leaves nothing behind.
 
+### Fixed
+- The `bypass-playbooks` and `bypass-ssl` knowledge packs sent the agent to copy a CA into `/system/etc/security/cacerts`, which Android 14 and later do not read for apps (they use the APEX store) and which is read-only on current builds; they now point at `mitm_install_ca`, and Level 1 names `frida_run_script` with `ssl_pinning_universal` instead of a manual injection.
+
+### Changed
+- The routing skill names the tools it never mentioned (`native_patch_string`, `native_patch_instructions`, `zip_extract`, `frida_list_scripts`, `frida_get_script`, `frida_detach`, `objection_run`, `adb_logcat_stop` and the `device-extra` transport tools) and `adb_app_pull`.
 
 ## [1.18.1] - 2026-12-22
 
