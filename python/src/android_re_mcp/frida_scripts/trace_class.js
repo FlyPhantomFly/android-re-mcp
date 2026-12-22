@@ -13764,111 +13764,73 @@ std_string_c_str (StdString * self)
     "trace_class.entry.js"() {
       init_node_globals();
       init_frida_java_bridge();
-      var Color = {
-        RESET: "\x1B[39;49;00m",
-        Black: "0;01",
-        Blue: "4;01",
-        Cyan: "6;01",
-        Gray: "7;11",
-        Green: "2;01",
-        Purple: "5;01",
-        Red: "1;01",
-        Yellow: "3;01",
-        Light: {
-          Black: "0;11",
-          Blue: "4;11",
-          Cyan: "6;11",
-          Gray: "7;01",
-          Green: "2;11",
-          Purple: "5;11",
-          Red: "1;11",
-          Yellow: "3;11"
+      var TARGET_CLASS = "java.net.Socket";
+      var MAX_STR = 300;
+      var traced = {};
+      function _str(value) {
+        if (value === null || value === void 0) return null;
+        var text;
+        try {
+          text = String(value);
+        } catch (e) {
+          return "<unprintable>";
         }
-      };
-      var LOG = function(input, kwargs) {
-        kwargs = kwargs || {};
-        var logLevel = kwargs["l"] || "log", colorPrefix = "\x1B[3", colorSuffix = "m";
-        if (typeof input === "object")
-          input = JSON.stringify(input, null, kwargs["i"] ? 2 : null);
-        if (kwargs["c"])
-          input = colorPrefix + kwargs["c"] + colorSuffix + input + Color.RESET;
-        console[logLevel](input);
-      };
+        return text.length > MAX_STR ? text.slice(0, MAX_STR) + "..." : text;
+      }
+      function _emit(event) {
+        try {
+          send({ type: "trace_class", data: event });
+        } catch (e) {
+        }
+      }
       function traceClass(targetClass) {
+        if (traced[targetClass]) return;
         var hook;
         try {
           hook = frida_java_bridge_default.use(targetClass);
         } catch (e) {
-          console.error("trace class failed", e);
+          _emit({ event: "error", class: targetClass, error: _str(e) });
           return;
         }
-        var methods = hook.class.getDeclaredMethods();
-        hook.$dispose();
-        var parsedMethods = [];
-        methods.forEach(function(method) {
-          var methodStr = method.toString();
-          var methodReplace = methodStr.replace(targetClass + ".", "TOKEN").match(/\sTOKEN(.*)\(/)[1];
-          parsedMethods.push(methodReplace);
-        });
-        uniqBy(parsedMethods, JSON.stringify).forEach(function(targetMethod) {
-          traceMethod(targetClass + "." + targetMethod);
-        });
-      }
-      function traceMethod(targetClassMethod) {
-        try {
-          var delim = targetClassMethod.lastIndexOf(".");
-          if (delim === -1)
+        traced[targetClass] = true;
+        hook.$ownMembers.forEach(function(name) {
+          if (name.charAt(0) === "<") return;
+          var member;
+          try {
+            member = hook[name];
+          } catch (e) {
             return;
-          var targetClass = targetClassMethod.slice(0, delim);
-          var targetMethod = targetClassMethod.slice(delim + 1, targetClassMethod.length);
-          var hook = frida_java_bridge_default.use(targetClass);
-          var overloadCount = hook[targetMethod].overloads.length;
-          LOG({ tracing: targetClassMethod, overloaded: overloadCount }, { c: Color.Green });
-          for (var i = 0; i < overloadCount; i++) {
-            hook[targetMethod].overloads[i].implementation = function() {
-              var log = { "#": targetClassMethod, args: [] };
-              for (var j = 0; j < arguments.length; j++) {
-                var arg = arguments[j];
-                if (j === 0 && arguments[j]) {
-                  if (arguments[j].toString() === "[object Object]") {
-                    var s = [];
-                    for (var k = 0, l = arguments[j].length; k < l; k++) {
-                      s.push(arguments[j][k]);
-                    }
-                    arg = s.join("");
-                  }
-                }
-                log.args.push({ i: j, o: arg, s: arg ? arg.toString() : "null" });
-              }
-              var retval;
-              try {
-                retval = this[targetMethod].apply(this, arguments);
-                log.returns = { val: retval, str: retval ? retval.toString() : null };
-              } catch (e) {
-                console.error(e);
-              }
-              LOG(log, { c: Color.Blue });
-              return retval;
-            };
           }
-        } catch (error) {
-          LOG({ tracing: targetClassMethod, "overloaded": 0 }, { c: Color.Red });
-        }
-      }
-      function uniqBy(array, key) {
-        var seen = {};
-        return array.filter(function(item) {
-          var k = key(item);
-          return seen.hasOwnProperty(k) ? false : seen[k] = true;
+          if (member && Array.isArray(member.overloads)) traceMethod(hook, targetClass, name);
         });
       }
-      var TARGET_CLASS = "java.net.Socket";
-      var Main = function() {
-        frida_java_bridge_default.perform(function() {
-          traceClass(TARGET_CLASS);
+      function traceMethod(hook, targetClass, name) {
+        var label = targetClass + "." + name;
+        var overloads = hook[name].overloads;
+        overloads.forEach(function(overload) {
+          try {
+            overload.implementation = function() {
+              var args = [];
+              for (var j = 0; j < arguments.length; j++) args.push(_str(arguments[j]));
+              var result;
+              try {
+                result = overload.apply(this, arguments);
+              } catch (e) {
+                _emit({ event: "call", method: label, args, threw: _str(e) });
+                throw e;
+              }
+              _emit({ event: "call", method: label, args, returns: _str(result) });
+              return result;
+            };
+          } catch (e) {
+            _emit({ event: "skipped", method: label, error: _str(e) });
+          }
         });
-      };
-      frida_java_bridge_default.perform(Main);
+        _emit({ event: "tracing", method: label, overloads: overloads.length });
+      }
+      frida_java_bridge_default.perform(function() {
+        traceClass(TARGET_CLASS);
+      });
       function _onConfig(message) {
         var c = message && (message.payload || message.args) || message || {};
         var next = c.CLASS_NAME || c.class_name;

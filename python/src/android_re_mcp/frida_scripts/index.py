@@ -108,8 +108,8 @@ SCRIPT_CATALOGUE: list[dict] = [
         "name": "trace_class",
         "file": "trace_class.js",
         "category": "hooks",
-        "description": "Trace every declared method of a Java class (default java.net.Socket) with args and return values",
-        "tags": ["trace", "hook", "java", "class", "socket", "backtrace"],
+        "description": "Trace every declared method of a Java class (default java.net.Socket): args, return values and exceptions, sent as trace_class events",
+        "tags": ["trace", "hook", "java", "class", "socket"],
         "usage": "inject then post {type:'config', CLASS_NAME:'com.example.Foo'} to trace a class",
     },
     {

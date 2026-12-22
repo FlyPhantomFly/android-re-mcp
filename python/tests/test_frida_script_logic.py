@@ -24,6 +24,7 @@ _HARNESS = r"""
 const vm = require("vm");
 const fs = require("fs");
 const sent = [];
+const fatal = [];
 let onConfig = null;
 const classes = {};
 function methodOf(name, prop) {
@@ -35,8 +36,12 @@ function wrapperFor(name, id) {
     return new Proxy({}, {get(_, prop) {
         if (prop === "$id") return id;
         if (prop === "$className") return name;
-        if (prop === "class") return {getDeclaredMethods: () => []};
+        // both of these killed the target on f982678d (Android 16, bridge 7.1.0)
+        if (prop === "class") return {getDeclaredMethods: () => { fatal.push(name + ".class.getDeclaredMethods"); return []; }};
+        if (typeof prop === "string" && prop.charAt(0) === "<") { fatal.push(name + "[" + prop + "]"); return undefined; }
+        if (prop === "$ownMembers") return (cls.members || []).slice();
         if (prop === "$dispose") return () => {};
+        if (cls.fields && cls.fields.includes(prop)) return {value: 0};
         const m = methodOf(name, prop);
         // as in frida: a call from inside the implementation reaches the original
         const callable = function (...args) {
@@ -46,7 +51,8 @@ function wrapperFor(name, id) {
             }
             return m.orig ? m.orig.apply(this, args) : undefined;
         };
-        const overload = {set implementation(f) { m.impl = f; }, get implementation() { return m.impl; }};
+        const overload = {set implementation(f) { m.impl = f; }, get implementation() { return m.impl; },
+                          apply(self, args) { return m.orig ? m.orig.apply(self, args) : undefined; }};
         m.overloads = [overload];
         callable.overload = () => overload;
         callable.overloads = m.overloads;
@@ -60,11 +66,15 @@ const Java = {
     _instance: (name, id) => wrapperFor(name, id),
     _method: methodOf,
     _classes: classes,
+    _declare: (name, members, fields) => {
+        const cls = classes[name] || (classes[name] = {methods: {}});
+        cls.members = members; cls.fields = fields || [];
+    },
 };
 const ctx = {Java, send: (m) => sent.push(m), recv: (n, cb) => { onConfig = cb; }, console, Date, String, JSON};
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
-module.exports = {ctx, sent, classes, config: (c) => onConfig({payload: c})};
+module.exports = {ctx, sent, fatal, classes, config: (c) => onConfig({payload: c})};
 """
 
 
@@ -116,6 +126,29 @@ def test_trace_class_only_traces():
         return socket && socket.methods.isConnected ? socket.methods.isConnected.impl !== null : false;
     """)
     assert result is False
+
+
+def test_trace_class_lists_methods_without_the_calls_that_killed_the_target():
+    # getDeclaredMethods() through the bridge, and the raw <init>/<clinit> names, each ended in a SIGSEGV
+    result = _run("trace_class.js", r"""
+        Java._declare("android.app.Activity", ["<clinit>", "<init>", "onCreate", "RESULT_OK"], ["RESULT_OK"]);
+        h.config({CLASS_NAME: "android.app.Activity"});
+        return {fatal: h.fatal, tracing: sent.filter((m) => m.data.event === "tracing").map((m) => m.data.method)};
+    """)
+    assert result == {"fatal": [], "tracing": ["android.app.Activity.onCreate"]}
+
+
+def test_trace_class_hands_the_original_exception_back_to_the_app():
+    # it logged the exception and returned undefined, so a failed connect looked like a success
+    result = _run("trace_class.js", r"""
+        Java._declare("com.example.Net", ["connect"]);
+        Java._method("com.example.Net", "connect").orig = () => { throw new Error("Connection refused"); };
+        h.config({CLASS_NAME: "com.example.Net"});
+        let caught = null;
+        try { Java.use("com.example.Net").connect("10.0.0.1:443"); } catch (e) { caught = e.message; }
+        return {caught, calls: sent.filter((m) => m.data.event === "call").map((m) => [m.data.args, m.data.threw])};
+    """)
+    assert result == {"caught": "Connection refused", "calls": [[["10.0.0.1:443"], "Error: Connection refused"]]}
 
 
 def test_network_monitor_decodes_a_webview_post_body():
