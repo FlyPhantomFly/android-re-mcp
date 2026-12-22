@@ -302,7 +302,7 @@ Downloaded tools live in `~/tools` by default. Set `ANDROID_RE_MCP_TOOLS_DIR` to
 
 The most useful environment settings during a session are:
 
-- `ANDROID_RE_MCP_ALLOWED_DIRS`: folders separated by `:` (`;` on Windows) that host file arguments must stay inside. It is empty by default. Set it to the folders you actually use. (the `pem_path` of `mitm_install_ca` and `traffic_diagnose` is exempt so the mitmproxy CA under `~/.mitmproxy` works, but it still cannot point at protected home files.)
+- `ANDROID_RE_MCP_ALLOWED_DIRS`: folders separated by `:` (`;` on Windows) that host file arguments must stay inside. It is empty by default. Set it to the folders you actually use. The `pem_path` of `mitm_install_ca` and `traffic_diagnose` is exempt so the mitmproxy CA under `~/.mitmproxy` works, but it still cannot point at protected home files.
 - `ANDROID_RE_MCP_DISABLE_TOOLS`: comma-separated tool names to hide and disable, for example `adb_shell,adb_push,adb_pull`. Every listed tool costs context on every turn (about 17,600 tokens for the default list), so hiding tools you never use, such as the DEX surgery or ProxyPin tools, also saves tokens. `scripts/count_tool_tokens.py` shows the cost per tool.
 - `ANDROID_RE_MCP_TOOL_GROUPS`: comma-separated opt-in tool groups to switch on, or `all` (the config file's `[tools] groups` does the same, and this variable wins over it). Tools in a group that is off are not listed and cost no context. The groups are `ui` (the `ui_tap_*` selector taps, `ui_wait_for`, `ui_wait_idle` and `ui_scroll_to`; `adb_ui_dump`, `ui_tap`, `ui_swipe`, `ui_text` and `ui_key` stay in the default set), `vuln` (the OWASP MAS sweep and findings tools) and `device-extra` (scroll, long press, double tap, drag, open a URI, list apps, open the notification shade, hide the keyboard, wake or sleep, `ui_batch`, paged, JSON and WebView-collapsed dumps, annotated or element screenshots and screenshot scaling, which need Pillow, `ui_node_action`/`ui_node_info` through the resident UI service, `ui_find`, and the separate transport tools; it brings `ui` along). `tool_groups` switches them for the current session without a restart.
 - `ANDROID_RE_MCP_MAX_OUTPUT_LINES`: per-call line cap for heavy list output (default 200; 0 disables).
@@ -325,7 +325,7 @@ If no device is found, call `adb_devices` first. A wireless device has to be pai
 
 If a client times out during a long operation, the server may still be working. Full jadx decompiles, dex surgery, APKEditor merges, and CA reboots can take minutes. Check the output folder or capture file before repeating the call, and raise the client timeout for long jobs. For a Frida failure, call `frida_status`, check that the server was actually started, and check whether the target detected the server. `frida_memdump` and `frida_find_bytes` need an active session.
 
-If `mitm_start` reports that its port is already in use, it includes the stderr tail from the failed mitmdump; stop the old process with `mitm_stop` or pick another port. For ProxyPin, an error names the device-side port owner (or why the endpoint is unreachable), so choose another port or start the app. Do not kill processes you do not recognize.
+If `mitm_start` answers `port_in_use`, stop the old proxy with `mitm_stop` or pick another port. If mitmdump exits at startup, the error includes the end of its log. For ProxyPin, an error names the device-side port owner (or why the endpoint is unreachable), so choose another port or start the app. Do not kill processes you do not recognize.
 
 ## Safety habits
 

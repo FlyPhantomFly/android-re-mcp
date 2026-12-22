@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.
+
 ## [1.18.0] - 2026-12-21
 
 ### Added

@@ -102,8 +102,8 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `resource_read` | `{"apk_path":...,"ids":["string/app_name"]}` | `ok` |
 | `resource_xref` | `{"apk_path":...,"resource_id":"string/app_name","smali_dir":...}` | `ok` after `apk_decompile` |
 | `search_strings` | `{"path":...,"pattern":"token"}` | `ok`; ripgrep |
-| `analyze_code` | `{"apk_path":...}` | `ok`; androguard xrefs |
-| `find_crypto_usage` | `{"apk_path":...}` | `ok`; can be slow on large DEX |
+| `analyze_code` | `{"apk_path":...}` | `ok`; dexfile-cli 0.8.0+, else androguard (slow) |
+| `find_crypto_usage` | `{"apk_path":...}` | `ok`; same engine as `analyze_code` |
 | `find_urls` | `{"apk_path":...}` | `ok`; reads the DEX string table, seconds even on a multi-dex game |
 | `rasp_identify` | `{"apk_path":...}` | `ok`; vendor inventory |
 | `rasp_bypass` | `{"rasp_type":"guardsquare","protection":"root_detection"}` | `ok`; `rasp_type` is a vendor |
@@ -152,7 +152,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `so_xrefs` | `{"so_path":...,"address":"0x1ae0"}` | `ok`; scan-based |
 | `rop_gadgets` | `{"so_path":...,"depth":3}` | `ok` |
 | `syscall_lookup` | `{"arch":"arm64","name":"openat"}` | `ok` |
-| `jni_bindings` | `{"apk_path":...}` or `{"apk_path":...,"abis":["arm64-v8a"]}` | `ok`; needs androguard + pyelftools |
+| `jni_bindings` | `{"apk_path":...}` or `{"apk_path":...,"abis":["arm64-v8a"]}` | `ok`; needs pyelftools, and dexfile-cli 0.8.0+ or androguard |
 | `mapping_lookup` | `{"mapping_path":...,"class_name":"a.b"}` | `ok`; `unmapped` is a fact |
 | `flutter_version` | `{"so_path":".../libflutter.so"}` | `ok` on a Flutter app |
 | `dart_snapshot_info` | `{"so_path":".../libapp.so"}` | `ok` |
@@ -183,7 +183,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 
 | Tool | Representative call | Notes / expected gaps |
 | --- | --- | --- |
-| `mitm_start` | `{"port":18080}` | `ok`; capture path returned |
+| `mitm_start` | `{"port":18080}` | `ok` with `listening` true; `port_in_use` when something holds the port |
 | `mitm_read_flows` | `{}` after real traffic through the proxy | `ok`; empty before the first flow |
 | `mitm_export_har` | `{"output_path":".../flows.har"}` | `ok` after flows |
 | `mitm_stop` | `{}` | `ok` |

@@ -71,7 +71,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 - [ ] Full suite counts are recorded (`passed`, `skipped`, `failed`). Every failure gets a cause category: code, environment, or test harness.
 - [ ] No module-level `pytest.importorskip` or `pytestmark = pytest.mark.skipif` could suppress unrelated tests when that dependency is absent; run `check_test_hygiene.py` and report the test-function count each would hide.
 - [ ] `.github/workflows/`: CI Python versions, ruff/pytest commands, publish version match, artifact/action versions.
-- [ ] Fixtures are hermetic and do not depend on `~/tools` or a device.
+- [ ] Tests do not depend on `~/tools`, a device, or a tool that happens to be on this host's PATH (adb, mitmdump, jadx): run the suite with those hidden, as GitHub's runners lack some of them.
 
 ## 8. Packaging and code quality
 

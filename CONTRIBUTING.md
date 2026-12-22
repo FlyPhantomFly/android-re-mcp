@@ -25,6 +25,8 @@ If the tool parses the output of another program, add a fixture under `python/te
 
 **Fixture rule:** a fixture another program produced must be live-captured — record the tool, its version, the exact command, the input file (with its sha256) and the date in a `*_PROVENANCE.md` note beside it. Never write a fixture or an expected output from memory: an idealized format that the real tool does not print makes the parser test pass while the parser is wrong (two parser bugs got through that way before this rule). Parser tests run against the captured fixture, read-only.
 
+A test must also pass where the tool it touches is not installed: replace the lookup (`_check_tool`, `_check_adb` and `_adb_bin`, `find_cli`) or gate the test. CI runners have no mitmproxy, jadx or apktool.
+
 ## Adding a detection pattern
 Secret scanning (`apk_scan_secrets`) runs [apkleaks](https://github.com/dwisiswant0/apkleaks) with its own rule set; the zero-dependency scanners carry their pattern tables beside the tool that uses them — `_SECRET_PATTERNS` in `python/src/android_re_mcp/handlers/apkdiff.py` (the `apk_diff` secret deltas) and `_GOOGLE_PATTERNS` in `python/src/android_re_mcp/handlers/googleservices.py`. Add an entry there:
 ```python
