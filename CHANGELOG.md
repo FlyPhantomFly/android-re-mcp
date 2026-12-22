@@ -49,6 +49,7 @@
 - CI runs the docs-sync check with `--strict-review`, so review items fail the build as they do locally.
 - `check_tools` rows carry `optional`; a missing optional row (medusa, which no tool runs) no longer makes the status `degraded`, and `summary.missing_optional` counts them.
 - Docs: `mitm_start` on a port in use, what the `[static]` extra is still needed for with dexfile-cli 0.8.0, the tool matrix, and a rule that tests must pass without host tools installed.
+- The test suite clears every `ANDROID_RE_MCP_*` setting the code reads, ignores frida-server files in the host's `/opt/frida`, and never reads the host's real adb forwards; one such setting in the shell (`ANDROID_RE_MCP_FRIDA_ENDPOINT`, say) failed Frida tests. The Frida tools look up the stealth forward's owner only when `serial` is given.
 - Docs: Frida `serial` and `ambiguous_device`, `frida_detach`'s `unread_discarded`, the findings `evidence_dropped` cap, `check_tools`' optional rows, the empty `windows` of a one-shot dump, the SSE token on WebSocket requests, and `ui_key`'s keycode range (the tool description still said numbers were sent as given); `scripts/mcp_probe.py`'s usage example now parses.
 
 ## [1.18.0] - 2026-12-21

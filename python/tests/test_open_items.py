@@ -468,6 +468,7 @@ def _stealth_fake(monkeypatch, forward_owner):
     fake.get_device = lambda ident, timeout=0: Device(ident)
     monkeypatch.setitem(sys.modules, "frida", fake)
     monkeypatch.setattr(dynamic, "frida_endpoint", lambda: None)
+    monkeypatch.setattr(dynamic, "_stealth_forward_owner", dynamic._read_stealth_forward_owner)
     monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
     listing = f"{forward_owner} tcp:31337 tcp:31337\nemulator-5554 tcp:27142 tcp:27042\n"
     monkeypatch.setattr(device_mod, "_adb", lambda *a, serial=None, timeout=None: types.SimpleNamespace(

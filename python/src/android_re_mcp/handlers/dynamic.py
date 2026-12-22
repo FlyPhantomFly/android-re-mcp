@@ -47,6 +47,9 @@ def _tools_dir() -> Path:
     return tools_dir()
 
 
+_SYSTEM_FRIDA_DIR = Path("/opt/frida")  # the second place frida_server_push looks
+
+
 def find_frida_server(frida_version: Optional[str], android_abi: Optional[str] = None,
                       hluda: bool = False) -> Optional[Path]:
     """The local server binary frida_server_push would push, else None.
@@ -58,7 +61,7 @@ def find_frida_server(frida_version: Optional[str], android_abi: Optional[str] =
     """
     version_re = (re.compile(rf"(?<![\d.]){re.escape(frida_version)}(?![\d.])")
                   if frida_version else None)
-    for d in (_tools_dir(), Path("/opt/frida")):
+    for d in (_tools_dir(), _SYSTEM_FRIDA_DIR):
         if not d.is_dir():
             continue
         for f in sorted(d.iterdir()):
@@ -168,8 +171,8 @@ def _get_frida_device(timeout: int = 10, serial: str | None = None):
     if endpoint:
         return frida.get_device_manager().add_remote_device(endpoint)
     try:
-        owner = _stealth_forward_owner()
-        if serial and owner and owner != serial:
+        owner = _stealth_forward_owner() if serial else None
+        if owner and owner != serial:
             # the forwarded stealth server runs on another device
             raise RuntimeError(f"stealth forward belongs to {owner}")
         stealth = frida.get_device_manager().add_remote_device(_STEALTH_ENDPOINT)
@@ -206,6 +209,9 @@ def _stealth_forward_owner() -> str | None:
         if len(parts) == 3 and parts[1] == port:
             return parts[0]
     return None
+
+
+_read_stealth_forward_owner = _stealth_forward_owner  # the tests stub the name above, not this one
 
 
 def _serial_kw(args: dict) -> dict:

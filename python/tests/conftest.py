@@ -17,8 +17,19 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(home / ".config"))
     for var in ("ANDROID_RE_MCP_HOME", "ANDROID_RE_MCP_ALLOWED_DIRS", "ANDROID_RE_MCP_DISABLE_TOOLS",
                 "ANDROID_RE_MCP_ALLOW_INSTALL", "ANDROID_RE_MCP_TOOLS_DIR", "ANDROID_RE_MCP_CONFIG",
-                "ANDROID_RE_MCP_TOKEN", "ANDROID_RE_MCP_LOG_DIR", "ANDROID_RE_MCP_TOOL_GROUPS"):
+                "ANDROID_RE_MCP_TOKEN", "ANDROID_RE_MCP_LOG_DIR", "ANDROID_RE_MCP_TOOL_GROUPS",
+                # each of these changes what a tool does, so one set in the shell changed results
+                "ANDROID_RE_MCP_ADB_PATH", "ANDROID_RE_MCP_FRIDA_ENDPOINT", "ANDROID_RE_MCP_MAX_DUMP_MB",
+                "ANDROID_RE_MCP_MAX_ENTRY_MB", "ANDROID_RE_MCP_MAX_FILE_MB", "ANDROID_RE_MCP_MAX_OUTPUT_LINES",
+                "ANDROID_RE_MCP_MAX_SHELL_READ_KIB", "ANDROID_RE_MCP_UI_RESIDENT_SERVICE",
+                "ANDROID_RE_MCP_UI_UNTRUSTED_WARNING"):
         monkeypatch.delenv(var, raising=False)
+    # frida-server files in the host's /opt/frida must not decide a test
+    from android_re_mcp.handlers import dynamic
+
+    monkeypatch.setattr(dynamic, "_SYSTEM_FRIDA_DIR", tmp_path / "no-opt-frida")
+    # nor the host's real `adb forward --list` (tests about it restore _read_stealth_forward_owner)
+    monkeypatch.setattr(dynamic, "_stealth_forward_owner", lambda: None)
     return home
 
 
