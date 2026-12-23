@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.19.3] - 2026-12-23
 
 ### Fixed
 - `adb_app_data` streamed the data folder through `adb exec-out`, which sends the device's stderr down the same stream: one toybox tar warning (a unix socket in the folder, common in VPN apps) landed inside the archive, and Python's tarfile read the rest as its end. On `f982678d` a VPN app's snapshot came back `ok` with 48 of 77 files and none of its 4 databases. The stream now goes over `adb shell` (shell protocol v2), tar's warnings come back as `device_warnings`, and a tar that failed and copied nothing is `pull_failed`; without shell_v2 tar's stderr is dropped on the device.
@@ -9,6 +9,10 @@
 - `adb_crash_log` gave every logcat crash the device's current year, so a December crash read in January sorted as the newest; a date later in the year than the device's today is now last year.
 - `adb_crash_log` and `adb_app_data` let an adb timeout escape as `tool_exception`; they now answer `timeout` with the command that hung.
 - `intent_monitor.js` kept every (activity, intent) pair it had reported for the whole session; the map now resets at 4096 entries, as `crypto_monitor`'s does. Bundle rebuilt with bridge 7.1.0 (the other bundles rebuild byte for byte).
+
+### Verification
+- 2026-12-23: suite 2537 passed + 5 skipped; with adb, mitmproxy, jadx and the other optional tools hidden, CI-like 2490 + 52 and jar 2516 + 26 with all 23 required nodes; ruff, schema (152, 0 drift), docs-sync three modes and the release check clean. Each fix's tests fail with its code reverted.
+- On `f982678d`: `adb_app_data` on a VPN app with three unix sockets returned 77 files and 4 databases (48 and 0 before) with the socket warnings in `device_warnings`; `adb_crash_log` listed the causes of real dropbox crashes and, with `package: com.android.settings`, the SIGSEGV sent to Settings from libc's line in the crash buffer (crash_dump fails on this phone, so no tombstone exists).
 
 
 ## [1.19.2] - 2026-12-22
