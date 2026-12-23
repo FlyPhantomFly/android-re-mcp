@@ -71,6 +71,39 @@ def test_retrace_maps_renamed_and_inlined_frames_to_source_lines():
     assert result["mapped"] == 3 and "warning" not in result
 
 
+def test_each_caused_by_is_listed_with_its_own_frames():
+    first, second = crashlog.parse_dropbox((FIX / "dropbox_caused_by.txt").read_text())
+    assert first["exception"] == "java.lang.ExceptionInInitializerError"
+    assert first["frames_total"] == 18 and not any("Caused by" in f for f in first["frames"])
+    [cause] = first["causes"]
+    assert cause["exception"].startswith("java.lang.NullPointerException: Attempt to invoke interface method")
+    assert cause["frames"] == [
+        "at com.example.caused.Factory.<clinit>(r8-map-id-7d2ae58ded92e6e9e1c5e6decf6c9b6a2747613be84c8d9fc07e1d944edee656:503)",
+        "... 17 more"]
+    # the outer trace has 12 framework frames; the root cause came after the cap before
+    assert second["frames_total"] == 12
+    [root] = second["causes"]
+    assert root["exception"].startswith('java.lang.ClassNotFoundException: Didn\'t find class "androidx.startup.InitializationProvider"')
+    assert root["frames"][0] == "at dalvik.system.BaseDexClassLoader.findClass(BaseDexClassLoader.java:279)"
+    assert root["frames"][6].startswith("Suppressed: java.io.IOException: Failed to open dex files")
+    assert root["frames_total"] == 29 and len(root["frames"]) == 10
+
+
+def test_logcat_cause_frames_are_retraced():
+    [crash] = crashlog.parse_logcat_crashes((FIX / "logcat_crash_r8_caused.txt").read_text(), "2026")
+    assert crash["exception"] == "java.lang.RuntimeException: wrapped" and crash["frames_total"] == 4
+    [cause] = crash["causes"]
+    assert cause["exception"] == "java.lang.IllegalStateException: bad: -1"
+    mapping = parse_mapping(FIX / "r8_crash_caused_mapping.txt")
+    step, run, more = retrace_frames(mapping, cause["frames"])["frames"]
+    assert (step["method"], step["line"]) == ("int step()", 26)
+    assert step["inlined"] == [{"method": "int com.example.Guard.check(int)", "line": 34}]
+    assert (run["method"], run["line"]) == ("int run()", 19)
+    assert more["status"] == "not_a_frame"
+    top = retrace_frames(mapping, crash["frames"])["frames"][0]
+    assert (top["method"], top["line"]) == ("int run()", 21)
+
+
 def test_retrace_warns_when_the_trace_came_from_another_build():
     crash = crashlog.parse_dropbox(DROPBOX)[0]
     result = retrace_frames(parse_mapping(MAPPING), crash["frames"])
@@ -159,6 +192,17 @@ def test_mapping_path_retraces_java_crashes(fake_adb):
     out = crashlog.CrashLogHandler().adb_crash_log(
         {"sources": ["logcat"], "mapping_path": str(MAPPING)})["output"]
     assert out["crashes"][0]["retraced"]["frames"][0]["method"] == "int step()"
+
+
+def test_mapping_path_retraces_the_causes_too(fake_adb):
+    answers = _device()
+    answers["logcat -b crash -d"] = "@" + str(FIX / "logcat_crash_r8_caused.txt")
+    fake_adb(answers)
+    out = crashlog.CrashLogHandler().adb_crash_log(
+        {"sources": ["logcat"], "mapping_path": str(FIX / "r8_crash_caused_mapping.txt")})["output"]
+    [cause] = out["crashes"][0]["causes"]
+    assert cause["retraced"]["frames"][0]["method"] == "int step()"
+    assert cause["retraced"]["mapped"] == 2
 
 
 def test_an_unreadable_mapping_is_bad_mapping(fake_adb, tmp_path):

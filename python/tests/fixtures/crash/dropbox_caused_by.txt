@@ -1,0 +1,113 @@
+Drop box contents: 16 entries
+Max entries: 1000
+Low priority rate limit period: 2000 ms
+Low priority tags: {data_app_wtf, keymaster, system_server_wtf, system_app_strictmode, system_app_wtf, system_server_strictmode, data_app_strictmode, netstats}
+Searching for: data_app_crash
+
+========================================
+2026-12-22 21:45:57 data_app_crash (text, 2045 bytes)
+SystemUptimeMs: 23687198
+Process: com.example.caused
+PID: 3728
+UID: 10493
+Frozen: false
+Flags: 0x20e8be44
+Package: com.example.caused v1 (1.0)
+PID: 3728
+Foreground: Yes
+Process-Runtime: 106
+Timestamp: 2026-12-22 21:45:57.049-0800
+Build: OnePlus/CPH2487/OP5961L1:16/BP2A.250605.015/T.R4T3.3519973-125d5b0-1284739:user/release-keys
+Crash-Handler: com.android.internal.os.RuntimeInit$KillApplicationHandler
+Loading-Progress: 1.0
+Incremental: Yes
+Millis-Since-Oldest-Pending-Read: 805
+Dropped-Count: 0
+
+java.lang.ExceptionInInitializerError
+	at com.example.caused.Factory.<clinit>(r8-map-id-7d2ae58ded92e6e9e1c5e6decf6c9b6a2747613be84c8d9fc07e1d944edee656:547)
+	at java.lang.Class.newInstance(Native Method)
+	at android.app.LoadedApk.createAppFactory(LoadedApk.java:301)
+	at android.app.LoadedApk.createOrUpdateClassLoaderLocked(LoadedApk.java:1109)
+	at android.app.LoadedApk.getClassLoader(LoadedApk.java:1207)
+	at android.app.LoadedApk.getResources(LoadedApk.java:1459)
+	at android.app.ContextImpl.createAppContext(ContextImpl.java:3579)
+	at android.app.ContextImpl.createAppContext(ContextImpl.java:3570)
+	at android.app.ActivityThread.handleBindApplication(ActivityThread.java:8480)
+	at android.app.ActivityThread.-$$Nest$mhandleBindApplication(ActivityThread.java:0)
+	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2798)
+	at android.os.Handler.dispatchMessage(Handler.java:115)
+	at android.os.Looper.loopOnce(Looper.java:298)
+	at android.os.Looper.loop(Looper.java:408)
+	at android.app.ActivityThread.main(ActivityThread.java:9964)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:613)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1074)
+Caused by: java.lang.NullPointerException: Attempt to invoke interface method 'int[] com.example.caused.Factory$A1.a()' on a null object reference
+	at com.example.caused.Factory.<clinit>(r8-map-id-7d2ae58ded92e6e9e1c5e6decf6c9b6a2747613be84c8d9fc07e1d944edee656:503)
+	... 17 more
+
+========================================
+2026-12-22 21:46:02 data_app_crash (text, 4386 bytes)
+SystemUptimeMs: 23692186
+Process: com.example.caused
+PID: 4416
+UID: 10493
+Frozen: false
+Flags: 0x20e8be44
+Package: com.example.caused v1 (1.0)
+PID: 4416
+Foreground: Yes
+Process-Runtime: 79
+Timestamp: 2026-12-22 21:46:02.032-0800
+Build: OnePlus/CPH2487/OP5961L1:16/BP2A.250605.015/T.R4T3.3519973-125d5b0-1284739:user/release-keys
+Crash-Handler: com.android.internal.os.RuntimeInit$KillApplicationHandler
+Loading-Progress: 1.0
+Incremental: Yes
+Millis-Since-Oldest-Pending-Read: 528
+Dropped-Count: 0
+
+java.lang.RuntimeException: Unable to get provider androidx.startup.InitializationProvider: java.lang.ClassNotFoundException: Didn't find class "androidx.startup.InitializationProvider" on path: DexPathList[[zip file "/data/app/~~kCe3TNzSO-NW58hTCmPVmg==/com.example.caused-3cIlfhiTtS4_QzRXZMtd3Q==/base.apk"],nativeLibraryDirectories=[/data/app/~~kCe3TNzSO-NW58hTCmPVmg==/com.example.caused-3cIlfhiTtS4_QzRXZMtd3Q==/lib/arm64, /system/lib64, /system_ext/lib64]]
+	at android.app.ActivityThread.installProvider(ActivityThread.java:9477)
+	at android.app.ActivityThread.installContentProviders(ActivityThread.java:8981)
+	at android.app.ActivityThread.handleBindApplication(ActivityThread.java:8611)
+	at android.app.ActivityThread.-$$Nest$mhandleBindApplication(ActivityThread.java:0)
+	at android.app.ActivityThread$H.handleMessage(ActivityThread.java:2798)
+	at android.os.Handler.dispatchMessage(Handler.java:115)
+	at android.os.Looper.loopOnce(Looper.java:298)
+	at android.os.Looper.loop(Looper.java:408)
+	at android.app.ActivityThread.main(ActivityThread.java:9964)
+	at java.lang.reflect.Method.invoke(Native Method)
+	at com.android.internal.os.RuntimeInit$MethodAndArgsCaller.run(RuntimeInit.java:613)
+	at com.android.internal.os.ZygoteInit.main(ZygoteInit.java:1074)
+Caused by: java.lang.ClassNotFoundException: Didn't find class "androidx.startup.InitializationProvider" on path: DexPathList[[zip file "/data/app/~~kCe3TNzSO-NW58hTCmPVmg==/com.example.caused-3cIlfhiTtS4_QzRXZMtd3Q==/base.apk"],nativeLibraryDirectories=[/data/app/~~kCe3TNzSO-NW58hTCmPVmg==/com.example.caused-3cIlfhiTtS4_QzRXZMtd3Q==/lib/arm64, /system/lib64, /system_ext/lib64]]
+	at dalvik.system.BaseDexClassLoader.findClass(BaseDexClassLoader.java:279)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:644)
+	at java.lang.ClassLoader.loadClass(ClassLoader.java:580)
+	at android.app.AppComponentFactory.instantiateProvider(AppComponentFactory.java:147)
+	at android.app.ActivityThread.installProvider(ActivityThread.java:9461)
+	... 11 more
+	Suppressed: java.io.IOException: Failed to open dex files from /data/app/~~kCe3TNzSO-NW58hTCmPVmg==/com.example.caused-3cIlfhiTtS4_QzRXZMtd3Q==/base.apk because: Failure to verify dex file '/data/app/~~kCe3TNzSO-NW58hTCmPVmg==/com.example.caused-3cIlfhiTtS4_QzRXZMtd3Q==/base.apk': Out-of-order string_ids: 'HORIZONTAL_DIMENSION' then 'Cracked it!!'
+		at dalvik.system.DexFile.openDexFileNative(Native Method)
+		at dalvik.system.DexFile.openDexFile(DexFile.java:407)
+		at dalvik.system.DexFile.<init>(DexFile.java:127)
+		at dalvik.system.DexFile.<init>(DexFile.java:100)
+		at dalvik.system.DexPathList.loadDexFile(DexPathList.java:456)
+		at dalvik.system.DexPathList.makeDexElements(DexPathList.java:416)
+		at dalvik.system.DexPathList.<init>(DexPathList.java:172)
+		at dalvik.system.BaseDexClassLoader.<init>(BaseDexClassLoader.java:182)
+		at dalvik.system.BaseDexClassLoader.<init>(BaseDexClassLoader.java:167)
+		at dalvik.system.BaseDexClassLoader.<init>(BaseDexClassLoader.java:137)
+		at dalvik.system.PathClassLoader.<init>(PathClassLoader.java:143)
+		at com.android.internal.os.ClassLoaderFactory.createClassLoader(ClassLoaderFactory.java:93)
+		at com.android.internal.os.ClassLoaderFactory.createClassLoader(ClassLoaderFactory.java:134)
+		at android.app.ApplicationLoaders.getClassLoader(ApplicationLoaders.java:131)
+		at android.app.ApplicationLoaders.getClassLoaderWithSharedLibraries(ApplicationLoaders.java:64)
+		at android.app.LoadedApk.createOrUpdateClassLoaderLocked(LoadedApk.java:1104)
+		at android.app.LoadedApk.getClassLoader(LoadedApk.java:1207)
+		at android.app.LoadedApk.getResources(LoadedApk.java:1459)
+		at android.app.ContextImpl.createAppContext(ContextImpl.java:3579)
+		at android.app.ContextImpl.createAppContext(ContextImpl.java:3570)
+		at android.app.ActivityThread.handleBindApplication(ActivityThread.java:8480)
+		... 9 more
+

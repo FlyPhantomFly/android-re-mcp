@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `adb_app_data` streamed the data folder through `adb exec-out`, which sends the device's stderr down the same stream: one toybox tar warning (a unix socket in the folder, common in VPN apps) landed inside the archive, and Python's tarfile read the rest as its end. On `f982678d` a VPN app's snapshot came back `ok` with 48 of 77 files and none of its 4 databases. The stream now goes over `adb shell` (shell protocol v2), tar's warnings come back as `device_warnings`, and a tar that failed and copied nothing is `pull_failed`; without shell_v2 tar's stderr is dropped on the device.
+- `adb_crash_log` dropped every `Caused by:` line and folded the cause's frames into the outer trace, so the root cause (usually the app's own code, after the framework frames) fell past the 20-frame cap: in 4 of 6 real dropbox crashes on `f982678d` it never showed. Causes now come in `causes`, outermost first, each with its exception and up to 10 frames, and `mapping_path` retraces them too.
+
+
 ## [1.19.2] - 2026-12-22
 
 ### Fixed

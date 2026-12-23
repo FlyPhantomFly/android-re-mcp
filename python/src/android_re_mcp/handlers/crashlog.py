@@ -14,6 +14,8 @@ from typing import Optional
 from android_re_mcp.handlers.device import _adb, _adb_device_failure, _check_adb, _missing_adb, _ui_error
 
 _MAX_FRAMES = 20
+_MAX_CAUSES = 5  # the innermost are kept: the last is the root cause
+_MAX_CAUSE_FRAMES = 10
 _TOMBSTONE_HEAD_LINES = 160
 _DROPBOX_JAVA_TAGS = ("data_app_crash", "system_app_crash")
 _DROPBOX_NATIVE_TAGS = ("data_app_native_crash", "system_app_native_crash", "SYSTEM_TOMBSTONE")
@@ -26,10 +28,36 @@ _NATIVE_FRAME = re.compile(r"^\s+#(\d+) pc ([0-9a-fA-F]+)\s+(.*)$")
 
 
 def _trace_fields(lines: list[str]) -> dict:
-    """Exception line and stack lines of a Java crash body."""
-    exception = next((ln for ln in lines if ln and not ln[0].isspace()), None)
-    stack = [ln.strip() for ln in lines if ln[:1].isspace() and ln.strip()]
-    return {"exception": exception, "frames": stack[:_MAX_FRAMES], "frames_total": len(stack)}
+    """Exception line and stack lines of a Java crash body, each `Caused by:` apart.
+
+    The root cause is usually the last `Caused by:`, and its app frames come after
+    the framework frames of the outer exception, past any frame cap; so causes are
+    listed on their own (outermost first) with their own frames.
+    """
+    blocks: list[dict] = []
+    for line in lines:
+        if not line.strip():
+            continue
+        if line[:1].isspace():  # a frame, "... N more" or an indented Suppressed:
+            if blocks:
+                blocks[-1]["stack"].append(line.strip())
+        elif line.startswith("Caused by: ") and blocks:
+            blocks.append({"exception": line[len("Caused by: "):].strip(), "stack": []})
+        elif not blocks:
+            blocks.append({"exception": line, "stack": []})
+        elif not blocks[-1]["stack"]:  # a message that runs over several lines
+            blocks[-1]["exception"] += "\n" + line
+    if not blocks:
+        return {"exception": None, "frames": [], "frames_total": 0}
+    top, causes = blocks[0], blocks[1:]
+    out: dict = {"exception": top["exception"], "frames": top["stack"][:_MAX_FRAMES],
+                 "frames_total": len(top["stack"])}
+    if causes:
+        out["causes"] = [{"exception": c["exception"], "frames": c["stack"][:_MAX_CAUSE_FRAMES],
+                          "frames_total": len(c["stack"])} for c in causes[-_MAX_CAUSES:]]
+        if len(causes) > _MAX_CAUSES:
+            out["causes_total"] = len(causes)
+    return out
 
 
 def parse_logcat_crashes(text: str, year: str) -> list[dict]:
@@ -213,8 +241,13 @@ class CrashLogHandler:
             from android_re_mcp.handlers.mapping import retrace_frames
 
             for crash in shown:
-                if crash["kind"] == "java" and crash.get("frames"):
+                if crash["kind"] != "java":
+                    continue
+                if crash.get("frames"):
                     crash["retraced"] = retrace_frames(parsed_mapping, crash["frames"])
+                for cause in crash.get("causes", ()):
+                    if cause["frames"]:
+                        cause["retraced"] = retrace_frames(parsed_mapping, cause["frames"])
         output: dict = {"crashes": shown, "total": len(found), "sources": wanted}
         if len(found) > limit:
             output["truncated"] = True

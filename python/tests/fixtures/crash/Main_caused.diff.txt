@@ -1,0 +1,8 @@
+18c18,22
+<         return step() * 2;
+---
+>         try {
+>             return step() * 2;
+>         } catch (IllegalStateException e) {
+>             throw new RuntimeException("wrapped", e);
+>         }

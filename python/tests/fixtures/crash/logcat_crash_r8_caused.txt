@@ -1,0 +1,38 @@
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: FATAL EXCEPTION: main
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: PID: 25981
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: java.lang.RuntimeException: wrapped
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	at com.example.a.a(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:2)
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	at com.example.Main.main(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:2)
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit.nativeFinishInit(Native Method)
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit.main(RuntimeInit.java:391)
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: Caused by: java.lang.IllegalStateException: bad: -1
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	at com.example.a.b(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:2)
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	at com.example.a.a(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:1)
+12-22 22:38:44.221 25981 25981 E AndroidRuntime: 	... 3 more
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: Couldn't report crash. Here's the crash:
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: java.lang.RuntimeException: wrapped
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.example.a.a(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:2)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.example.Main.main(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:2)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit.nativeFinishInit(Native Method)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit.main(RuntimeInit.java:391)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: Caused by: java.lang.IllegalStateException: bad: -1
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.example.a.b(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:2)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.example.a.a(r8-map-id-d366ba0777ad3f6124572a5349ab736c6c510c9dc5bbba5bca9450b4923e9e57:1)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	... 3 more
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: Error reporting crash. Here's the error:
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: java.lang.RuntimeException: Bad file descriptor
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.BinderProxy.transactNative(Native Method)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.BinderProxy.transact(BinderProxy.java:685)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.IServiceManager$Stub$Proxy.checkService2(IServiceManager.java:557)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.ServiceManagerProxy.checkService2(ServiceManagerNative.java:81)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.ServiceManagerProxy.getService2(ServiceManagerNative.java:70)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.ServiceManager.rawGetService(ServiceManager.java:430)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.os.ServiceManager.getService(ServiceManager.java:175)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.app.ActivityManager$4.create(ActivityManager.java:5822)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.app.ActivityManager$4.create(ActivityManager.java:5819)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.util.Singleton.get(Singleton.java:44)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at android.app.ActivityManager.getService(ActivityManager.java:5810)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at com.android.internal.os.RuntimeInit$KillApplicationHandler.uncaughtException(RuntimeInit.java:185)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at java.lang.ThreadGroup.uncaughtException(ThreadGroup.java:1098)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at java.lang.ThreadGroup.uncaughtException(ThreadGroup.java:1093)
+12-22 22:38:44.225 25981 25981 E AndroidRuntime: 	at java.lang.Thread.dispatchUncaughtException(Thread.java:3380)

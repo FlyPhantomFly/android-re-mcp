@@ -2791,7 +2791,8 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Recent crashes, newest first, from the logcat crash buffer and dropbox "
             "(Java and native; no root) and /data/tombstones (native; root): process, "
-            "pid, time, the exception or signal/cause/abort message, and up to 20 frames. "
+            "pid, time, the exception or signal/cause/abort message, and up to 20 frames; "
+            "each Java `Caused by:` comes apart in `causes` with its own frames. "
             "`package` filters (subprocesses too), `sources` picks logcat/dropbox/"
             "tombstones, `limit` 1-20 (default 5). `mapping_path` retraces Java frames "
             "through an R8/ProGuard mapping.txt (inlined frames included) and warns when "
@@ -2823,7 +2824,8 @@ TOOL_SCHEMAS: list[dict] = [
             "shared_prefs entries, each SQLite database's tables with columns, row counts "
             "and 3 sample rows, and the largest files. cache/ and code_cache/ are left out "
             "unless `include_cache`; a folder above `max_mb` (default 256, measured with its "
-            "cache) is refused (`too_large`). Links and special files are not copied. `serial` selects the "
+            "cache) is refused (`too_large`). Links and special files are not copied; tar's warnings "
+            "(a socket, a file that vanished) come back as `device_warnings`. `serial` selects the "
             "device (optional)."
         ),
         "inputSchema": {
