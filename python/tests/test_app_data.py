@@ -216,3 +216,37 @@ def test_a_missing_package_is_package_not_found(fake_adb, tmp_path):
 def test_the_guard_refuses_bad_arguments(args):
     with pytest.raises(guard.GuardError):
         guard.validate("adb_app_data", args)
+
+
+def test_a_name_that_is_both_a_file_and_a_folder_is_skipped_not_a_crash(tmp_path):
+    # the archive is app-controlled; a FileExistsError escaped and left the staging folder behind
+    archive = _archive(tmp_path / "clash.tar", extra=[
+        (f"{PKG}/files/token.txt/inner", b"x"),
+        (f"{PKG}/cache2/", b"", tarfile.DIRTYPE),
+        (f"{PKG}/cache2", b"file now"),
+    ])
+    dest = tmp_path / "snap"
+    dest.mkdir()
+    result = appdata.extract_snapshot(archive, dest, PKG)
+    assert [s for s in result["skipped"] if s["reason"] == "name_clash"] == [
+        {"entry": "files/token.txt/inner", "reason": "name_clash"},
+        {"entry": "cache2", "reason": "name_clash"}]
+    assert (dest / "files" / "token.txt").read_bytes() == b"secret-token"
+
+
+def test_one_unreadable_table_does_not_hide_the_others(tmp_path):
+    # a virtual table whose module the reader lacks; sqlite itself raises on reading it
+    db = tmp_path / "app.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE good (a TEXT)")
+    con.execute("INSERT INTO good VALUES ('x')")
+    con.execute("PRAGMA writable_schema=ON")
+    con.execute("INSERT INTO sqlite_master VALUES "
+                "('table', 'bad', 'bad', 0, 'CREATE VIRTUAL TABLE bad USING custom_vtab()')")
+    con.commit()
+    con.close()
+    summary = appdata.summarize_database(db)
+    assert summary.get("error") is None, summary
+    by_name = {table["table"]: table for table in summary["tables"]}
+    assert "no such module: custom_vtab" in by_name["bad"]["error"]
+    assert by_name["good"]["rows"] == 1

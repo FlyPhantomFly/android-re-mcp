@@ -52,6 +52,9 @@ None. The drift list is real findings only:
   gained the `abi` property they already read through `_load_so`.
 - Keys read through args-consuming helpers (`_load_so`) are attributed to
   the caller, so helper resolution no longer produces false positives.
+- A key read through a variable (`for key in ("where", "sort"): args.get(key)`)
+  is invisible to the checker and shows as `schema-not-read`; read each key by
+  its literal name (seen with `content_query`, 2026-12-22).
 
 `test_real_catalog_has_no_handler_schema_drift` keeps the drift list at
 zero; a new mismatch in either direction fails CI.

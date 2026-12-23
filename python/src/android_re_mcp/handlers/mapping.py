@@ -349,7 +349,8 @@ def retrace_frames(parsed: ParsedMapping, frames: list[str]) -> dict:
                     "mapped": sum(1 for f in out if f["status"] == "mapped")}
     ids = {m.group(1) for f in frames for m in [_R8_MAP_ID.search(f)] if m}
     mapping_id = parsed.header.get("pg_map_id")
-    if ids and mapping_id and mapping_id not in ids:
+    # one id may be a prefix of the other (a short pg_map_id); only a real difference warns
+    if ids and mapping_id and not any(i.startswith(mapping_id) or mapping_id.startswith(i) for i in ids):
         result["warning"] = (f"mapping_mismatch: the trace was built with r8-map-id {sorted(ids)[0]}, "
                              f"this mapping is {mapping_id}; the names may be wrong")
     return result

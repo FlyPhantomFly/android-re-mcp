@@ -3,7 +3,7 @@
 Captured 2026-12-03 on this host (Parrot Security 7.4, x86-64).
 
 - Tool: `apksigner` from Android SDK build-tools **34.0.0**
-  (`/home/dragon/Android/Sdk/build-tools/34.0.0/apksigner`, `--version` → `0.9`).
+  (`~/Android/Sdk/build-tools/34.0.0/apksigner`, `--version` → `0.9`).
   Format strings cross-checked against the tool's own bytecode
   (`build-tools/34.0.0/lib/apksigner.jar` → `ApkSignerTool.class`): the signer
   headers are `Signer #<n>`, `Signer (minSdkVersion=<n>)` (v3 rotation) and

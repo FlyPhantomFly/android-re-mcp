@@ -349,3 +349,37 @@ def test_shipped_usage_guide_is_in_sync():
     failures: list = []
     checker.check_usage_guide(REPO_ROOT, schemas, failures)
     assert failures == []
+
+
+def test_package_readme_script_count_must_match_the_catalogue(tmp_path):
+    # python/README.md said "Eleven hook scripts" after two scripts were added; only TOOLS.md was checked
+    checker = _checker()
+    index = tmp_path / "python" / "src" / "android_re_mcp" / "frida_scripts" / "index.py"
+    index.parent.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "python/src/android_re_mcp/frida_scripts/index.py", index)
+    shutil.copy(REPO_ROOT / "TOOLS.md", tmp_path / "TOOLS.md")
+    readme = (REPO_ROOT / "python" / "README.md").read_text(encoding="utf-8")
+    for text, expect_failure in ((readme, False),
+                                 (readme.replace("Thirteen hook scripts", "Eleven hook scripts"), True)):
+        (tmp_path / "python" / "README.md").write_text(text, encoding="utf-8")
+        failures: list = []
+        checker.check_frida_script_count(tmp_path, failures, [])
+        assert any("python/README.md" in f["message"] for f in failures) is expect_failure, failures
+
+
+def test_group_sizes_and_the_default_count_must_match_tool_groups(tmp_path):
+    checker = _checker()
+    guard_py = tmp_path / "python" / "src" / "android_re_mcp" / "guard.py"
+    guard_py.parent.mkdir(parents=True)
+    guard_py.write_text('TOOL_GROUPS: dict = {"ui": ("a", "b"), "vuln": ("c",)}\n')
+    schemas = [{"name": n} for n in ("a", "b", "c", "d", "e", "install_tool")]  # d and e are default
+    good = "**6 tools** (2 on a default install) | [`ui`](TOOLS.md#ui-automation-2) | 2 | and the 1 `vuln` tool\n"
+    for text, expected in ((good, []),
+                           (good.replace("(2 on", "(3 on"), ["3 tools on a default install"]),
+                           (good.replace("| 2 |", "| 4 |"), ["ui group as 2/4"]),
+                           (good.replace("1 `vuln`", "8 `vuln`"), ["8 `vuln` tools"])):
+        (tmp_path / "README.md").write_text(text)
+        failures: list = []
+        checker.check_group_counts(tmp_path, schemas, failures)
+        assert len(failures) == len(expected), failures
+        assert all(e in f["message"] for e, f in zip(expected, failures, strict=True))

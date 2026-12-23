@@ -25,6 +25,7 @@ Run from the repository root:
 from __future__ import annotations
 
 import argparse
+import ast
 import json
 import os
 import re
@@ -85,6 +86,14 @@ def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
         failures.append({
             "message": (f"The TOOLS.md scripts paragraph does not say '{word} scripts ship "
                         "with the package' (the count drifted from the catalogue)")})
+    package_readme = repo / "python" / "README.md"
+    if word and package_readme.is_file():
+        found = re.search(r"\b([A-Za-z]+) hook scripts ship with the package",
+                          package_readme.read_text(encoding="utf-8"))
+        if found and found.group(1).lower() != word:
+            failures.append({
+                "message": (f"python/README.md says '{found.group(1)} hook scripts ship', the "
+                            f"catalogue has {word} (the count drifted from the catalogue)")})
     paragraph = re.search(r"scripts ship with the package \(([^)]*)\)", reference)
     if paragraph:
         listed = {n.strip().strip("`").rstrip(",")
@@ -163,6 +172,48 @@ def check_usage_guide(repo: Path, schemas: list[dict], failures: list) -> None:
             if f'"{uri}"' not in src:
                 failures.append({"file": "USAGE", "line": lineno,
                                  "message": f"names `{uri}`, which the server does not expose"})
+
+
+def check_group_counts(repo: Path, schemas: list[dict], failures: list) -> None:
+    """The opt-in group sizes and the default-install count the docs state must match guard.TOOL_GROUPS.
+
+    Read from guard.py's source (no import). The default count is every schema
+    minus the group tools and install_tool, which stays off until its env var is set.
+    """
+    guard_py = repo / "python/src/android_re_mcp/guard.py"
+    if not guard_py.is_file():
+        return
+    groups: dict[str, int] = {}
+    for node in ast.parse(guard_py.read_text(encoding="utf-8")).body:
+        target = node.target if isinstance(node, ast.AnnAssign) else (
+            node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else None)
+        if isinstance(target, ast.Name) and target.id == "TOOL_GROUPS" and node.value is not None:
+            try:
+                groups = {name: len(tools) for name, tools in ast.literal_eval(node.value).items()}
+            except ValueError:
+                return
+    if not groups:
+        return
+    names = {s["name"] for s in schemas}
+    default = len(names) - sum(groups.values()) - (1 if "install_tool" in names else 0)
+    for doc in ("README.md", "python/README.md"):
+        path = repo / doc
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8")
+        for stated in re.findall(r"\((\d+) on a default install", text):
+            if int(stated) != default:
+                failures.append({"file": doc, "message": f"{doc} says {stated} tools on a default "
+                                                         f"install; the schemas and groups give {default}"})
+        for group, size in groups.items():
+            for stated in re.findall(rf"\[`{re.escape(group)}`\]\(TOOLS\.md#[a-z-]+-(\d+)\) \| (\d+) \|", text):
+                if {int(n) for n in stated} != {size}:
+                    failures.append({"file": doc, "message": f"{doc} gives the {group} group as "
+                                                             f"{'/'.join(stated)} tools; it has {size}"})
+            for stated in re.findall(rf"\b(\d+) `{re.escape(group)}`", text):
+                if int(stated) != size:
+                    failures.append({"file": doc, "message": f"{doc} says {stated} `{group}` tools; "
+                                                             f"the group has {size}"})
 
 
 def find_repo(start: Path) -> Path:
@@ -462,6 +513,7 @@ def main(argv: list[str] | None = None) -> int:
 
     check_frida_script_count(repo, failures, reviews)
     check_usage_guide(repo, schemas, failures)
+    check_group_counts(repo, schemas, failures)
 
     ratchet_allowed = 0
     if args.ratchet:

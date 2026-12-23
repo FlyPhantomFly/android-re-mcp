@@ -74,7 +74,7 @@ def test_retrace_maps_renamed_and_inlined_frames_to_source_lines():
 def test_retrace_warns_when_the_trace_came_from_another_build():
     crash = crashlog.parse_dropbox(DROPBOX)[0]
     result = retrace_frames(parse_mapping(MAPPING), crash["frames"])
-    assert result["warning"].startswith("mapping_mismatch: the trace was built with r8-map-id fa21d7b8")
+    assert result["warning"].startswith("mapping_mismatch: the trace was built with r8-map-id ec98e28b")
 
 
 def test_a_crash_in_logcat_and_dropbox_is_kept_once_as_the_dropbox_entry():
@@ -175,3 +175,13 @@ def test_an_unreadable_mapping_is_bad_mapping(fake_adb, tmp_path):
 def test_the_guard_refuses_bad_arguments(args):
     with pytest.raises(guard.GuardError):
         guard.validate("adb_crash_log", args)
+
+
+def test_a_short_pg_map_id_that_prefixes_the_trace_id_is_not_a_mismatch(tmp_path):
+    # the real mapping with its pg_map_id cut to 16 characters
+    full = "98f4566d3b5d86cf492672dbfadb3ccbffa62feaa4f215405299b72739b95543"
+    short = tmp_path / "mapping.txt"
+    short.write_text(MAPPING.read_text().replace(f"pg_map_id: {full}", f"pg_map_id: {full[:16]}"))
+    assert f"pg_map_id: {full[:16]}\n" in short.read_text()
+    crash = crashlog.parse_logcat_crashes(LOGCAT, "2026")[0]
+    assert "warning" not in retrace_frames(parse_mapping(short), crash["frames"])

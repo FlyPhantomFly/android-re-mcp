@@ -110,3 +110,21 @@ def test_scripts_still_work_from_the_repository_root(tmp_path):
     )
     assert proc.returncode == 0, proc.stderr[-400:]
     assert artifact.is_file()
+
+
+def test_the_live_verify_matrix_names_every_tool():
+    # four new tools went unlisted, and the header still said 148, until the 2026-12-22 pass
+    import re
+
+    from android_re_mcp.server import TOOL_SCHEMAS
+
+    matrix = SKILL_SCRIPTS / "android-re-mcp-live-verify" / "references" / "tool-matrix.md"
+    text = matrix.read_text(encoding="utf-8")
+    listed: set[str] = set()
+    for line in text.splitlines():
+        if line.startswith("| `"):
+            listed |= set(re.findall(r"`([a-z0-9_]+)`", line.split("|")[1]))
+    names = {schema["name"] for schema in TOOL_SCHEMAS}
+    assert names - listed == set(), "tools missing from tool-matrix.md"
+    assert listed - names == set(), "tool-matrix.md names tools that do not exist"
+    assert f"at the time of writing ({len(names)})" in text

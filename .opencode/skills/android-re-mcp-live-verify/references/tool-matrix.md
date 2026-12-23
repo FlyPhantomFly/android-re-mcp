@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (148). `install_tool` is
+Every tool in `TOOL_SCHEMAS` at the time of writing (152). `install_tool` is
 hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
 `device-extra` tools are hidden until the group is on: run the matrix with
 `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
@@ -46,11 +46,13 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `adb_app_clear` | `{"package":"<a throwaway test app>","serial":"<serial>"}` | `ok`; wipes the app's data, so never a real app |
 | `adb_app_foreground` | `{"serial":"<serial>"}` | `ok` with `package` and `activity` |
 | `adb_app_launch` / `adb_app_stop` | `{"package":"com.android.settings","serial":"<serial>"}` | `ok`; check with `adb_app_foreground` |
+| `adb_app_pull` | `{"package":"<an installed app>","output_dir":"$work/apps","serial":"<serial>"}`, then the same with `"merge":true` into a fresh `output_dir` | `ok` with every APK's size and sha256 (compare with `sha256sum` on the device); a second pull into the same folder is `output_exists` |
+| `adb_app_data` | `{"package":"com.google.android.documentsui","output_dir":"$work/data","serial":"<serial>"}` | `ok` through `su` with prefs and databases summarized; without root, a non-debuggable app is `no_access` with run-as's message; the folder holds real user data, so delete it after |
+| `adb_crash_log` | `{"serial":"<serial>"}`, then `{"sources":["logcat"],"mapping_path":"<repo>/python/tests/fixtures/crash/r8_crash_mapping.txt"}` | `ok`, newest first; tombstones need root (a note otherwise); retrace maps only crashes from that build |
 | `adb_send_intent` | `{"type":"activity","action":"android.intent.action.VIEW","data":"https://example.com","serial":"<serial>"}` | `ok`; the browser opens |
 | `adb_shell_start` / `adb_shell_output` / `adb_shell_kill` | `{"command":"logcat -v brief"}`, then output with `wait_seconds` 2, then kill | `ok`; output pages; no `process_id` lists the jobs |
 | `adb_transport` | `{"action":"mdns"}` | `ok`; a no-op while a device is attached (do not run `to_wifi` without the user's say-so: it drops USB) |
 | `scrcpy_screenshot` | `{"output_path":".../screen.png"}` | `ok`, PNG exists |
-| `scrcpy_start` | `{"no_display":true,"max_fps":1}` | starts a process; stop it yourself |
 | `check_tools` | `{}` | inventory; `degraded` when a row a tool needs is missing, never for an `optional` row |
 | `install_tool` | `{"tool_name":"smali"}` | refused by default (off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1`) |
 | `memory_write` / `memory_read` | a package name + text | `ok`; bytes_written is UTF-8 |
@@ -76,6 +78,9 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `adb_connect` / `adb_disconnect` | `{"address":"192.0.2.1"}` | `adb_connect_failed` after about 15 s (test address); disconnect is `ok` |
 | `adb_mdns_connect` | `{}` | `ok`; a no-op while a device is attached |
 | `adb_switch_transport` | `{"to":"wifi"}` | drops USB: only with the user's say-so |
+| `ui_scroll` | `{"direction":"down","amount":"small","serial":"<serial>"}` | `ok` (real input) |
+| `scrcpy_start` | `{"no_display":true,"max_fps":1}` | device-extra; starts a process; stop it yourself |
+| `frida_spawn_hluda` | `{"package":...}` | device-extra; `ok` only when a locally built hluda server answers on 27043; StrongR-Frida has no published 17.x binaries, so the result says the hluda-level bypass is NOT active and falls back to the stealth default |
 | `vuln_sweep` | `{"apk_path":".../notesdemo.apk"}` | `ok`; per-stage statuses and a coverage matrix |
 | `framework_strings` | `{"apk_path":...,"pattern":"http"}` | `ok` |
 | `supply_chain_audit` | `{"apk_path":...}` | `ok` |
@@ -83,6 +88,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `findings_update` | `{"package":...,"finding_id":"<id from add>","status":"dismissed"}` | `ok` |
 | `findings_report` | `{"package":...,"format":"sarif","include_dismissed":true}` | `ok` |
 | `runtime_monitor` | `{"package":"<pkg>","script_name":"storage_monitor","duration_s":5}` | `ok`; spawns the app; needs a Frida server |
+| `content_query` | `{"uri":"content://settings/system","projection":["name","value"],"where":"name='screen_off_timeout'","serial":"<serial>"}`, then a non-exported provider such as `content://com.android.chrome.FileProvider/images` | `ok` with one row; the second is `permission_denied` (the error text comes from stderr; `content` exits 0) |
 
 ## Static APK, resources and archive
 
@@ -98,7 +104,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `zip_update` | `ops:[{"op":"add","entry_path":"x.txt","content":"x"}]` + `output_apk` | `ok`; untouched entries byte-identical |
 | `apk_merge_splits` | `{"input_path":".../notesdemo_split.apks","output_apk":".../merged.apk"}` | `ok`; output unsigned, must not exist |
 | `apk_build_check` | `{"apk_path":...}` or `{"smali_dir":...}` | `ok`; warnings for pending edits |
-| `manifest_parse` | `{"apk_path":...,"categorize_permissions":true}` | `ok` |
+| `manifest_parse` | `{"apk_path":...,"categorize_permissions":true,"include_nsc":true}` | `ok`; `nsc.declared` false for notesdemo; an APK with a config shows `source: resources` |
 | `resource_table_list` | `{"apk_path":...,"limit":10}` | `ok` (assembled apps with a real `resources.arsc`) |
 | `resource_read` | `{"apk_path":...,"ids":["string/app_name"]}` | `ok` |
 | `resource_xref` | `{"apk_path":...,"resource_id":"string/app_name","smali_dir":...}` | `ok` after `apk_decompile` |
@@ -172,11 +178,11 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `frida_inject` | `{"script":"send('x');"}` | `ok` after attach |
 | `frida_read_output` | `{}` | `ok`; drains/queues |
 | `frida_detach` | `{}` | `ok`; `unread_discarded` counts output that was never read |
-| `frida_list_scripts`, `frida_get_script` | `{}` / `{"name":"ssl_pinning_universal"}` | `ok` |
+| `frida_list_scripts`, `frida_get_script` | `{}` / `{"name":"ssl_pinning_universal"}` | `ok`; 13 scripts |
+| `frida_run_script` (intents, WebView) | `{"package":"com.android.settings","script_name":"intent_monitor","serial":"<serial>"}`; `webview_debug` on an app with a WebView | `intent` events (getIntent, startService, ...); `webview` `debugging` event with the `adb forward` line, and the socket in `/proc/net/unix` |
 | `frida_run_script` | `{"package":...,"script_name":"trace_class","config":{"CLASS_NAME":"android.app.Activity"},"serial":"<serial>"}` | `ok`; spawn path; `frida_read_output` then pages `trace_class` events and the app stays up |
 | `frida_memdump` | `{"package":...,"max_range_mb":1,"output_dir":...}` | `ok`; 562 ranges on a real app |
 | `frida_find_bytes` | `{"search_string":"something"}` | `ok`; empty matches are valid |
-| `frida_spawn_hluda` | `{"package":...}` | `ok` only when a locally built hluda server answers on 27043; StrongR-Frida has no published 17.x binaries, so the result says the hluda-level bypass is NOT active and falls back to the stealth default |
 | `ssl_kill_switch` | `{"package":...}` | `ok` with the TrustManager message on a Java process (the server supplies the bridge); `error` `no_hook_installed` when nothing hooked |
 | `objection_run` | `{"package":...,"command":"env"}` with the stealth endpoint set | `ok`; a jailed-device failure carries the endpoint remedy |
 

@@ -230,7 +230,7 @@ class CrashLogHandler:
         listing = _adb("shell", "su -c 'ls -t /data/tombstones'", serial=serial, timeout=15)
         names = [n.strip() for n in (listing.stdout or "").split()
                  if re.fullmatch(r"tombstone_\d+", n.strip())]
-        if package:
+        if package and names:
             # read only the Cmdline of each, then the heads of the matching ones
             probe = _adb("shell", "su -c 'for f in " + " ".join(f"/data/tombstones/{n}" for n in names)
                          + "; do echo \"$f $(grep -m1 ^Cmdline: $f)\"; done'", serial=serial, timeout=30)

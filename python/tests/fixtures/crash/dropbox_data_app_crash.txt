@@ -23,12 +23,12 @@ Loading-Progress: 1.0
 Dropped-Count: 0
 
 java.lang.NullPointerException: Attempt to invoke virtual method 'java.lang.Object com.example.crashy.internal.e92.getValue()' on a null object reference
-	at com.example.crashy.internal.dx.a(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:346)
-	at com.example.crashy.internal.jw.t(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:636)
-	at com.example.crashy.internal.ue.h(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:8)
-	at com.example.crashy.internal.l30.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:104)
-	at com.example.crashy.internal.el0.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:26)
-	at com.example.crashy.internal.dd2.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:3)
-	at com.example.crashy.internal.vv.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:83)
+	at com.example.crashy.internal.dx.a(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:346)
+	at com.example.crashy.internal.jw.t(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:636)
+	at com.example.crashy.internal.ue.h(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:8)
+	at com.example.crashy.internal.l30.run(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:104)
+	at com.example.crashy.internal.el0.run(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:26)
+	at com.example.crashy.internal.dd2.run(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:3)
+	at com.example.crashy.internal.vv.run(r8-map-id-ec98e28bd7130e00147ebaf5ca3feff2724a99e0dbec30fdff2c789e9a06416b:83)
 	Suppressed: com.example.crashy.internal.u00: [w82{Cancelling}@a3c3ca9, Dispatchers.IO.limitedParallelism(1)]
 

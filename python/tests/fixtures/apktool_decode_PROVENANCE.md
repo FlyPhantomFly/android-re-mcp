@@ -2,7 +2,7 @@
 
 - Captured 2026-12-03 on this host.
 - Input: `tests/fixtures/notesdemo.apk` (the committed 2 KB fixture).
-- Command: `java -jar /home/dragon/tools/apktool.jar d <input> -o dec -f`
+- Command: `java -jar ~/tools/apktool.jar d <input> -o dec -f`
   (apktool **2.12.1**, the pinned jar — sha66cf4524… verified against the
   `install_tool._PINNED` value).
 - Contents: the real decoded tree — text-XML `AndroidManifest.xml`

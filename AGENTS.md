@@ -59,8 +59,8 @@ For any new or changed tool:
 2. A real handler method; required schema keys must match what the handler reads.
 3. Guard coverage for new path/output arguments (`PATH_KEYS`, `WRITE_KEYS`, `OUTPUT_SUFFIXES`) and any new identifier shape.
 4. `check_tools` `used_by` lists for every binary/jar/python dependency.
-5. A jar-free passthrough test for each new argument, and a behavior test (jar/device-gated when it needs the real tool).
-6. `TOOLS.md` tool row, CHANGELOG entry, and the `.agents` routing skill if the user-facing workflow changed.
+5. A jar-free passthrough test for each new argument, and a behavior test (jar/device-gated when it needs the real tool). Guard tests for a group tool turn its group on first; otherwise the group gate refuses every call and the test proves nothing.
+6. `TOOLS.md` tool row, CHANGELOG entry, a row in the live-verify `tool-matrix.md` (a test checks it), and the `.agents` routing skill if the user-facing workflow changed. New Frida scripts: source in `frida_scripts/src/`, bundle from `build_bundles.sh`, `index.py` entry, harness test.
 7. Re-run the schema, registry and docs-sync checks above.
 
 The `android-re-mcp-catalog-edit` skill carries the detailed procedure.

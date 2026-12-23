@@ -56,20 +56,25 @@ def extract_snapshot(archive: Path, dest: Path, package: str) -> dict:
                 skipped.append({"entry": member.name, "reason": "unsafe_path"})
                 continue
             target = dest.joinpath(*parts)
-            if member.isdir():
-                target.mkdir(parents=True, exist_ok=True, mode=0o700)
-                continue
-            if not member.isfile():
+            if not (member.isdir() or member.isfile()):
                 kind = "link" if (member.issym() or member.islnk()) else "special_file"
                 skipped.append({"entry": "/".join(parts), "reason": kind})
                 continue
-            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            source = tar.extractfile(member)
-            if source is None:
-                skipped.append({"entry": "/".join(parts), "reason": "unreadable"})
+            try:
+                if member.isdir():
+                    target.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                source = tar.extractfile(member)
+                if source is None:
+                    skipped.append({"entry": "/".join(parts), "reason": "unreadable"})
+                    continue
+                with source, open(target, "wb") as out:
+                    shutil.copyfileobj(source, out)
+            except (FileExistsError, IsADirectoryError, NotADirectoryError):
+                # the same name as a file and as a folder: keep the first
+                skipped.append({"entry": "/".join(parts), "reason": "name_clash"})
                 continue
-            with source, open(target, "wb") as out:
-                shutil.copyfileobj(source, out)
             target.chmod(0o600)
             files += 1
     return {"files": files, "skipped": skipped}
@@ -118,10 +123,14 @@ def summarize_database(path: Path) -> dict:
             tables = []
             for name in names[:_MAX_TABLES]:
                 quoted = '"' + name.replace('"', '""') + '"'
-                columns = [r[1] for r in con.execute(f"PRAGMA table_info({quoted})")]
-                rows = con.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0]
-                sample = [[_clip(v) for v in row] for row in
-                          con.execute(f"SELECT * FROM {quoted} LIMIT {_SAMPLE_ROWS}")]
+                try:
+                    columns = [r[1] for r in con.execute(f"PRAGMA table_info({quoted})")]
+                    rows = con.execute(f"SELECT COUNT(*) FROM {quoted}").fetchone()[0]
+                    sample = [[_clip(v) for v in row] for row in
+                              con.execute(f"SELECT * FROM {quoted} LIMIT {_SAMPLE_ROWS}")]
+                except sqlite3.DatabaseError as exc:  # e.g. a virtual table whose module is missing
+                    tables.append({"table": name, "error": str(exc)})
+                    continue
                 tables.append({"table": name, "columns": columns, "rows": rows, "sample": sample})
         finally:
             con.close()
@@ -205,6 +214,9 @@ class AppDataHandler:
                 shutil.rmtree(staging, ignore_errors=True)
                 return _ui_error("adb_app_data", f"the device sent an unreadable archive: {exc}",
                                  reason="bad_archive")
+            except BaseException:
+                shutil.rmtree(staging, ignore_errors=True)
+                raise
             staging.rename(dest)
         finally:
             shutil.rmtree(work, ignore_errors=True)

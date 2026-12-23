@@ -5,9 +5,9 @@ description: Check that android-re-mcp TOOLS.md tool rows, schema descriptions, 
 
 # Android RE MCP Docs Sync
 
-The README and changelog have drifted from the code twice in one session: a
+The tool rows (README.md then, TOOLS.md since 1.18.1) and the changelog have drifted from the code twice in one session: a
 changelog sentence said the MCP surface only gained `dex_convert`'s `api`, and
-the README rows said “written verbatim” without the era-ambiguity guard. The
+the rows said “written verbatim” without the era-ambiguity guard. The
 `b9f88fd` rewrite also joined “optional” clauses to the preceding text. This
 skill checks the prose against the schemas.
 
@@ -46,14 +46,21 @@ is no separate copy in this skill directory.
 | Verbatim claim | Review | A row claiming "verbatim" also mentions era/ambiguity |
 | Changelog freshness | Fail | Every property added since the last tag is named in `[Unreleased]`, or in the newest release section while that release is still pending (its version is greater than the latest tag) |
 | Description drift | Review | A schema description names a `--flag` the handler never builds |
+| Frida script count | Fail | TOOLS.md's `N ship with the package`, its spelled-out paragraph and its script list, and python/README.md's `N hook scripts ship`, match the catalogue in `frida_scripts/index.py` |
+| Group counts | Fail | README.md and python/README.md state the default-install count and each opt-in group's size as `guard.TOOL_GROUPS` gives them (README's group table, its TOOLS.md anchors, and `N \`group\`` phrases) |
+| README links | Fail | README.md links USAGE.md and TOOLS.md |
+| Stale names | Fail | USAGE.md names only real tools, properties, Frida scripts, `ANDROID_RE_MCP_*` settings and `knowledge://` resources |
 
 The script cannot tell whether the code or the docs are wrong. For each
 finding, open the file and state both.
 
-## Current status (2026-11-25)
+## Current status (2026-12-22)
 
-The default and `--all-properties` checks are both clean after the README rows
-were argument-completed; the ratchet allowlist is empty. Known non-issues:
+All four modes are clean on `feat/app-pull-and-routing` (152 schemas); the
+ratchet allowlist is empty. The tool rows moved from README.md to TOOLS.md in
+1.18.1. Not covered by the script: the skills and knowledge packs (scan them by
+hand for tool names that no longer exist) and the live-verify tool matrix
+(`test_skill_scripts.py` pins that one to `TOOL_SCHEMAS`). Known non-issues:
 `dex_info`'s description mentions `--setup` (an install command, filtered),
 and `dex_read_pseudocode` mentions jadx's `--single-class` (not a handler
 flag).

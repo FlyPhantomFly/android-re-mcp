@@ -32,6 +32,21 @@ sends one the handler drops.
    TOOLS.md note); a property that only a group should list goes in
    `guard.GROUP_PROPERTIES` and `server.GROUP_SCHEMA_EXTRAS`, so the default
    definition stays unchanged. Recount with `scripts/count_tool_tokens.py`.
+6. **A guard test for a group tool turns its group on.** With the group off,
+   `guard.validate` refuses every call with "is in the ... tool group", so a
+   `pytest.raises(GuardError)` passes whatever the arguments are. Set
+   `ANDROID_RE_MCP_TOOL_GROUPS` (monkeypatch) and match the argument name in
+   the error.
+7. **A new subprocess-backed tool is registered where the catalog tests look.**
+   `test_cli_passthrough.py` (`EXEMPT_ARGV` with the test that asserts its
+   argv), `test_device_bad_input_sweep.py` `NEW_TOOLS` for device tools,
+   `test_tool_groups.py` (`DEFAULT_TOOL_COUNT`, or the group's member list),
+   and a row in the live-verify `references/tool-matrix.md`
+   (`test_skill_scripts.py` fails on a missing tool).
+8. **Fake device output comes from the device, on the stream it used.** A fake
+   adb that prints a capture must print it where the real tool did: `content`
+   writes errors to stderr and exits 0, and a fake that put them on stdout hid
+   a handler bug until the live run.
 
 ## Workflow
 
@@ -93,7 +108,18 @@ The TOOLS.md row for the tool must name every argument added since the last tag
 name every added schema property. Both are hard failures now. Fix prose only
 when asked; otherwise report the gap.
 
-### 6. Report
+### 6. Frida scripts
+
+A new catalogue script is a raw source in `frida_scripts/src/`, a bundle built
+by `frida_scripts/build_bundles.sh` (check that the other bundles rebuild byte
+for byte), an entry in `frida_scripts/index.py`, the names in TOOLS.md's
+scripts paragraph and python/README.md's count (`check_docs_sync.py` fails
+otherwise), and a node-harness test in `test_frida_script_logic.py`. Every
+script answers `recv("config")`, or the build refuses it. Run it on the device
+before claiming it works: `Set.toArray()` through frida-java-bridge 7.1.0 hung
+the app's main thread on f982678d, which no harness shows.
+
+### 7. Report
 
 List what changed in each of the three places, the checker output and the
 named tests that cover the change. Do not claim a behaviour is “locked” unless

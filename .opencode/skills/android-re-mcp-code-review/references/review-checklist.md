@@ -6,7 +6,7 @@ Review the change, not the whole repo, unless the user asks for a full audit. Us
 
 - [ ] The diff does what the commit message/PR claims, and nothing unrelated.
 - [ ] New behavior has a test; fixed behavior has a regression test.
-- [ ] Docs (README/CHANGELOG) and schema descriptions match the code, not the intent.
+- [ ] Docs (README, TOOLS.md, USAGE.md, CHANGELOG, the agent skill under `.agents/skills/`) and schema descriptions match the code, not the intent.
 
 ## 2. Wiring and contracts
 
@@ -41,7 +41,7 @@ Review the change, not the whole repo, unless the user asks for a full audit. Us
 
 ## 6. Release metadata
 
-- [ ] `pyproject.toml`, top `CHANGELOG.md`, README counts, and the dexfile-cli pin agree.
+- [ ] `pyproject.toml`, top `CHANGELOG.md`, README counts (total, default install, group sizes), and the dexfile-cli pin agree.
 - [ ] Installed jar SHA-256 matches the pin.
 - [ ] The claimed suite count matches a run in the documented environment.
 - [ ] `reports/` is ignored; the report filename carries the run date.

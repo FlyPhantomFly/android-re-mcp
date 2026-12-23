@@ -564,7 +564,8 @@ def test_resource_table_list_on_real_apk():
     out = ApkOpsHandler().resource_table_list({"apk_path": REAL_APK,
                                                "type_name": "string", "limit": 5})["output"]
     pkg = out["packages"][0]
-    assert pkg["name"] == "com.applisto.appcloner"
+    from androguard.core.apk import APK  # whichever APK the environment supplied
+    assert pkg["name"] == APK(REAL_APK).get_package()
     strings = next(t for t in pkg["types"] if t["name"] == "string")
     assert strings["entry_count"] >= 5
     assert all(e["id"].startswith("0x") for e in strings["entries"])
