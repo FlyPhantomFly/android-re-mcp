@@ -204,13 +204,25 @@ class AppDataHandler:
             return _ui_error("adb_app_data", f"{dest} already exists", reason="output_exists")
         work = Path(tempfile.mkdtemp(dir=scratch_dir("appdata")))
         archive = work / "data.tar"
+        warnings: list[str] = []
         try:
+            # exec-out sends the device's stderr down the same stream: one tar
+            # warning (a socket in the data folder) ends the archive early and
+            # tarfile reads the rest as its end. shell_v2 keeps stderr apart and
+            # returns tar's exit status; without it the warnings are dropped.
+            v2 = _has_shell_v2(serial)
+            argv = (_adb_cmd("shell", tar_cmd, serial=serial) if v2
+                    else _adb_cmd("exec-out", f"{tar_cmd} 2>/dev/null", serial=serial))
             with open(archive, "wb") as out:
-                proc = subprocess.run(_adb_cmd("exec-out", tar_cmd, serial=serial), stdout=out,
-                                      stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                      timeout=_PULL_TIMEOUT)
-            if proc.returncode != 0 or archive.stat().st_size == 0:
-                detail = proc.stderr.decode("utf-8", "replace").strip()[:200]
+                proc = subprocess.run(argv, stdout=out, stderr=subprocess.PIPE,
+                                      stdin=subprocess.DEVNULL, timeout=_PULL_TIMEOUT)
+            err = proc.stderr.decode("utf-8", "replace")
+            warnings = [ln.strip() for ln in err.splitlines()
+                        if ln.strip() and ln.strip() != "tar: had errors"]
+            # tar exits 1 after a warning and still writes the rest; an empty
+            # archive is the failure
+            if archive.stat().st_size == 0 or (proc.returncode != 0 and not v2):
+                detail = err.strip()[:200]
                 return _ui_error("adb_app_data",
                                  f"streaming {package}'s data failed: {detail or f'exited {proc.returncode}'}",
                                  reason="pull_failed")
@@ -224,6 +236,11 @@ class AppDataHandler:
             except BaseException:
                 shutil.rmtree(staging, ignore_errors=True)
                 raise
+            if proc.returncode != 0 and extracted["files"] == 0:
+                shutil.rmtree(staging, ignore_errors=True)
+                return _ui_error("adb_app_data",
+                                 f"streaming {package}'s data failed: {'; '.join(warnings)[:200] or f'exited {proc.returncode}'}",
+                                 reason="pull_failed")
             staging.rename(dest)
         finally:
             shutil.rmtree(work, ignore_errors=True)
@@ -234,6 +251,10 @@ class AppDataHandler:
         if extracted["skipped"]:
             output["skipped"] = extracted["skipped"][:20]
             output["skipped_total"] = len(extracted["skipped"])
+        if warnings:
+            # e.g. "unknown file type '140000'" for a socket, which is not copied
+            output["device_warnings"] = warnings[:20]
+            output["device_warnings_total"] = len(warnings)
         return {"status": "ok", "tool": "adb_app_data", "output": output}
 
     @staticmethod
@@ -258,6 +279,15 @@ class AppDataHandler:
                          f"no access to {package}'s data: no root, and run-as said: {text[:200]}",
                          reason="no_access",
                          hint="Needs root (su) or a debuggable build of the app")
+
+
+def _has_shell_v2(serial: Optional[str]) -> bool:
+    """Whether adb and the device speak shell protocol v2 (Android 7+)."""
+    try:
+        proc = _adb("features", serial=serial, timeout=15)
+    except subprocess.TimeoutExpired:
+        return False
+    return proc.returncode == 0 and "shell_v2" in (proc.stdout or "").split()
 
 
 def _ensure(path: Path) -> Path:

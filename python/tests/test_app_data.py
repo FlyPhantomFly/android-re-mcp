@@ -30,6 +30,12 @@ RUNAS_ID = ("uid=10355(u0_a355) gid=10355(u0_a355) groups=10355(u0_a355),1004(in
             "3001(net_bt_admin),3002(net_bt),3003(inet),3006(net_bw_stats),3009(readproc),"
             "3011(uhid),3012(readtracefs),50355(all_a355) context=u:r:runas_app:s0:c99,c257,c512,c768\n")
 NOT_DEBUGGABLE = "run-as: package not debuggable: com.google.android.safetycore\n"
+FEATURES = ("shell_v2\ncmd\nstat_v2\nls_v2\nfixed_push_mkdir\napex\nabb\nfixed_push_symlink_timestamp\n"
+            "abb_exec\nremount_shell\ntrack_app\nsendrecv_v2\nsendrecv_v2_brotli\nsendrecv_v2_lz4\n"
+            "sendrecv_v2_zstd\nsendrecv_v2_dry_run_send\ndevicetracker_proto_format\ndevraw\napp_info\n"
+            "server_status\ntrack_mdns\n")
+# toybox tar on f982678d, for a unix socket in the data folder (exit 1, archive complete)
+SOCKET_WARNING = "tar: unknown file type '140000'\n"
 
 
 def _add(tar: tarfile.TarFile, name: str, data: bytes = b"", kind: bytes = tarfile.REGTYPE,
@@ -120,8 +126,9 @@ def test_a_file_named_db_that_is_not_sqlite_is_not_a_database(tmp_path):
 @pytest.fixture()
 def fake_adb(monkeypatch, tmp_path):
     """A Python fake adb answering by substring of the joined argv, first match wins.
-    An answer starting with @ names a file sent as bytes."""
-    def install(answers: dict[str, str]):
+    An answer starting with @ names a file sent as bytes; a dict answer also gives
+    stderr and the exit code."""
+    def install(answers: dict):
         table = tmp_path / "answers.json"
         table.write_text(json.dumps(answers))
         log = tmp_path / "argv.log"
@@ -136,11 +143,16 @@ joined = " ".join(argv)
 open({str(log)!r}, "a").write(joined + "\\n")
 for key, answer in json.load(open({str(table)!r})).items():
     if key in joined:
+        rc = 1 if isinstance(answer, str) and answer.startswith("run-as:") else 0
+        if isinstance(answer, dict):  # {{"stdout": ..., "stderr": ..., "rc": ...}}
+            sys.stderr.write(answer.get("stderr", ""))
+            rc = answer.get("rc", 0)
+            answer = answer.get("stdout", "")
         if answer.startswith("@"):
             sys.stdout.buffer.write(open(answer[1:], "rb").read())
         else:
             sys.stdout.write(answer)
-        sys.exit(1 if answer.startswith("run-as:") else 0)
+        sys.exit(rc)
 """)
         adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
         monkeypatch.setenv("PATH", f"{adb.parent}:{os.environ['PATH']}")
@@ -149,9 +161,9 @@ for key, answer in json.load(open({str(table)!r})).items():
     return install
 
 
-def _rooted(tmp_path, du="64\t/data/data/com.example.app\n") -> dict[str, str]:
-    return {"su -c id": ROOT_ID, "test -d": "yes\n", "du -sk": du,
-            "exec-out": "@" + str(_archive(tmp_path / "device.tar"))}
+def _rooted(tmp_path, du="64\t/data/data/com.example.app\n") -> dict:
+    return {"features": FEATURES, "su -c id": ROOT_ID, "test -d": "yes\n", "du -sk": du,
+            "tar -cf": "@" + str(_archive(tmp_path / "device.tar"))}
 
 
 def test_rooted_snapshot_lands_in_a_private_dated_folder(fake_adb, tmp_path):
@@ -165,17 +177,65 @@ def test_rooted_snapshot_lands_in_a_private_dated_folder(fake_adb, tmp_path):
     assert (folder / "files" / "token.txt").read_bytes() == b"secret-token"
     assert out["access"] == "su" and out["file_count"] == 2
     assert out["shared_prefs"][0]["file"] == "omaha.xml"
-    tar_call = next(line for line in log.read_text().splitlines() if line.startswith("exec-out"))
-    assert tar_call == (f"exec-out su -c 'tar -cf - -C /data/data --exclude={PKG}/cache "
+    tar_call = next(line for line in log.read_text().splitlines() if "tar -cf" in line)
+    assert tar_call == (f"shell su -c 'tar -cf - -C /data/data --exclude={PKG}/cache "
                         f"--exclude={PKG}/code_cache {PKG}'")
     assert [p.name for p in folder.parent.iterdir()] == [folder.name]  # no staging left
+
+
+def _merged_stream(tmp_path) -> Path:
+    """What exec-out delivered on f982678d: the warning spliced into the archive
+    between two members, where tarfile then stops without an error."""
+    clean = _archive(tmp_path / "clean.tar", extra=[(f"{PKG}/databases/app.db", b"SQLite format 3\x00")])
+    data = clean.read_bytes()
+    with tarfile.open(clean) as tar:
+        cut = [m.offset for m in tar.getmembers() if m.name.startswith(f"{PKG}/files")][0]
+    merged = tmp_path / "merged.tar"
+    merged.write_bytes(data[:cut] + SOCKET_WARNING.encode() + data[cut:])
+    return merged
+
+
+def test_a_tar_warning_does_not_cut_the_snapshot_short(fake_adb, tmp_path):
+    complete = _archive(tmp_path / "device.tar", extra=[(f"{PKG}/databases/app.db", b"SQLite format 3\x00")])
+    fake_adb({"features": FEATURES, "su -c id": ROOT_ID, "test -d": "yes\n", "du -sk": "64\n",
+              "shell su -c 'tar -cf": {"stdout": "@" + str(complete),
+                                      "stderr": SOCKET_WARNING + "tar: had errors\n", "rc": 1},
+              "exec-out": "@" + str(_merged_stream(tmp_path))})
+    result = appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out")})
+    assert result["status"] == "ok", result
+    out = result["output"]
+    assert out["file_count"] == 3
+    assert (Path(out["folder"]) / "databases" / "app.db").is_file()
+    assert out["device_warnings"] == ["tar: unknown file type '140000'"]
+
+
+def test_without_shell_v2_tar_stderr_stays_out_of_the_stream(fake_adb, tmp_path):
+    log = fake_adb({"features": "cmd\n", "su -c id": ROOT_ID, "test -d": "yes\n", "du -sk": "64\n",
+                    "exec-out": "@" + str(_archive(tmp_path / "device.tar"))})
+    result = appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out")})
+    assert result["status"] == "ok", result
+    assert (f"exec-out su -c 'tar -cf - -C /data/data --exclude={PKG}/cache "
+            f"--exclude={PKG}/code_cache {PKG}' 2>/dev/null") in log.read_text()
+
+
+def test_a_tar_that_fails_and_writes_no_file_is_pull_failed(fake_adb, tmp_path):
+    with tarfile.open(tmp_path / "empty.tar", "w"):
+        pass  # end-of-archive blocks only, as tar writes when nothing could be read
+    fake_adb({"features": FEATURES, "su -c id": ROOT_ID, "test -d": "yes\n", "du -sk": "64\n",
+              "tar -cf": {"stdout": "@" + str(tmp_path / "empty.tar"),
+                          "stderr": "tar: com.example.app: No such file or directory\ntar: had errors\n",
+                          "rc": 1}})
+    result = appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out")})
+    assert result["status"] == "error" and result["reason"] == "pull_failed", result
+    assert "No such file or directory" in result["error"]
+    assert not any((tmp_path / "out" / PKG).iterdir())
 
 
 def test_include_cache_drops_the_excludes(fake_adb, tmp_path):
     log = fake_adb(_rooted(tmp_path))
     appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out"),
                                            "include_cache": True})
-    assert f"exec-out su -c 'tar -cf - -C /data/data {PKG}'" in log.read_text()
+    assert f"shell su -c 'tar -cf - -C /data/data {PKG}'" in log.read_text()
 
 
 def test_a_folder_above_max_mb_is_refused_before_streaming(fake_adb, tmp_path):
@@ -183,15 +243,15 @@ def test_a_folder_above_max_mb_is_refused_before_streaming(fake_adb, tmp_path):
     result = appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out"),
                                                     "max_mb": 256})
     assert result["status"] == "error" and result["reason"] == "too_large", result
-    assert "exec-out" not in log.read_text()
+    assert "tar -cf" not in log.read_text()
 
 
 def test_without_root_a_debuggable_app_goes_through_run_as(fake_adb, tmp_path):
-    log = fake_adb({"run-as com.example.app id": RUNAS_ID, "du -sk": "11\t.\n",
-                    "exec-out": "@" + str(_archive(tmp_path / "device.tar"))})
+    log = fake_adb({"features": FEATURES, "run-as com.example.app id": RUNAS_ID, "du -sk": "11\t.\n",
+                    "tar -cf": "@" + str(_archive(tmp_path / "device.tar"))})
     result = appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out")})
     assert result["status"] == "ok" and result["output"]["access"] == "run-as", result
-    assert (f"exec-out run-as {PKG} tar -cf - -C .. --exclude={PKG}/cache "
+    assert (f"shell run-as {PKG} tar -cf - -C .. --exclude={PKG}/cache "
             f"--exclude={PKG}/code_cache {PKG}") in log.read_text()
 
 
