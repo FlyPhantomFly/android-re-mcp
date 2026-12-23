@@ -13854,6 +13854,19 @@ std_string_c_str (StdString * self)
           implicit: mutable && !described.component && !described.package
         };
       }
+      var MAX_SEEN = 4096;
+      var _seen = {};
+      var _seenCount = 0;
+      function firstSighting(id) {
+        if (_seen[id]) return false;
+        if (_seenCount >= MAX_SEEN) {
+          _seen = {};
+          _seenCount = 0;
+        }
+        _seen[id] = true;
+        _seenCount++;
+        return true;
+      }
       function report(direction, via, intent, extra) {
         var data = { direction, via, intent: describeIntent(intent) };
         if (extra) for (var k in extra) data[k] = extra[k];
@@ -13940,13 +13953,11 @@ std_string_c_str (StdString * self)
         try {
           var Activity = frida_java_bridge_default.use("android.app.Activity");
           var System = frida_java_bridge_default.use("java.lang.System");
-          var seen = {};
           Activity.getIntent.implementation = function() {
             var intent = this.getIntent();
             try {
               var id = System.identityHashCode(this) + ":" + System.identityHashCode(intent);
-              if (!seen[id]) {
-                seen[id] = true;
+              if (firstSighting(id)) {
                 report("in", "getIntent", intent, { activity: String(this.getClass().getName()) });
               }
             } catch (e) {

@@ -89,6 +89,19 @@ function pendingInfo(flags, intent) {
     };
 }
 
+// getIntent is called again and again for one intent; report each (activity,
+// intent) pair once. Bounded: a long session sees many activities.
+var MAX_SEEN = 4096;
+var _seen = {};
+var _seenCount = 0;
+function firstSighting(id) {
+    if (_seen[id]) return false;
+    if (_seenCount >= MAX_SEEN) { _seen = {}; _seenCount = 0; }
+    _seen[id] = true;
+    _seenCount++;
+    return true;
+}
+
 function report(direction, via, intent, extra) {
     var data = { direction: direction, via: via, intent: describeIntent(intent) };
     if (extra) for (var k in extra) data[k] = extra[k];
@@ -155,13 +168,11 @@ Java.perform(function () {
     try {
         var Activity = Java.use("android.app.Activity");
         var System = Java.use("java.lang.System");
-        var seen = {};
         Activity.getIntent.implementation = function () {
             var intent = this.getIntent();
             try {
                 var id = System.identityHashCode(this) + ":" + System.identityHashCode(intent);
-                if (!seen[id]) {
-                    seen[id] = true;
+                if (firstSighting(id)) {
                     report("in", "getIntent", intent, { activity: String(this.getClass().getName()) });
                 }
             } catch (e) {}

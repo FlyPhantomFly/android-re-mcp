@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 import sys
 from pathlib import Path
 
@@ -102,6 +103,42 @@ def test_logcat_cause_frames_are_retraced():
     assert more["status"] == "not_a_frame"
     top = retrace_frames(mapping, crash["frames"])["frames"][0]
     assert (top["method"], top["line"]) == ("int run()", 21)
+
+
+NATIVE_LOGCAT = (FIX / "logcat_crash_native.txt").read_text()
+
+
+def test_libc_fatal_signal_lines_are_native_crashes():
+    crashes = crashlog.parse_logcat_crashes(NATIVE_LOGCAT, "2026", "12-23")
+    assert [c["pid"] for c in crashes] == [1059, 7405, 19179, 6734]  # "Crash due to signal" lines are not crashes
+    settings = crashes[3]
+    assert settings == {"source": "logcat", "kind": "native", "time": "2026-12-23 08:29:19", "pid": 6734,
+                        "tid": 6734, "thread": "ndroid.settings", "process": "ndroid.settings",
+                        "signal": "signal 11 (SIGSEGV), code 0 (SI_USER from pid 19262, uid 0)",
+                        "frames": [], "frames_total": 0, "process_truncated": True}
+    assert "process_truncated" not in crashes[2]
+    # the kernel kept the name's last 15 characters
+    assert crashlog._matches(settings, "com.android.settings")
+    assert not crashlog._matches(settings, "com.android.settingsx")
+    assert not crashlog._matches(crashes[2], "com.example.sleep")
+
+
+def test_a_logcat_date_after_today_is_from_last_year():
+    # read on 2027-01-05, the December lines are from 2026; on 2026-12-23 June stays 2026
+    times = [c["time"] for c in crashlog.parse_logcat_crashes(NATIVE_LOGCAT, "2027", "01-05")]
+    assert times[0] == "2026-06-12 22:52:23" and times[3] == "2026-12-23 08:29:19"
+    times = [c["time"] for c in crashlog.parse_logcat_crashes(NATIVE_LOGCAT, "2026", "12-23")]
+    assert times[0] == "2026-06-12 22:52:23" and times[3] == "2026-12-23 08:29:19"
+    # without the device's date the year is taken as given
+    assert crashlog.parse_logcat_crashes(NATIVE_LOGCAT, "2027")[3]["time"] == "2027-12-23 08:29:19"
+
+
+def test_a_native_crash_in_logcat_and_a_tombstone_is_kept_once_as_the_tombstone():
+    tombstone = {**crashlog.parse_tombstone(TOMBSTONE), "source": "tombstones"}
+    line = crashlog.parse_logcat_crashes(NATIVE_LOGCAT, "2026", "12-23")[3]
+    line["pid"] = tombstone["pid"]  # the same crash: same pid, same signal number
+    [kept] = crashlog._dedupe([line, tombstone])
+    assert kept is tombstone and kept["also_in"] == ["logcat"]
 
 
 def test_retrace_warns_when_the_trace_came_from_another_build():
@@ -203,6 +240,18 @@ def test_mapping_path_retraces_the_causes_too(fake_adb):
     [cause] = out["crashes"][0]["causes"]
     assert cause["retraced"]["frames"][0]["method"] == "int step()"
     assert cause["retraced"]["mapped"] == 2
+
+
+def test_an_adb_timeout_is_a_timeout_error(fake_adb, monkeypatch):
+    fake_adb(_device())
+
+    def slow(*args, serial=None, timeout=120):
+        raise subprocess.TimeoutExpired(["adb", *args], timeout)
+
+    monkeypatch.setattr(crashlog, "_adb", slow)
+    result = crashlog.CrashLogHandler().adb_crash_log({})
+    assert result["status"] == "error" and result["reason"] == "timeout", result
+    assert "within 15 s" in result["error"]
 
 
 def test_an_unreadable_mapping_is_bad_mapping(fake_adb, tmp_path):

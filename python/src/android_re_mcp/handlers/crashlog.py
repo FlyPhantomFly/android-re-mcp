@@ -1,6 +1,7 @@
 """adb_crash_log: recent app crashes from the device, optionally retraced.
 
-Three sources, newest first: the logcat crash buffer (Java crashes; no root),
+Three sources, newest first: the logcat crash buffer (Java crashes, and the
+one-line libc report of a native one; no root),
 dropbox (Java and native crashes kept across reboots; no root) and
 /data/tombstones (native crashes; root). The parsers are pure functions so the
 tests can feed them the text a device printed.
@@ -9,6 +10,7 @@ tests can feed them the text a device printed.
 from __future__ import annotations
 
 import re
+import subprocess
 from typing import Optional
 
 from android_re_mcp.handlers.device import _adb, _adb_device_failure, _check_adb, _missing_adb, _ui_error
@@ -24,6 +26,11 @@ SOURCES = ("logcat", "dropbox", "tombstones")
 _LOGCAT_LINE = re.compile(
     r"^(\d\d-\d\d) (\d\d:\d\d:\d\d)\.\d+\s+(\d+)\s+\d+\s+[VDIWEF]\s+(\S+?)\s*: ?(.*)$")
 _DROPBOX_ENTRY = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) (\S+) \(")
+# libc's line in the crash buffer; the process name is the kernel's, cut to its last 15 characters
+_FATAL_SIGNAL = re.compile(
+    r"^Fatal signal (\d+) \((\w+)\), (code .*?) in tid (\d+) \((.*?)\), pid (\d+) \((.*?)\)$")
+_COMM_MAX = 15
+_SOURCE_RANK = {"dropbox": 0, "tombstones": 1, "logcat": 2}  # the richest report of one crash is kept
 _NATIVE_FRAME = re.compile(r"^\s+#(\d+) pc ([0-9a-fA-F]+)\s+(.*)$")
 
 
@@ -60,12 +67,21 @@ def _trace_fields(lines: list[str]) -> dict:
     return out
 
 
-def parse_logcat_crashes(text: str, year: str) -> list[dict]:
-    """Java crashes in `logcat -b crash -d` output (threadtime format).
+def _logcat_year(year: str, day: str, today: Optional[str]) -> str:
+    """Logcat prints no year: a date after today's (MM-DD) is from last year."""
+    if today and year.isdigit() and day > today:
+        return str(int(year) - 1)
+    return year
 
-    A block starts at `FATAL EXCEPTION:` and ends at the next one, at a line from
-    another pid, or where AndroidRuntime repeats the trace because it could not
-    report the crash.
+
+def parse_logcat_crashes(text: str, year: str, today: Optional[str] = None) -> list[dict]:
+    """Crashes in `logcat -b crash -d` output (threadtime format).
+
+    A Java crash block starts at `FATAL EXCEPTION:` and ends at the next one, at a
+    line from another pid, or where AndroidRuntime repeats the trace because it
+    could not report the crash. A native crash is libc's one `Fatal signal` line
+    (signal, pid, tid and the kernel's names; no frames). `today` (MM-DD, the
+    device's date) moves a date later in the year than today to the year before.
     """
     crashes: list[dict] = []
     current: Optional[dict] = None
@@ -81,9 +97,20 @@ def parse_logcat_crashes(text: str, year: str) -> list[dict]:
         if not match:
             continue
         day, clock, pid, tag, msg = match.groups()
+        when = f"{_logcat_year(year, day, today)}-{day} {clock}"
+        native = _FATAL_SIGNAL.match(msg) if tag == "libc" else None
+        if native:
+            number, name, code, tid, thread, npid, process = native.groups()
+            entry = {"source": "logcat", "kind": "native", "time": when, "pid": int(npid),
+                     "tid": int(tid), "thread": thread, "process": process,
+                     "signal": f"signal {number} ({name}), {code}", "frames": [], "frames_total": 0}
+            if len(process) >= _COMM_MAX:
+                entry["process_truncated"] = True
+            crashes.append(entry)
+            continue
         if tag == "AndroidRuntime" and msg.startswith("FATAL EXCEPTION:"):
             close()
-            current = {"source": "logcat", "kind": "java", "time": f"{year}-{day} {clock}",
+            current = {"source": "logcat", "kind": "java", "time": when,
                        "pid": int(pid), "process": None,
                        "thread": msg.split(":", 1)[1].strip()}
             body = []
@@ -179,15 +206,29 @@ def _matches(crash: dict, package: Optional[str]) -> bool:
     if not package:
         return True
     names = [crash.get("process") or "", (crash.get("package") or "").split(" ")[0]]
-    return any(n == package or n.startswith(package + ":") for n in names)
+    if any(n == package or n.startswith(package + ":") for n in names):
+        return True
+    if crash.get("process_truncated"):
+        # the kernel kept the last 15 characters of "<package>" or "<package>:<name>"
+        cut = (crash.get("process") or "").split(":")[0]
+        return bool(cut) and package.endswith(cut)
+    return False
+
+
+def _dedupe_key(crash: dict) -> tuple:
+    if crash.get("kind") == "native":  # logcat and the tombstone word the signal differently
+        number = re.match(r"signal (\d+)", crash.get("signal") or "")
+        return (crash.get("pid"), "native", number.group(1) if number else crash.get("signal"))
+    return (crash.get("pid"), crash.get("exception") or crash.get("signal"))
 
 
 def _dedupe(crashes: list[dict]) -> list[dict]:
-    """One crash seen by logcat and dropbox is kept once, as the dropbox entry."""
+    """One crash seen by several sources is kept once: the dropbox entry, else the
+    tombstone, else the logcat one."""
     seen: dict[tuple, dict] = {}
     out: list[dict] = []
-    for crash in sorted(crashes, key=lambda c: not c["source"].startswith("dropbox")):
-        key = (crash.get("pid"), crash.get("exception") or crash.get("signal"))
+    for crash in sorted(crashes, key=lambda c: _SOURCE_RANK.get(c["source"].split(":")[0], 3)):
+        key = _dedupe_key(crash)
         if crash.get("pid") is not None and key in seen:
             seen[key].setdefault("also_in", []).append(crash["source"])
             continue
@@ -200,6 +241,14 @@ class CrashLogHandler:
     def adb_crash_log(self, args: dict) -> dict:
         if not _check_adb():
             return _missing_adb()
+        try:
+            return self._crash_log(args)
+        except subprocess.TimeoutExpired as exc:
+            return _ui_error("adb_crash_log", f"adb did not answer within {exc.timeout:g} s: "
+                             f"{' '.join(str(a) for a in exc.cmd[-4:])}", reason="timeout",
+                             hint="Check the device with adb_devices, or narrow sources")
+
+    def _crash_log(self, args: dict) -> dict:
         serial = args.get("serial")
         package = args.get("package")
         limit = int(args.get("limit") or 5)
@@ -215,18 +264,19 @@ class CrashLogHandler:
                 return _ui_error("adb_crash_log", f"cannot read mapping_path: {exc}",
                                  reason="bad_mapping")
 
-        probe = _adb("shell", "date", "+%Y", serial=serial, timeout=15)
+        probe = _adb("shell", "date", "+%Y-%m-%d", serial=serial, timeout=15)
         failure = _adb_device_failure("adb_crash_log", probe, serial)
         if failure:
             return failure
-        year = (probe.stdout or "").strip()
+        date = (probe.stdout or "").strip()
+        year, today = date[:4], (date[5:10] if re.fullmatch(r"\d{4}-\d\d-\d\d", date) else None)
         crashes: list[dict] = []
         notes: dict[str, str] = {}
         if "logcat" in wanted:
             proc = _adb("logcat", "-b", "crash", "-d", serial=serial, timeout=60)
             if proc.returncode != 0:
                 notes["logcat"] = (proc.stderr or "").strip()[:200] or f"exited {proc.returncode}"
-            crashes += parse_logcat_crashes(proc.stdout or "", year if year.isdigit() else "????")
+            crashes += parse_logcat_crashes(proc.stdout or "", year if year.isdigit() else "????", today)
         if "dropbox" in wanted:
             for tag in (*_DROPBOX_JAVA_TAGS, *_DROPBOX_NATIVE_TAGS):
                 proc = _adb("shell", "dumpsys", "dropbox", "--print", tag, serial=serial, timeout=60)

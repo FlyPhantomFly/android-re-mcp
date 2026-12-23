@@ -301,6 +301,16 @@ def test_intent_monitor_flags_a_mutable_pending_intent_with_no_target():
     assert [(r["mutable"], r["implicit"]) for r in result] == [(True, True), (True, True), (False, False), (True, False)]
 
 
+def test_intent_monitor_reports_an_intent_once_and_keeps_its_memory_bounded():
+    result = _run("intent_monitor.js", r"""
+        const first = h.ctx.firstSighting("a:1"), again = h.ctx.firstSighting("a:1");
+        for (let i = 0; i < 4096; i++) h.ctx.firstSighting("x:" + i);
+        return {first, again, afterReset: h.ctx.firstSighting("a:1")};
+    """)
+    # the 4097th distinct pair resets the map, so "a:1" counts as new again
+    assert result == {"first": True, "again": False, "afterReset": True}
+
+
 def test_webview_debug_keeps_debugging_on_when_the_app_turns_it_off():
     result = _run("webview_debug.js", r"""
         const calls = [];

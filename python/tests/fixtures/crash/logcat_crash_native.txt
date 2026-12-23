@@ -1,0 +1,6 @@
+06-12 22:52:23.063  1059  1059 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 1059 (init), pid 1059 (init)
+06-12 22:52:23.079  1059  1059 F libc    : Crash due to signal: crash_dump helper failed to exec, or was killed
+12-22 21:58:31.228  7405  7405 F libc    : Fatal signal 6 (SIGABRT), code -1 (SI_QUEUE) in tid 7405 (init), pid 7405 (init)
+12-22 21:58:31.343  7405  7405 F libc    : Crash due to signal: crash_dump helper failed to exec, or was killed
+12-23 08:29:09.574 19179 19179 F libc    : Fatal signal 11 (SIGSEGV), code 0 (SI_USER from pid 19177, uid 2000) in tid 19179 (sleep), pid 19179 (sleep)
+12-23 08:29:19.283  6734  6734 F libc    : Fatal signal 11 (SIGSEGV), code 0 (SI_USER from pid 19262, uid 0) in tid 6734 (ndroid.settings), pid 6734 (ndroid.settings)

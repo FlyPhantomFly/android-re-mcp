@@ -231,6 +231,22 @@ def test_a_tar_that_fails_and_writes_no_file_is_pull_failed(fake_adb, tmp_path):
     assert not any((tmp_path / "out" / PKG).iterdir())
 
 
+def test_an_adb_timeout_while_streaming_is_a_timeout_error(fake_adb, tmp_path, monkeypatch):
+    fake_adb(_rooted(tmp_path))
+    real_run = appdata.subprocess.run
+
+    def run(argv, *a, **kw):
+        if "tar -cf" in " ".join(map(str, argv)):
+            raise appdata.subprocess.TimeoutExpired(argv, kw.get("timeout"))
+        return real_run(argv, *a, **kw)
+
+    monkeypatch.setattr(appdata.subprocess, "run", run)
+    result = appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out")})
+    assert result["status"] == "error" and result["reason"] == "timeout", result
+    assert "within 600 s" in result["error"]
+    assert not any((tmp_path / "out").rglob("*.xml"))  # nothing half-extracted left behind
+
+
 def test_include_cache_drops_the_excludes(fake_adb, tmp_path):
     log = fake_adb(_rooted(tmp_path))
     appdata.AppDataHandler().adb_app_data({"package": PKG, "output_dir": str(tmp_path / "out"),

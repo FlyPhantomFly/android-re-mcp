@@ -172,6 +172,14 @@ class AppDataHandler:
     def adb_app_data(self, args: dict) -> dict:
         if not _check_adb():
             return _missing_adb()
+        try:
+            return self._app_data(args)
+        except subprocess.TimeoutExpired as exc:
+            return _ui_error("adb_app_data", f"adb did not answer within {exc.timeout:g} s: "
+                             f"{' '.join(str(a) for a in exc.cmd[-2:])}", reason="timeout",
+                             hint="Check the device with adb_devices; a large folder may need include_cache off")
+
+    def _app_data(self, args: dict) -> dict:
         serial = args.get("serial")
         package = args["package"]
         include_cache = bool(args.get("include_cache"))
