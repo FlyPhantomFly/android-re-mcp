@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.19.2] - 2026-12-22
 
 ### Fixed
 - `adb_app_pull`, `adb_app_data`, `adb_crash_log`, `content_query` and `adb_app_foreground` read adb's own "more than one device/emulator" or "device not found" error as data: with an emulator attached beside the phone and no `serial`, `adb_app_pull` said the package was not installed, `adb_app_data` that there was no root, `adb_crash_log` returned `ok` with no crashes, and `adb_app_foreground` (since 1.17.0) blamed the keyguard or an overlay. They now answer `ambiguous_device` or `device_unavailable` with adb's message.
@@ -10,6 +10,11 @@
 - The `jadx` companion server is now [FlyPhantomFly/android-jadx-mcp](https://github.com/FlyPhantomFly/android-jadx-mcp), which replaced the jadx-mcp-server fork; TOOLS.md's suite table pointed at the old repositories.
 - `bypass-playbooks` linked StrongR-Frida at a repository that no longer exists; it now names `hzzheyang/strongR-frida-android`, as the server's own hint does.
 - The README banners said 74 tools; `check_docs_sync.py` now checks their count against `TOOL_SCHEMAS`.
+
+### Verification
+- 2026-12-22: suite 2525 passed + 5 skipped; with adb, mitmproxy, jadx and the other optional tools hidden, CI-like 2478 + 52 and jar 2504 + 26 with all 23 required nodes; ruff, schema (152, 0 drift), docs-sync three modes, the tool-registry check and the release check clean.
+- On `f982678d` with `emulator-5554` also attached: without `serial` the five tools answered `ambiguous_device`, with an unknown serial `device_unavailable`; with `serial` set, `adb_crash_log`, `content_query` and `adb_app_foreground` answered as before. 1.19.1 from PyPI in a clean venv listed 115 tools, 6 resources, 8 prompts and 13 scripts over stdio.
+
 
 ## [1.19.1] - 2026-12-22
 
