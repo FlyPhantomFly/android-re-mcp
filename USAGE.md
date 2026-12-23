@@ -193,7 +193,7 @@ Common device tools:
 - `adb_app_pull` copies an installed app off the phone, base APK and splits, into a folder named after its version; `merge: true` also builds one unsigned APK from them for `apk_decompile`.
 - `adb_app_data` copies an app's private data folder off the phone (root, or run-as for a debuggable app) and summarizes its shared preferences and SQLite databases; the copy is readable only by you.
 - `content_query` (in the `vuln` group) reads a content provider, so you can test whether an exported provider gives data away; it runs as the adb shell user, which can read more than another app could.
-- `adb_crash_log` lists recent crashes from the crash buffer, dropbox and, with root, tombstones; pass the build's `mapping.txt` as `mapping_path` to turn obfuscated Java frames back into class, method and line.
+- `adb_crash_log` lists recent crashes from the crash buffer, dropbox and, with root, tombstones; each Java `Caused by:` comes separately in `causes`, and the last one is usually the root cause; pass the build's `mapping.txt` as `mapping_path` to turn obfuscated Java frames back into class, method and line.
 - `adb_app_launch`, `adb_app_stop`, `adb_app_clear`, and `adb_app_foreground` start an app by package, force-stop it, wipe its data, and report what is on screen. `adb_app_launch` can set a per-app `locale` first.
 - `adb_send_intent` sends an activity, broadcast, or service intent with typed extras and named flags. To open a URL or deep link, send `type` activity, `action` `android.intent.action.VIEW`, and the URI as `data`.
 - `adb_transport` connects or disconnects a wireless device by address, connects the peers wireless debugging advertises (`mdns`), and switches a USB device to Wi-Fi and back (`to_wifi`, `to_usb`).
