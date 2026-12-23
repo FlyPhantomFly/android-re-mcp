@@ -9,7 +9,7 @@ Before executing *any* tools on a target APK, you MUST follow this reasoning fra
    - Your choice of tools depends entirely on this framework (e.g., do not run `il2cpp_dump` on a Flutter app).
    - Framework tools: Flutter → `flutter_version` and `blutter_extract`; React Native → `hermes_decode`; Unity IL2CPP → `il2cpp_dump`.
 2. **Check for RASP / Protections**:
-   - Run `rasp_identify` early. If Zimperium, Guardsquare, or Promon is detected, standard Frida hooks *will fail*. You must plan for bypasses (e.g., using `frida_spawn_hluda` or custom scripts).
+   - Run `rasp_identify` early. If Zimperium, Guardsquare, or Promon is detected, standard Frida hooks *will fail*. You must plan for bypasses (e.g., `frida_spawn_hluda` from the device-extra group, or custom scripts).
 3. **Map the Attack Surface**:
    - Use `find_urls` to locate backend APIs.
    - Use `find_crypto_usage` to identify where encryption happens.
@@ -22,7 +22,7 @@ Before executing *any* tools on a target APK, you MUST follow this reasoning fra
 1. **Device Prep**: Ensure ADB is connected and Frida server is running (use `adb_devices`, `frida_server_push` if needed).
 2. **Execution**: Use the right tool for the job. 
    - Native: `frida_spawn` with standard scripts.
-   - Protected: `frida_spawn_hluda`.
+   - Protected: `frida_spawn_hluda` (turn on the device-extra group with `tool_groups`).
    - Dart/Flutter: Extract symbols via `blutter_extract` before hooking.
 3. **Network**: Use `mitm_start` and `mitm_read_flows` to verify if SSL pinning bypass was successful.
 

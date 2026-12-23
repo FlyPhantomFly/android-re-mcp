@@ -7,7 +7,7 @@ Some android-re-mcp tools sit in opt-in groups so a default install costs less c
 | Group | Turn on for | Tools |
 | --- | --- | --- |
 | `ui` | longer UI flows: tap by label, id or selector (`dry_run` lists matches), wait for an element or a settled screen, scroll a list to a target | `ui_tap_text`, `ui_tap_id`, `ui_tap_selector`, `ui_wait_for`, `ui_wait_idle`, `ui_scroll_to` |
-| `device-extra` | heavier device work: gestures, apps, panels, keyboard, power, `ui_batch`, paged/JSON and WebView-collapsed dumps, annotated and element screenshots, node actions, `ui_find`, separate transport tools (`adb_connect`, `adb_disconnect`, `adb_mdns_connect`, `adb_switch_transport`; `adb_transport` covers them by default) | 19 tools; it brings `ui` along |
+| `device-extra` | heavier device work: gestures, apps, panels, keyboard, power, `ui_batch`, paged/JSON and WebView-collapsed dumps, annotated and element screenshots, node actions, `ui_find`, separate transport tools (`adb_connect`, `adb_disconnect`, `adb_mdns_connect`, `adb_switch_transport`; `adb_transport` covers them by default), `scrcpy_start` mirroring and `frida_spawn_hluda` for a StrongR-Frida server | 21 tools; it brings `ui` along |
 | `vuln` | an OWASP MAS sweep with a findings store, runtime confirmation and a supply-chain audit | `vuln_sweep`, `framework_strings`, `findings_add`/`list`/`update`/`report`, `runtime_monitor`, `supply_chain_audit` |
 
 Everything else is always listed: static analysis, DEX, Frida, network, patching, native, the `adb_*` device tools, `scrcpy_screenshot`, and the UI loop `adb_ui_dump`, `ui_tap`, `ui_swipe`, `ui_text`, `ui_key`. The default set is a complete workflow; the groups only add heavier extras.

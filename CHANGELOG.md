@@ -12,6 +12,7 @@
 - The `bypass-playbooks` and `bypass-ssl` knowledge packs sent the agent to copy a CA into `/system/etc/security/cacerts`, which Android 14 and later do not read for apps (they use the APEX store) and which is read-only on current builds; they now point at `mitm_install_ca`, and Level 1 names `frida_run_script` with `ssl_pinning_universal` instead of a manual injection.
 
 ### Changed
+- `scrcpy_start` and `frida_spawn_hluda` moved into the opt-in `device-extra` group: mirroring needs a display and hluda needs a locally built StrongR-Frida 17 server, so few sessions use either; `scrcpy_screenshot` and `frida_spawn` stay default. A default install lists 115 tools.
 - The routing skill names the tools it never mentioned (`native_patch_string`, `native_patch_instructions`, `zip_extract`, `frida_list_scripts`, `frida_get_script`, `frida_detach`, `objection_run`, `adb_logcat_stop` and the `device-extra` transport tools) and `adb_app_pull`.
 
 ## [1.18.1] - 2026-12-22

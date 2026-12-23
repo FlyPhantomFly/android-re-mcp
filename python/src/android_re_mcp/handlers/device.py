@@ -2714,7 +2714,7 @@ class DeviceHandler:
                 return {
                     "status": "error",
                     "tool": "scrcpy_screenshot",
-                    "error": "Received data is not a valid PNG. Try scrcpy_start() + manual screenshot instead.",
+                    "error": "Received data is not a valid PNG.",
                     "hint": "Some devices need: adb shell screencap /sdcard/sc.png && adb pull /sdcard/sc.png",
                 }
             png_bytes = png_bytes[start:]
@@ -2723,7 +2723,8 @@ class DeviceHandler:
                 return {
                     "status": "error",
                     "tool": "scrcpy_screenshot",
-                    "error": "PNG data has an invalid header (IHDR). Try scrcpy_start() + manual screenshot instead.",
+                    "error": "PNG data has an invalid header (IHDR).",
+                    "hint": "Some devices need: adb shell screencap /sdcard/sc.png && adb pull /sdcard/sc.png",
                 }
 
             target = Path(output_path)

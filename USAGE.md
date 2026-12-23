@@ -105,7 +105,7 @@ The server keeps per-app notes. Before starting a new session on an app that may
 
 Every tool call passes through an argument guard before it runs. Pass absolute paths; a relative path resolves against the server's working directory, which is rarely what you want. Leading dashes, NUL bytes, protected home files, and writes into `/etc` are refused. When `ANDROID_RE_MCP_ALLOWED_DIRS` is set, host file arguments must stay inside those directories (except the `pem_path` of `mitm_install_ca` and `traffic_diagnose`). A refusal starts with `refused:` and carries the reason `guard_refused`; fix the request rather than working around the guard with a shell command.
 
-The default tools cover a complete session, UI driving included. Some heavier extras are in opt-in groups and stay hidden until you turn them on: `ui` (taps by label, id or selector, waits, scroll-to), `device-extra` (heavier device tools, which brings `ui` along) and `vuln` (the vulnerability sweep). You do not need to edit anything to switch: tell the assistant what you are about to do, such as "turn on the UI extras", "I want the full device set", "run a vulnerability sweep", "turn everything on" or "turn the UI tools off again". It calls `tool_groups`, the tools appear or disappear at once, and the change lasts until the server stops. Ask it to keep the setting and it writes `groups` under `[tools]` in the config file (see Useful settings and files). If the new tools do not show up, reconnect the server in your client (`/mcp` in Claude Code).
+The default tools cover a complete session, UI driving included. Some heavier extras are in opt-in groups and stay hidden until you turn them on: `ui` (taps by label, id or selector, waits, scroll-to), `device-extra` (heavier device tools, scrcpy mirroring and the hluda Frida spawn, which brings `ui` along) and `vuln` (the vulnerability sweep). You do not need to edit anything to switch: tell the assistant what you are about to do, such as "turn on the UI extras", "I want the full device set", "run a vulnerability sweep", "turn everything on" or "turn the UI tools off again". It calls `tool_groups`, the tools appear or disappear at once, and the change lasts until the server stops. Ask it to keep the setting and it writes `groups` under `[tools]` in the config file (see Useful settings and files). If the new tools do not show up, reconnect the server in your client (`/mcp` in Claude Code).
 
 Large list outputs are capped by default at 200 lines. The result keeps the full total, marks itself as truncated, and tells you how to narrow the query. You can change the cap with `ANDROID_RE_MCP_MAX_OUTPUT_LINES`; setting it to `0` turns capping off.
 
@@ -117,7 +117,7 @@ Say you have `/home/me/apks/shop.apk` and a rooted test phone. A session on it m
 2. "Which protection is it, and what should I expect?" `rasp_identify` names the product. Do this before attaching anything, because some products kill the app or flag the device on the first hook.
 3. "Get frida-server running." `adb_devices` confirms the phone; after you put a matching frida-server binary in `~/tools` or `/opt/frida`, `frida_server_push` copies it over and returns a root start command plus an `adb forward` command. Run both, then `frida_status` confirms the connection.
 4. "Bypass pinning and capture the login traffic." `mitm_start`, then `adb reverse tcp:8080 tcp:8080` and the device proxy, then `frida_run_script` with `ssl_pinning_universal`. Log in on the phone and ask for `mitm_read_flows` filtered to the login host.
-5. If the app closes on spawn, ask for the `stuck` prompt. If it detects Frida itself, `frida_spawn_hluda` can use a locally built StrongR-Frida server on port 27043 (see Frida and runtime hooks); otherwise it falls back and reports that the hluda bypass is not active.
+5. If the app closes on spawn, ask for the `stuck` prompt. If it detects Frida itself, `frida_spawn_hluda` (in the `device-extra` group) can use a locally built StrongR-Frida server on port 27043 (see Frida and runtime hooks); otherwise it falls back and reports that the hluda bypass is not active.
 6. "Find where the auth header is built." `apk_decompile_java` and `search_strings` find the class; `dex_read_pseudocode` with `method` shows just that method.
 7. "Save what we found." `memory_write` stores the endpoints, the bypass that worked, the dead ends, and the device state (root, SELinux mode, Frida version, spawn or attach, app build), so the next session starts from there.
 
@@ -189,7 +189,7 @@ Common device tools:
 - `adb_install` installs an APK with `install -r -t`.
 - `adb_pull` and `adb_push` move files between host and device.
 - `adb_logcat_start`, `adb_logcat_read`, and `adb_logcat_stop` capture logcat in the background. Use `filter` to narrow the capture.
-- `scrcpy_start` mirrors the device; `scrcpy_screenshot` captures a PNG using adb alone.
+- `scrcpy_screenshot` captures a PNG using adb alone; mirroring with `scrcpy_start` is in the `device-extra` group.
 - `adb_app_pull` copies an installed app off the phone, base APK and splits, into a folder named after its version; `merge: true` also builds one unsigned APK from them for `apk_decompile`.
 - `adb_app_data` copies an app's private data folder off the phone (root, or run-as for a debuggable app) and summarizes its shared preferences and SQLite databases; the copy is readable only by you.
 - `adb_crash_log` lists recent crashes from the crash buffer, dropbox and, with root, tombstones; pass the build's `mapping.txt` as `mapping_path` to turn obfuscated Java frames back into class, method and line.
@@ -231,7 +231,7 @@ For memory work:
 - `frida_find_bytes` searches process memory by text or hex pattern and returns addresses.
 - `memory_scan` is the built-in script for searching memory from inside a session.
 
-If a target detects the standard Frida server, `frida_spawn_hluda` tries a renamed StrongR-Frida server on `127.0.0.1:27043` (forward the port with `adb forward tcp:27043 tcp:27043`). StrongR-Frida publishes binaries only through 16.1.11; its 17.x tags are source-only, so a Frida 17 client needs a locally built server. When no hluda server is running, the tool says the hluda bypass is not active and falls back to the default stealth-first device.
+If a target detects the standard Frida server, `frida_spawn_hluda` (turn on the `device-extra` group) tries a renamed StrongR-Frida server on `127.0.0.1:27043` (forward the port with `adb forward tcp:27043 tcp:27043`). StrongR-Frida publishes binaries only through 16.1.11; its 17.x tags are source-only, so a Frida 17 client needs a locally built server. When no hluda server is running, the tool says the hluda bypass is not active and falls back to the default stealth-first device.
 
 Record the device state with every dynamic capture: root state, SELinux mode, Frida version, whether you spawned or attached, and the app build you used. `adb_shell` can read `id`, `getenforce`, and Android version properties when you need them.
 

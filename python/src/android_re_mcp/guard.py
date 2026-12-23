@@ -171,7 +171,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
                      "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch",
                      "ui_screenshot_annotated", "ui_node_screenshot", "ui_node_action",
                      "ui_node_info", "ui_find", "adb_connect", "adb_disconnect", "adb_mdns_connect",
-                     "adb_switch_transport"),
+                     "adb_switch_transport", "scrcpy_start", "frida_spawn_hluda"),
     # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
     # thousands of tokens; off by default).
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
@@ -195,7 +195,7 @@ GROUP_DESCRIPTIONS = {
     "vuln": "OWASP MAS sweep, findings store, framework strings, runtime monitor, supply-chain audit",
     "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
                      "collapsed dumps, annotated and element screenshots, node actions, ui_find, "
-                     "separate transport tools (brings ui along)"),
+                     "separate transport tools, scrcpy mirroring, the hluda Frida spawn (brings ui along)"),
 }
 # Set by the tool_groups tool: replaces the env/config choice for this server process.
 _SESSION_GROUPS: set[str] | None = None

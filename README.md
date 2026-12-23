@@ -7,7 +7,7 @@
 
 android-re-mcp is an MCP server for Android reverse engineering. Point it at a device and a target app, then ask in plain language: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from **151 tools** (117 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
+The assistant picks from **151 tools** (115 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
 
 [Install](#install) · [Connect it](#connect-it) · [A first session](#a-first-session) · [The tool set](#the-tool-set) · [Tool groups](#tool-groups) · [Settings](#settings) · [Staying safe](#staying-safe) · [Companion servers](#companion-servers)
 
@@ -110,7 +110,7 @@ The default tools cover a full workflow. Three groups add heavier extras and sta
 | Group | Tools | What it adds |
 | --- | --- | --- |
 | [`ui`](TOOLS.md#ui-automation-6) | 6 | taps by label, id or selector, waits, scroll-to |
-| [`device-extra`](TOOLS.md#device-extras-19) | 19 | gestures, app and panel shortcuts, batched UI steps, annotated screenshots, node actions; turns `ui` on too |
+| [`device-extra`](TOOLS.md#device-extras-21) | 21 | gestures, app and panel shortcuts, screen mirroring, the hluda Frida spawn, batched UI steps, annotated screenshots, node actions; turns `ui` on too |
 | [`vuln`](TOOLS.md#sweep-findings-and-runtime-8) | 8 | OWASP MAS sweep, findings store with SARIF, CycloneDX and Markdown export, runtime monitor |
 
 Ask the assistant to "turn on the UI extras" or "run a vulnerability sweep"; the change takes effect at once and lasts until the server stops. To keep it, set `groups = ["ui", "vuln"]` (or `["all"]`) under `[tools]` in `config.toml`, or set `ANDROID_RE_MCP_TOOL_GROUPS=ui,vuln`, which wins over the file.
