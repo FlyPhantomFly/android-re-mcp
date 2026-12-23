@@ -40,7 +40,7 @@ Drift is review-only by default so the checker can report a catalog that is
 still being repaired. The current catalog is clean; `--strict-drift` turns a
 non-empty drift list into exit 1, and CI runs it that way.
 
-## Known review items at 2026-11-24
+## Known review items (2026-12-22)
 
 None. The drift list is real findings only:
 

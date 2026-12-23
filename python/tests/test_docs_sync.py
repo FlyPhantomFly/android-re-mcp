@@ -383,3 +383,36 @@ def test_group_sizes_and_the_default_count_must_match_tool_groups(tmp_path):
         checker.check_group_counts(tmp_path, schemas, failures)
         assert len(failures) == len(expected), failures
         assert all(e in f["message"] for e, f in zip(expected, failures, strict=True))
+
+
+def test_readme_bundled_script_count_must_match_the_catalogue(tmp_path):
+    # README.md's Frida row said "eleven bundled scripts" with thirteen in the catalogue
+    checker = _checker()
+    index = tmp_path / "python" / "src" / "android_re_mcp" / "frida_scripts" / "index.py"
+    index.parent.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "python/src/android_re_mcp/frida_scripts/index.py", index)
+    shutil.copy(REPO_ROOT / "TOOLS.md", tmp_path / "TOOLS.md")
+    readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
+    assert "thirteen bundled scripts" in readme
+    for text, expect_failure in ((readme, False),
+                                 (readme.replace("thirteen bundled scripts", "eleven bundled scripts"), True)):
+        (tmp_path / "README.md").write_text(text, encoding="utf-8")
+        failures: list = []
+        checker.check_frida_script_count(tmp_path, failures, [])
+        assert any("README.md says" in f["message"] for f in failures) is expect_failure, failures
+
+
+def test_tools_md_dexfile_pin_must_match_install_tool(tmp_path):
+    # TOOLS.md kept "jar (0.8.0;" through two pin bumps
+    checker = _checker()
+    install = tmp_path / "python" / "src" / "android_re_mcp" / "setup" / "install_tool.py"
+    install.parent.mkdir(parents=True)
+    shutil.copy(REPO_ROOT / "python/src/android_re_mcp/setup/install_tool.py", install)
+    reference = (REPO_ROOT / "TOOLS.md").read_text(encoding="utf-8")
+    pin = checker.re.search(r'^_DEXFILE_CLI_VERSION\s*=\s*"([^"]+)"', install.read_text(), checker.re.MULTILINE).group(1)
+    assert f"jar ({pin};" in reference
+    for text, expect_failure in ((reference, False), (reference.replace(f"jar ({pin};", "jar (0.8.0;"), True)):
+        (tmp_path / "TOOLS.md").write_text(text, encoding="utf-8")
+        failures: list = []
+        checker.check_dexfile_pin(tmp_path, failures)
+        assert bool(failures) is expect_failure, failures

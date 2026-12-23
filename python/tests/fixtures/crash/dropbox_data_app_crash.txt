@@ -12,7 +12,7 @@ PID: 18811
 UID: 10430
 Frozen: false
 Flags: 0x30f8be44
-Package: com.example.crashy v3500 (3.5.0)
+Package: com.example.crashy v1 (1.0)
 PID: 18811
 Foreground: Yes
 Process-Runtime: 45903

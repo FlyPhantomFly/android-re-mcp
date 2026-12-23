@@ -1,7 +1,7 @@
 # Frida Detection Bypass Protocol
 
 ## L1: Use hluda (StrongR-Frida) instead of standard frida-server
-Push hluda frida-server to device and start it. Most RASP port scans and
+Push hluda frida-server to device and start it, then spawn through it with `frida_spawn_hluda` (turn on the `device-extra` group). Most RASP port scans and
 module name checks will fail to find it.
 
 ## L2: Hook /proc/maps reads

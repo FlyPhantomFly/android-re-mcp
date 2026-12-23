@@ -175,7 +175,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 
 ### DEX reading and surgery (14)
 
-Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.8.0; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035). `dex_disassemble`, `dex_xrefs`, `dex_strings`, `apk_path` on `dex_patch` and `dex_validate`, and `dry_run` need dexfile-cli 0.8.0 or newer and answer `missing_tool` with an older jar.
+Through the pinned [dexfile-cli](https://github.com/FlyPhantomFly/dexfile-cli) jar (0.8.2; reads milestone dex007/009/012/013 and dex035–041/cdex; patch on milestone input writes DEX035). `dex_disassemble`, `dex_xrefs`, `dex_strings`, `apk_path` on `dex_patch` and `dex_validate`, and `dry_run` need dexfile-cli 0.8.0 or newer and answer `missing_tool` with an older jar.
 
 | Tool | What it does | Needs |
 | --- | --- | --- |

@@ -41,7 +41,7 @@ Keep each one to a single change, say what changed and why, and run `ruff check 
 This part is for maintainers. The package is published from GitHub Actions through PyPI trusted publishing (OIDC), so no PyPI token is stored in GitHub. For the first release, add a pending publisher on pypi.org under Your account, Publishing (project `android-re-mcp`, owner `FlyPhantomFly`, repository `android-re-mcp`, workflow `publish-pypi.yml`, environment `pypi`). In GitHub, create the `pypi` environment under Settings, Environments, and add yourself as a required reviewer.
 
 For every release:
-1. Update `CHANGELOG.md`, set the `version` in `python/pyproject.toml` and move the supported rows in `SECURITY.md`. Commit and push.
+1. Update `CHANGELOG.md`, set the `version` in `python/pyproject.toml`, move the supported rows in `SECURITY.md` and update the version placeholder in `.github/ISSUE_TEMPLATE/bug_report.yml`. Commit and push.
 2. Tag it (`git tag -a vX.Y.Z -m "android-re-mcp X.Y.Z" && git push origin vX.Y.Z`) and create a GitHub Release for the tag.
 3. The release starts `publish-pypi.yml`. Approve the deployment when GitHub asks. The workflow refuses to publish if the tag does not match `pyproject.toml`, and building distributions is part of the workflow itself.
 

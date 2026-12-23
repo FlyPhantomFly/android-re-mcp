@@ -25,7 +25,7 @@ rasp_bypass(rasp_type, "root_detection")
 rasp_bypass(rasp_type, "frida_detection")
 ```
 
-Inject via `frida_spawn(package, script)`. Use hluda if standard frida-server is detected.
+Inject via `frida_spawn(package, script)`. Use hluda (`frida_spawn_hluda`, in the `device-extra` group) if standard frida-server is detected.
 
 ## Step 4 — Verify bypass success
 

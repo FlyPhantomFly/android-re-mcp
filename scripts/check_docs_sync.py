@@ -94,6 +94,14 @@ def check_frida_script_count(repo: Path, failures: list, reviews: list) -> None:
             failures.append({
                 "message": (f"python/README.md says '{found.group(1)} hook scripts ship', the "
                             f"catalogue has {word} (the count drifted from the catalogue)")})
+    readme = repo / "README.md"
+    if word and readme.is_file():
+        for found in re.finditer(r"\b([A-Za-z]+|\d+) bundled scripts", readme.read_text(encoding="utf-8")):
+            said = found.group(1).lower()
+            if said != word and said != str(count):
+                failures.append({
+                    "message": (f"README.md says '{found.group(1)} bundled scripts', the catalogue "
+                                f"has {word} (the count drifted from the catalogue)")})
     paragraph = re.search(r"scripts ship with the package \(([^)]*)\)", reference)
     if paragraph:
         listed = {n.strip().strip("`").rstrip(",")
@@ -172,6 +180,21 @@ def check_usage_guide(repo: Path, schemas: list[dict], failures: list) -> None:
             if f'"{uri}"' not in src:
                 failures.append({"file": "USAGE", "line": lineno,
                                  "message": f"names `{uri}`, which the server does not expose"})
+
+
+def check_dexfile_pin(repo: Path, failures: list) -> None:
+    """TOOLS.md's "pinned dexfile-cli jar (X.Y.Z;" must name the version install_tool.py pins."""
+    install = repo / "python" / "src" / "android_re_mcp" / "setup" / "install_tool.py"
+    reference = repo / "TOOLS.md"
+    if not (install.is_file() and reference.is_file()):
+        return
+    pin = re.search(r'^_DEXFILE_CLI_VERSION\s*=\s*"([^"]+)"', install.read_text(encoding="utf-8"), re.MULTILINE)
+    stated = re.search(r"pinned \[dexfile-cli\]\([^)]*\) jar \((\d+\.\d+\.\d+)",
+                       reference.read_text(encoding="utf-8"))
+    if pin and stated and stated.group(1) != pin.group(1):
+        failures.append({
+            "message": (f"TOOLS.md says the pinned dexfile-cli jar is {stated.group(1)}, "
+                        f"install_tool.py pins {pin.group(1)}")})
 
 
 def check_group_counts(repo: Path, schemas: list[dict], failures: list) -> None:
@@ -514,6 +537,7 @@ def main(argv: list[str] | None = None) -> int:
     check_frida_script_count(repo, failures, reviews)
     check_usage_guide(repo, schemas, failures)
     check_group_counts(repo, schemas, failures)
+    check_dexfile_pin(repo, failures)
 
     ratchet_allowed = 0
     if args.ratchet:

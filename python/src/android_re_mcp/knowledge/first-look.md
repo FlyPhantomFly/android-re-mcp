@@ -7,7 +7,7 @@ Follow this ordered checklist before running any tools.
 
 1. Note the APK filename and size. Large APKs (>50MB) often contain native code or obfuscated resources.
 2. State your assessment goal: what are you trying to prove or disprove?
-3. Identify the target package name from the filename or client brief.
+3. Identify the target package name from the filename or client brief. If the app is only installed on the device, `adb_app_pull(package, merge=true)` pulls its APKs and merges the splits.
 
 ## Phase 2 — Static sweep
 
@@ -21,7 +21,7 @@ Run in this order:
 
 After the sweep, classify:
 - [FIND:HIGH] Debuggable=true, backup=true, exported components, hardcoded secrets
-- [FIND:MED] Weak crypto, overly broad permissions, missing NSC
+- [FIND:MED] Weak crypto, overly broad permissions, missing NSC (`manifest_parse(apk_path, include_nsc=true)` reads the config the manifest names)
 - [FIND:LOW] Missing certificate transparency, version exposure
 
 ## Phase 4 — Plan dynamic analysis

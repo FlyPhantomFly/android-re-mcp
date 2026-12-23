@@ -168,7 +168,9 @@ weakness they evaluate.
   unauthorized database access via Content Providers, `MASTG-TEST-0356` runtime
   verification of that access, `MASTG-TEST-0357` oversharing file-based Content Providers.
 - **Tools:** `manifest_parse` (`components`, `exported_*` — flags
-  default-exported components for the target SDK); `search_strings` for
+  default-exported components for the target SDK); `content_query` (`vuln`
+  group) to read an exported provider from the shell user, the runtime check
+  of `MASTG-TEST-0356`; `search_strings` for
   `BiometricPrompt`, `CryptoObject`, `setAllowedAuthenticators`,
   `BIOMETRIC_STRONG`, `DEVICE_CREDENTIAL`,
   `setInvalidatedByBiometricEnrollment`, `setUserAuthenticationRequired`,
@@ -203,11 +205,10 @@ weakness they evaluate.
   `MASTG-TEST-0285` (outdated Android version trusting user CAs), `MASTG-TEST-0286` (NSC trusting
   user-provided CAs), `MASTG-TEST-0295` (GMS security provider not updated). Cross-platform
   cleartext tests `MASTG-TEST-0237`/`MASTG-TEST-0238`/`MASTG-TEST-0239` are placeholders.
-- **Tools:** `manifest_parse` (`network_security_config`, SDK levels);
-  `apk_decompile` then `search_strings` over resources for
-  `usesCleartextTraffic`, `cleartextTrafficPermitted`, `pin-set`,
-  `trust-anchors` and over `res/xml/network_security_config.xml`;
-  `resource_read` to resolve `@xml/...` references; `search_strings` for
+- **Tools:** `manifest_parse` with `include_nsc` (`network_security_config`
+  resolved through resources.arsc to the file the manifest names, which need
+  not be `res/xml/network_security_config.xml`, plus its cleartext, trust
+  anchors and pins; SDK levels); `search_strings` for
   `X509TrustManager`, `checkServerTrusted`, `HostnameVerifier`,
   `ALLOW_ALL_HOSTNAME_VERIFIER`, `SSLSocket`, `CertificatePinner`, `TrustKit`,
   `SSLContext`, `ProviderInstaller`, `TLSv1`, `http://`; `find_urls`;

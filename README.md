@@ -95,7 +95,7 @@ These are on by default. [TOOLS.md](TOOLS.md#default-tools) lists every tool wit
 | APK and resources | read signatures and resources, edit zip entries, rebuild and sign | `apk_read_signature`, `resource_read`, `apk_rebuild_sign` |
 | Native code | strings, exports, disassembly, xrefs, hardening checks and patches for `.so` files | `native_disasm`, `so_xrefs`, `elf_checksec` |
 | Cross-platform frameworks | read Flutter, React Native (Hermes) and Unity (IL2CPP) apps | `flutter_version`, `hermes_decode`, `il2cpp_dump` |
-| Frida | spawn or attach, run eleven bundled scripts or your own, search and dump memory | `frida_spawn`, `frida_run_script`, `frida_memdump` |
+| Frida | spawn or attach, run thirteen bundled scripts or your own, search and dump memory | `frida_spawn`, `frida_run_script`, `frida_memdump` |
 | Protections | identify RASP and get bypass scripts | `rasp_identify`, `rasp_bypass` |
 | Device | shell, files, pull installed apps and their private data, crashes with retrace, intents, logcat, screenshots and driving the UI | `adb_app_pull`, `adb_app_data`, `adb_crash_log`, `adb_ui_dump` |
 | Network | capture and export traffic with mitmproxy or ProxyPin | `mitm_start`, `mitm_read_flows`, `proxypin_connect` |

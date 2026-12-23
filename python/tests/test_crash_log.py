@@ -52,7 +52,7 @@ def test_dropbox_java_crash_carries_its_header_fields():
     [crash] = crashlog.parse_dropbox(DROPBOX)
     assert crash["source"] == "dropbox:data_app_crash" and crash["kind"] == "java"
     assert crash["process"] == "com.example.crashy" and crash["pid"] == 18811
-    assert crash["package"] == "com.example.crashy v3500 (3.5.0)"
+    assert crash["package"] == "com.example.crashy v1 (1.0)"
     assert crash["time"] == "2026-12-22 12:31:39"
     assert crash["exception"].startswith("java.lang.NullPointerException: Attempt to invoke virtual method")
     assert crash["frames_total"] == 8 and crash["frames"][-1].startswith("Suppressed:")
