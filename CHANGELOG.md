@@ -1,12 +1,16 @@
 # Changelog
 
-## [Unreleased]
+## [1.19.1] - 2026-12-22
 
 ### Changed
 - Docs brought current after 1.19.0: README's Frida row said eleven bundled scripts (thirteen), TOOLS.md named dexfile-cli 0.8.0 as the pinned jar (0.8.2), USAGE.md's token cost and its `device-extra` and `vuln` group lists predated the moved and added tools, and python/README's Device and vuln rows still listed `scrcpy_start` as default and lacked `content_query`.
 - Knowledge packs: `vuln-sweep` reads the network security config through `manifest_parse` `include_nsc` (it pointed at a hard-coded `res/xml/network_security_config.xml`) and names `content_query` for the runtime provider check; `first-look` mentions `adb_app_pull` and `include_nsc`; `rasp-assess` and `bypass-frida` name `frida_spawn_hluda` and its group.
 - `check_docs_sync.py` also checks README's bundled script count and TOOLS.md's dexfile-cli pin against `install_tool.py`.
 - The dropbox crash fixture no longer carries the captured app's version.
+
+### Verification
+- 2026-12-22: suite 2503 passed + 5 skipped; ruff, schema (152, 0 drift), docs-sync three modes and the release check clean; PR #21 CI green on Python 3.11, 3.13 and the jar job. Docs and knowledge packs only; no tool behaviour changed.
+
 
 ## [1.19.0] - 2026-12-22
 
