@@ -593,6 +593,9 @@ class StaticHandler:
             }
             if args.get("categorize_permissions"):
                 output["permission_categorization"] = _categorize_permissions(permissions)
+            if args.get("include_nsc"):
+                from android_re_mcp.handlers.sweep import load_network_security_config
+                output["nsc"] = load_network_security_config(apk, apk_path)
             return {
                 "status": "ok",
                 "tool": "androguard",

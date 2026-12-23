@@ -62,6 +62,7 @@ from android_re_mcp.handlers.findings import FindingsHandler
 from android_re_mcp.handlers.framework_strings import FrameworkStringsHandler
 from android_re_mcp.handlers.runtime import RuntimeMonitorHandler
 from android_re_mcp.handlers.supplychain import SupplyChainHandler
+from android_re_mcp.handlers.content import ContentHandler
 from android_re_mcp.handlers.sweep import SweepHandler
 from android_re_mcp.handlers.apkops import ApkOpsHandler
 from android_re_mcp.handlers.apiextractor import ApiExtractorHandler
@@ -314,6 +315,14 @@ TOOL_SCHEMAS: list[dict] = [
                     "type": "boolean",
                     "description": "Also return a dangerous/normal permission split with per-permission reasons and a risk summary (npm permissions-checker port)",
                 },
+                "include_nsc": {
+                    "type": "boolean",
+                    "description": (
+                        "Also read the declared network security config (the file the manifest's "
+                        "reference resolves to): cleartext, user-CA trust, debug overrides, pin sets "
+                        "and expired pins"
+                    ),
+                },
             },
             "required": ["apk_path"],
         },
@@ -486,7 +495,7 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "List built-in Frida JS scripts. Optional category filter.\n"
             "Categories: ssl_pinning, root_detection, frida_detection, "
-            "crypto, memory, hooks, storage, network, dump"
+            "crypto, memory, hooks, storage, network, dump, ipc, webview"
         ),
         "inputSchema": {
             "type": "object",
@@ -3633,6 +3642,37 @@ TOOL_SCHEMAS: list[dict] = [
             "openWorldHint": False,
         },
     },
+    {
+        "name": "content_query",
+        "description": (
+            "Query a content provider on the device (`content query`, as the adb shell user): "
+            "`uri` content://authority/path, `projection` column names, `where` and `sort` "
+            "SQL fragments the provider may or may not accept, `limit` rows returned (1-500, "
+            "default 50). Rows come back as column maps (NULL becomes null; pass `projection` "
+            "so a value holding ', name=' is not split). Refusals carry a reason: "
+            "permission_denied (not exported or permission-protected), provider_not_found, "
+            "query_failed. Shell holds permissions an app lacks, so rows read here do not "
+            "prove a third-party app can read them. `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "uri": {"type": "string", "description": "content://authority[/path]"},
+                "projection": {"type": "array", "items": {"type": "string"}, "maxItems": 64},
+                "where": {"type": "string", "description": "Selection, e.g. name='x' (optional)"},
+                "sort": {"type": "string", "description": "Sort order, e.g. _id DESC (optional)"},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["uri"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
     # ── Setup ──────────────────────────────────────────────────────────────
     {
         "name": "check_tools",
@@ -4594,6 +4634,7 @@ def create_server() -> Server:
     findings = FindingsHandler()
     framework_strings = FrameworkStringsHandler()
     supply_chain = SupplyChainHandler()
+    content = ContentHandler()
     runtime_monitor = RuntimeMonitorHandler()
     sweep = SweepHandler(
         static=static, apkops=apkops, rasp=rasp, googleservices=googleservices,
@@ -4715,6 +4756,7 @@ def create_server() -> Server:
         "findings_report": findings.findings_report,
         "runtime_monitor": runtime_monitor.runtime_monitor,
         "supply_chain_audit": supply_chain.supply_chain_audit,
+        "content_query": content.content_query,
         # static — deep androguard (Gap #7)
         "analyze_code": static.analyze_code,
         "find_crypto_usage": static.find_crypto_usage,

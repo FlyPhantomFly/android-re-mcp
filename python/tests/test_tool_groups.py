@@ -155,6 +155,7 @@ def test_vuln_group_holds_the_sweep_tools_and_is_off_by_default():
     assert set(guard.TOOL_GROUPS["vuln"]) == {
         "vuln_sweep", "framework_strings", "findings_add", "findings_list",
         "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",
+        "content_query",
     }
     assert not set(guard.TOOL_GROUPS["vuln"]) & _listed()
     with pytest.raises(guard.GuardError, match="'vuln' tool group"):

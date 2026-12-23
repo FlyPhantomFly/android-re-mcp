@@ -1,0 +1,3 @@
+Row: 10 name=closedBeta, value=
+Row: 89 name=sysui_qs_fancy_anim, value=NULL
+Row: 282 name=com.oplus.icons.icon_config, value={"smooth_corner": 30, "smooth_weight": 0.99, "min_corner": 30}

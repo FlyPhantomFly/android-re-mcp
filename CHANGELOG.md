@@ -6,9 +6,13 @@
 - `adb_app_pull` pulls an installed app off the device: every APK `pm path` lists into `<output_dir>/<package>/<versionCode>/` with size and sha256, plus the version; `merge` also writes an unsigned merged APK with APKEditor, and `serial` selects the device. It refuses a folder that already holds a pull, and a failed pull leaves nothing behind.
 - `adb_app_data` snapshots an app's private data folder through su, or run-as for a debuggable app, into an owner-only folder and summarizes shared_prefs, SQLite databases (tables, columns, row counts, sample rows, WAL included) and the largest files; `include_cache`, `max_mb` and `output_dir` bound it, `serial` selects the device, and links and paths that leave the folder are not copied.
 - `adb_crash_log` reads recent crashes from the logcat crash buffer, dropbox and tombstones, filtered by `package` and `sources` and capped by `limit`; `mapping_path` retraces Java frames through mapping.txt, inlined frames included, and warns when the r8-map-id differs.
+- `content_query` (vuln group) reads a content provider through `content query`: `uri`, `projection`, `where`, `sort`, `limit` and `serial`; rows come back as column maps, and a refusal is `permission_denied`, `provider_not_found` or `query_failed` with the exception text.
+- `manifest_parse` takes `include_nsc` to read the network security config the manifest points at: cleartext, user-CA trust, debug overrides, pin sets and expired pins.
+- Frida scripts `intent_monitor` (intents sent and received, PendingIntents with mutable and implicit flags, extras) and `webview_debug` (keeps WebView remote debugging on for chrome://inspect, reports `addJavascriptInterface` bridges).
 - The mapping parser keeps the original line of each inlined frame, which retrace reports.
 
 ### Fixed
+- `vuln_sweep` reads the network security config the manifest names, resolved through resources.arsc; it took the first network-security-config XML it found in res/, so an APK with a second one (a library's, or another build variant's) was judged on the wrong file. `nsc_source` says how the file was found.
 - The `bypass-playbooks` and `bypass-ssl` knowledge packs sent the agent to copy a CA into `/system/etc/security/cacerts`, which Android 14 and later do not read for apps (they use the APEX store) and which is read-only on current builds; they now point at `mitm_install_ca`, and Level 1 names `frida_run_script` with `ssl_pinning_universal` instead of a manual injection.
 
 ### Changed

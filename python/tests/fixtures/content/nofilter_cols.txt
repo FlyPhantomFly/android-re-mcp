@@ -1,0 +1,1 @@
+Row: 0 _id=741124, name=screen_off_timeout, value=600000, is_preserved_in_restore=true

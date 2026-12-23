@@ -127,7 +127,7 @@ Start with the packaged tool that gives you an overview, then open up the parts 
 
 - `apk_identify` checks for packers, obfuscators, compilers, and anti-tamper products using apkid.
 - `apk_analyze_full` runs apkid, `apk_scan_secrets`, `manifest_parse`, and `quark_scan` in one call, then reports the framework guess, protection tier, top findings, and the status of each stage. If a stage that ran fails, the result is `degraded` and says which; missing optional tools are listed in `tool_statuses` without degrading the result.
-- `manifest_parse` with `categorize_permissions: true` splits permissions into dangerous and normal, with reasons and a risk summary.
+- `manifest_parse` with `categorize_permissions: true` splits permissions into dangerous and normal, with reasons and a risk summary; `include_nsc: true` reads the network security config the manifest points at (cleartext, user CAs, pins).
 - `apk_read_signature` shows the signing scheme matrix when apksigner is available, along with signer digests and certificate details read from the META-INF certificate files. It reports facts about the signature; it is not a trust verdict.
 - `zip_test` checks every zip entry, duplicate names, archive anomalies, fake encryption, and structural problems.
 - `apk_build_check` is useful before rebuilding a decompiled app. It checks the manifest, resources, dex files, pending edits, and signing notes.
@@ -192,6 +192,7 @@ Common device tools:
 - `scrcpy_screenshot` captures a PNG using adb alone; mirroring with `scrcpy_start` is in the `device-extra` group.
 - `adb_app_pull` copies an installed app off the phone, base APK and splits, into a folder named after its version; `merge: true` also builds one unsigned APK from them for `apk_decompile`.
 - `adb_app_data` copies an app's private data folder off the phone (root, or run-as for a debuggable app) and summarizes its shared preferences and SQLite databases; the copy is readable only by you.
+- `content_query` (in the `vuln` group) reads a content provider, so you can test whether an exported provider gives data away; it runs as the adb shell user, which can read more than another app could.
 - `adb_crash_log` lists recent crashes from the crash buffer, dropbox and, with root, tombstones; pass the build's `mapping.txt` as `mapping_path` to turn obfuscated Java frames back into class, method and line.
 - `adb_app_launch`, `adb_app_stop`, `adb_app_clear`, and `adb_app_foreground` start an app by package, force-stop it, wipe its data, and report what is on screen. `adb_app_launch` can set a per-app `locale` first.
 - `adb_send_intent` sends an activity, broadcast, or service intent with typed extras and named flags. To open a URL or deep link, send `type` activity, `action` `android.intent.action.VIEW`, and the URI as `data`.
@@ -223,7 +224,7 @@ For a normal session:
 
 `objection_run` runs a single objection command against a package if you prefer objection's helpers.
 
-`frida_list_scripts` shows the built-in scripts and their categories. `frida_get_script` prints a script's source. `frida_run_script` spawns an app and injects a named script in one call. The shipped scripts cover SSL pinning, root detection bypass, Frida detection bypass, crypto monitoring, memory scanning, method tracing, class tracing, storage monitoring, network monitoring, and dex dumping. All accept a config object posted as `{"type": "config", ...}` after load. You can put your own scripts in `~/.local/share/android-re-mcp/frida_scripts` using a catalogue filename; your file overrides the shipped one.
+`frida_list_scripts` shows the built-in scripts and their categories. `frida_get_script` prints a script's source. `frida_run_script` spawns an app and injects a named script in one call. The shipped scripts cover SSL pinning, root detection bypass, Frida detection bypass, crypto monitoring, memory scanning, method tracing, class tracing, storage monitoring, network monitoring, dex dumping, intents sent and received (`intent_monitor`), and WebView remote debugging for chrome://inspect (`webview_debug`). All accept a config object posted as `{"type": "config", ...}` after load. You can put your own scripts in `~/.local/share/android-re-mcp/frida_scripts` using a catalogue filename; your file overrides the shipped one.
 
 For memory work:
 

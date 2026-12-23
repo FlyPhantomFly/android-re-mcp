@@ -120,6 +120,22 @@ SCRIPT_CATALOGUE: list[dict] = [
         "tags": ["dex", "dump", "unpack", "art", "dexfileloader"],
         "usage": "inject early via frida_spawn; no config options; check logcat/output for dumped .dex paths",
     },
+    {
+        "name": "intent_monitor",
+        "file": "intent_monitor.js",
+        "category": "ipc",
+        "description": "Intents the app sends (activity starts, broadcasts, service starts and binds, PendingIntents with mutable/implicit flags) and receives (getIntent, onNewIntent), with extras",
+        "tags": ["intent", "ipc", "broadcast", "service", "pendingintent", "extras"],
+        "usage": "frida -U -f <package> -l intent_monitor.js; config: {type:'config', CAPTURE_EXTRAS:'false', MAX_VALUE:'256'}",
+    },
+    {
+        "name": "webview_debug",
+        "file": "webview_debug.js",
+        "category": "webview",
+        "description": "Turn WebView remote debugging on and keep it on (chrome://inspect), and report addJavascriptInterface bridges and loadUrl calls",
+        "tags": ["webview", "devtools", "javascriptinterface", "debugging"],
+        "usage": "inject (spawn or attach), then run the adb forward the 'debugging' event gives and open chrome://inspect; config: {type:'config', LOG_LOADS:'false'}",
+    },
 ]
 
 _CATALOGUE_BY_NAME: dict[str, dict] = {s["name"]: s for s in SCRIPT_CATALOGUE}

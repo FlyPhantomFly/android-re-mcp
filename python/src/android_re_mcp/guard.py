@@ -175,7 +175,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
     # thousands of tokens; off by default).
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
-             "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit"),
+             "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",
+             "content_query"),
 }
 
 _WARNED_GROUPS: set[str] = set()
@@ -192,7 +193,8 @@ GROUP_REQUIRES: dict[str, tuple[str, ...]] = {"device-extra": ("ui",)}
 # One line per group, for tool_groups and the agent skill.
 GROUP_DESCRIPTIONS = {
     "ui": "UI convenience: taps by label, id or selector (with dry_run to list matches), waits, scroll-to",
-    "vuln": "OWASP MAS sweep, findings store, framework strings, runtime monitor, supply-chain audit",
+    "vuln": ("OWASP MAS sweep, findings store, framework strings, runtime monitor, supply-chain "
+             "audit, content provider queries"),
     "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
                      "collapsed dumps, annotated and element screenshots, node actions, ui_find, "
                      "separate transport tools, scrcpy mirroring, the hluda Frida spawn (brings ui along)"),
@@ -213,6 +215,8 @@ def session_groups() -> set[str] | None:
 GROUP_OUTPUT_SUFFIXES = {
     "scrcpy_screenshot": ("device-extra", {"output_path": {".jpg", ".jpeg"}}),
 }
+_CONTENT_URI = re.compile(r"content://[A-Za-z0-9._-]+(/[^\s'\"\\`$;|&<>]*)?")
+_COLUMN = re.compile(r"[A-Za-z_][A-Za-z0-9_.]{0,127}")
 _DUMP_CURSOR = re.compile(r"[0-9a-f]{8}:\d{1,6}")
 _GROUP_NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
 _BOUNDS_ARG = re.compile(r"\[\d{1,5},\d{1,5}\]\[\d{1,5},\d{1,5}\]")
@@ -548,6 +552,9 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "package", _PACKAGE, "an Android package name", required=True)
     if tool == "adb_app_pull":
         _bool_arg(args, "merge")
+    if tool == "manifest_parse":
+        _bool_arg(args, "categorize_permissions")
+        _bool_arg(args, "include_nsc")
     if tool == "adb_app_data":
         _bool_arg(args, "include_cache")
         _int_arg(args, "max_mb", 1, 4096)
@@ -558,6 +565,18 @@ def validate(tool: str, args: Any) -> dict:
         if sources is not None and (not isinstance(sources, list) or not sources
                                     or any(s not in ("logcat", "dropbox", "tombstones") for s in sources)):
             raise GuardError("'sources' must be a non-empty list of logcat, dropbox, tombstones")
+    if tool == "content_query":
+        _match(args, "uri", _CONTENT_URI, "a content:// URI without spaces or quotes", required=True)
+        projection = args.get("projection")
+        if projection is not None and (not isinstance(projection, list) or len(projection) > 64
+                                       or any(not isinstance(c, str) or not _COLUMN.fullmatch(c)
+                                              for c in projection)):
+            raise GuardError("'projection' must be a list of at most 64 column names")
+        for key in ("where", "sort"):
+            _text_arg(args, key, single_line=True)
+            if len(args.get(key) or "") > 2000:
+                raise GuardError(f"'{key}' must be at most 2000 characters")
+        _int_arg(args, "limit", 1, 500)
     if tool == "adb_app_launch":
         # The locale reaches the device shell; only a BCP47 list is accepted.
         _match(args, "locale", _LOCALE_LIST, "a BCP47 locale list such as de-DE or en-US,fr")

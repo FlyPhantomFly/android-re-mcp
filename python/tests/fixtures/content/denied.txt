@@ -1,0 +1,18 @@
+Error while accessing provider:com.android.chrome.FileProvider
+java.lang.SecurityException: Permission Denial: opening provider org.chromium.chrome.browser.util.ChromeFileProvider from (null) (pid=1603, uid=2000) that is not exported from UID 10162
+	at android.os.Parcel.createExceptionOrNull(Parcel.java:3369)
+	at android.os.Parcel.createException(Parcel.java:3353)
+	at android.os.Parcel.readException(Parcel.java:3336)
+	at android.os.Parcel.readException(Parcel.java:3278)
+	at android.app.IActivityManager$Stub$Proxy.getContentProviderExternal(IActivityManager.java:8284)
+	at com.android.commands.content.Content$Command.execute(Content.java:516)
+	at com.android.commands.content.Content.main(Content.java:735)
+	at com.android.internal.os.RuntimeInit.nativeFinishInit(Native Method)
+	at com.android.internal.os.RuntimeInit.main(RuntimeInit.java:391)
+Caused by: android.os.RemoteException: Remote stack trace:
+	at com.android.server.am.ContentProviderHelper.checkAssociationAndPermissionLocked(ContentProviderHelper.java:939)
+	at com.android.server.am.ContentProviderHelper.getContentProviderImpl(ContentProviderHelper.java:401)
+	at com.android.server.am.ContentProviderHelper.getContentProviderExternalUnchecked(ContentProviderHelper.java:193)
+	at com.android.server.am.ContentProviderHelper.getContentProviderExternal(ContentProviderHelper.java:187)
+	at com.android.server.am.ActivityManagerService.getContentProviderExternal(ActivityManagerService.java:7889)
+

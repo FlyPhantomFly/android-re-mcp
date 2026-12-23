@@ -256,3 +256,57 @@ def test_memory_scan_completes_when_a_range_fails_mid_scan():
 def test_memory_scan_completes_with_no_ranges():
     # no range never reached scan_complete: frida_find_bytes waited 60 s and said the scan was cut short
     assert [m["scanned_ranges"] for m in _memory_scan([])] == [0]
+
+
+# A stub Intent: Set.toArray() through the bridge hung the app's main thread on f982678d (Android 16,
+# bridge 7.1.0), so the stub records any call to it; iterator() is what worked there.
+_INTENT_STUB = r"""
+function set(items) {
+    return {toArray: () => { h.fatal.push("Set.toArray"); return items; },
+            iterator: () => { let i = 0; return {hasNext: () => i < items.length, next: () => items[i++]}; }};
+}
+function intent(fields) {
+    const extras = fields.extras;
+    return {getAction: () => fields.action || null, getDataString: () => null, getType: () => null,
+            getComponent: () => fields.component ? {flattenToShortString: () => fields.component} : null,
+            getPackage: () => fields.package || null, getCategories: () => set(fields.categories || []),
+            getFlags: () => fields.flags || 0,
+            getExtras: () => extras ? {keySet: () => set(Object.keys(extras)), get: (k) => extras[k]} : null};
+}
+"""
+
+
+def test_intent_monitor_describes_an_intent_without_set_to_array():
+    result = _run("intent_monitor.js", _INTENT_STUB + r"""
+        const shown = h.ctx.describeIntent(intent({action: "android.intent.action.MAIN", component: "com.x/.Main",
+            categories: ["android.intent.category.LAUNCHER"], flags: 0x10000000, extras: {token: "abc"}}));
+        h.config({CAPTURE_EXTRAS: "false"});
+        const hidden = h.ctx.describeIntent(intent({extras: {token: "abc"}})).extras;
+        return {shown, hidden, fatal: h.fatal};
+    """)
+    assert result == {"shown": {"action": "android.intent.action.MAIN", "data": None, "type": None,
+                                "component": "com.x/.Main", "package": None,
+                                "categories": ["android.intent.category.LAUNCHER"], "flags": "0x10000000",
+                                "extras": {"token": "abc"}},
+                      "hidden": {"token": "<hidden>"}, "fatal": []}
+
+
+def test_intent_monitor_flags_a_mutable_pending_intent_with_no_target():
+    result = _run("intent_monitor.js", _INTENT_STUB + r"""
+        return [h.ctx.pendingInfo(0x02000000, intent({action: "x"})),   // FLAG_MUTABLE, implicit
+                h.ctx.pendingInfo(0, intent({action: "x"})),            // neither flag: mutable before Android 12
+                h.ctx.pendingInfo(0x04000000, intent({action: "x"})),   // FLAG_IMMUTABLE
+                h.ctx.pendingInfo(0x02000000, intent({package: "com.x"}))];
+    """)
+    assert [(r["mutable"], r["implicit"]) for r in result] == [(True, True), (True, True), (False, False), (True, False)]
+
+
+def test_webview_debug_keeps_debugging_on_when_the_app_turns_it_off():
+    result = _run("webview_debug.js", r"""
+        const calls = [];
+        Java._method("android.webkit.WebView", "setWebContentsDebuggingEnabled").orig = (on) => calls.push(on);
+        Java.use("android.webkit.WebView").setWebContentsDebuggingEnabled(false);
+        return {calls, events: sent.map((m) => m.data.event)};
+    """)
+    # the script's own enable at load ran before the stub had an original to record
+    assert result == {"calls": [True], "events": ["debugging", "kept_on"]}

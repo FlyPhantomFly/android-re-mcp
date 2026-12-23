@@ -268,6 +268,93 @@ def _nsc_summary(root) -> dict:
     return summary
 
 
+def _resolved_xml_entry(apk, raw: object) -> str | None:
+    """The res/ file a manifest resource reference (@7F...) names, via resources.arsc.
+
+    Several XML files can hold a <network-security-config> (build variants,
+    libraries); only the one the manifest points at is in force.
+    """
+    text = str(raw or "")
+    if not text.startswith("@"):
+        return None
+    try:
+        resources = apk.get_android_resources()
+        configs = resources.get_resolved_res_configs(int(text[1:], 16)) if resources else []
+    except Exception:  # noqa: BLE001
+        return None
+    files = [(config, value) for config, value in configs
+             if isinstance(value, str) and value.startswith("res/")]
+    if not files:
+        return None
+    for config, value in files:  # the default configuration first
+        try:
+            if not config.get_qualifier():
+                return value
+        except Exception:  # noqa: BLE001
+            continue
+    return files[0][1]
+
+
+def _nsc_element(zf: zipfile.ZipFile, name: str, cap: int):
+    """The parsed <network-security-config> root of entry `name`, or None."""
+    try:
+        info = zf.getinfo(name)
+    except KeyError:
+        return None
+    data, _why = read_entry_ex(zf, info, cap)
+    element = _parse_xml_bytes(data) if data is not None else None
+    if element is None or _local(element.tag) != "network-security-config":
+        return None
+    return element
+
+
+def _res_xml_infos(zf: zipfile.ZipFile) -> list:
+    return sorted(
+        (info for info in zf.infolist()
+         if info.filename.startswith("res/") and info.filename.endswith(".xml")),
+        key=lambda item: (0 if "network" in item.filename or "xml/" in item.filename else 1,
+                          len(item.filename)),
+    )
+
+
+def load_network_security_config(apk, apk_path: str) -> dict:
+    """Find and summarize the network security config an app declares.
+
+    The manifest reference is resolved through resources.arsc (`source:
+    resources`); when that fails, the first <network-security-config> found in
+    res/ is used (`source: scan`) and a note says so.
+    """
+    raw = apk.get_attribute_value("application", "networkSecurityConfig")
+    out: dict = {"declared": bool(raw), "reference": str(raw) if raw else None,
+                 "entry": None, "source": None, "summary": None}
+    if not raw:
+        return out
+    element = None
+    try:
+        with open_apk(apk_path) as zf:
+            cap = entry_cap_mb()
+            target = _resolved_xml_entry(apk, raw)
+            element = _nsc_element(zf, target, cap) if target else None
+            if element is not None:
+                out["entry"], out["source"] = target, "resources"
+            else:
+                for info in _res_xml_infos(zf)[:_MAX_XML_SCAN]:
+                    element = _nsc_element(zf, info.filename, cap)
+                    if element is not None:
+                        out["entry"], out["source"] = info.filename, "scan"
+                        out["note"] = ("the manifest reference did not resolve through resources.arsc; "
+                                       "this is the first network-security-config found in res/")
+                        break
+    except (OSError, zipfile.BadZipFile) as exc:
+        out["note"] = f"resource XML read failed: {exc}"
+        return out
+    if element is None:
+        out["note"] = "declared network security config was not found or could not be parsed"
+        return out
+    out["summary"] = _nsc_summary(element)
+    return out
+
+
 def _manifest_extras(apk_path: str) -> dict:
     """Read manifest attributes/components that manifest_parse does not surface.
 
@@ -352,6 +439,7 @@ def _manifest_extras(apk_path: str) -> dict:
     nsc_summary = None
     nsc_entry = None
     nsc_parsed = False
+    nsc_source = None
     nsc_note = None
     backup_entries: list[str] = []
     scanned_xml = 0
@@ -359,12 +447,14 @@ def _manifest_extras(apk_path: str) -> dict:
         try:
             with open_apk(apk_path) as zf:
                 cap = entry_cap_mb()
-                xml_infos = sorted(
-                    (info for info in zf.infolist()
-                     if info.filename.startswith("res/") and info.filename.endswith(".xml")),
-                    key=lambda item: (0 if "network" in item.filename or "xml/" in item.filename else 1,
-                                      len(item.filename)),
-                )
+                # The file the manifest names, before any scan: an APK can carry
+                # several network-security-config XMLs.
+                target = _resolved_xml_entry(apk, raw_nsc) if declared else None
+                element = _nsc_element(zf, target, cap) if target else None
+                if element is not None:
+                    nsc_summary, nsc_entry, nsc_parsed = _nsc_summary(element), target, True
+                    nsc_source = "resources"
+                xml_infos = [] if nsc_parsed and not backup_declared else _res_xml_infos(zf)
                 for info in xml_infos:
                     if scanned_xml >= _MAX_XML_SCAN:
                         nsc_note = f"resource XML scan stopped at {_MAX_XML_SCAN} entries"
@@ -377,13 +467,16 @@ def _manifest_extras(apk_path: str) -> dict:
                     if element is None:
                         continue
                     tag = _local(element.tag)
-                    if tag == "network-security-config" and not nsc_parsed:
+                    if tag == "network-security-config" and not nsc_parsed and declared:
                         nsc_summary = _nsc_summary(element)
                         nsc_entry = info.filename
                         nsc_parsed = True
+                        nsc_source = "scan"
+                        if target:
+                            nsc_note = f"{target} (the manifest's reference) did not read as a network-security-config"
                     elif tag in ("full-backup-content", "data-extraction-rules"):
                         backup_entries.append(info.filename)
-                    if nsc_parsed and (not backup_declared or backup_entries):
+                    if (nsc_parsed or not declared) and (not backup_declared or backup_entries):
                         break
         except (OSError, zipfile.BadZipFile) as exc:
             nsc_note = f"resource XML scan failed: {exc}"
@@ -402,6 +495,7 @@ def _manifest_extras(apk_path: str) -> dict:
         "nsc_declared": declared,
         "nsc_parsed": nsc_parsed,
         "nsc_entry": nsc_entry,
+        "nsc_source": nsc_source,
         "nsc_note": nsc_note,
         "network_security_config": nsc_summary,
         "backup_declared": backup_declared,

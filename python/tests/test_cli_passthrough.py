@@ -169,6 +169,7 @@ EXEMPT_ARGV = {
     "adb_app_pull": "the pm path, dumpsys and pull argv are asserted in test_app_pull.py",
     "adb_app_data": "the su/run-as tar argv, with and without the cache excludes, is asserted in test_app_data.py",
     "adb_crash_log": "logcat, dropbox and tombstone reads are answered by argv in test_crash_log.py",
+    "content_query": "the quoted `content query` shell line is asserted in test_content_query.py",
     "adb_app_foreground": "dumpsys reads only; the source preference is proven by test_app_and_scroll.py",
     "ui_scroll_to": "the direction swipe argv is asserted per direction in test_app_and_scroll.py; "
                     "criteria args select tree matches, not argv",

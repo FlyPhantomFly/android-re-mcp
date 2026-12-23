@@ -1,0 +1,1 @@
+Row: 0 name=screen_off_timeout, value=600000

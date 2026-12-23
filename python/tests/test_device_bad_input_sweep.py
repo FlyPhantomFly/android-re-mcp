@@ -18,8 +18,15 @@ NEW_TOOLS = (
     "adb_transport", "ui_tap_selector", "ui_wait_idle",
     "adb_send_intent", "adb_app_launch", "adb_app_stop", "adb_app_clear", "adb_app_pull", "adb_app_data", "adb_crash_log",
     "adb_app_foreground", "ui_scroll_to", "adb_shell_start",
-    "adb_shell_output", "adb_shell_kill",
+    "adb_shell_output", "adb_shell_kill", "content_query",
 )
+
+
+@pytest.fixture(autouse=True)
+def _all_groups_on(monkeypatch):
+    """Group tools are refused while their group is off; turn every group on so the
+    argument checks themselves are what refuses."""
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "all")
 
 # Arguments whose value is arbitrary content (never split into flags).
 FREE_TEXT_ARGS = {

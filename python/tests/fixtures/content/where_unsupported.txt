@@ -1,0 +1,14 @@
+Error while accessing provider:settings
+java.lang.IllegalArgumentException: Supported SQL:
+  uri content://some_table/some_property with null where and where args
+  uri content://some_table with query name=? and single name as arg
+  uri content://some_table with query name=some_name and null args
+  but got - uri:content://settings/global, where:name LIKE 'android_re_mcp_test_%' whereArgs:null
+	at android.database.DatabaseUtils.readExceptionFromParcel(DatabaseUtils.java:183)
+	at android.database.DatabaseUtils.readExceptionFromParcel(DatabaseUtils.java:153)
+	at android.content.ContentProviderProxy.query(ContentProviderNative.java:495)
+	at com.android.commands.content.Content$QueryCommand.onExecute(Content.java:661)
+	at com.android.commands.content.Content$Command.execute(Content.java:522)
+	at com.android.commands.content.Content.main(Content.java:735)
+	at com.android.internal.os.RuntimeInit.nativeFinishInit(Native Method)
+	at com.android.internal.os.RuntimeInit.main(RuntimeInit.java:391)

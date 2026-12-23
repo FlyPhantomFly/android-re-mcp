@@ -12,6 +12,8 @@ node_modules/
 !python/tests/fixtures/notesdemo.apk
 !python/tests/fixtures/notesdemo_debugSigned.apk
 !python/tests/fixtures/notesdemo_split.apks
+!python/tests/fixtures/manifest_resource_flags.apk
+!python/tests/fixtures/nsc_resolve.apk
 !python/tests/fixtures/jni_fixture.dex
 !python/tests/fixtures/libjni_fixture.so
 !python/tests/fixtures/libjni_addend.so
