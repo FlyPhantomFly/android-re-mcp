@@ -56,7 +56,7 @@ finding, open the file and state both.
 
 ## Current status (2026-12-22)
 
-All four modes are clean on `feat/app-pull-and-routing` (152 schemas); the
+All four modes are clean at 1.19.0 (152 schemas); the
 ratchet allowlist is empty. The tool rows moved from README.md to TOOLS.md in
 1.18.1. Not covered by the script: the skills and knowledge packs (scan them by
 hand for tool names that no longer exist) and the live-verify tool matrix

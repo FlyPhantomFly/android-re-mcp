@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.19.0] - 2026-12-22
 
 ### Added
 - `adb_app_pull` pulls an installed app off the device: every APK `pm path` lists into `<output_dir>/<package>/<versionCode>/` with size and sha256, plus the version; `merge` also writes an unsigned merged APK with APKEditor, and `serial` selects the device. It refuses a folder that already holds a pull, and a failed pull leaves nothing behind.
@@ -19,6 +19,11 @@
 - `check_docs_sync.py` also checks the default-install count and each group's size in README.md and python/README.md against `guard.TOOL_GROUPS`, and python/README.md's Frida script count; a test pins the live-verify tool matrix to `TOOL_SCHEMAS`.
 - `scrcpy_start` and `frida_spawn_hluda` moved into the opt-in `device-extra` group: mirroring needs a display and hluda needs a locally built StrongR-Frida 17 server, so few sessions use either; `scrcpy_screenshot` and `frida_spawn` stay default. A default install lists 115 tools.
 - The routing skill names the tools it never mentioned (`native_patch_string`, `native_patch_instructions`, `zip_extract`, `frida_list_scripts`, `frida_get_script`, `frida_detach`, `objection_run`, `adb_logcat_stop` and the `device-extra` transport tools) and `adb_app_pull`.
+
+### Verification
+- 2026-12-22: suite 2501 passed + 5 skipped; with adb, mitmproxy, jadx and the other optional tools hidden, CI-like 2454 + 52 and jar 2480 + 26 with all 23 required nodes; ruff, schema (152, 0 drift), docs-sync three modes, the tool-registry check and the release check clean. A default install lists 115 tools (18,258 tiktoken tokens).
+- On `f982678d` (Android 16, KernelSU): `adb_app_pull` pulled a five-APK app with sha256s matching the device and merged it; `adb_app_data` snapshotted documentsui through su (3 databases); `adb_crash_log` read all three sources and retraced an R8 test crash to its source lines; `content_query` read settings and refused a non-exported provider as `permission_denied`; `intent_monitor` reported Settings' intents and `webview_debug` opened the HTML viewer's WebView in DevTools (attach path).
+
 
 ## [1.18.1] - 2026-12-22
 
