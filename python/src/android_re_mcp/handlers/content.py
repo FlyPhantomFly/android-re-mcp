@@ -14,7 +14,7 @@ import shlex
 import subprocess
 from typing import Optional
 
-from android_re_mcp.handlers.device import _adb, _check_adb, _missing_adb, _ui_error
+from android_re_mcp.handlers.device import _adb, _adb_device_failure, _check_adb, _missing_adb, _ui_error
 
 _ROW = re.compile(r"^Row: (\d+) (.*)$")
 _NEXT_COLUMN = re.compile(r", (?=[A-Za-z_][A-Za-z0-9_]*=)")
@@ -98,6 +98,9 @@ class ContentHandler:
             proc = _adb("shell", shlex.join(command), serial=serial, timeout=60)
         except subprocess.TimeoutExpired:
             return _ui_error(tool, "content query did not finish in 60 s", reason="timeout")
+        failure = _adb_device_failure(tool, proc, serial)
+        if failure:
+            return failure
         text, err = proc.stdout or "", proc.stderr or ""
         if err.startswith("Error while accessing provider:"):
             text = err

@@ -21,7 +21,7 @@
   <!-- capability pills -->
   <g transform="translate(0, 386)" font-size="17" font-weight="500">
     <rect x="128" y="0" width="150" height="44" rx="22" fill="#f0f9ff" stroke="#0369a1" stroke-opacity="0.35"/>
-    <text x="203" y="28" text-anchor="middle" fill="#0369a1">74 tools</text>
+    <text x="203" y="28" text-anchor="middle" fill="#0369a1">152 tools</text>
 
     <rect x="298" y="0" width="140" height="44" rx="22" fill="#f0f9ff" stroke="#0369a1" stroke-opacity="0.35"/>
     <text x="368" y="28" text-anchor="middle" fill="#0369a1">adb</text>

@@ -416,3 +416,18 @@ def test_tools_md_dexfile_pin_must_match_install_tool(tmp_path):
         failures: list = []
         checker.check_dexfile_pin(tmp_path, failures)
         assert bool(failures) is expect_failure, failures
+
+
+def test_banner_tool_count_must_match_the_schemas(tmp_path):
+    # the README banners said "74 tools" from 1.4 to 1.19.1
+    checker = _checker()
+    (tmp_path / "docs").mkdir()
+    banner = (REPO_ROOT / "docs" / "social-preview-dark.svg").read_text(encoding="utf-8")
+    from android_re_mcp.server import TOOL_SCHEMAS
+    schemas = list(TOOL_SCHEMAS)
+    assert f">{len(schemas)} tools<" in banner
+    for text, expect_failure in ((banner, False), (banner.replace(f">{len(schemas)} tools<", ">74 tools<"), True)):
+        (tmp_path / "docs" / "social-preview-dark.svg").write_text(text, encoding="utf-8")
+        failures: list = []
+        checker.check_banner_count(tmp_path, schemas, failures)
+        assert bool(failures) is expect_failure, failures

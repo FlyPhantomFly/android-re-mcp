@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `adb_app_pull`, `adb_app_data`, `adb_crash_log`, `content_query` and `adb_app_foreground` read adb's own "more than one device/emulator" or "device not found" error as data: with an emulator attached beside the phone and no `serial`, `adb_app_pull` said the package was not installed, `adb_app_data` that there was no root, `adb_crash_log` returned `ok` with no crashes, and `adb_app_foreground` (since 1.17.0) blamed the keyguard or an overlay. They now answer `ambiguous_device` or `device_unavailable` with adb's message.
+
+### Changed
+- The server instructions no longer say every `adb_app_*` tool manages an app's lifecycle; `adb_app_pull` and `adb_app_data` copy its APKs and data.
+- The `jadx` companion server is now [FlyPhantomFly/android-jadx-mcp](https://github.com/FlyPhantomFly/android-jadx-mcp), which replaced the jadx-mcp-server fork; TOOLS.md's suite table pointed at the old repositories.
+- `bypass-playbooks` linked StrongR-Frida at a repository that no longer exists; it now names `hzzheyang/strongR-frida-android`, as the server's own hint does.
+- The README banners said 74 tools; `check_docs_sync.py` now checks their count against `TOOL_SCHEMAS`.
+
 ## [1.19.1] - 2026-12-22
 
 ### Changed

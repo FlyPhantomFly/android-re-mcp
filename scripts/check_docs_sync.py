@@ -182,6 +182,15 @@ def check_usage_guide(repo: Path, schemas: list[dict], failures: list) -> None:
                                  "message": f"names `{uri}`, which the server does not expose"})
 
 
+def check_banner_count(repo: Path, schemas: list[dict], failures: list) -> None:
+    """The README banners (docs/social-preview-*.svg) show the total tool count."""
+    for svg in sorted((repo / "docs").glob("social-preview-*.svg")):
+        for found in re.findall(r">(\d+) tools<", svg.read_text(encoding="utf-8")):
+            if int(found) != len(schemas):
+                failures.append({"message": (f"docs/{svg.name} says {found} tools, "
+                                             f"TOOL_SCHEMAS has {len(schemas)}")})
+
+
 def check_dexfile_pin(repo: Path, failures: list) -> None:
     """TOOLS.md's "pinned dexfile-cli jar (X.Y.Z;" must name the version install_tool.py pins."""
     install = repo / "python" / "src" / "android_re_mcp" / "setup" / "install_tool.py"
@@ -538,6 +547,7 @@ def main(argv: list[str] | None = None) -> int:
     check_usage_guide(repo, schemas, failures)
     check_group_counts(repo, schemas, failures)
     check_dexfile_pin(repo, failures)
+    check_banner_count(repo, schemas, failures)
 
     ratchet_allowed = 0
     if args.ratchet:

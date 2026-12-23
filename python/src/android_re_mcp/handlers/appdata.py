@@ -19,7 +19,14 @@ from pathlib import Path, PurePosixPath
 from typing import Optional
 from xml.etree import ElementTree
 
-from android_re_mcp.handlers.device import _adb, _adb_cmd, _check_adb, _missing_adb, _ui_error
+from android_re_mcp.handlers.device import (
+    _adb,
+    _adb_cmd,
+    _adb_device_failure,
+    _check_adb,
+    _missing_adb,
+    _ui_error,
+)
 from android_re_mcp.paths import data_dir, scratch_dir
 
 _DEFAULT_MAX_MB = 256
@@ -233,6 +240,9 @@ class AppDataHandler:
     def _access(package: str, serial: Optional[str]) -> "str | dict":
         """'su' with root, else 'run-as' for a debuggable app, else the refusal."""
         root = _adb("shell", "su -c id", serial=serial, timeout=15)
+        failure = _adb_device_failure("adb_app_data", root, serial)
+        if failure:
+            return failure
         if "uid=0" in (root.stdout or ""):
             exists = _adb("shell", f"su -c 'test -d /data/data/{package} && echo yes'",
                           serial=serial, timeout=15)

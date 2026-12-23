@@ -4376,8 +4376,9 @@ _SERVER_INSTRUCTIONS = (
     "with adb_ui_dump, act with ui_tap/ui_swipe/ui_text/ui_key, and verify "
     "with a fresh dump; the resident UI service ([ui] resident_service) "
     "makes dumps sub-second. adb_send_intent "
-    "launches activities and deep links (VIEW recipe), adb_app_* manage an "
-    "app's lifecycle, adb_shell_start pages long-running commands. Static "
+    "launches activities and deep links (VIEW recipe), adb_app_launch/stop/"
+    "clear manage an app's lifecycle, adb_app_pull and adb_app_data copy its "
+    "APKs and data, adb_shell_start pages long-running commands. Static "
     "work flows from apk_analyze_full to apktool/jadx/dex tools; dynamic "
     "work needs rasp_identify before Frida."
 )

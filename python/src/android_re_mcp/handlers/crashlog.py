@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from android_re_mcp.handlers.device import _adb, _check_adb, _missing_adb, _ui_error
+from android_re_mcp.handlers.device import _adb, _adb_device_failure, _check_adb, _missing_adb, _ui_error
 
 _MAX_FRAMES = 20
 _TOMBSTONE_HEAD_LINES = 160
@@ -187,10 +187,14 @@ class CrashLogHandler:
                 return _ui_error("adb_crash_log", f"cannot read mapping_path: {exc}",
                                  reason="bad_mapping")
 
+        probe = _adb("shell", "date", "+%Y", serial=serial, timeout=15)
+        failure = _adb_device_failure("adb_crash_log", probe, serial)
+        if failure:
+            return failure
+        year = (probe.stdout or "").strip()
         crashes: list[dict] = []
         notes: dict[str, str] = {}
         if "logcat" in wanted:
-            year = (_adb("shell", "date", "+%Y", serial=serial, timeout=15).stdout or "").strip()
             proc = _adb("logcat", "-b", "crash", "-d", serial=serial, timeout=60)
             if proc.returncode != 0:
                 notes["logcat"] = (proc.stderr or "").strip()[:200] or f"exited {proc.returncode}"

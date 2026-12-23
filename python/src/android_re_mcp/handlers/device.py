@@ -444,6 +444,27 @@ def _ui_error(tool: str, message: str, reason: Optional[str] = None, **extra) ->
     return result
 
 
+def _adb_device_failure(tool: str, proc: subprocess.CompletedProcess,
+                        serial: Optional[str]) -> Optional[dict]:
+    """The error result when adb itself reached no device (several, none, unknown serial,
+    offline or unauthorized), else None. A tool that reads the command's output as data
+    would otherwise report a missing package, no root or an empty result."""
+    if proc.returncode == 0:
+        return None
+    err = proc.stderr if isinstance(proc.stderr, str) else (proc.stderr or b"").decode("utf-8", "replace")
+    lowered = err.lower()
+    detail = err.strip().splitlines()[-1][:200] if err.strip() else ""
+    if "more than one device" in lowered:
+        return _ui_error(tool, f"{detail}; pass serial to choose one", reason="ambiguous_device",
+                         hint="adb_devices lists the serials")
+    if re.search(r"device '[^']*' not found", lowered) or any(m in lowered for m in (
+            "no devices", "device offline", "device unauthorized", "device not found")):
+        return _ui_error(tool, detail or "adb reached no device", reason="device_unavailable",
+                         hint="adb_devices shows which devices are attached and their state",
+                         **({"serial": serial} if serial else {}))
+    return None
+
+
 def _parse_int_arg(value, name: str, lo: int, hi: int) -> tuple[Optional[int], Optional[str]]:
     """Coerce a handler argument to an int in [lo, hi], or explain the refusal."""
     if value is None:
@@ -5824,6 +5845,9 @@ class DeviceHandler:
         serial = args.get("serial")
         activities = _adb("shell", "dumpsys", "activity", "activities",
                           serial=serial, timeout=30)
+        failure = _adb_device_failure("adb_app_foreground", activities, serial)
+        if failure:
+            return failure
         text = activities.stdout or ""
         for pattern, source in (
             (r"topResumedActivity=ActivityRecord\{[^}]*\s(u0|u\d+)\s+([\w.$]+)/([\w.$~]+)", "top_resumed"),
@@ -5870,6 +5894,9 @@ class DeviceHandler:
         serial = args.get("serial")
         package = args["package"]
         listing = _adb("shell", "pm", "path", package, serial=serial, timeout=30)
+        failure = _adb_device_failure("adb_app_pull", listing, serial)
+        if failure:
+            return failure
         remotes = [line[len("package:"):].strip()
                    for line in (listing.stdout or "").splitlines()
                    if line.startswith("package:") and line[len("package:"):].strip()]

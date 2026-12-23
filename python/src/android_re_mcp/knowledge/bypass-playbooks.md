@@ -63,7 +63,7 @@ Use non-rooted device with Frida gadget embedded in APK (patch + reinstall).
 
 ### Level 1 — Use hluda (StrongR-Frida)
 Replace standard frida-server with hluda build. Renames internals.
-Download: https://github.com/hluwa/strongR-frida-android/releases
+Download: https://github.com/hzzheyang/strongR-frida-android/releases
 
 ### Level 2 — Hook /proc/maps reads
 ```javascript
