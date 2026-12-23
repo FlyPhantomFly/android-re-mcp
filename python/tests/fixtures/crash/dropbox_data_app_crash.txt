@@ -1,0 +1,34 @@
+Drop box contents: 10 entries
+Max entries: 1000
+Low priority rate limit period: 2000 ms
+Low priority tags: {data_app_wtf, keymaster, system_server_wtf, system_app_strictmode, system_app_wtf, system_server_strictmode, data_app_strictmode, netstats}
+Searching for: data_app_crash
+
+========================================
+2026-12-22 12:31:39 data_app_crash (text, 1506 bytes)
+SystemUptimeMs: 277034
+Process: com.example.crashy
+PID: 18811
+UID: 10430
+Frozen: false
+Flags: 0x30f8be44
+Package: com.example.crashy v3500 (3.5.0)
+PID: 18811
+Foreground: Yes
+Process-Runtime: 45903
+Timestamp: 2026-12-22 12:31:39.867-0800
+Build: OnePlus/CPH2487/OP5961L1:16/BP2A.250605.015/T.R4T3.3519973-125d5b0-1284739:user/release-keys
+Crash-Handler: com.android.internal.os.RuntimeInit$KillApplicationHandler
+Loading-Progress: 1.0
+Dropped-Count: 0
+
+java.lang.NullPointerException: Attempt to invoke virtual method 'java.lang.Object com.example.crashy.internal.e92.getValue()' on a null object reference
+	at com.example.crashy.internal.dx.a(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:346)
+	at com.example.crashy.internal.jw.t(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:636)
+	at com.example.crashy.internal.ue.h(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:8)
+	at com.example.crashy.internal.l30.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:104)
+	at com.example.crashy.internal.el0.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:26)
+	at com.example.crashy.internal.dd2.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:3)
+	at com.example.crashy.internal.vv.run(r8-map-id-fa21d7b81edbd2e5c9816b6b997f657fc184e279941a094338c16540f076e4ac:83)
+	Suppressed: com.example.crashy.internal.u00: [w82{Cancelling}@a3c3ca9, Dispatchers.IO.limitedParallelism(1)]
+

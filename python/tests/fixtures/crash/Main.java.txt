@@ -1,0 +1,34 @@
+package com.example;
+
+public class Main {
+    public static void main(String[] args) {
+        Parser p = new Parser(args.length - 1);
+        System.out.println(p.run());
+    }
+}
+
+class Parser {
+    private final int n;
+
+    Parser(int n) {
+        this.n = n;
+    }
+
+    int run() {
+        return step() * 2;
+    }
+
+    int step() {
+        int v = Guard.check(n);
+        return v + 1;
+    }
+}
+
+class Guard {
+    static int check(int v) {
+        if (v < 0) {
+            throw new IllegalStateException("bad: " + v);
+        }
+        return v;
+    }
+}

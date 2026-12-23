@@ -1,0 +1,21 @@
+# compiler: R8
+# compiler_version: 9.2.4-dev
+# min_api: 24
+# compiler_hash: 084a89126ae0596c599143df57a654646af28313
+# common_typos_disable
+# {"id":"com.android.tools.r8.mapping","version":"2.2"}
+# pg_map_id: 98f4566d3b5d86cf492672dbfadb3ccbffa62feaa4f215405299b72739b95543
+# pg_map_hash: SHA-256 98f4566d3b5d86cf492672dbfadb3ccbffa62feaa4f215405299b72739b95543
+com.example.Guard -> R8$$REMOVED$$CLASS$$0:
+# {"id":"sourceFile","fileName":"Main.java"}
+com.example.Main -> com.example.Main:
+# {"id":"sourceFile","fileName":"Main.java"}
+    1:2:void main(java.lang.String[]):5:6 -> main
+com.example.Parser -> com.example.a:
+# {"id":"sourceFile","fileName":"Main.java"}
+    int n -> a
+    1:2:void <init>(int):13:14 -> <init>
+    1:1:int run():18:18 -> a
+    1:1:int step():22:22 -> b
+    2:2:int com.example.Guard.check(int):30:30 -> b
+    2:2:int step():22 -> b

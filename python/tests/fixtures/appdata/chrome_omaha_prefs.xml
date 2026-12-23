@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <int name="backoffFailedAttempts" value="0" />
+    <long name="timestampOfRequest" value="-1" />
+    <int name="serverDate" value="7295" />
+    <long name="delay" value="3600000" />
+    <long name="timestampForNewRequest" value="1797979165386" />
+    <boolean name="sendInstallEvent" value="false" />
+    <long name="timestampForNextPostAttempt" value="1797964765386" />
+    <string name="persistedRequestID">invalid</string>
+    <long name="timestampOfInstall" value="1745209229625" />
+    <string name="installSource">system_image</string>
+</map>

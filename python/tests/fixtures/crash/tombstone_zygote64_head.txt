@@ -1,0 +1,56 @@
+Process name is zygote64, uid is 0
+engrave_tombstone /data/tombstones/#274306 (deleted)
+keyProcess: 1
+*** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
+Build fingerprint: 'OnePlus/CPH2487/OP5961L1:16/BP2A.250605.015/T.R4T3.3519973-125d5b0-1284739:user/release-keys'
+Revision: '0'
+ABI: 'arm64'
+Timestamp: 2026-12-10 20:29:39.745145609-0800
+Process uptime: 1s
+Cmdline: zygote64
+pid: 11673, tid: 11673, name: main  >>> zygote64 <<<
+uid: 0
+tagged_addr_ctrl: 0000000000000001 (PR_TAGGED_ADDR_ENABLE)
+pac_enabled_keys: 000000000000000f (PR_PAC_APIAKEY, PR_PAC_APIBKEY, PR_PAC_APDAKEY, PR_PAC_APDBKEY)
+signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000518
+Cause: null pointer dereference
+    x0  0000000000000006  x1  0000007fe17df468  x2  0000007fe17df4a0  x3  00000000273359ab
+    x4  000000007572e34f  x5  000000005c57d968  x6  000000007572e350  x7  0000000041451599
+    x8  0000002ff56da7b8  x9  000000003f873db2  x10 00000000000001be  x11 00000000f7967d7c
+    x12 0000002ff56d9b08  x13 00000000d8040e85  x14 00000000cdcf94be  x15 00000000bea0b85d
+    x16 0000000000000001  x17 000000001a554bf5  x18 0000007112010000  x19 000000003f873db2
+    x20 0000000064faf76e  x21 00000000ca9e9ac9  x22 0000000000000000  x23 0000000000000518
+    x24 0000000064faf76f  x25 00000000fdc9e325  x26 00000000fdc9e324  x27 00000000ca9e9ac9
+    x28 0000000050b65b91  x29 0000000024420436
+    lr  0000002ff5698dd8  sp  0000007fe17dc130  pc  0000000000000518  pst 0000000060001800
+
+21 total frames
+backtrace:
+  NOTE: Function names and BuildId information is missing for some frames due
+  NOTE: to unreadable libraries. For unwinds of apps, only shared libraries
+  NOTE: found under the lib/ directory are readable.
+  NOTE: On this device, run setenforce 0 to make the libraries readable.
+  NOTE: Unreadable libraries:
+  NOTE:   /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #00 pc 0000000000000518  <unknown>
+      #01 pc 0000000000090dd4  /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #02 pc 00000000000655a0  /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #03 pc 000000000006b38c  /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #04 pc 000000000006d450  /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #05 pc 00000000000440f8  /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #06 pc 0000000000009b7c  /data/adb/modules/zygisksu/lib64/libzygisk.so
+      #07 pc 0000000000277e60  /system/lib64/libandroid_runtime.so (android::com_android_internal_os_Zygote_nativeSpecializeAppProcess(_JNIEnv*, _jclass*, int, int, _jintArray*, int, _jobjectArray*, int, _jstring*, _jstring*, unsigned char, _jstring*, _jstring*, unsigned char, _jobjectArray*, _jobjectArray*, unsigned char, unsigned char, unsigned char)+320) (BuildId: 5b765021e224b6d19ceb258d4d63bc6e)
+      #08 pc 00000000011be30c  /data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat (art_jni_trampoline+316)
+      #09 pc 0000000000e9723c  /data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat (com.android.internal.os.Zygote.specializeAppProcess+348)
+      #10 pc 0000000000e95d40  /data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat (com.android.internal.os.Zygote.childMain+2912)
+      #11 pc 0000000000e84744  /data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat (com.android.internal.os.ZygoteConnection.processCommand+1412)
+      #12 pc 0000000000e866a0  /data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat (com.android.internal.os.ZygoteServer.runSelectLoop+2448)
+      #13 pc 0000000000e9d1ac  /data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat (com.android.internal.os.ZygoteInit.main+4636)
+      #14 pc 0000000000270fc0  /apex/com.android.art/lib64/libart.so (art_quick_invoke_static_stub+640) (BuildId: a47994c420371ffbd05d16fc9a15ac9f)
+      #15 pc 0000000000270024  /apex/com.android.art/lib64/libart.so (art::JValue art::InvokeWithVarArgs<_jmethodID*>(art::ScopedObjectAccessAlreadyRunnable const&, _jobject*, _jmethodID*, std::__va_list)+1304) (BuildId: a47994c420371ffbd05d16fc9a15ac9f)
+      #16 pc 000000000064b4fc  /apex/com.android.art/lib64/libart.so (art::JNI<true>::CallStaticVoidMethodV(_JNIEnv*, _jclass*, _jmethodID*, std::__va_list)+192) (BuildId: a47994c420371ffbd05d16fc9a15ac9f)
+      #17 pc 000000000010d7ec  /system/lib64/libandroid_runtime.so (_JNIEnv::CallStaticVoidMethod(_jclass*, _jmethodID*, ...)+108) (BuildId: 5b765021e224b6d19ceb258d4d63bc6e)
+      #18 pc 0000000000139290  /system/lib64/libandroid_runtime.so (android::AndroidRuntime::start(char const*, android::Vector<android::String8> const&, bool)+1020) (BuildId: 5b765021e224b6d19ceb258d4d63bc6e)
+      #19 pc 0000000000002718  /system/bin/app_process64 (main+1624) (BuildId: 9d1c8ac843cff429ce808524242c9a73)
+      #20 pc 0000000000082d60  /apex/com.android.runtime/lib64/bionic/libc.so (__libc_init+124) (BuildId: f0468d2d3a31c553a7103b6114f35dc6)
+

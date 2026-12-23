@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8' standalone='yes' ?>
+<map>
+    <set name="Chrome.MultiWindowMode.Activities.1">
+        <string>0</string>
+    </set>
+    <set name="subscriptions_with_persisted_messages" />
+</map>

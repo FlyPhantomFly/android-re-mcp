@@ -1,0 +1,4 @@
+-keep class com.example.Main { public static void main(java.lang.String[]); }
+-keepattributes SourceFile,LineNumberTable
+-keep,allowobfuscation class com.example.Parser { *; }
+-dontwarn **

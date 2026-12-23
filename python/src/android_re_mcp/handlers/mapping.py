@@ -94,7 +94,7 @@ def _split_args(args: str) -> list[str]:
 
 class MethodRecord:
     __slots__ = ("ret", "name", "args", "line_start", "line_end", "obfuscated",
-                 "line_no", "obfuscated_range", "inlined")
+                 "line_no", "obfuscated_range", "inlined", "inlined_lines")
 
     def __init__(self, ret: str, name: str, args: str, line_start: Optional[str],
                  line_end: Optional[str], obfuscated: str, line_no: int,
@@ -108,6 +108,7 @@ class MethodRecord:
         self.line_no = line_no
         self.obfuscated_range = obfuscated_range
         self.inlined: list[str] = []  # methods whose code R8 inlined here, innermost first
+        self.inlined_lines: list[Optional[str]] = []  # original start line of each, same order
 
     @property
     def descriptor(self) -> str:
@@ -257,6 +258,7 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
                     and previous.obfuscated_range == record.obfuscated_range):
                 current.methods.pop()
                 record.inlined = [*previous.inlined, f"{previous.ret} {previous.name}({previous.args})"]
+                record.inlined_lines = [*previous.inlined_lines, previous.line_start]
             current.methods.append(record)
             continue
         field_match = _FIELD_LINE.match(member_line)
@@ -274,6 +276,83 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
         raise ValueError("no class records parsed — is this really mapping.txt? "
                          "(usage.txt and seeds.txt have no class records)")
     return parsed
+
+
+_JAVA_FRAME = re.compile(r"^\s*at\s+([\w$.]+)\.([\w$<>]+)\(([^)]*)\)\s*$")
+_R8_MAP_ID = re.compile(r"r8-map-id-([0-9a-f]{16,64})")
+
+
+def _range_contains(obfuscated_range: Optional[str], line: int) -> Optional[int]:
+    """Start of an R8 obfuscated line range that holds `line`, else None."""
+    if not obfuscated_range:
+        return None
+    parts = obfuscated_range.split(":")
+    if len(parts) < 2 or not (parts[0].isdigit() and parts[1].isdigit()):
+        return None
+    start, end = int(parts[0]), int(parts[1])
+    return start if start <= line <= end else None
+
+
+def retrace_frame(parsed: ParsedMapping, text: str) -> dict:
+    """Map one Java stack frame (`at a.b.c(Source:12)`) back to its original names.
+
+    `status` is mapped (one original, with the methods R8 inlined into that
+    line, innermost first), ambiguous (several originals; `candidates`),
+    unmapped (the class or method is not in the mapping, as for framework
+    frames) or not_a_frame. Lines are mapped only through R8 line ranges.
+    """
+    match = _JAVA_FRAME.match(text)
+    if not match:
+        return {"frame": text.strip(), "status": "not_a_frame"}
+    cls_name, method, source = match.groups()
+    line_text = source.rsplit(":", 1)[-1] if ":" in source else ""
+    line = int(line_text) if line_text.isdigit() else None
+    base = {"frame": text.strip()}
+    record, status, candidates = parsed.resolve_class(cls_name)
+    if record is None:
+        return {**base, "status": status, **({"candidates": candidates} if candidates else {})}
+    methods = [m for m in record.methods if m.obfuscated == method]
+    if line is not None:
+        in_range = [m for m in methods if _range_contains(m.obfuscated_range, line) is not None]
+        if in_range:
+            methods = in_range
+    groups = _dedupe_originals(methods) if methods else []
+    if not groups:
+        return {**base, "status": "unmapped", "class": record.original,
+                "note": f"the class is mapped, but no method of it is renamed to {method}"}
+    if len(groups) > 1:
+        return {**base, "status": "ambiguous", "class": record.original,
+                "candidates": [f"{g[0].ret} {g[0].name}({g[0].args})" for g in groups][:_MAX_CANDIDATES]}
+    chosen = groups[0][0]
+    original_line: Optional[int] = None
+    start = _range_contains(chosen.obfuscated_range, line) if line is not None else None
+    if start is not None and chosen.line_start and chosen.line_start.isdigit():
+        original_line = int(chosen.line_start)
+        if chosen.line_end and chosen.line_end.isdigit():
+            span_original = int(chosen.line_end) - int(chosen.line_start)
+            obf_end = int(chosen.obfuscated_range.split(":")[1])
+            if span_original == obf_end - start:  # a 1:1 range maps line for line
+                original_line += line - start
+    inlined = [{"method": sig, **({"line": int(ln)} if ln and ln.isdigit() else {})}
+               for sig, ln in zip(chosen.inlined, chosen.inlined_lines or [None] * len(chosen.inlined),
+                                  strict=False)]
+    return {**base, "status": "mapped", "class": record.original,
+            "method": f"{chosen.ret} {chosen.name}({chosen.args})",
+            **({"line": original_line} if original_line is not None else {}),
+            **({"inlined": inlined} if inlined else {})}
+
+
+def retrace_frames(parsed: ParsedMapping, frames: list[str]) -> dict:
+    """Retrace a list of frame lines; report a frame's r8-map-id that differs from the mapping's."""
+    out = [retrace_frame(parsed, f) for f in frames]
+    result: dict = {"frames": out,
+                    "mapped": sum(1 for f in out if f["status"] == "mapped")}
+    ids = {m.group(1) for f in frames for m in [_R8_MAP_ID.search(f)] if m}
+    mapping_id = parsed.header.get("pg_map_id")
+    if ids and mapping_id and mapping_id not in ids:
+        result["warning"] = (f"mapping_mismatch: the trace was built with r8-map-id {sorted(ids)[0]}, "
+                             f"this mapping is {mapping_id}; the names may be wrong")
+    return result
 
 
 def _dedupe_originals(records: list[Any]) -> list[list[Any]]:

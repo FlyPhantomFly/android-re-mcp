@@ -13,6 +13,7 @@ Update memory using `memory_write`:
 
 - `adb_logcat_read(200)` — look for security SDK log messages
 - `adb_shell("logcat -d | grep -i zimper\|guard\|promon\|detect")` — filter security events
+- `adb_crash_log(package)` — if the app died, the exception or the signal and abort message, and the native backtrace from a tombstone (a RASP kill often shows as SIGABRT or SIGSEGV with SI_TKILL); add `mapping_path` to retrace Java frames
 - Check if app continues running or kills itself (different implications)
 
 ## Step 3 — Re-read knowledge

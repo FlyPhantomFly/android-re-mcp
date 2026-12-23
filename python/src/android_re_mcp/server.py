@@ -51,6 +51,8 @@ from android_re_mcp.handlers.network import NetworkHandler
 from android_re_mcp.handlers.proxypin import ProxyPinHandler
 from android_re_mcp.handlers.patcher import PatcherHandler
 from android_re_mcp.handlers.apkeditor import ApkEditorHandler
+from android_re_mcp.handlers.appdata import AppDataHandler
+from android_re_mcp.handlers.crashlog import CrashLogHandler
 from android_re_mcp.handlers.mapping import MappingHandler
 from android_re_mcp.handlers.jni import JniHandler
 from android_re_mcp.handlers.rasp import RaspHandler
@@ -2776,6 +2778,64 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "adb_crash_log",
+        "description": (
+            "Recent crashes, newest first, from the logcat crash buffer and dropbox "
+            "(Java and native; no root) and /data/tombstones (native; root): process, "
+            "pid, time, the exception or signal/cause/abort message, and up to 20 frames. "
+            "`package` filters (subprocesses too), `sources` picks logcat/dropbox/"
+            "tombstones, `limit` 1-20 (default 5). `mapping_path` retraces Java frames "
+            "through an R8/ProGuard mapping.txt (inlined frames included) and warns when "
+            "the trace's r8-map-id differs. `serial` selects the device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string", "description": "Only this app's crashes (optional)"},
+                "sources": {"type": "array", "items": {"type": "string", "enum": ["logcat", "dropbox", "tombstones"]}},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 20},
+                "mapping_path": {"type": "string", "description": "mapping.txt to retrace Java frames (optional)"},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "adb_app_data",
+        "description": (
+            "Snapshot an app's private data folder (/data/data/<package>) through su, or "
+            "run-as for a debuggable app, into `<output_dir>/<package>/data-<time>/` "
+            "(default output_dir: the data folder's `apps/`; owner-only), and summarize it: "
+            "shared_prefs entries, each SQLite database's tables with columns, row counts "
+            "and 3 sample rows, and the largest files. cache/ and code_cache/ are left out "
+            "unless `include_cache`; a folder above `max_mb` (default 256, measured with its "
+            "cache) is refused (`too_large`). Links and special files are not copied. `serial` selects the "
+            "device (optional)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "output_dir": {"type": "string", "description": "Host folder (default: data folder apps/)"},
+                "include_cache": {"type": "boolean"},
+                "max_mb": {"type": "integer", "minimum": 1, "maximum": 4096},
+                "serial": {"type": "string", "description": "Device serial (optional)"},
+            },
+            "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "adb_app_clear",
         "description": (
             "`pm clear <package>` — wipes the app's data (settings, "
@@ -4526,6 +4586,8 @@ def create_server() -> Server:
     dex = DexHandler()
     apkops = ApkOpsHandler()
     apkeditor = ApkEditorHandler()
+    appdata = AppDataHandler()
+    crashlog = CrashLogHandler()
     mapping = MappingHandler()
     jni = JniHandler()
     patcher = PatcherHandler()
@@ -4585,6 +4647,8 @@ def create_server() -> Server:
         "adb_app_stop": device.adb_app_stop,
         "adb_app_clear": device.adb_app_clear,
         "adb_app_pull": device.adb_app_pull,
+        "adb_app_data": appdata.adb_app_data,
+        "adb_crash_log": crashlog.adb_crash_log,
         "adb_app_foreground": device.adb_app_foreground,
         "ui_scroll_to": device.ui_scroll_to,
         # device-extra (opt-in group)

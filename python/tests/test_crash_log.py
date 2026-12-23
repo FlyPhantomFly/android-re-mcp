@@ -1,0 +1,177 @@
+"""adb_crash_log: parsers over captured device output, retrace, and the handler.
+
+Fixtures are device captures; see fixtures/crash/PROVENANCE.md.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+
+from android_re_mcp import guard
+from android_re_mcp.handlers import crashlog
+from android_re_mcp.handlers.mapping import parse_mapping, retrace_frames
+
+FIX = Path(__file__).parent / "fixtures" / "crash"
+LOGCAT = (FIX / "logcat_crash_r8.txt").read_text()
+TOMBSTONE = (FIX / "tombstone_zygote64_head.txt").read_text()
+DROPBOX = (FIX / "dropbox_data_app_crash.txt").read_text()
+MAPPING = FIX / "r8_crash_mapping.txt"
+ROOT_ID = "uid=0(root) gid=0(root) groups=0(root) context=u:r:ksu:s0\n"
+
+
+def test_logcat_crash_is_read_once_though_androidruntime_prints_it_twice():
+    crashes = crashlog.parse_logcat_crashes(LOGCAT, "2026")
+    assert len(crashes) == 1
+    crash = crashes[0]
+    assert crash["time"] == "2026-12-22 16:43:31" and crash["pid"] == 16058
+    assert crash["thread"] == "main" and crash["kind"] == "java"
+    assert crash["exception"] == "java.lang.IllegalStateException: bad: -1"
+    assert crash["frames_total"] == 5
+    assert crash["frames"][0].startswith("at com.example.a.b(r8-map-id-98f4566d")
+
+
+def test_tombstone_keeps_the_crashing_thread():
+    crash = crashlog.parse_tombstone(TOMBSTONE)
+    assert crash["process"] == "zygote64" and crash["pid"] == 11673 and crash["tid"] == 11673
+    assert crash["time"] == "2026-12-10 20:29:39"
+    assert crash["signal"] == "signal 11 (SIGSEGV), code 1 (SEGV_MAPERR), fault addr 0x0000000000000518"
+    assert crash["cause"] == "null pointer dereference"
+    assert crash["frames_total"] == 21 and len(crash["frames"]) == 20
+    assert crash["frames"][0] == "#00 pc 0000000000000518 <unknown>"
+    assert crash["frames"][7].startswith("#07 pc 0000000000277e60 /system/lib64/libandroid_runtime.so")
+    assert not any("NOTE" in f for f in crash["frames"])
+
+
+def test_dropbox_java_crash_carries_its_header_fields():
+    [crash] = crashlog.parse_dropbox(DROPBOX)
+    assert crash["source"] == "dropbox:data_app_crash" and crash["kind"] == "java"
+    assert crash["process"] == "com.example.crashy" and crash["pid"] == 18811
+    assert crash["package"] == "com.example.crashy v3500 (3.5.0)"
+    assert crash["time"] == "2026-12-22 12:31:39"
+    assert crash["exception"].startswith("java.lang.NullPointerException: Attempt to invoke virtual method")
+    assert crash["frames_total"] == 8 and crash["frames"][-1].startswith("Suppressed:")
+
+
+def test_retrace_maps_renamed_and_inlined_frames_to_source_lines():
+    crash = crashlog.parse_logcat_crashes(LOGCAT, "2026")[0]
+    result = retrace_frames(parse_mapping(MAPPING), crash["frames"])
+    step, run, main, native, framework = result["frames"]
+    assert step == {"frame": crash["frames"][0], "status": "mapped", "class": "com.example.Parser",
+                    "method": "int step()", "line": 22,
+                    "inlined": [{"method": "int com.example.Guard.check(int)", "line": 30}]}
+    assert (run["method"], run["line"]) == ("int run()", 18)
+    assert (main["class"], main["line"]) == ("com.example.Main", 6)
+    assert native["status"] == framework["status"] == "unmapped"
+    assert result["mapped"] == 3 and "warning" not in result
+
+
+def test_retrace_warns_when_the_trace_came_from_another_build():
+    crash = crashlog.parse_dropbox(DROPBOX)[0]
+    result = retrace_frames(parse_mapping(MAPPING), crash["frames"])
+    assert result["warning"].startswith("mapping_mismatch: the trace was built with r8-map-id fa21d7b8")
+
+
+def test_a_crash_in_logcat_and_dropbox_is_kept_once_as_the_dropbox_entry():
+    from_logcat = crashlog.parse_logcat_crashes(LOGCAT, "2026")[0]
+    from_dropbox = {**from_logcat, "source": "dropbox:data_app_crash", "process": "x"}
+    kept = crashlog._dedupe([from_logcat, from_dropbox])
+    assert len(kept) == 1 and kept[0]["source"] == "dropbox:data_app_crash"
+    assert kept[0]["also_in"] == ["logcat"]
+
+
+@pytest.fixture()
+def fake_adb(monkeypatch, tmp_path):
+    """A Python fake adb answering by substring of the joined argv; logs each call.
+
+    An answer that starts with @ names a file whose text is the answer."""
+    def install(answers: dict[str, str]):
+        table = tmp_path / "answers.json"
+        table.write_text(json.dumps(answers))
+        log = tmp_path / "argv.log"
+        adb = tmp_path / "bin" / "adb"
+        adb.parent.mkdir(exist_ok=True)
+        adb.write_text(f"""#!{sys.executable}
+import json, sys
+argv = sys.argv[1:]
+if argv[:1] == ["-s"]:
+    argv = argv[2:]
+joined = " ".join(argv)
+open({str(log)!r}, "a").write(joined + "\\n")
+for key, path in json.load(open({str(table)!r})).items():
+    if key in joined:
+        sys.stdout.write(open(path[1:]).read() if path.startswith("@") else path)
+        sys.exit(0)
+""")
+        adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+        monkeypatch.setenv("PATH", f"{adb.parent}:{os.environ['PATH']}")
+        monkeypatch.delenv("ANDROID_RE_MCP_ADB_PATH", raising=False)
+        return log
+    return install
+
+
+def _device(root: bool = True) -> dict[str, str]:
+    answers = {
+        "shell date +%Y": "2026\n",
+        "logcat -b crash -d": "@" + str(FIX / "logcat_crash_r8.txt"),
+        "--print data_app_crash": "@" + str(FIX / "dropbox_data_app_crash.txt"),
+        "ls -t /data/tombstones": "tombstone_07\n",
+        # the handler's Cmdline probe, as f982678d answered it
+        "grep -m1 ^Cmdline:": "/data/tombstones/tombstone_07 Cmdline: zygote64\n",
+        "head -n 160 /data/tombstones/tombstone_07": "@" + str(FIX / "tombstone_zygote64_head.txt"),
+    }
+    if root:
+        answers["su -c id"] = ROOT_ID
+    return answers
+
+
+def test_all_sources_newest_first(fake_adb):
+    fake_adb(_device())
+    out = crashlog.CrashLogHandler().adb_crash_log({})["output"]
+    assert [c["source"] for c in out["crashes"]] == ["logcat", "dropbox:data_app_crash", "tombstones"]
+    assert out["total"] == 3 and "notes" not in out
+    assert out["crashes"][2]["path"] == "/data/tombstones/tombstone_07"
+
+
+def test_package_filter_and_limit(fake_adb):
+    fake_adb(_device())
+    out = crashlog.CrashLogHandler().adb_crash_log({"package": "zygote64"})["output"]
+    assert [c["process"] for c in out["crashes"]] == ["zygote64"]
+    out = crashlog.CrashLogHandler().adb_crash_log({"limit": 1})["output"]
+    assert len(out["crashes"]) == 1 and out["total"] == 3 and out["truncated"] is True
+
+
+def test_without_root_tombstones_are_a_note_not_an_error(fake_adb):
+    log = fake_adb(_device(root=False))
+    result = crashlog.CrashLogHandler().adb_crash_log({"sources": ["tombstones"]})
+    assert result["status"] == "ok" and result["output"]["crashes"] == []
+    assert "needs root" in result["output"]["notes"]["tombstones"]
+    assert "ls -t" not in log.read_text()
+
+
+def test_mapping_path_retraces_java_crashes(fake_adb):
+    fake_adb(_device())
+    out = crashlog.CrashLogHandler().adb_crash_log(
+        {"sources": ["logcat"], "mapping_path": str(MAPPING)})["output"]
+    assert out["crashes"][0]["retraced"]["frames"][0]["method"] == "int step()"
+
+
+def test_an_unreadable_mapping_is_bad_mapping(fake_adb, tmp_path):
+    fake_adb(_device())
+    (tmp_path / "usage.txt").write_text("com.example.Unused\n")
+    result = crashlog.CrashLogHandler().adb_crash_log({"mapping_path": str(tmp_path / "usage.txt")})
+    assert result["status"] == "error" and result["reason"] == "bad_mapping"
+
+
+@pytest.mark.parametrize("args", [
+    {"sources": ["kernel"]}, {"sources": []}, {"sources": "logcat"},
+    {"limit": 0}, {"limit": 21}, {"package": "bad;pkg"},
+])
+def test_the_guard_refuses_bad_arguments(args):
+    with pytest.raises(guard.GuardError):
+        guard.validate("adb_crash_log", args)

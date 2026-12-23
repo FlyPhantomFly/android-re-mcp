@@ -544,8 +544,20 @@ def validate(tool: str, args: Any) -> dict:
         if args.get("port") is not None and action != "to_wifi":
             raise GuardError("'port' is only meaningful for action 'to_wifi'")
         _int_arg(args, "port", 1, 65535)
-    if tool in ("adb_app_launch", "adb_app_stop", "adb_app_clear", "adb_app_pull"):
+    if tool in ("adb_app_launch", "adb_app_stop", "adb_app_clear", "adb_app_pull", "adb_app_data"):
         _match(args, "package", _PACKAGE, "an Android package name", required=True)
+    if tool == "adb_app_pull":
+        _bool_arg(args, "merge")
+    if tool == "adb_app_data":
+        _bool_arg(args, "include_cache")
+        _int_arg(args, "max_mb", 1, 4096)
+    if tool == "adb_crash_log":
+        _match(args, "package", _PACKAGE, "an Android package name", required=False)
+        _int_arg(args, "limit", 1, 20)
+        sources = args.get("sources")
+        if sources is not None and (not isinstance(sources, list) or not sources
+                                    or any(s not in ("logcat", "dropbox", "tombstones") for s in sources)):
+            raise GuardError("'sources' must be a non-empty list of logcat, dropbox, tombstones")
     if tool == "adb_app_launch":
         # The locale reaches the device shell; only a BCP47 list is accepted.
         _match(args, "locale", _LOCALE_LIST, "a BCP47 locale list such as de-DE or en-US,fr")
