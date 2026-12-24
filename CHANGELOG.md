@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `root_detection_bypass.js` let every `Runtime.exec` call through: it joined the characters of the command it had already extracted, so `exec("su")` was checked as `"s u"`, and an array command only by its first element. The command is now checked as given, and an array is joined whole.
+- `root_detection_bypass.js` answered a blocked `fopen` with `-1`, a non-NULL pointer, so the app saw the file as present and could crash reading from it; `fopen` now returns NULL (`access`, `open` and `stat` keep `-1`).
+- `frida_detection_bypass.js` never cleared `FLAG_DEBUGGABLE`: it set `.implementation` on a field, which does nothing. It now clears the flag in the `ApplicationInfo` that `getApplicationInfo` returns.
+- `ssl_multiple_unpinning.js` never installed its `OpenSSLEngineSocketImpl` hook: the block named a variable that does not exist and threw. The three bundles were rebuilt with bridge 7.1.0 (the others rebuild byte for byte).
+
+
 ## [1.19.3] - 2026-12-23
 
 ### Fixed
