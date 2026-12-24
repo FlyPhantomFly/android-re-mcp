@@ -70,12 +70,28 @@ Java.perform(function () {
         };
     } catch (e) {}
 
-    // 5. ApplicationInfo.FLAG_DEBUGGABLE -> clear
+    // 5. Clear FLAG_DEBUGGABLE (0x2) on the ApplicationInfo the app reads back.
+    // flags is a field, not a method — the only way to influence it is to mask the
+    // bit on the object the getter returns.
+    var _clearDebuggable = function (info, where) {
+        try {
+            if (info && (info.flags.value & 0x2) !== 0) {
+                info.flags.value &= ~0x2;
+                _note("cleared FLAG_DEBUGGABLE (" + where + ")");
+            }
+        } catch (e) {}
+        return info;
+    };
     try {
-        var AppInfo = Java.use("android.content.pm.ApplicationInfo");
-        AppInfo.flags.implementation = function () {
-            _note("ApplicationInfo.flags read");
-            return this.flags();
+        var APM = Java.use("android.app.ApplicationPackageManager");
+        APM.getApplicationInfo.overload("java.lang.String", "int").implementation = function (pkg, flags) {
+            return _clearDebuggable(this.getApplicationInfo(pkg, flags), "getApplicationInfo");
+        };
+    } catch (e) {}
+    try {
+        var CtxImpl = Java.use("android.app.ContextImpl");
+        CtxImpl.getApplicationInfo.overload().implementation = function () {
+            return _clearDebuggable(this.getApplicationInfo(), "ContextImpl");
         };
     } catch (e) {}
 

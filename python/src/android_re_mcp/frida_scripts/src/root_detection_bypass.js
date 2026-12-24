@@ -52,8 +52,8 @@ Java.perform(function () {
         var ExecHook = function (args) {
             var command = "";
             if (typeof args === "string") command = args;
-            else if (args && args.length) command = args[0] || "";
-            var lowered = (Array.prototype.join.call(command, " ") || "").toLowerCase();
+            else if (args && args.length) command = Array.prototype.join.call(args, " ");
+            var lowered = ("" + command).toLowerCase();
             if (lowered === "su" || lowered.indexOf("which su") >= 0 || lowered.indexOf("busybox") >= 0) {
                 _note("Runtime.exec(" + lowered + ")");
                 throw Java.use("java.io.IOException").$new("blocked by android-re-mcp root bypass");
@@ -121,7 +121,11 @@ Java.perform(function () {
                     }
                 },
                 onLeave: function (ret) {
-                    if (this._blocked) { _note(fn + "() on su path"); ret.replace(-1); }
+                    if (!this._blocked) return;
+                    _note(fn + "() on su path");
+                    // fopen returns a FILE* — NULL (0) means "could not open"; -1 there is a
+                    // non-NULL bogus pointer the app would dereference. access/open/stat return int -1.
+                    ret.replace(fn === "fopen" ? ptr(0) : ptr(-1));
                 }
             });
         } catch (e) {}

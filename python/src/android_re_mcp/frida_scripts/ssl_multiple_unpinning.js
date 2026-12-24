@@ -13919,7 +13919,7 @@ std_string_c_str (StdString * self)
             var OpenSSLEngineSocketImpl_Activity = frida_java_bridge_default.use(
               "com.android.org.conscrypt.OpenSSLEngineSocketImpl"
             );
-            OpenSSLSocketImpl_Activity.verifyCertificateChain.overload(
+            OpenSSLEngineSocketImpl_Activity.verifyCertificateChain.overload(
               "[Ljava.lang.Long;",
               "java.lang.String"
             ).implementation = function(a, b) {

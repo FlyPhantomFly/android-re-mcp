@@ -220,7 +220,7 @@ setTimeout(function () {
       var OpenSSLEngineSocketImpl_Activity = Java.use(
         "com.android.org.conscrypt.OpenSSLEngineSocketImpl"
       );
-      OpenSSLSocketImpl_Activity.verifyCertificateChain.overload(
+      OpenSSLEngineSocketImpl_Activity.verifyCertificateChain.overload(
         "[Ljava.lang.Long;",
         "java.lang.String"
       ).implementation = function (a, b) {

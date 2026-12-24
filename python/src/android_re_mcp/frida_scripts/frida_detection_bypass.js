@@ -13821,11 +13821,27 @@ std_string_c_str (StdString * self)
           };
         } catch (e) {
         }
+        var _clearDebuggable = function(info, where) {
+          try {
+            if (info && (info.flags.value & 2) !== 0) {
+              info.flags.value &= ~2;
+              _note("cleared FLAG_DEBUGGABLE (" + where + ")");
+            }
+          } catch (e) {
+          }
+          return info;
+        };
         try {
-          var AppInfo = frida_java_bridge_default.use("android.content.pm.ApplicationInfo");
-          AppInfo.flags.implementation = function() {
-            _note("ApplicationInfo.flags read");
-            return this.flags();
+          var APM = frida_java_bridge_default.use("android.app.ApplicationPackageManager");
+          APM.getApplicationInfo.overload("java.lang.String", "int").implementation = function(pkg, flags) {
+            return _clearDebuggable(this.getApplicationInfo(pkg, flags), "getApplicationInfo");
+          };
+        } catch (e) {
+        }
+        try {
+          var CtxImpl = frida_java_bridge_default.use("android.app.ContextImpl");
+          CtxImpl.getApplicationInfo.overload().implementation = function() {
+            return _clearDebuggable(this.getApplicationInfo(), "ContextImpl");
           };
         } catch (e) {
         }

@@ -320,3 +320,100 @@ def test_webview_debug_keeps_debugging_on_when_the_app_turns_it_off():
     """)
     # the script's own enable at load ran before the stub had an original to record
     assert result == {"calls": [True], "events": ["debugging", "kept_on"]}
+
+
+# ── the three RASP bypass scripts (reviewed 2026-12-23; device runs in reports/) ──
+
+
+def test_root_bypass_exec_hook_blocks_su_probes():
+    # ExecHook did Array.prototype.join.call(command, " ") on the already-extracted scalar, so
+    # exec("su") became "s u" and matched nothing; the harness keeps one impl per method (the
+    # 3-arg overload wins), but all three overloads route through the same ExecHook.
+    result = _run("root_detection_bypass.js", r"""
+        Java._method("java.lang.Runtime", "exec").orig = function () { return {ran: true}; };
+        Java._method("java.io.IOException", "$new").orig = function (msg) { return {__ioexception: msg}; };
+        const Runtime = Java.use("java.lang.Runtime");
+        function run(arg) {
+            try { Runtime.exec(arg); return "ran"; }
+            catch (e) { return (e && e.__ioexception) ? "blocked" : ("other:" + e); }
+        }
+        return {su: run("su"), which_su: run(["which", "su"]), busybox: run("/system/bin/busybox"),
+                benign: run("ls"), benign_arr: run(["id", "-u"])};
+    """)
+    assert result == {"su": "blocked", "which_su": "blocked", "busybox": "blocked",
+                      "benign": "ran", "benign_arr": "ran"}
+
+
+def test_root_bypass_fopen_returns_null_not_minus_one():
+    # fopen returns a FILE*; replacing it with -1 is a non-NULL bogus pointer (inverted bypass +
+    # a dereference crash). access/open/stat return int, where -1 is the correct failure value.
+    # The native hooks need Process/Interceptor/ptr, which the shared harness does not stub.
+    result = _run("root_detection_bypass.js", r"""
+        const fs = require("fs"), vm = require("vm");
+        const attached = [];
+        function ptr(v) { v = v | 0; return {__ptr: v, toInt32: () => v}; }
+        const ctx = {
+            Java: {perform: (f) => f(), use: () => { throw new Error("no java in this probe"); }},
+            Process: {getModuleByName: () => ({getExportByName: (fn) => ({__fn: fn})})},
+            Interceptor: {attach: (addr, cb) => attached.push([addr.__fn, cb])},
+            ptr: ptr, send: () => {}, recv: () => {},
+        };
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+        function drive(fn, path) {
+            const hook = attached.find((a) => a[0] === fn)[1];
+            const self = {};
+            hook.onEnter.call(self, [{readCString: () => path}]);
+            let replaced = "unchanged";
+            hook.onLeave.call(self, {replace: (v) => { replaced = (v && v.__ptr !== undefined) ? v.__ptr : v; }});
+            return replaced;
+        }
+        process.stdout.write(JSON.stringify({
+            fopen_su: drive("fopen", "/system/bin/su"),
+            access_su: drive("access", "/system/bin/su"),
+            open_magisk: drive("open", "/sbin/.magisk/x"),
+            fopen_benign: drive("fopen", "/data/data/com.x/f"),
+        }));
+    """, standalone=True)
+    assert result == {"fopen_su": 0, "access_su": -1, "open_magisk": -1, "fopen_benign": "unchanged"}
+
+
+def test_frida_bypass_clears_debuggable_flag():
+    # the old hook set .implementation on ApplicationInfo.flags, a field not a method: a no-op that
+    # never cleared FLAG_DEBUGGABLE (0x2). The fix masks the bit on the getApplicationInfo result.
+    result = _run("frida_detection_bypass.js", r"""
+        Java._method("android.app.ApplicationPackageManager", "getApplicationInfo").orig =
+            function (pkg, flags) { return {flags: {value: 0x2 | 0x80}}; };
+        const info = Java.use("android.app.ApplicationPackageManager").getApplicationInfo("com.x", 0);
+        return info.flags.value;
+    """)
+    assert result == 0x80
+
+
+def test_ssl_multiple_unpinning_installs_the_engine_socket_hook():
+    # the OpenSSLEngineSocketImpl block declared OpenSSLEngineSocketImpl_Activity but used
+    # OpenSSLSocketImpl_Activity (undefined) -> ReferenceError, caught, hook never installed.
+    result = _run("ssl_multiple_unpinning.js", r"""
+        const fs = require("fs"), vm = require("vm");
+        const installed = [];
+        function cls(name) {
+            return new Proxy(function () {}, {
+                get(_, prop) {
+                    if (prop === "getInstance") return () => cls(name);
+                    const fn = function () {};
+                    const rec = () => installed.push(name + "." + String(prop));
+                    fn.overload = () => { const o = {}; Object.defineProperty(o, "implementation", {set() { rec(); }}); return o; };
+                    Object.defineProperty(fn, "implementation", {set() { rec(); }});
+                    return fn;
+                },
+                apply() { return cls(name); },
+            });
+        }
+        const Java = {perform: (f) => f(), use: (n) => cls(n), registerClass: (s) => cls((s && s.name) || "dyn")};
+        const ctx = {Java, console: {log() {}}, setTimeout: (f) => f(), recv: () => {}, send: () => {}, String, JSON};
+        vm.createContext(ctx);
+        vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+        const has = (n) => installed.includes("com.android.org.conscrypt." + n + ".verifyCertificateChain");
+        process.stdout.write(JSON.stringify({engine: has("OpenSSLEngineSocketImpl"), plain: has("OpenSSLSocketImpl")}));
+    """, standalone=True)
+    assert result == {"engine": True, "plain": True}
