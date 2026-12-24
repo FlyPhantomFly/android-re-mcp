@@ -278,7 +278,11 @@ def parse_mapping(path: str | Path) -> ParsedMapping:
     return parsed
 
 
-_JAVA_FRAME = re.compile(r"^\s*at\s+([\w$.]+)\.([\w$<>]+)\(([^)]*)\)\s*$")
+# D8/R8 synthesise names that contain a hyphen — `Iface$-CC` carries Java 8
+# default-interface bodies, `-$$Lambda$...` a desugared lambda, and Kotlin
+# appends a hash suffix such as `-0E7RQCE`. Without `-` here those real frames
+# were reported as "not_a_frame", the same label as genuine garbage.
+_JAVA_FRAME = re.compile(r"^\s*at\s+([\w$.-]+)\.([\w$<>-]+)\(([^)]*)\)\s*$")
 _R8_MAP_ID = re.compile(r"r8-map-id-([0-9a-f]{16,64})")
 
 

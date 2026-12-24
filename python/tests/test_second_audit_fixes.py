@@ -386,9 +386,9 @@ def test_zip_update_edits_a_fake_encrypted_apk(tmp_path):
 def test_dex_swap_writes_into_a_fake_encrypted_apk(tmp_path):
     apk = _fake_encrypted(tmp_path / "a.apk", {"classes.dex": "old", "a.txt": "hi"})
     new = tmp_path / "classes.dex"
-    new.write_bytes(b"new dex")
+    new.write_bytes(b"dex\n035\x00new dex")
     out = dex.DexHandler().dex_swap(
         {"apk_path": str(apk), "dex_path": str(new), "output_apk": str(tmp_path / "o.apk")})
     assert out["status"] == "ok", out
     with zipfile.ZipFile(tmp_path / "o.apk") as z:
-        assert z.read("classes.dex") == b"new dex" and z.read("a.txt") == b"hi"
+        assert z.read("classes.dex") == b"dex\n035\x00new dex" and z.read("a.txt") == b"hi"

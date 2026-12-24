@@ -76,13 +76,14 @@ def test_dex_swap_needs_no_jar(tmp_path):
     apk = tmp_path / "app.apk"
     with zipfile.ZipFile(apk, "w") as z:
         z.writestr("AndroidManifest.xml", "<manifest/>")
-        z.writestr("classes.dex", b"\x00old-dex-bytes")
+        z.writestr("classes.dex", b"dex\n035\x00old-dex-bytes")
     patched = tmp_path / "classes.dex"
-    patched.write_bytes(b"\x00new-dex-bytes")
+    # a real dex magic: dex_swap refuses a file that is not a dex
+    patched.write_bytes(b"dex\n035\x00new-dex-bytes")
     out = DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(patched)})
     assert out["status"] == "ok"
     with zipfile.ZipFile(apk) as z:
-        assert z.read("classes.dex") == b"\x00new-dex-bytes"
+        assert z.read("classes.dex") == b"dex\n035\x00new-dex-bytes"
         assert z.read("AndroidManifest.xml") == b"<manifest/>"  # other entries byte-identical
 
 
@@ -94,15 +95,15 @@ def test_dex_swap_preserves_entry_compression(tmp_path):
         stored = zipfile.ZipInfo("resources.arsc")
         stored.compress_type = zipfile.ZIP_STORED
         z.writestr(stored, b"\x00arsc-bytes")
-        z.writestr("classes.dex", b"\x00old")
+        z.writestr("classes.dex", b"dex\n035\x00old")
     patched = tmp_path / "classes.dex"
-    patched.write_bytes(b"\x00new")
+    patched.write_bytes(b"dex\n035\x00new")
     out = DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(patched)})
     assert out["status"] == "ok"
     with zipfile.ZipFile(apk) as z:
         assert z.getinfo("resources.arsc").compress_type == zipfile.ZIP_STORED
         assert z.read("resources.arsc") == b"\x00arsc-bytes"
-        assert z.read("classes.dex") == b"\x00new"
+        assert z.read("classes.dex") == b"dex\n035\x00new"
 
 
 # ── ops validation (hermetic) ─────────────────────────────────────────────

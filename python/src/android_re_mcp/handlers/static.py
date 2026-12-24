@@ -564,6 +564,11 @@ class StaticHandler:
                     exported_names[comp["type"]].append(comp["name"])
 
             permissions = list(apk.get_permissions())
+            # <uses-permission-sdk-23> requests the permission from API 23 up;
+            # androguard does not report it, so fold it in and say which
+            # entries came from that tag rather than hiding the distinction.
+            sdk23 = [p for p in sdk23_permissions(apk) if p not in permissions]
+            permissions = permissions + sdk23
             output = {
                 "package_name": str(apk.get_package()),
                 "version_name": apk.get_androidversion_name(),
@@ -580,6 +585,7 @@ class StaticHandler:
                     "application", "networkSecurityConfig"
                 ),
                 "permissions": permissions,
+                "permissions_sdk23": sdk23,
                 "dangerous_permissions": [p for p in permissions if _is_dangerous(p)],
                 "exported_activities": exported_names["activity"]
                 + exported_names["activity-alias"],
@@ -801,8 +807,12 @@ class StaticHandler:
         if _load_androguard() is None:
             return _missing("androguard")
 
+        dex_skipped: list[dict] = []
         try:
-            _apk, _dex, dx = _analyze_apk(apk_path)
+            try:
+                _apk, _dex, dx = _analyze_apk(apk_path)
+            except Exception:  # noqa: BLE001 — one damaged dex must not lose the APK
+                dx, dex_skipped = _analyze_apk_per_dex(apk_path)
             results: list[dict] = []
 
             for cls in dx.get_classes():
@@ -836,15 +846,23 @@ class StaticHandler:
                 if len(results) >= max_results:
                     break
 
+            output: dict = {
+                "total": len(results),
+                "class_filter": class_filter,
+                "method_filter": method_filter,
+                "methods": results,
+            }
+            if dex_skipped:
+                output["skipped"] = dex_skipped
+                output["note"] = (
+                    f"{len(dex_skipped)} dex entr"
+                    f"{'y was' if len(dex_skipped) == 1 else 'ies were'} not parsed "
+                    "(see skipped); the results cover the rest"
+                )
             return {
                 "status": "ok",
                 "tool": "analyze_code",
-                "output": {
-                    "total": len(results),
-                    "class_filter": class_filter,
-                    "method_filter": method_filter,
-                    "methods": results,
-                },
+                "output": output,
             }
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "analyze_code", "error": str(exc)}
@@ -1217,6 +1235,41 @@ def _analyze_apk(apk_path: str):
     return AnalyzeAPK(apk_path)
 
 
+def _analyze_apk_per_dex(apk_path: str):
+    """``(dx, skipped)`` from the dexes that parse, when AnalyzeAPK refuses one.
+
+    AnalyzeAPK gives up on the whole APK if a single dex is damaged — a
+    bad Adler32 is a deliberate packer trick, so the APKs worth reading are
+    exactly the ones it drops. Build the analysis dex by dex instead and
+    report the ones that failed, as jni_bindings already does.
+    """
+    from androguard.core.analysis.analysis import Analysis
+    from androguard.core.dex import DEX
+
+    loaded = _load_androguard()
+    if loaded is None:
+        raise ImportError("androguard is not installed")
+    APK = loaded[0]
+    apk = APK(apk_path)
+    dx = Analysis()
+    parsed = 0
+    skipped: list[dict] = []
+    for name in sorted(n for n in apk.get_files()
+                       if n.startswith("classes") and n.endswith(".dex")):
+        try:
+            dx.add(DEX(apk.get_file(name)))
+            parsed += 1
+        except Exception as exc:  # noqa: BLE001 — one unreadable dex, not the APK
+            skipped.append({"name": name, "error": str(exc)[:200]})
+    if not parsed:
+        raise ValueError(
+            "no dex in this APK could be parsed: "
+            + "; ".join(f"{s['name']}: {s['error']}" for s in skipped)
+        )
+    dx.create_xref()
+    return dx, skipped
+
+
 def _is_dangerous(perm: str) -> bool:
     """npm permissions-checker semantics: the short name decides.
 
@@ -1286,6 +1339,27 @@ def manifest_flag(apk, value: object) -> bool | None:
     except Exception:  # noqa: BLE001 — no resource table, or a framework reference
         return None
     return any(str(item[1]).strip().lower() == "true" for item in found) if found else None
+
+
+def sdk23_permissions(apk) -> list[str]:
+    """Permission names declared with ``<uses-permission-sdk-23>``.
+
+    Androguard's ``get_permissions()`` reads ``<uses-permission>`` only, so a
+    permission the app really requests on API 23+ is otherwise invisible to
+    every caller. Read the tag straight off the manifest instead.
+    """
+    try:
+        root = apk.get_android_manifest_xml()
+    except Exception:  # noqa: BLE001 — an unreadable manifest is the caller's problem
+        return []
+    if root is None:
+        return []
+    names: list[str] = []
+    for element in root.iter("uses-permission-sdk-23"):
+        name = element.get(_ANDROID_NS + "name")
+        if isinstance(name, str) and name and name not in names:
+            names.append(name)
+    return names
 
 
 def sdk_level(value: object, default: int = 0) -> int:

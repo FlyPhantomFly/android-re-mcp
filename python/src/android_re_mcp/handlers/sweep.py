@@ -41,6 +41,19 @@ _MAX_NATIVE_FINDINGS = 60
 _MAX_VULN_FINDINGS = 50
 _NATIVE_ABI_PREFERENCE = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 
+# findings.normalize_finding refuses a title over 300 characters. Titles quote
+# app-controlled text (URLs, component names, domains, dependency ids), so the
+# length is the app's to choose: elide centrally in _finding instead of letting
+# one long URL raise ValueError and lose the whole sweep.
+_TITLE_LIMIT = 300
+
+
+def _elide(value: str, limit: int) -> str:
+    """Shorten *value* to *limit* characters, marking where it was cut."""
+    if len(value) <= limit:
+        return value
+    return value[: limit - 1].rstrip() + "…"
+
 _CHECK_SPECS: list[dict] = [
     {
         "id": "manifest_debuggable",
@@ -419,6 +432,22 @@ def _manifest_extras(apk_path: str) -> dict:
                 # a component without its own inherits <application android:permission>
                 if not permissions and attrs.get("permission"):
                     permissions = [attrs["permission"]]
+                # A provider guards reads and writes separately: android:permission
+                # covers both, but readPermission alone leaves writes open to any
+                # app (and the reverse). Any other component type is covered by a
+                # single permission.
+                open_directions: list[str] = []
+                if tag == "provider":
+                    blanket = (element.get(_ANDROID_NS + "permission")
+                               or attrs.get("permission"))
+                    if not blanket:
+                        if not element.get(_ANDROID_NS + "readPermission"):
+                            open_directions.append("read")
+                        if not element.get(_ANDROID_NS + "writePermission"):
+                            open_directions.append("write")
+                    protected = not open_directions
+                else:
+                    protected = bool(permissions)
                 components.append({
                     "name": name,
                     "type": tag,
@@ -426,7 +455,8 @@ def _manifest_extras(apk_path: str) -> dict:
                     "exported_mode": mode,
                     "has_intent_filter": has_filter,
                     "permissions": permissions,
-                    "protected": bool(permissions),
+                    "protected": protected,
+                    "open_directions": open_directions,
                     "authorities": element.get(_ANDROID_NS + "authorities"),
                     "grant_uri_permissions": manifest_flag(
                         apk, element.get(_ANDROID_NS + "grantUriPermissions")
@@ -587,7 +617,7 @@ class SweepHandler:
         evidence = fields.pop("evidence", [])
         evidence = [item for item in evidence if isinstance(item, dict)][:25]
         raw = {
-            "title": fields.pop("title"),
+            "title": _elide(str(fields.pop("title")), _TITLE_LIMIT),
             "description": fields.pop("description", ""),
             "impact": fields.pop("impact", ""),
             "recommendation": fields.pop("recommendation", ""),
@@ -695,9 +725,23 @@ class SweepHandler:
                 tests = ["MASTG-TEST-0366"]
             else:
                 tests = ["MASTG-TEST-0355", "MASTG-TEST-0357"]
+            # A provider with only one of readPermission/writePermission is open
+            # in the other direction: say which, instead of "unprotected".
+            open_directions = [d for d in (component.get("open_directions") or [])
+                               if isinstance(d, str)]
+            partly_guarded = bool(open_directions) and bool(component.get("permissions"))
+            if partly_guarded:
+                label = " and ".join(open_directions)
+                headline = (f"Exported {ctype} open to {label}: "
+                            f"{component.get('name')}")
+                gap = (f"guards only the other direction, leaving {label} open to "
+                       "any app that resolves its authority")
+            else:
+                headline = f"Unprotected exported {ctype}: {component.get('name')}"
+                gap = "is exported without android:permission"
             finding = self._finding(
                 ctx,
-                title=f"Unprotected exported {ctype}: {component.get('name')}",
+                title=headline,
                 masvs=["MASVS-AUTH-1", "MASVS-PLATFORM-1"],
                 maswe=["MASWE-0018"],
                 mastg_tests=tests,
@@ -705,7 +749,7 @@ class SweepHandler:
                 confidence="medium",
                 description=(
                     f"Component {component.get('name')} ({ctype}) is exported "
-                    f"({component.get('exported_mode')}) without android:permission. "
+                    f"({component.get('exported_mode')}) and {gap}. "
                     "Exported components with sensitive functionality can be invoked by other apps."
                 ),
                 impact="A third-party app may reach functionality or data exposed by this component if it does not gate callers itself.",
@@ -1503,7 +1547,16 @@ class SweepHandler:
                 result = {"state": "not_assessed", "reason": "tier=fast (deep check not run)",
                           "findings": []}
             else:
-                result = getattr(self, "_eval_" + spec["id"])(ctx)
+                try:
+                    result = getattr(self, "_eval_" + spec["id"])(ctx)
+                except Exception as exc:  # noqa: BLE001
+                    # One check that raises must not discard the findings every
+                    # other check already produced: degrade this check alone.
+                    result = {
+                        "state": "error",
+                        "reason": f"the check raised {type(exc).__name__}: {exc}",
+                        "findings": [],
+                    }
             findings.extend(result.get("findings") or [])
             entry: dict = {"state": result.get("state", "not_assessed")}
             if result.get("reason"):
@@ -1565,7 +1618,9 @@ class SweepHandler:
                     "recommendation": finding.get("recommendation"),
                     "evidence": finding.get("evidence", []),
                 }
-                saved = self.findings.findings_add(payload)
+                # A sweep re-run must not undo an analyst's triage of a finding
+                # it reported before.
+                saved = self.findings.findings_add(payload, preserve_triage=True)
                 if saved.get("status") != "ok":
                     record_errors.append(str(saved.get("error", "unknown error"))[:200])
                 elif saved.get("output", {}).get("duplicate"):

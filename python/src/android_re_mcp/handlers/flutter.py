@@ -258,7 +258,6 @@ class FlutterHandler:
             "engine_commit": None,
             "flutter_sdk_version": None,
             "dart_version_string": None,
-            "snapshot_hash": None,
             "is_flutter": False,
         }
 
@@ -269,8 +268,8 @@ class FlutterHandler:
                 result["is_flutter"] = True
                 result["library_kind"] = "dart_aot_snapshot"
                 result["note"] = ("this is the app's Dart AOT snapshot (libapp.so), not the engine: the engine "
-                                  "commit and the Dart version are in libflutter.so; dart_snapshot_info reads "
-                                  "this file's snapshot hash")
+                                  "commit and the Dart version are in libflutter.so; dart_snapshot_info "
+                                  "reports this file's snapshot magic and layout")
             elif b"Dart_" in data:
                 result["library_kind"] = "dart_ffi_library"
                 result["note"] = ("links the Dart C API (Dart_* symbols) but is not the Flutter engine: a native "
