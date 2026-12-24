@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.20.0] - 2026-12-24
 
 ### Added
 - The server speaks MCP protocol 2026-07-28 as well as 2024-11-05 to 2025-11-25. A 2026-07-28 client gets the server instructions from `server/discover`, naming the tool groups that are off at that moment, and one that opens a `subscriptions/listen` stream for tool changes is told when `tool_groups` switches a group.
