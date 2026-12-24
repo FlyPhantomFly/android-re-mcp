@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.19.4] - 2026-12-24
 
 ### Fixed
 - `root_detection_bypass.js` let every `Runtime.exec` call through: it joined the characters of the command it had already extracted, so `exec("su")` was checked as `"s u"`, and an array command only by its first element. The command is now checked as given, and an array is joined whole.
@@ -11,6 +11,11 @@
 
 ### Changed
 - Pinned dexfile-cli 0.8.3 (`9edb135d…`, was 0.8.2), with the fixes from a review of its rename planning and reference checks. `dex_patch` refuses a rename that would join a method to an interface's, land on one of `java.lang.Object`'s methods or send a reference to another member, and a new name or `retarget-invoke` `to_class` the dex format does not allow; `replace-method-body` numbers a static method's parameters from `p0`, so a body written for the old numbering must be renumbered; `new_unresolved_references` gains `new` and no longer misses a broken reference when the patch also drops one; `dex_validate` matches `java.lang.Object`'s methods by name and descriptor. Run `android-re-mcp --setup` to update the jar.
+
+### Verification
+- 2026-12-24: suite 2542 passed + 5 skipped; with adb, mitmproxy, jadx and the other optional tools hidden, CI-like 2495 + 52 and jar 2521 + 26 with all 23 required nodes, on dexfile-cli 0.8.3; ruff, schema (152, 0 drift), docs-sync three modes and the release check clean. The `dex_patch` warning's test fails with its code reverted, as each bypass fix's test does with its own.
+- dexfile-cli 0.8.3 was rebuilt from its tag in two clean clones (one under a JDK 21 launcher) and by its own CI with the pinned sha256; `install_tool dexfile-cli` downloaded and verified the published jar, and `dex_patch` through it answered `warning` for a deleted class still called (`ok` before) and `ok` for a clean delete.
+- On `f982678d` (Android 16): the shipped `root_detection_bypass` bundle blocks `exec("su")`, and the `frida_detection_bypass` and `ssl_multiple_unpinning` bundles load and install without crashing the target.
 
 
 ## [1.19.3] - 2026-12-23
