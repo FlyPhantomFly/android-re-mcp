@@ -130,6 +130,33 @@ def test_new_broken_references_are_a_warning(jar, dex_file):
     assert "new_unresolved_references" in result["result"]["next_step"]
 
 
+# what dexfile-cli 0.8.3 prints when p.B still calls p.A.m() after p.A is deleted
+_DELETED = {"classes": ["p.A"], "members": 1, "sample": ["Lp/A;->m()V"],
+            "message": "the patched dex still refers to classes the ops deleted — they fail at run time unless "
+                       "that code is never reached"}
+# and with a call also retargeted to p.E, which has no n()
+_UNRESOLVED = {"before": 0, "after": 1, "new": 1, "sample": ["Lp/E;->n()V"],
+               "message": "the patched dex refers to members its own classes no longer have — check the ops before "
+                          "using it"}
+
+
+def test_references_to_deleted_classes_are_a_warning(jar, dex_file):
+    delete = {"op": "delete-class", "class": "p.A"}
+    jar("0.8.3", {"ops": [{"op": "delete-class", "matched": 1}], "references_to_deleted_classes": _DELETED})
+    result = DexHandler().dex_patch({"dex_path": dex_file, "ops": [delete]})
+    assert result["status"] == "warning"
+    assert "references_to_deleted_classes" in result["result"]["next_step"]
+    assert result["result"]["references_to_deleted_classes"] == _DELETED
+    # with both reports the next step names both
+    retarget = {"op": "retarget-invoke", "class": "p.D", "name": "n", "to_class": "p.E"}
+    jar("0.8.3", {"ops": [{"op": "delete-class", "matched": 1}, {"op": "retarget-invoke", "matched": 1}],
+                  "new_unresolved_references": _UNRESOLVED, "references_to_deleted_classes": _DELETED})
+    result = DexHandler().dex_patch({"dex_path": dex_file, "ops": [delete, retarget]})
+    assert result["status"] == "warning"
+    assert all(key in result["result"]["next_step"]
+               for key in ("new_unresolved_references", "references_to_deleted_classes"))
+
+
 def test_a_dry_run_leaves_no_backup(jar, dex_file, tmp_path):
     calls = jar("0.8.0", {"ops": [{"op": "delete-class", "matched": 1}]})
     out = DexHandler().dex_patch({"dex_path": dex_file, "dry_run": True, "ops": [{"op": "delete-class", "class": "p.A"}]})

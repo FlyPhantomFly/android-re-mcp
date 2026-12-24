@@ -7,6 +7,10 @@
 - `root_detection_bypass.js` answered a blocked `fopen` with `-1`, a non-NULL pointer, so the app saw the file as present and could crash reading from it; `fopen` now returns NULL (`access`, `open` and `stat` keep `-1`).
 - `frida_detection_bypass.js` never cleared `FLAG_DEBUGGABLE`: it set `.implementation` on a field, which does nothing. It now clears the flag in the `ApplicationInfo` that `getApplicationInfo` returns.
 - `ssl_multiple_unpinning.js` never installed its `OpenSSLEngineSocketImpl` hook: the block named a variable that does not exist and threw. The three bundles were rebuilt with bridge 7.1.0 (the others rebuild byte for byte).
+- `dex_patch` answered `ok`, and said to zip the dex into an APK and sign it, when the patched dex still called into a class a `delete-class` op removed. With dexfile-cli 0.8.3 that is a `warning` carrying `references_to_deleted_classes` (the classes and a sample of the member references), and the next step says such code fails at run time unless it is never reached.
+
+### Changed
+- Pinned dexfile-cli 0.8.3 (`9edb135d…`, was 0.8.2), with the fixes from a review of its rename planning and reference checks. `dex_patch` refuses a rename that would join a method to an interface's, land on one of `java.lang.Object`'s methods or send a reference to another member, and a new name or `retarget-invoke` `to_class` the dex format does not allow; `replace-method-body` numbers a static method's parameters from `p0`, so a body written for the old numbering must be renumbered; `new_unresolved_references` gains `new` and no longer misses a broken reference when the patch also drops one; `dex_validate` matches `java.lang.Object`'s methods by name and descriptor. Run `android-re-mcp --setup` to update the jar.
 
 
 ## [1.19.3] - 2026-12-23

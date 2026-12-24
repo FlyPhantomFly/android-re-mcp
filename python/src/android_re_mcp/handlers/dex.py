@@ -559,10 +559,16 @@ class DexHandler:
                 elif apk_path:
                     payload["next_step"] = ("dex_swap each file in 'changed' into one APK copy (its 'dex' is the "
                                             "entry_name), then apk_sign")
+            broken = []
             if payload.get("new_unresolved_references"):
+                broken.append("refers to members its classes no longer have (new_unresolved_references)")
+            if payload.get("references_to_deleted_classes"):
+                # dexfile-cli 0.8.3+: a deletion may be meant (dead code), but code that reaches it fails
+                broken.append("still refers to classes the ops deleted (references_to_deleted_classes), "
+                              "which fails at run time unless that code is never reached")
+            if broken:
                 result["status"] = "warning"
-                payload["next_step"] = ("the result refers to members its classes no longer have "
-                                        "(new_unresolved_references); fix the ops before using it")
+                payload["next_step"] = f"the result {' and '.join(broken)}; fix the ops before using it"
             if old_rename:
                 payload["warning"] = ("this dexfile-cli is older than 0.6.3: a class rename can leave the old type "
                                       "in method signatures and field references. Run dex_xrefs or decompile the "
