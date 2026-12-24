@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from pathlib import Path
 
 import pytest
-from mcp.types import ListToolsRequest
 
 from android_re_mcp import guard
 from android_re_mcp import server as server_mod
+from mcp_calls import call_tool, list_tools
 
 # Tools listed on a default install before groups existed (every schema but
 # install_tool). Adding a default tool means bumping this on purpose.
@@ -23,10 +22,7 @@ FAKE_GROUPS = {
 
 
 def _listed() -> set[str]:
-    srv = server_mod.create_server()
-    handler = srv.request_handlers[ListToolsRequest]
-    result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
-    return {tool.name for tool in result.root.tools}
+    return {tool.name for tool in list_tools(server_mod.create_server())}
 
 
 def _all_schema_names() -> set[str]:
@@ -167,12 +163,7 @@ def test_vuln_group_holds_the_sweep_tools_and_is_off_by_default():
 def _call(name: str, arguments: dict):
     import json
 
-    from mcp.types import CallToolRequest, CallToolRequestParams
-
-    srv = server_mod.create_server()
-    handler = srv.request_handlers[CallToolRequest]
-    result = asyncio.run(handler(CallToolRequest(
-        method="tools/call", params=CallToolRequestParams(name=name, arguments=arguments)))).root
+    result = call_tool(server_mod.create_server(), name, arguments)
     return result, json.loads(result.content[0].text)
 
 
@@ -207,7 +198,7 @@ def test_tool_groups_enables_and_disables_for_the_session(monkeypatch):
 
 def test_tool_groups_refusals():
     result, body = _call("tool_groups", {"action": "enable", "groups": ["nope"]})
-    assert result.isError and body["reason"] == "invalid_argument" and "known:" in body["error"]
+    assert result.is_error and body["reason"] == "invalid_argument" and "known:" in body["error"]
     for bad in ({"action": "toggle"}, {"action": "enable"}, {"action": "enable", "groups": "vuln"},
                 {"action": "list", "groups": ["vuln"]}, {"action": "enable", "groups": ["UI!"]}):
         with pytest.raises(guard.GuardError):
@@ -226,6 +217,6 @@ def test_the_server_advertises_tool_list_changes():
     from mcp.server import NotificationOptions
 
     caps = srv.get_capabilities(NotificationOptions(tools_changed=True), {})
-    assert caps.tools.listChanged is True
+    assert caps.tools.list_changed is True
     source = Path(server_mod.__file__).read_text()
     assert source.count("create_initialization_options(NotificationOptions(tools_changed=True))") == 2

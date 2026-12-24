@@ -46,7 +46,7 @@ def test_injection_attempt_is_refused_over_mcp(tmp_path):
         return await s.call_tool("native_disasm", {"so_path": "/x/lib.so", "target": "main;!id"})
 
     res = asyncio.run(_session_run(_env(tmp_path), go))
-    assert res.isError
+    assert res.is_error
     assert "refused" in json.loads(res.content[0].text)["error"]
 
 
@@ -55,7 +55,7 @@ def test_check_tools_runs(tmp_path):
         return await s.call_tool("check_tools", {})
 
     res = asyncio.run(_session_run(_env(tmp_path), go))
-    assert not res.isError
+    assert not res.is_error
     assert "tools" in json.loads(res.content[0].text)
 
 
@@ -128,12 +128,12 @@ def test_new_sweep_findings_runtime_supply_tools_over_mcp(tmp_path):
         "vuln_sweep", "framework_strings", "findings_add", "findings_list",
         "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",
     } <= names
-    assert not added.isError and json.loads(added.content[0].text)["status"] == "ok"
-    assert not listed.isError and json.loads(listed.content[0].text)["output"]["total"] == 1
-    assert not reported.isError
+    assert not added.is_error and json.loads(added.content[0].text)["status"] == "ok"
+    assert not listed.is_error and json.loads(listed.content[0].text)["output"]["total"] == 1
+    assert not reported.is_error
     sarif = json.loads(reported.content[0].text)["output"]["report"]
     assert sarif["version"] == "2.1.0" and sarif["runs"][0]["results"]
-    assert bad.isError and "refused" in json.loads(bad.content[0].text)["error"]
+    assert bad.is_error and "refused" in json.loads(bad.content[0].text)["error"]
 
 
 def test_stdio_stdout_is_protocol_only_and_logs_go_to_stderr(tmp_path):
@@ -188,16 +188,16 @@ def test_unknown_tool_and_handler_exception_are_structured_tool_errors():
         raise RuntimeError("handler exploded")
 
     unknown = asyncio.run(_run_tool("no_such_tool", {}, {}, {}))
-    assert unknown.isError is True
-    assert unknown.structuredContent == {
+    assert unknown.is_error is True
+    assert unknown.structured_content == {
         "status": "error", "reason": "unknown_tool",
     }
     unknown_body = json.loads(unknown.content[0].text)
     assert "reason=unknown_tool" in unknown_body["error"]
 
     failed = asyncio.run(_run_tool("explode", {}, {"explode": boom}, {}))
-    assert failed.isError is True
-    assert failed.structuredContent == {
+    assert failed.is_error is True
+    assert failed.structured_content == {
         "status": "error", "reason": "tool_exception",
     }
     failed_body = json.loads(failed.content[0].text)

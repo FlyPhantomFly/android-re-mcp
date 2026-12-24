@@ -115,18 +115,18 @@ def test_unknown_tool_and_guard_paths_look_the_same():
     dispatch = {"echo": lambda args: {"status": "ok"}}
     res = asyncio.run(_run_tool("nope", {}, dispatch, {}))
     # Unknown tool is a normal structured tool result, not a protocol error.
-    assert res.isError is True
+    assert res.is_error is True
     body = _result(res)
     assert body["status"] == "error"
     assert body["reason"] == "unknown_tool"
     assert "reason=unknown_tool" in body["error"]
-    assert res.structuredContent == {"status": "error", "reason": "unknown_tool"}
+    assert res.structured_content == {"status": "error", "reason": "unknown_tool"}
 
     # guard refusal (install_tool is off by default) → isError + structured body
     res = asyncio.run(_run_tool("install_tool", {"tool_name": "jadx"}, {"echo": lambda a: {}}, {}))
-    assert res.isError is True
+    assert res.is_error is True
     assert "refused" in _result(res)["error"]
-    assert res.structuredContent == {"status": "error", "reason": "guard_refused"}
+    assert res.structured_content == {"status": "error", "reason": "guard_refused"}
 
 
 def test_handler_exception_is_reported_not_raised():
@@ -134,20 +134,19 @@ def test_handler_exception_is_reported_not_raised():
         raise RuntimeError("kaboom")
 
     res = asyncio.run(_run_tool("boom", {}, {"boom": boom}, {}))
-    assert res.isError is True
+    assert res.is_error is True
     body = _result(res)
     assert body["status"] == "error"
     assert body["reason"] == "tool_exception"
     assert "RuntimeError: kaboom" in body["error"]
-    assert res.structuredContent == {"status": "error", "reason": "tool_exception"}
+    assert res.structured_content == {"status": "error", "reason": "tool_exception"}
 
 
 def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):
     """A long hermes_decode must not head-of-line block adb/logcat/UI tools."""
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool_async
 
     monkeypatch.delenv("ANDROID_RE_MCP_ALLOWED_DIRS", raising=False)
     started = threading.Event()
@@ -177,17 +176,10 @@ def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):
     monkeypatch.setattr(DeviceHandler, "adb_ui_dump", fast_ui_dump)
 
     server = create_server()
-    caller = server.request_handlers[types.CallToolRequest]
-
-    def request(name: str, args: dict):
-        return types.CallToolRequest(
-            method="tools/call",
-            params=types.CallToolRequestParams(name=name, arguments=args),
-        )
 
     async def go():
         decode_task = asyncio.create_task(
-            caller(request("hermes_decode", {"bundle_path": str(tmp_path / "bundle.hbc")}))
+            call_tool_async(server, "hermes_decode", {"bundle_path": str(tmp_path / "bundle.hbc")})
         )
         try:
             deadline = time.monotonic() + 2.0
@@ -203,14 +195,14 @@ def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):
             results = []
             call_started = time.monotonic()
             for name, args in calls:
-                res = await asyncio.wait_for(caller(request(name, args)), timeout=1.0)
-                results.append((name, res.root))
+                res = await asyncio.wait_for(call_tool_async(server, name, args), timeout=1.0)
+                results.append((name, res))
             elapsed = time.monotonic() - call_started
             assert not decode_task.done(), "slow decode finished before device calls"
             assert elapsed < 1.0, f"device MCP tools blocked behind hermes_decode: {elapsed:.2f}s"
 
             release.set()
-            decode_res = (await asyncio.wait_for(decode_task, timeout=2.0)).root
+            decode_res = await asyncio.wait_for(decode_task, timeout=2.0)
             return elapsed, results, decode_res
         finally:
             release.set()
@@ -218,9 +210,9 @@ def test_hermes_decode_does_not_block_device_mcp_tools(monkeypatch, tmp_path):
     elapsed, results, decode_res = asyncio.run(go())
     assert elapsed < 1.0
     for name, result in results:
-        assert result.isError is False, (name, result)
+        assert result.is_error is False, (name, result)
         assert _result(result)["status"] == "ok"
-    assert decode_res.isError is False
+    assert decode_res.is_error is False
     assert _result(decode_res) == {
         "status": "ok",
         "tool": "hermes_decode",
@@ -283,8 +275,8 @@ def test_hermes_decode_jobs_serialize_on_their_own_queue(monkeypatch, tmp_path):
 
     adb_elapsed, adb_res, first_res, second_res = asyncio.run(go())
     assert adb_elapsed < 0.2, f"adb blocked behind decompiles: {adb_elapsed:.2f}s"
-    assert adb_res.isError is False and _result(adb_res)["status"] == "ok"
-    assert first_res.isError is False and second_res.isError is False
+    assert adb_res.is_error is False and _result(adb_res)["status"] == "ok"
+    assert first_res.is_error is False and second_res.is_error is False
     assert len(intervals) == 2
     ordered = sorted(intervals)
     assert ordered[1][0] >= ordered[0][1] - 0.02, intervals

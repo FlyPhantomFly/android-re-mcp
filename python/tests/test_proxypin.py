@@ -458,19 +458,15 @@ def test_app_uid_reads_android_16_dumpsys_uid_line(monkeypatch):
 
 
 def test_null_arguments_pass_the_server_schema_and_reach_the_handler(monkeypatch):
-    """F-58: mcp's input-schema validation runs BEFORE the handler, so
+    """F-58: the server's input-schema validation runs BEFORE the handler, so
     arguments:null was refused with 'None is not of type object' and never
     reached the F-37 normalization. Live evidence: call_tool.py through the real
     server answered 'Input validation error: None is not of type object'
-    (mcp 1.30 validates input against inputSchema)."""
-    import asyncio
-    from mcp import types
+    (mcp 1.30 validated input against inputSchema; since 2.x server.py does)."""
     from android_re_mcp.server import create_server
+    from mcp_calls import list_tools
 
-    server = create_server()
-    tools = asyncio.run(
-        server.request_handlers[types.ListToolsRequest](None)).root.tools
-    schema = next(t for t in tools if t.name == "proxypin_call").inputSchema
+    schema = next(t for t in list_tools(create_server()) if t.name == "proxypin_call").input_schema
     import jsonschema
     # null must pass schema validation (the handler normalizes it to {})
     jsonschema.validate(instance={"tool": "get_proxy_status", "arguments": None},

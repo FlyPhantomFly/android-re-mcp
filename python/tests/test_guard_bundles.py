@@ -5,7 +5,6 @@ root, and answered ok with nothing in it: find_urls 0, native_strings 0 librarie
 "none". manifest_parse answered "'NoneType' object has no attribute 'find'".
 """
 
-import asyncio
 import json
 import zipfile
 from pathlib import Path
@@ -68,17 +67,13 @@ def test_a_file_that_is_not_a_zip_is_left_to_the_tool(tmp_path):
 
 
 def test_the_server_answers_a_bundle_with_an_error_not_an_empty_ok(tmp_path, apk_bytes):
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool
 
     bundle = _zip(tmp_path / "demo.xapk", {"com.example.notesdemo.apk": apk_bytes, "manifest.json": "{}"})
-    server = create_server()
-    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
-        name="rasp_identify", arguments={"apk_path": bundle}))
-    result = asyncio.run(server.request_handlers[types.CallToolRequest](request)).root
+    result = call_tool(create_server(), "rasp_identify", {"apk_path": bundle})
     text = result.content[0].text
-    assert result.isError, text
+    assert result.is_error, text
     answer = json.loads(text)
     assert answer["status"] == "error" and answer["error"].startswith("refused: 'apk_path' is a split-APK bundle")
     assert "apk_merge_splits" in answer["error"] and "output" not in answer

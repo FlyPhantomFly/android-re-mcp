@@ -5,7 +5,6 @@ error was logged and swallowed, so "the archive is unreadable" and "the APK ship
 identical. Only the second is a legitimate empty result.
 """
 
-import asyncio
 import json
 import zipfile
 from pathlib import Path
@@ -17,13 +16,10 @@ LIB_FIXTURE = Path(__file__).parent / "fixtures" / "libjni_fixture.so"
 
 
 def _call(tool, apk):
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool
 
-    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
-        name=tool, arguments={"apk_path": str(apk)}))
-    result = asyncio.run(create_server().request_handlers[types.CallToolRequest](request)).root
+    result = call_tool(create_server(), tool, {"apk_path": str(apk)})
     return json.loads(result.content[0].text.replace(str(apk.parent), "<dir>"))
 
 

@@ -39,7 +39,7 @@ async def _run(params: StdioServerParameters, want_tools: bool, calls: list[tupl
         for name, args in calls:
             res = await session.call_tool(name, args)
             texts = [b.text for b in (res.content or []) if getattr(b, "text", None)]
-            out[name] = {"isError": res.isError, "text": "\n".join(texts)}
+            out[name] = {"isError": res.is_error, "text": "\n".join(texts)}
         return out
 
 

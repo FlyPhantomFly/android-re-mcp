@@ -244,13 +244,13 @@ def test_run_tool_encodes_a_result_holding_a_path_or_bytes():
     out = asyncio.run(server._run_tool(
         "check_tools", {}, {"check_tools": lambda args: {"status": "ok", "path": Path("/x/y"), "raw": {1, 2}}}, {}))
     body = json.loads(out.content[0].text)
-    assert out.isError is False and body["path"] == "/x/y"
+    assert out.is_error is False and body["path"] == "/x/y"
 
     looped: dict = {"status": "ok"}
     looped["self"] = looped
     out = asyncio.run(server._run_tool("check_tools", {}, {"check_tools": lambda args: looped}, {}))
     body = json.loads(out.content[0].text)
-    assert out.isError is True and body["reason"] == "tool_exception"
+    assert out.is_error is True and body["reason"] == "tool_exception"
 
 
 # ── 14: so_xrefs resolves x86_64 [rip+disp] operands ─────────────────────────

@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- The server speaks MCP protocol 2026-07-28 as well as 2024-11-05 to 2025-11-25. A 2026-07-28 client gets the server instructions from `server/discover`, naming the tool groups that are off at that moment, and one that opens a `subscriptions/listen` stream for tool changes is told when `tool_groups` switches a group.
+
+### Changed
+- The `mcp` library moves from 1.x to 2.x (`mcp>=2.4,<3`). It cannot share an environment with a package that needs `mcp` 1.x. `jsonschema`, which arrived with `mcp` before, is now declared because the server uses it itself.
+- An unknown resource or prompt answers JSON-RPC error `-32602` (it was `0`, which is not an error code) with the same message.
+- A cancelled request gets no answer, as the protocol asks; it used to get an error with code `0`. The tool's work is still stopped at once.
+- The server checks a call's arguments against the tool's listed schema itself, because `mcp` 2.x no longer does; the `Input validation error: …` answers are the same.
+
+### Verification
+- 2026-12-24: suite 2551 passed + 8 skipped on Python 3.13 with every extra; without the extras 2533 + 26 with the pinned jars, and 2507 + 52 on Python 3.11 without them; ruff, schema (152, 0 drift), docs-sync three modes and the tool-registry check clean. The new wire tests cover each protocol version, and each new piece fails its test when removed.
+- An `mcp` 1.30.0 client and an `mcp` 2.4.1 client both connected over stdio and SSE and got the same 115 tools; the 2.4.1 client negotiated 2026-07-28 over stdio.
+- On `f982678d`: `check_tools`, `adb_devices`, `adb_shell`, `frida_status` and `adb_logcat_read` answered through the live-verify script and `mcp_probe.py`.
+
+
 ## [1.19.3] - 2026-12-23
 
 ### Fixed
