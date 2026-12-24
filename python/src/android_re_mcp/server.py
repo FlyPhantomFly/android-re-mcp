@@ -1832,8 +1832,9 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "dart_snapshot_info",
         "description": (
-            "Identify Dart snapshot kind (AOT/JIT/AppJIT) and detect if ELF header was wiped\n"
-            "(Zimperium zShield pattern). Run before blutter_extract."
+            "Report Dart snapshot structure: snapshot magic and where it sits, the _kDart*\n"
+            "sections present, and whether the ELF header was wiped (Zimperium zShield\n"
+            "pattern). Does not separate AOT from JIT. Run before blutter_extract."
         ),
         "inputSchema": {
             "type": "object",
@@ -4580,7 +4581,16 @@ GROUP_SCHEMA_EXTRAS: dict[str, dict] = {
 
 
 def _listed_schema(schema: dict, enabled_groups: set[str]) -> dict:
-    """description and inputSchema as tools/list sends them, with group extras."""
+    """description and inputSchema as tools/list sends them, with group extras.
+
+    Closed to unknown properties: a misspelled argument (``filterr`` for
+    ``filter``) was accepted and ignored, so the call answered a different
+    question than the one asked and looked correct doing it. Applied here, on
+    the way out, so the listed schema and the schema arguments are validated
+    against are the same object — and so no tool can be forgotten. A schema
+    that composes with oneOf/anyOf/allOf is left open: the keyword would
+    reject properties the branches legitimately add.
+    """
     description, input_schema = schema["description"], schema["inputSchema"]
     spec = guard.GROUP_PROPERTIES.get(schema["name"])
     if spec is not None and spec[0] in enabled_groups:
@@ -4588,6 +4598,9 @@ def _listed_schema(schema: dict, enabled_groups: set[str]) -> dict:
         description = description + extra["description"]
         input_schema = dict(input_schema, properties={**input_schema.get("properties", {}),
                                                       **extra["properties"]})
+    if ("additionalProperties" not in input_schema
+            and not any(key in input_schema for key in ("oneOf", "anyOf", "allOf", "$ref"))):
+        input_schema = dict(input_schema, additionalProperties=False)
     return {"description": description, "inputSchema": input_schema}
 
 

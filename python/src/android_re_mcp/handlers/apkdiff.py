@@ -39,7 +39,12 @@ from android_re_mcp.handlers.apkscan import (
     read_entry_ex,
     skip_reason_text,
 )
-from android_re_mcp.handlers.static import _load_androguard, manifest_flag, sdk_level
+from android_re_mcp.handlers.static import (
+    _load_androguard,
+    manifest_flag,
+    sdk23_permissions,
+    sdk_level,
+)
 
 _LIST_CAP = 20
 
@@ -183,9 +188,23 @@ def _manifest_facts(apk_path: str) -> dict | None:
         app = apk.get_android_manifest_xml().find("application")
         exported: list[str] = []
         if app is not None:
+            # Effective export, as manifest_parse derives it: counting only an
+            # explicit android:exported missed every component Android exports
+            # implicitly, which on targetSdk < 31 is the common case — so a
+            # newly exposed activity read as "no change".
+            min_sdk = sdk_level(apk.get_min_sdk_version())
+            target_sdk = sdk_level(apk.get_target_sdk_version(), min_sdk)
             for tag in _COMPONENT_TAGS:
                 for el in app.findall(tag):
-                    if not manifest_flag(apk, el.get(_ANDROID_NS + "exported")):
+                    explicit = el.get(_ANDROID_NS + "exported")
+                    if explicit is not None:
+                        is_exported = bool(manifest_flag(apk, explicit))
+                    elif tag == "provider":
+                        is_exported = min_sdk < 17 or target_sdk < 17
+                    else:
+                        is_exported = (el.find("intent-filter") is not None
+                                       and target_sdk < 31)
+                    if not is_exported:
                         continue
                     raw = el.get(_ANDROID_NS + "name")
                     name = "(anonymous)" if not raw else (pkg + raw if raw.startswith(".") else raw)
@@ -200,7 +219,10 @@ def _manifest_facts(apk_path: str) -> dict | None:
             "allow_backup": _truthy(apk, "allowBackup", default=True),
             "cleartext": _truthy(apk, "usesCleartextTraffic",
                                  default=_cleartext_default(apk)),
-            "permissions": sorted(p for p in apk.get_permissions() if p),
+            # androguard reads <uses-permission> only; fold in the sdk-23 tag
+            # so a permission added there is not diffed as absent.
+            "permissions": sorted({p for p in apk.get_permissions() if p}
+                                  | {p for p in sdk23_permissions(apk) if p}),
             "exported_components": sorted(exported),
         }
     except Exception:  # noqa: BLE001 — any parse failure degrades to "skipped"

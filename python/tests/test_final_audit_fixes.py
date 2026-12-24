@@ -61,7 +61,7 @@ def test_the_jar_gets_a_plain_copy_and_the_answer_names_the_callers_file(tmp_pat
 def test_dex_swap_answers_for_an_unreadable_apk(tmp_path):
     apk, new = tmp_path / "a.apk", tmp_path / "x.dex"
     apk.write_bytes(DEMO.read_bytes()[:900])
-    new.write_bytes(b"dex\n")
+    new.write_bytes(b"dex\n035\x00")
     out = dex.DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(new)})
     assert out["status"] == "error" and "cannot read apk_path" in out["error"]
 

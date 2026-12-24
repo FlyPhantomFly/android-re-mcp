@@ -1,5 +1,27 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `vuln_sweep` lost every finding, answering `reason=tool_exception`, when an APK held one long `http://` URL: the finding's title quotes the URL and the store refuses a title over 300 characters. Titles are elided where they are built, so the full value stays in the finding's description, and a check that raises now degrades to `state: error` with its reason instead of discarding the findings every other check produced.
+- A `vuln_sweep` with `record=true` overwrote an analyst's triage of a finding it had reported before, putting a dismissed, re-described finding back to `lead`/`medium` with the sweep's own words. `findings_update` marks a finding `triaged`, and a recorded sweep then refreshes only the machine-derived fields.
+- `<uses-permission-sdk-23>` was invisible to `manifest_parse`, `vuln_sweep` and `apk_diff`, so a dangerous permission the app requests on API 23+ (a `READ_SMS` declared that way) was reported as absent — androguard's `get_permissions()` reads `<uses-permission>` only. The tag is now read off the manifest, and `manifest_parse` lists which entries came from it in `permissions_sdk23`.
+- An exported `<provider>` guarded by `android:readPermission` alone — writable by any app — raised no `vuln_sweep` finding, because one permission of any kind counted as protection. Read and write are judged separately now, and the finding names the open direction.
+- `apk_diff` counted only an explicit `android:exported`, so a component Android exports implicitly (an intent filter under `targetSdk < 31`) was missed: a newly exposed activity diffed as no change. It derives effective export the way `manifest_parse` does.
+- `native_exports` reported an AArch64 vector-PCS function's name as its Ndx number (`"11"`) and dropped IFUNC symbols entirely. readelf prints `[VARIANT_PCS]` between Vis and Ndx, shifting every later column, and GNU readelf spells an ifunc's type `<OS specific>: 10` across three columns where llvm-readelf prints `IFUNC`; both renderings are normalised, and the pure-ELF fallback reports `STT_GNU_IFUNC` too.
+- `analyze_code` failed a whole APK when one dex did not parse (`Wrong Adler32 checksum for DEX file!`), while `jni_bindings` skipped it and reported the rest. It now builds the analysis dex by dex when `AnalyzeAPK` refuses one, listing what it skipped.
+- `resource_read` answered `ok` with no variants for an id the table does not hold, so a typo looked like a real resource, and refused `@string/app_name` though `resource_xref` accepts that spelling. An absent id is an error now, and a leading `@` is stripped.
+- `adb_ui_dump` could print a window's elements under another window's header: it paired windows with node roots by position, assuming one root per window. Elements are grouped by the window each node belongs to, so a window with no nodes no longer shifts the rest.
+- A misspelled argument was accepted and ignored, so a call answered a different question than the one asked — `dex_strings` with `filterr` returned every string as `ok`. Listed schemas are closed to unknown properties, so the typo is refused.
+- `adb_logcat_read` never said the capture had a hole: lines discarded when the 50,000-line buffer filled were counted nowhere, and only `adb_logcat_stop` reported drops from its own final drain. A read now carries `dropped` and says to read more often or narrow the filter.
+- `dex_swap` accepted a file that is not a dex, writing an APK that cannot load and telling the caller to sign and install it. It checks the dex magic first.
+- `zip_update` silently collapsed duplicate-named entries, so an input with two entries of one name produced an output with one — a known packer trick, destroyed without a word. The result lists `collapsed_duplicates`.
+- `ui_text` reported a bare `adb_input_failed` when a multi-line ASCII text failed partway, leaving the field part-filled, so a retry typed it twice; the ADBKeyboard path already reported this. Both paths answer `reason=partial_text` with `typed_chars`.
+- `retrace_frames` and `adb_crash_log` called a D8/R8 synthetic frame garbage: the frame pattern allowed no hyphen, so `Iface$-CC.method`, a desugared `-$$Lambda$` class and Kotlin's hashed suffixes were reported as `not_a_frame`, the same label as real garbage.
+
+### Changed
+- `dart_snapshot_info` no longer claims to identify AOT/JIT/AppJIT — it reports the snapshot magic, where it sits and the `_kDart*` sections, and does not separate AOT from JIT. `flutter_version` dropped `snapshot_hash`, which was always `null`, and no longer points at `dart_snapshot_info` for a hash that tool does not produce.
+
 ## [1.20.0] - 2026-12-24
 
 ### Added

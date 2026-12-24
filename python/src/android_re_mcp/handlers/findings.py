@@ -47,6 +47,12 @@ _MAX_EVIDENCE = 25
 _MAX_LIST = 100
 _MAX_TEXT = 12_000
 
+# An analyst's judgement of a finding. findings_update setting any of these
+# marks the finding triaged; findings_add with preserve_triage then leaves
+# them alone when it re-observes that finding.
+_TRIAGE_FIELDS = ("status", "severity", "confidence", "description",
+                  "impact", "recommendation")
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -221,6 +227,9 @@ def normalize_finding(package: str, args: dict, *, existing: dict | None = None)
         "confidence": confidence,
         "status": status,
         "evidence": evidence,
+        # Set by findings_update: an analyst has judged this finding, so an
+        # automated re-record must not overwrite that judgement.
+        "triaged": bool(base.get("triaged", False)),
         "created_at": base.get("created_at"),
         "updated_at": base.get("updated_at"),
     }
@@ -492,7 +501,15 @@ def _markdown_report(package: str, findings: list[dict], counts: dict) -> str:
 class FindingsHandler:
     """Structured per-target findings store and reports."""
 
-    def findings_add(self, args: dict) -> dict:
+    def findings_add(self, args: dict, *, preserve_triage: bool = False) -> dict:
+        """Add or merge a finding.
+
+        *preserve_triage* is for automated callers (vuln_sweep record=true):
+        when the finding already exists and an analyst has judged it, the
+        machine-derived fields are refreshed and the judgement is kept. It is
+        deliberately a Python argument, not a tool argument — MCP callers add
+        findings by hand, so there is nothing for them to preserve.
+        """
         package = args.get("package", "")
         fields = {
             "title": args.get("title"),
@@ -519,6 +536,12 @@ class FindingsHandler:
                 )
                 dropped = 0
                 if existing is not None:
+                    if preserve_triage and existing.get("triaged"):
+                        # A scanner re-observing a finding an analyst has already
+                        # judged refreshes the machine-derived fields only: the
+                        # analyst's status, severity, confidence and prose stay.
+                        fields = {k: v for k, v in fields.items()
+                                  if k not in _TRIAGE_FIELDS}
                     merged = normalize_finding(package, fields, existing=existing)
                     dropped = _evidence_dropped(existing.get("evidence", []), merged["evidence"], fields)
                     merged["created_at"] = existing.get("created_at") or _now()
@@ -614,6 +637,10 @@ class FindingsHandler:
                 if target is None:
                     raise ValueError(f"finding_id '{finding_id}' not found for package '{package}'")
                 merged = normalize_finding(package, updates, existing=target)
+                if any(field in updates for field in _TRIAGE_FIELDS):
+                    # An analyst has judged this finding: protect that judgement
+                    # from the next recorded sweep (see findings_add).
+                    merged["triaged"] = True
                 dropped = _evidence_dropped(target.get("evidence", []), merged["evidence"], updates)
                 merged["created_at"] = target.get("created_at") or _now()
                 merged["updated_at"] = _now()

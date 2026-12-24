@@ -230,7 +230,7 @@ Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `flutter_version` | what a Flutter library is (`library_kind`: engine, AOT snapshot `libapp.so` or FFI plugin) and, for the engine, its commit, Flutter SDK version and Dart version line; `abi` picks the APK's libraries | nothing |
-| `dart_snapshot_info` | AOT/JIT snapshot kind for `abi`; warns when the ELF header was wiped (zShield) | nothing |
+| `dart_snapshot_info` | Dart snapshot structure for `abi`: snapshot magic and offset, `_kDart*` sections, and a warning when the ELF header was wiped (zShield). Does not separate AOT from JIT | nothing |
 | `blutter_extract` | Blutter run on an APK's libapp.so + libflutter.so for `abi` (or `so_path` plus `dart_version` in Blutter's `<ver>_android_<arch>` form): class/method symbols as per-library asm, object-pool dumps, an IDA names script and a Frida template; `output_dir` selects the target | blutter clone |
 | `hermes_decode` | React Native: extract and decode the Hermes bundle to readable JS; optional `function` (one function ID) or `modules` (Metro module IDs/ranges like `100-150,200`) selects a target via hermes-decomp only and the two are mutually exclusive | hermes-decomp (Rust CLI, HBC 40-99; preferred), hbc-decompiler (the `hermes-dec` pip package) or hbctool |
 | `il2cpp_dump` | Unity: dump.cs + script.json from libil2cpp.so and global-metadata.dat for `abi` | Il2CppDumper v108.0 (c01ns fork), .NET 8+ |

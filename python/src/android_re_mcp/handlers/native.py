@@ -21,6 +21,12 @@ from pathlib import Path
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
+
+# GNU readelf spells a symbol type in the OS/processor-specific range as
+# "<OS specific>: 10", which split() turns into three columns where
+# llvm-readelf has one. Fold it back so the column positions hold.
+_OS_SPECIFIC_TYPE = re.compile(r"<(?:OS|processor) specific>:\s*(\d+)")
+_ELF_OS_TYPES = {"10": "IFUNC"}  # STT_GNU_IFUNC
 _TIMEOUT_LONG = 300
 from android_re_mcp.clitools import find_cli, resolve_il2cpp_dumper
 from android_re_mcp.handlers.apkscan import open_apk, read_file_capped
@@ -686,14 +692,31 @@ class NativeHandler:
         are imports, not exports. The name is stripped of readelf's
         `@VER`/`@@VER` display suffix to match the pure-Python parser's
         bare dynstr names.
+
+        Two renderings shift the columns and have to be normalised first,
+        or the name reads as the Ndx number and the symbol is lost:
+
+        * a bracketed marker between Vis and Ndx — `[VARIANT_PCS]` on an
+          AArch64 vector-PCS function — is dropped;
+        * GNU readelf prints an OS/processor-specific type as
+          `<OS specific>: 10` (three tokens) where llvm-readelf prints
+          `IFUNC`; it is folded back to one token.
+
+        IFUNC then counts as a function: an ifunc-dispatched export, common
+        in optimised crypto, is exported like any other.
         """
         exports = []
-        for line in output.splitlines():
-            parts = line.split()
+        for raw_line in output.splitlines():
+            line = _OS_SPECIFIC_TYPE.sub(
+                lambda match: _ELF_OS_TYPES.get(match.group(1), "OSTYPE" + match.group(1)),
+                raw_line,
+            )
+            parts = [part for part in line.split()
+                     if not (part.startswith("[") and part.endswith("]"))]
             if len(parts) < 8 or not parts[0].rstrip(":").isdigit():
                 continue
             sym_type, bind, ndx = parts[3], parts[4], parts[6]
-            if sym_type not in ("FUNC", "OBJECT") or ndx == "UND":
+            if sym_type not in ("FUNC", "OBJECT", "IFUNC") or ndx == "UND":
                 continue
             name = parts[7].split("@")[0]
             if not name:
@@ -790,11 +813,12 @@ class NativeHandler:
                     else:
                         name_off, st_value, st_size, st_info, _st_other, st_shndx = sym
                     # Match the readelf path: imports are not exports, and
-                    # only FUNC/OBJECT symbols are candidate exports.
+                    # only FUNC/OBJECT/IFUNC symbols are candidate exports.
                     if st_shndx == 0:
                         continue
                     sym_type = st_info & 0xF
-                    if sym_type not in (1, 2):  # STT_OBJECT, STT_FUNC
+                    # STT_OBJECT, STT_FUNC, STT_GNU_IFUNC
+                    if sym_type not in (1, 2, 10):
                         continue
                     bind = st_info >> 4
                     if strtab_data and name_off < len(strtab_data):
@@ -803,7 +827,7 @@ class NativeHandler:
                         if name:
                             exports.append({
                                 "name": name,
-                                "type": "FUNC" if sym_type == 2 else "OBJECT",
+                                "type": {2: "FUNC", 10: "IFUNC"}.get(sym_type, "OBJECT"),
                                 "size": str(st_size),
                                 "bind": {0: "LOCAL", 1: "GLOBAL", 2: "WEAK"}.get(
                                     bind, f"bind_{bind}"),

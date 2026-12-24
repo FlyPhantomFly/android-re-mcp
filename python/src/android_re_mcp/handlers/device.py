@@ -1051,6 +1051,7 @@ class DeviceHandler:
     def __init__(self) -> None:
         self._logcat_proc: Optional[subprocess.Popen] = None
         self._logcat_queue: queue.Queue[str] = queue.Queue(maxsize=50_000)
+        self._logcat_dropped = 0
         self._logcat_thread: Optional[threading.Thread] = None
         self._logcat_running = False
         self._logcat_filter: Optional[str] = None
@@ -1975,6 +1976,7 @@ class DeviceHandler:
             self._logcat_filter, self._logcat_serial = filter_str, serial
             self._logcat_running = True
             self._logcat_queue = queue.Queue(maxsize=50_000)
+            self._logcat_dropped = 0
 
             def _reader():
                 try:
@@ -1983,6 +1985,11 @@ class DeviceHandler:
                             return  # stopped, or replaced by a newer capture
                         if not self._logcat_queue.full():
                             self._logcat_queue.put(line.rstrip("\n"))
+                        else:
+                            # The buffer is full: this line is gone. Count it so
+                            # adb_logcat_read can say the log has a hole instead
+                            # of a caller reading a silently truncated capture.
+                            self._logcat_dropped += 1
                 except Exception:  # noqa: BLE001 — a decode/pipe failure ends this capture
                     pass
                 finally:
@@ -2020,6 +2027,13 @@ class DeviceHandler:
             except queue.Empty:
                 break
         out: dict = {"lines": lines, "count": len(lines)}
+        if self._logcat_dropped:
+            out["dropped"] = self._logcat_dropped
+            out["hint_dropped"] = (
+                f"{self._logcat_dropped} line(s) were discarded: the capture "
+                "buffer filled before they were read. Read more often, or "
+                "narrow the adb_logcat_start filter."
+            )
         if clamped:
             out["truncated"] = True
             out["buffered"] = self._logcat_queue.qsize()
@@ -3486,9 +3500,14 @@ class DeviceHandler:
                 per_window = dumped["_per_window"]
                 grouped = len(per_window) == len(windows)
             else:
-                # Group the flat elements per window: the parser walked windows in
-                # order, so the per-root interesting counts slice the flat list.
-                per_window = []
+                # Group the flat elements by each root's own window — build_nodes
+                # records it — rather than by position. Zipping windows against
+                # node roots assumed exactly one root per window: a window with
+                # none (or more than one) put every later window's elements
+                # under the wrong window's header, misreporting which package
+                # and which overlay an element belongs to.
+                buckets: list[list[dict]] = [[] for _ in windows]
+                index_of = {id(window): index for index, window in enumerate(windows)}
                 flat_index = 0
                 grouped = True
                 for root in tree:
@@ -3496,9 +3515,15 @@ class DeviceHandler:
                         node for node in uitree.iter_nodes(root)
                         if uitree.interesting(node)
                     ])
-                    per_window.append(elements[flat_index:flat_index + count])
+                    owned = elements[flat_index:flat_index + count]
                     flat_index += count
-                if flat_index != len(elements):
+                    target = index_of.get(id(root.window))
+                    if target is None:
+                        grouped = False
+                        break
+                    buckets[target].extend(owned)
+                per_window = buckets
+                if not grouped or flat_index != len(elements):
                     grouped = False
                     per_window = [elements]
             lines.append("")
@@ -5167,18 +5192,30 @@ class DeviceHandler:
             return self._adbkeyboard_type_sync(normalized_text, serial)
         with self._sync_ui_lock:
             calls = 0
+            typed = 0  # characters the field already holds
             for step_kind, value in _type_steps(plan_text):
                 if step_kind == "key":
                     result = self._input("keyevent", value, serial=serial, tool="ui_text")
                     if result.get("status") != "ok":
+                        # Text sent before this step is already in the field; say
+                        # so, or a retry types it twice (the ADBKeyboard path
+                        # reports this and the plain path did not).
+                        if typed:
+                            return self._partial_text_error(
+                                text, typed, result.get("error") or "keyevent failed", [])
                         return result
+                    typed += 1
                     continue
                 for payload in _text_plan(value):
                     result = self._input("text", _sh_quote(payload), serial=serial,
                                          tool="ui_text")
                     if result.get("status") != "ok":
+                        if typed:
+                            return self._partial_text_error(
+                                text, typed, result.get("error") or "input text failed", [])
                         return result
                     calls += 1
+                    typed += len(payload)
         output = {"text": text, "serial": serial or "(auto)", "calls": calls}
         if clear_requested:
             output["cleared"] = True
@@ -5245,21 +5282,30 @@ class DeviceHandler:
             return await self._adbkeyboard_type_async(normalized_text, serial)
         async with self._ui_guard():
             calls = 0
+            typed = 0  # characters the field already holds
             for step_kind, value in _type_steps(plan_text):
                 if step_kind == "key":
                     result = await self._input_unlocked_async(
                         "keyevent", value, serial=serial, tool="ui_text",
                     )
                     if result.get("status") != "ok":
+                        if typed:
+                            return self._partial_text_error(
+                                text, typed, result.get("error") or "keyevent failed", [])
                         return result
+                    typed += 1
                     continue
                 for payload in _text_plan(value):
                     result = await self._input_unlocked_async(
                         "text", _sh_quote(payload), serial=serial, tool="ui_text",
                     )
                     if result.get("status") != "ok":
+                        if typed:
+                            return self._partial_text_error(
+                                text, typed, result.get("error") or "input text failed", [])
                         return result
                     calls += 1
+                    typed += len(payload)
         output = {"text": text, "serial": serial or "(auto)", "calls": calls}
         if clear_requested:
             output["cleared"] = True

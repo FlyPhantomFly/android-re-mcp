@@ -17,6 +17,10 @@ node_modules/
 !python/tests/fixtures/jni_fixture.dex
 !python/tests/fixtures/libjni_fixture.so
 !python/tests/fixtures/libjni_addend.so
+# ...and the 2026-12-24 audit fixtures (tests/fixtures/build_audit_fixtures.sh)
+!python/tests/fixtures/exported_components.apk
+!python/tests/fixtures/exported_components_base.apk
+!python/tests/fixtures/libvariant_pcs.so
 
 # apktool / decompiled output folders
 *_decompiled/

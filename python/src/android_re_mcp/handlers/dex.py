@@ -1167,6 +1167,16 @@ class DexHandler:
             return {"status": "error", "tool": "dex_swap", "error": f"apk_path '{apk_path}' not found"}
         if not dex_path or not Path(dex_path).is_file():
             return {"status": "error", "tool": "dex_swap", "error": f"dex_path '{dex_path}' not found"}
+        # Swapping a non-dex in produced an APK that cannot load, reported as a
+        # success whose next step was to sign and install it. Check the magic
+        # the way the other dex tools do.
+        magic = Path(dex_path).read_bytes()[:8]
+        if not (magic[:4] == b"dex\n" and magic[7:8] == b"\x00"):
+            return {"status": "error", "tool": "dex_swap",
+                    "reason": "not_a_dex",
+                    "error": (f"dex_path '{dex_path}' is not a dex file: expected the "
+                              f"magic 'dex\\n0NN\\0', found {magic[:8]!r}. Swapping it in "
+                              "would produce an APK that cannot load.")}
 
         try:
             entry = args.get("entry_name") or self._find_dex_entry(apk_path, dex_path)

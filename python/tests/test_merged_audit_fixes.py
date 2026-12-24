@@ -92,7 +92,7 @@ def test_overwriting_the_input_by_output_path_keeps_a_backup(tmp_path):
         z.writestr("classes.dex", "old")
     original = apk.read_bytes()
     new = tmp_path / "classes.dex"
-    new.write_bytes(b"new")
+    new.write_bytes(b"dex\n035\x00new")
     out = dex.DexHandler().dex_swap({"apk_path": str(apk), "dex_path": str(new), "output_apk": str(apk)})
     assert out["status"] == "ok", out
     assert (tmp_path / "a.apk.bak").read_bytes() == original

@@ -555,7 +555,16 @@ class ApkOpsHandler:
             return {"status": "error", "tool": "zip_update", "error": f"cannot read zip: {exc}"}
 
         try:
-            infos = {info.filename: info for info in src.infolist()}
+            all_infos = src.infolist()
+            infos = {info.filename: info for info in all_infos}
+            # Keying by name collapses duplicate-named entries, and the output
+            # then holds one where the input held several. Duplicate names are
+            # a known packer trick, so say what was dropped rather than losing
+            # it silently.
+            collapsed_duplicates = sorted({
+                info.filename for info in all_infos
+                if sum(1 for other in all_infos if other.filename == info.filename) > 1
+            })
             # Bytes are held in memory only for entries an op reads or rewrites;
             # untouched entries stream from src to the output at write time (R5-1).
             # final[name] is the op's bytes (None = untouched/renamed, still in src);
@@ -733,6 +742,13 @@ class ApkOpsHandler:
         out: dict = {"zip": zip_path, "output": str(target),
                      "results": results,
                      "final_sha256": sha256_file(target)}
+        if collapsed_duplicates:
+            out["collapsed_duplicates"] = collapsed_duplicates
+            out["warning"] = (
+                f"{len(collapsed_duplicates)} entry name(s) appeared more than once in the "
+                "input; the output holds one entry per name, so the other copies are gone: "
+                + ", ".join(collapsed_duplicates[:10])
+            )
         if errors:
             out["errors"] = errors
             out["note"] = ("some ops failed — see errors; the rest were applied" if applied else
@@ -1211,6 +1227,13 @@ class ApkOpsHandler:
                     for config, value in configs[:_MAX_VARIANTS]:
                         variants.append({"config": self._config_name(config),
                                          "value": self._coerce_value(value)})
+                # An id the table does not hold resolves to no configs at all.
+                # Reporting ok with an empty variants list made a typo'd id look
+                # like a real resource that simply has no values.
+                if not configs:
+                    results.append({"query": spec, "ok": False, "id": f"0x{rid:08x}",
+                                    "error": "no resource with this id in the table"})
+                    continue
             except Exception as exc:  # noqa: BLE001
                 results.append({"query": spec, "ok": False,
                                 "id": f"0x{rid:08x}", "error": f"resolve failed: {exc}"})
@@ -1265,7 +1288,10 @@ class ApkOpsHandler:
 
     @staticmethod
     def _resolve_rid(p, package: str | None, spec: str) -> int | None:
-        spec = spec.strip()
+        # A reference is written "@string/app_name" wherever it appears in XML,
+        # and resource_xref accepts that spelling: strip the "@" here too rather
+        # than refusing the form the app's own manifest uses.
+        spec = spec.strip().lstrip("@")
         if spec.lower().startswith("0x"):
             try:
                 return int(spec, 16)
