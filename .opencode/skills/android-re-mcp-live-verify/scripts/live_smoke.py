@@ -22,7 +22,6 @@ import json
 import os
 import sys
 import time
-from datetime import timedelta
 from pathlib import Path
 
 
@@ -89,7 +88,7 @@ async def _run(repo: Path, serial: str | None, calls: list[tuple[str, dict]],
             t0 = time.time()
             try:
                 res = await session.call_tool(
-                    name, args, read_timeout_seconds=timedelta(seconds=per_timeout)
+                    name, args, read_timeout_seconds=per_timeout
                 )
                 raw = "\n".join(getattr(c, "text", "") for c in (res.content or []))
                 try:
@@ -99,7 +98,7 @@ async def _run(repo: Path, serial: str | None, calls: list[tuple[str, dict]],
                 rec = {
                     "tool": name,
                     "args": args,
-                    "isError": bool(res.isError),
+                    "isError": bool(res.is_error),
                     "status": data.get("status") if isinstance(data, dict) else None,
                     "error": data.get("error") if isinstance(data, dict) else None,
                     "elapsed": round(time.time() - t0, 2),

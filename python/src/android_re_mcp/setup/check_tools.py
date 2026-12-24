@@ -806,7 +806,7 @@ def _check_all_tools(read_only: bool) -> dict:
         _optional(_check_medusa()),  # no tool runs it
 
         # ── MCP SDK ────────────────────────────────────────────────────────
-        _check_python_module("mcp", hint="pip install 'mcp>=1.30,<2'"),
+        _check_python_module("mcp", hint="pip install 'mcp>=2.4,<3'"),
 
         # ── Runtimes ───────────────────────────────────────────────────────
         _check_binary("java", "-version",

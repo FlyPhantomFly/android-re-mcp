@@ -300,7 +300,7 @@ def test_ui_text_non_ascii_still_needs_the_keyboard_for_cedilla(monkeypatch, tmp
         name="bin-adbk-missing-cedilla",
     )
     handler_result = _mcp_result("ui_text", {"text": "garçon"})
-    assert handler_result.isError is True
+    assert handler_result.is_error is True
     body = _body(handler_result)
     assert body["reason"] == "non_ascii_no_fallback"
     assert not _input_text_calls(_calls(log))
@@ -572,18 +572,10 @@ def _xml_response_body() -> str:
 
 def _mcp_result(name: str, args: dict):
     """Call a tool through the real MCP server factory and return its result."""
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool
 
-    request = types.CallToolRequest(
-        method="tools/call",
-        params=types.CallToolRequestParams(name=name, arguments=args),
-    )
-    result = asyncio.run(
-        create_server().request_handlers[types.CallToolRequest](request)
-    ).root
-    return result
+    return call_tool(create_server(), name, args)
 
 
 def _body(result) -> dict:
@@ -605,12 +597,12 @@ def test_ui_wait_for_hard_deadline_kills_dump_and_cleans_up_through_mcp(
     result = _mcp_result("ui_wait_for", {"text": "Never", "timeout_s": 0.3})
     elapsed = time.monotonic() - started
     assert elapsed < 2.0, f"hard deadline not enforced promptly: {elapsed:.2f}s"
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "timeout_dump_killed"
     assert "reason=timeout_dump_killed" in body["error"]
-    assert result.structuredContent == {
+    assert result.structured_content == {
         "status": "error", "reason": "timeout_dump_killed",
     }
     calls = _calls(log)
@@ -627,13 +619,13 @@ def test_ui_wait_for_timeout_condition_is_structured_error_through_mcp(
         # one dump, then the long pause: the deadline never lands inside a dump
         {"text": "Never", "timeout_s": 3, "interval_ms": 10000},
     )
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "timeout_condition"
     assert "timed out after 3s" in body["error"]
     assert "reason=timeout_condition" in body["error"]
-    assert result.structuredContent == {
+    assert result.structured_content == {
         "status": "error", "reason": "timeout_condition",
     }
     assert len(_calls(log)) >= 1
@@ -642,9 +634,8 @@ def test_ui_wait_for_timeout_condition_is_structured_error_through_mcp(
 def test_ui_wait_for_cancellation_kills_dump_cleans_up_and_returns_promptly(
     monkeypatch, tmp_path
 ):
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool_async
 
     log = _script_adb(
         monkeypatch, tmp_path,
@@ -654,21 +645,17 @@ def test_ui_wait_for_cancellation_kills_dump_cleans_up_and_returns_promptly(
         "esac\n",
         name="bin-cancel-dump",
     )
-    request = types.CallToolRequest(
-        method="tools/call",
-        params=types.CallToolRequestParams(
-            name="ui_wait_for",
-            arguments={"text": "Never", "timeout_s": 30},
-        ),
-    )
+
     def forbidden(*args, **kwargs):
         raise AssertionError("async cancellation cleanup called blocking _adb")
 
     monkeypatch.setattr(device_mod, "_adb", forbidden)
-    handler = create_server().request_handlers[types.CallToolRequest]
+    server = create_server()
 
     async def go():
-        task = asyncio.create_task(handler(request))
+        task = asyncio.create_task(
+            call_tool_async(server, "ui_wait_for", {"text": "Never", "timeout_s": 30})
+        )
         await _until(lambda: any("dump" in call for call in _calls(log)))
         started = time.monotonic()
         task.cancel()
@@ -734,7 +721,7 @@ def test_ui_wait_for_async_does_not_block_the_event_loop(monkeypatch, tmp_path):
 
     tick, result = asyncio.run(go())
     assert tick < 0.3, f"event loop blocked for {tick:.2f}s"
-    assert result.isError is False
+    assert result.is_error is False
     assert _body(result)["status"] == "ok"
 
 
@@ -765,7 +752,7 @@ def test_concurrent_ui_wait_for_dumps_are_serialized(monkeypatch, tmp_path):
         )
 
     results = asyncio.run(go())
-    assert all(r.isError is False for r in results)
+    assert all(r.is_error is False for r in results)
     assert order.read_text().splitlines() == ["START", "END", "START", "END"]
 
 
@@ -774,7 +761,7 @@ def test_ui_text_literal_percent_s_splits_across_calls_through_mcp(
 ):
     log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-text")
     result = _mcp_result("ui_text", {"text": "50%sale"})
-    assert result.isError is False
+    assert result.is_error is False
     body = _body(result)
     assert body["status"] == "ok"
     assert body["output"]["calls"] == 2
@@ -791,7 +778,7 @@ def test_ui_text_literal_percent_s_with_spaces_reconstructs_exactly(
     log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-text-spaces")
     text = "a %s b%s c"
     result = _mcp_result("ui_text", {"text": text})
-    assert result.isError is False
+    assert result.is_error is False
     payloads = []
     for call in _calls(log):
         assert call[:3] == ["shell", "input", "text"]
@@ -807,7 +794,7 @@ def test_ui_text_literal_percent_s_with_spaces_reconstructs_exactly(
 def test_ui_text_plain_ascii_stays_one_call(monkeypatch, tmp_path):
     log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-text-one")
     result = _mcp_result("ui_text", {"text": "hello world"})
-    assert result.isError is False
+    assert result.is_error is False
     assert _body(result)["output"]["calls"] == 1
     assert _calls(log) == [["shell", "input", "text", "'hello%sworld'"]]
 
@@ -816,12 +803,12 @@ def test_ui_text_percent_s_unrepresentable_is_structured_error(monkeypatch, tmp_
     log = _script_adb(monkeypatch, tmp_path, "exit 0\n", name="bin-unrep")
     monkeypatch.setattr(device_mod, "_text_plan", lambda text: None)
     result = _mcp_result("ui_text", {"text": "50%sale"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "percent_s_unrepresentable"
     assert "reason=percent_s_unrepresentable" in body["error"]
-    assert result.structuredContent == {
+    assert result.structured_content == {
         "status": "error", "reason": "percent_s_unrepresentable",
     }
     assert _calls(log) == []
@@ -921,7 +908,7 @@ def test_ui_text_non_ascii_uses_adbkeyboard_and_restores_ime(monkeypatch, tmp_pa
         name="bin-adbk-enabled",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
     assert body["output"]["via"] == "adbkeyboard"
@@ -946,7 +933,7 @@ def test_ui_text_non_ascii_uses_adbkeyboard_and_restores_ime(monkeypatch, tmp_pa
     assert ["shell", "cmd", "clipboard", "set", "''"] not in calls
     assert "clipboard_probe_error" not in body
     assert "clipboard_probe_error" not in body["output"]
-    assert result.structuredContent is None
+    assert result.structured_content is None
 
 
 def test_ui_text_non_ascii_disabled_adbkeyboard_is_enabled_and_restored(
@@ -962,7 +949,7 @@ def test_ui_text_non_ascii_disabled_adbkeyboard_is_enabled_and_restored(
         name="bin-adbk-disabled",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
     assert body["output"]["via"] == "adbkeyboard"
@@ -995,7 +982,7 @@ def test_ui_text_non_ascii_disabled_adbkeyboard_enable_failure_falls_back(
         name="bin-adbk-enable-fail",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
     assert body["adbkeyboard_available"] is True
@@ -1016,7 +1003,7 @@ def test_ui_text_non_ascii_risky_characters_use_b64_broadcast(monkeypatch, tmp_p
     )
     text = "ça; it's"
     result = _mcp_result("ui_text", {"text": text})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     calls = _calls(log)
     assert not _input_text_calls(calls)
     encoded = base64.b64encode(text.encode("utf-8")).decode("ascii")
@@ -1035,7 +1022,7 @@ def test_ui_text_non_ascii_oreo_pie_uses_b64_broadcast(
         name=f"bin-adbk-api{api}",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     calls = _calls(log)
     encoded = base64.b64encode("ça".encode("utf-8")).decode("ascii")
     assert ["shell", "getprop", "ro.build.version.sdk"] in calls
@@ -1055,7 +1042,7 @@ def test_ui_text_non_ascii_modern_api_uses_text_broadcast(
         name=f"bin-adbk-api{api}",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     calls = _calls(log)
     assert ["shell", "getprop", "ro.build.version.sdk"] in calls
     assert ["shell", "am", "broadcast", "-a", "ADB_INPUT_TEXT",
@@ -1088,7 +1075,7 @@ def test_ui_text_non_ascii_without_adbkeyboard_never_falls_back_to_input_text(
         name="bin-adbk-missing",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "non_ascii_no_fallback"
@@ -1097,7 +1084,7 @@ def test_ui_text_non_ascii_without_adbkeyboard_never_falls_back_to_input_text(
     assert "Install and enable ADBKeyboard" in body["error"]
     assert "Android 10" not in body["error"]
     assert "reason=non_ascii_no_fallback" in body["error"]
-    assert result.structuredContent == _structured_no_fallback()
+    assert result.structured_content == _structured_no_fallback()
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert not any("broadcast" in c for c in calls)
@@ -1119,12 +1106,12 @@ def test_ui_text_non_ascii_probe_transport_error_is_structured(
 
     monkeypatch.setattr(device_mod, "_adb_async", boom)
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "non_ascii_no_fallback"
     assert "reason=non_ascii_no_fallback" in body["error"]
-    assert result.structuredContent == _structured_no_fallback(
+    assert result.structured_content == _structured_no_fallback(
         probe_error="transport",
         remedy="check_adb_connection_then_install_adbkeyboard",
     )
@@ -1193,7 +1180,7 @@ def test_ui_text_non_ascii_clipboard_probe_works_below_api_29(monkeypatch, tmp_p
         name="bin-api28-clipboard-ok",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
     assert body["output"]["via"] == "clipboard"
@@ -1203,7 +1190,7 @@ def test_ui_text_non_ascii_clipboard_probe_works_below_api_29(monkeypatch, tmp_p
     )
     assert "clipboard_probe_error" not in body
     assert "clipboard_probe_error" not in body["output"]
-    assert result.structuredContent is None
+    assert result.structured_content is None
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert not any("getprop" in c for c in calls)
@@ -1241,7 +1228,7 @@ def test_ui_text_non_ascii_clipboard_probe_failures_report_no_fallback(
         name=f"bin-clipboard-probe-fail-{probe_rc}-{safe_name}",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "non_ascii_no_fallback"
@@ -1263,7 +1250,7 @@ def test_ui_text_non_ascii_clipboard_probe_failures_report_no_fallback(
             "clipboard set is not implemented on this Android build). Install "
             "and enable ADBKeyboard to enable non-ASCII input."
         ) in body["error"]
-    assert result.structuredContent == _structured_no_fallback(
+    assert result.structured_content == _structured_no_fallback(
         probe_error=probe_error,
         remedy="install_adbkeyboard",
     )
@@ -1286,9 +1273,9 @@ def test_ui_text_clipboard_probe_not_implemented_is_distinct(
         name="bin-clipboard-probe-not-impl",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
-    assert result.structuredContent == _structured_no_fallback(
+    assert result.structured_content == _structured_no_fallback(
         probe_error="not_implemented",
         remedy="install_adbkeyboard",
     )
@@ -1311,9 +1298,9 @@ def test_ui_text_clipboard_probe_transport_failure_is_distinct(
         name="bin-clipboard-probe-transport",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
-    assert result.structuredContent == _structured_no_fallback(
+    assert result.structured_content == _structured_no_fallback(
         probe_error="transport",
         remedy="check_adb_connection_then_install_adbkeyboard",
     )
@@ -1336,14 +1323,14 @@ def test_ui_text_non_ascii_clipboard_command_failure_does_not_paste(
         name="bin-clipboard-set-fail",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
     assert body["clipboard_available"] is True
     assert body["adbkeyboard_available"] is False
     assert body["attempted"] == ["adbkeyboard", "clipboard"]
-    assert result.structuredContent["clipboard_available"] is True
-    assert result.structuredContent["reason"] == "non_ascii_no_fallback"
+    assert result.structured_content["clipboard_available"] is True
+    assert result.structured_content["reason"] == "non_ascii_no_fallback"
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert ["shell", "input", "keyevent", "279"] not in calls
@@ -1361,7 +1348,7 @@ def test_ui_text_clipboard_set_unsupported_output_is_unavailable(
         name="bin-clipboard-set-unsupported",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
     assert body["clipboard_available"] is False
@@ -1369,7 +1356,7 @@ def test_ui_text_clipboard_set_unsupported_output_is_unavailable(
     assert body["clipboard_probe_error"] == "not_implemented"
     assert body["remedy"] == "install_adbkeyboard"
     assert "cmd clipboard set is not implemented on this Android build" in body["error"]
-    assert result.structuredContent == _structured_no_fallback(
+    assert result.structured_content == _structured_no_fallback(
         probe_error="not_implemented",
         remedy="install_adbkeyboard",
     )
@@ -1382,9 +1369,8 @@ def test_ui_text_clipboard_set_unsupported_output_is_unavailable(
 def test_ui_text_clipboard_probe_cached_per_serial_through_one_server(
     monkeypatch, tmp_path
 ):
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool
 
     log = _script_adb(
         monkeypatch, tmp_path,
@@ -1392,22 +1378,15 @@ def test_ui_text_clipboard_probe_cached_per_serial_through_one_server(
         name="bin-clipboard-cache",
     )
     server = create_server()
-    caller = server.request_handlers[types.CallToolRequest]
 
     def call(serial: str, text: str):
-        request = types.CallToolRequest(
-            method="tools/call",
-            params=types.CallToolRequestParams(
-                name="ui_text", arguments={"text": text, "serial": serial},
-            ),
-        )
-        return asyncio.run(caller(request)).root
+        return call_tool(server, "ui_text", {"text": text, "serial": serial})
 
-    assert call("serial-a", "ça").isError is False
-    assert call("serial-a", "garçon").isError is False
-    assert call("serial-b", "garçonnet").isError is False
+    assert call("serial-a", "ça").is_error is False
+    assert call("serial-a", "garçon").is_error is False
+    assert call("serial-b", "garçonnet").is_error is False
     # Switching back to serial-a reuses its cached probe for the session.
-    assert call("serial-a", "garçonnet").isError is False
+    assert call("serial-a", "garçonnet").is_error is False
     calls = _calls(log)
 
     def probes(serial: str) -> list[list[str]]:
@@ -1515,7 +1494,7 @@ def test_ui_text_adbkeyboard_broadcast_failure_restores_ime_and_reports(
         name="bin-adbk-bcast-fail",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "error"
     assert body["reason"] == "non_ascii_no_fallback"
@@ -1526,8 +1505,8 @@ def test_ui_text_adbkeyboard_broadcast_failure_restores_ime_and_reports(
     assert body["remedy"] == "retry_adbkeyboard"
     assert "ADBKeyboard is installed but could not type" in body["error"]
     assert "is not installed" not in body["error"]
-    assert result.structuredContent["adbkeyboard_available"] is True
-    assert result.structuredContent["reason"] == "non_ascii_no_fallback"
+    assert result.structured_content["adbkeyboard_available"] is True
+    assert result.structured_content["reason"] == "non_ascii_no_fallback"
     calls = _calls(log)
     assert not _input_text_calls(calls)
     assert ["shell", "ime", "set", previous] in calls
@@ -1568,7 +1547,7 @@ def test_ui_text_adbkeyboard_broadcast_failure_falls_back_to_clipboard(
         name="bin-adbk-bcast-fallback-clipboard",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     body = _body(result)
     assert body["status"] == "ok"
     assert body["output"]["via"] == "clipboard"
@@ -1640,7 +1619,7 @@ def test_ui_text_long_text_is_broadcast_in_chunks(monkeypatch, tmp_path):
     )
     text = "ç" * 1200
     result = _mcp_result("ui_text", {"text": text})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     body = _body(result)
     assert body["output"]["chunks"] == 3
     calls = _calls(log)
@@ -1670,7 +1649,7 @@ def test_ui_text_broadcast_without_ack_is_a_failure(monkeypatch, tmp_path):
         name="bin-adbk-noack",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
     # The IME was still restored before the fallback ran.
@@ -1689,7 +1668,7 @@ def test_ui_text_no_previous_ime_restores_with_ime_reset(monkeypatch, tmp_path):
         name="bin-adbk-no-previous",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     calls = _calls(log)
     assert ["shell", "ime", "reset"] in calls
     assert not any(
@@ -1708,7 +1687,7 @@ def test_ui_text_restore_failure_is_a_non_fatal_warning(monkeypatch, tmp_path):
     result = _mcp_result("ui_text", {"text": "ça"})
     # The set failure also failed typing → clipboard fallback; the restore
     # warning must still surface in the result.
-    assert result.isError is True
+    assert result.is_error is True
     body_json = _body(result)
     assert "warning" in body_json
     assert "ime set com.google.android.inputmethod.latin" in body_json["warning"]
@@ -1724,7 +1703,7 @@ def test_ui_text_started_input_connection_null_is_not_ready(monkeypatch, tmp_pat
         name="bin-adbk-conn-null",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["reason"] == "non_ascii_no_fallback"
     calls = _calls(log)
@@ -1744,7 +1723,7 @@ def test_ui_text_started_input_connection_absent_keeps_grace_path(
         name="bin-adbk-conn-absent",
     )
     result = _mcp_result("ui_text", {"text": "ça"})
-    assert result.isError is False, _body(result)
+    assert result.is_error is False, _body(result)
     assert _body(result)["output"]["via"] == "adbkeyboard"
 
 
@@ -1833,7 +1812,7 @@ def test_ui_text_clear_never_wipes_a_field_it_cannot_retype(monkeypatch, tmp_pat
         body = device_mod.DeviceHandler().ui_text({"text": "日本", "clear": True})
     else:
         result = _mcp_result("ui_text", {"text": "日本", "clear": True})
-        assert result.isError is True
+        assert result.is_error is True
         body = _body(result)
     assert body["status"] == "error", body
     assert body["reason"] == "non_ascii_no_fallback"
@@ -1847,10 +1826,10 @@ def test_ui_wait_for_missing_adb_is_structured_error(monkeypatch, tmp_path):
     monkeypatch.setattr(device_mod, "adb_resolution", lambda: (None, "missing"))
     monkeypatch.setattr(device_mod, "find_adb", lambda: None)
     result = _mcp_result("ui_wait_for", {"text": "Add note"})
-    assert result.isError is True
+    assert result.is_error is True
     body = _body(result)
     assert body["status"] == "missing_tool"
-    assert result.structuredContent["status"] == "missing_tool"
+    assert result.structured_content["status"] == "missing_tool"
 
 
 # ── WP6: ui_tap_selector ─────────────────────────────────────────────────
@@ -1876,9 +1855,9 @@ def test_ui_tap_selector_ambiguity_lists_candidates(make_adb):
     assert all("bounds" in c and "name" in c for c in out["candidates"])
     # structuredContent carries the candidates through _run_tool.
     result = _mcp_result("ui_tap_selector", {"text": "Item"})
-    assert result.isError is True
-    assert result.structuredContent.get("reason") == "ui_element_ambiguous"
-    assert len(result.structuredContent.get("candidates", [])) == 2
+    assert result.is_error is True
+    assert result.structured_content.get("reason") == "ui_element_ambiguous"
+    assert len(result.structured_content.get("candidates", [])) == 2
 
 
 def test_ui_tap_selector_zero_matches_is_not_found(make_adb):
@@ -2168,7 +2147,7 @@ def test_ui_wait_idle_is_error_through_mcp(make_adb):
         "ui_wait_idle", {"timeout_s": 1},
         {"ui_wait_idle": device_mod.DeviceHandler().ui_wait_idle_async}, {},
     ))
-    assert result.isError is False  # a settled screen answers ok
+    assert result.is_error is False  # a settled screen answers ok
 
 
 # ── WP15: prompt-injection caution (opt-in) ─────────────────────────────
@@ -2625,15 +2604,15 @@ def test_ui_wait_for_protocol_cancellation_notification_kills_dump(
                     },
                 )
                 await client_write.send(
-                    SessionMessage(types.JSONRPCMessage(init))
+                    SessionMessage(init)
                 )
                 with anyio.fail_after(2):
                     await client_read.receive()
-                await client_write.send(SessionMessage(types.JSONRPCMessage(
+                await client_write.send(SessionMessage(
                     types.JSONRPCNotification(
                         jsonrpc="2.0", method="notifications/initialized",
                     )
-                )))
+                ))
                 call = types.CallToolRequest(
                     method="tools/call",
                     params=types.CallToolRequestParams(
@@ -2646,33 +2625,23 @@ def test_ui_wait_for_protocol_cancellation_notification_kills_dump(
                     params=call.params.model_dump(by_alias=True, exclude_none=True),
                 )
                 await client_write.send(
-                    SessionMessage(types.JSONRPCMessage(request))
+                    SessionMessage(request)
                 )
-                await anyio.sleep(0.25)
-                cancel = types.CancelledNotification(
-                    method="notifications/cancelled",
-                    params=types.CancelledNotificationParams(
-                        requestId=2, reason="test cancellation",
-                    ),
-                )
+                await _until(lambda: any("dump" in call for call in _calls(log)))
                 started = time.monotonic()
-                await client_write.send(SessionMessage(types.JSONRPCMessage(
-                    types.JSONRPCNotification(
-                        jsonrpc="2.0", method=cancel.method,
-                        params=cancel.params.model_dump(
-                            by_alias=True, exclude_none=True,
-                        ),
-                    )
+                await client_write.send(SessionMessage(types.JSONRPCNotification(
+                    jsonrpc="2.0", method="notifications/cancelled",
+                    params={"requestId": 2, "reason": "test cancellation"},
                 )))
-                with anyio.fail_after(2):
-                    while True:
-                        message = await client_read.receive()
-                        root = getattr(
-                            getattr(message, "message", message), "root", None,
-                        )
-                        if getattr(root, "id", None) == 2:
-                            break
+                await _until(lambda: ["shell", "pkill", "-x", "uiautomator"] in _calls(log))
                 elapsed = time.monotonic() - started
+                # A cancelled request is never answered: the next reply is the ping's.
+                await client_write.send(SessionMessage(
+                    types.JSONRPCRequest(jsonrpc="2.0", id=3, method="ping")
+                ))
+                with anyio.fail_after(2):
+                    reply = await client_read.receive()
+                assert reply.message.id == 3, reply.message
                 tg.cancel_scope.cancel()
                 return elapsed
 

@@ -380,24 +380,19 @@ def test_dump_page_options_are_dropped_while_the_group_is_off(monkeypatch):
 
 
 def test_dump_schema_gains_the_options_only_with_the_group(monkeypatch):
-    import asyncio
-
-    from mcp.types import ListToolsRequest
-
     from android_re_mcp import server as server_mod
+    from mcp_calls import list_tools
 
     def dump_schema():
-        srv = server_mod.create_server()
-        tools = asyncio.run(srv.request_handlers[ListToolsRequest](
-            ListToolsRequest(method="tools/list"))).root.tools
+        tools = list_tools(server_mod.create_server())
         return next(t for t in tools if t.name == "adb_ui_dump")
 
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "ui")  # device-extra off
     plain = dump_schema()
-    assert not {"format", "page_size", "cursor"} & plain.inputSchema["properties"].keys()
+    assert not {"format", "page_size", "cursor"} & plain.input_schema["properties"].keys()
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "device-extra")
     extended = dump_schema()
-    assert {"format", "page_size", "cursor"} <= extended.inputSchema["properties"].keys()
+    assert {"format", "page_size", "cursor"} <= extended.input_schema["properties"].keys()
     assert extended.description.startswith(plain.description) and "stale_snapshot" in extended.description
     assert set(server_mod.GROUP_SCHEMA_EXTRAS) == set(guard_props := __import__(
         "android_re_mcp.guard", fromlist=["GROUP_PROPERTIES"]).GROUP_PROPERTIES)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import atexit
+import contextvars
 import hmac
 import inspect
 import ipaddress
@@ -24,20 +25,33 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
-from mcp.server import NotificationOptions, Server
+import jsonschema
+from mcp.server import NotificationOptions, Server, ServerRequestContext
+from mcp.server.subscriptions import InMemorySubscriptionBus, ListenHandler, ToolsListChanged
+from mcp.shared.exceptions import MCPError
 from mcp.types import (
+    INVALID_PARAMS,
+    CallToolRequestParams,
     CallToolResult,
+    DiscoverResult,
+    GetPromptRequestParams,
     GetPromptResult,
     ListPromptsResult,
     ListResourcesResult,
     ListToolsResult,
+    PaginatedRequestParams,
     Prompt,
     PromptMessage,
+    ReadResourceRequestParams,
+    ReadResourceResult,
+    RequestParams,
     Resource,
     TextContent,
+    TextResourceContents,
     Tool,
     ToolAnnotations,
 )
+from mcp_types.version import MODERN_PROTOCOL_VERSIONS
 
 from android_re_mcp import __version__, guard
 from android_re_mcp.config import config_permission_warning, config_problem
@@ -4288,8 +4302,8 @@ async def _run_tool(
             content=[TextContent(type="text", text=json.dumps(
                 {"status": "error", "tool": name, "error": message,
                  "reason": "guard_refused"}, indent=2))],
-            isError=True,
-            structuredContent={"status": "error", "reason": "guard_refused"},
+            is_error=True,
+            structured_content={"status": "error", "reason": "guard_refused"},
         )
 
     handler = dispatch.get(name)
@@ -4367,8 +4381,8 @@ async def _run_tool(
                            "error": f"{_sanitize_error(exc)} (reason=tool_exception)"}, indent=2)
     return CallToolResult(
         content=[TextContent(type="text", text=text)],
-        isError=is_error,
-        structuredContent=structured,
+        is_error=is_error,
+        structured_content=structured,
     )
 
 
@@ -4577,6 +4591,26 @@ def _listed_schema(schema: dict, enabled_groups: set[str]) -> dict:
     return {"description": description, "inputSchema": input_schema}
 
 
+# The request being answered, for the one tool (tool_groups) that has to notify its caller.
+_request_ctx: contextvars.ContextVar[ServerRequestContext] = contextvars.ContextVar("request_ctx")
+
+
+def _schema_problem(name: str, arguments: dict) -> str | None:
+    """Why the arguments do not fit the tool's listed schema, or None.
+
+    mcp 1.x checked this before the handler; 2.x leaves it to the server.
+    An unknown or disabled tool is left for the guard to refuse.
+    """
+    schema = next((s for s in TOOL_SCHEMAS if s["name"] == name), None)
+    if schema is None or name in guard.disabled_tools():
+        return None
+    try:
+        jsonschema.validate(arguments, _listed_schema(schema, guard.enabled_groups())["inputSchema"])
+    except jsonschema.ValidationError as exc:
+        return exc.message
+    return None
+
+
 def _call_result_body(result: CallToolResult) -> dict:
     """The JSON a tool call returned, as a dict."""
     for item in result.content:
@@ -4605,8 +4639,6 @@ def create_server() -> Server:
     if _config_warning:
         logger.warning("%s", _config_warning)
     config_problem()  # logs once when config.toml exists but cannot be loaded (pass-2 F-33)
-
-    server = Server("android-re-mcp", version=__version__)
 
     # Instantiate stateful handlers
     static = StaticHandler()
@@ -4876,8 +4908,9 @@ def create_server() -> Server:
     async def tool_groups(args: dict) -> dict:
         """List the opt-in groups, or switch them for the running server.
 
-        The choice is process-wide: under SSE every connected client sees it,
-        though only the caller gets the list_changed notification."""
+        The choice is process-wide: under SSE every connected client sees it. The
+        list_changed notification goes to the caller, and to every client that
+        opened a subscriptions/listen stream (protocol 2026-07-28)."""
         action = args.get("action", "list")
         known = set(guard.TOOL_GROUPS)
         before = guard.enabled_groups()
@@ -4907,7 +4940,8 @@ def create_server() -> Server:
             after = guard.enabled_groups()
             if after != before:
                 try:
-                    await server.request_context.session.send_tool_list_changed()
+                    await subscriptions.publish(ToolsListChanged())
+                    await _request_ctx.get().session.send_tool_list_changed()
                 except Exception:  # noqa: BLE001 — the change stands; the client may need a reconnect
                     note.append("could not notify the client; reconnect the server to see the tools")
         on = guard.enabled_groups()
@@ -4927,8 +4961,7 @@ def create_server() -> Server:
 
     # ── List tools ─────────────────────────────────────────────────────────
 
-    @server.list_tools()
-    async def list_tools() -> ListToolsResult:
+    async def list_tools(_ctx: ServerRequestContext, _params: PaginatedRequestParams | None) -> ListToolsResult:
         off = guard.disabled_tools()
         on = guard.enabled_groups()
         tools = [
@@ -4945,43 +4978,51 @@ def create_server() -> Server:
 
     # ── Call tool ──────────────────────────────────────────────────────────
 
-    @server.call_tool()
-    async def call_tool(name: str, arguments: dict) -> CallToolResult:
-        return await _run_tool(name, arguments, _dispatch, _serial_pools)
+    async def call_tool(ctx: ServerRequestContext, params: CallToolRequestParams) -> CallToolResult:
+        name, arguments = params.name, params.arguments or {}
+        token = _request_ctx.set(ctx)
+        try:
+            problem = _schema_problem(name, arguments)
+            if problem is None:
+                return await _run_tool(name, arguments, _dispatch, _serial_pools)
+            text = f"Input validation error: {problem}"
+        except Exception as exc:  # noqa: BLE001 — mcp 2.x would answer "Internal server error"
+            logger.exception("Tool call %s failed outside its handler", name)
+            text = _sanitize_error(exc)
+        finally:
+            _request_ctx.reset(token)
+        return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
     # ── List resources ─────────────────────────────────────────────────────
 
-    @server.list_resources()
-    async def list_resources() -> ListResourcesResult:
+    async def list_resources(_ctx: ServerRequestContext, _params: PaginatedRequestParams | None) -> ListResourcesResult:
         resources = [
-            Resource(uri=uri, name=filename, description=desc, mimeType="text/markdown")
+            Resource(uri=uri, name=filename, description=desc, mime_type="text/markdown")
             for uri, filename, desc in RESOURCE_DEFS
         ]
         return ListResourcesResult(resources=resources)
 
     # ── Read resource ──────────────────────────────────────────────────────
 
-    @server.read_resource()
-    async def read_resource(uri) -> str:
-        uri = str(uri)
+    async def read_resource(_ctx: ServerRequestContext, params: ReadResourceRequestParams) -> ReadResourceResult:
+        uri = str(params.uri)
         match = next(
             ((u, f, d) for u, f, d in RESOURCE_DEFS if u == uri),
             None,
         )
         if match is None:
-            raise ValueError(f"Unknown resource URI: {uri}")
+            raise MCPError(INVALID_PARAMS, f"Unknown resource URI: {uri}")
         _uri, filename, _desc = match
         path = KNOWLEDGE_DIR / filename
         if not path.exists():
             text = f"# {filename}\n\n_Content not yet available._\n"
         else:
             text = path.read_text(encoding="utf-8")
-        return text
+        return ReadResourceResult(contents=[TextResourceContents(uri=uri, mime_type="text/plain", text=text)])
 
     # ── List prompts ───────────────────────────────────────────────────────
 
-    @server.list_prompts()
-    async def list_prompts() -> ListPromptsResult:
+    async def list_prompts(_ctx: ServerRequestContext, _params: PaginatedRequestParams | None) -> ListPromptsResult:
         prompts = [
             Prompt(name=name, description=desc)
             for name, desc, _file in PROMPT_DEFS
@@ -4990,11 +5031,11 @@ def create_server() -> Server:
 
     # ── Get prompt ─────────────────────────────────────────────────────────
 
-    @server.get_prompt()
-    async def get_prompt(name: str, arguments: dict | None) -> GetPromptResult:
+    async def get_prompt(_ctx: ServerRequestContext, params: GetPromptRequestParams) -> GetPromptResult:
+        name = params.name
         match = next((p for p in PROMPT_DEFS if p[0] == name), None)
         if match is None:
-            raise ValueError(f"Unknown prompt: {name}")
+            raise MCPError(INVALID_PARAMS, f"Unknown prompt: {name}")
         _name, desc, filename = match
         path = KNOWLEDGE_DIR / filename
         if path.exists():
@@ -5011,6 +5052,36 @@ def create_server() -> Server:
                 )
             ],
         )
+
+    # ── Server ─────────────────────────────────────────────────────────────
+
+    subscriptions = InMemorySubscriptionBus()
+    server = Server(
+        "android-re-mcp",
+        version=__version__,
+        on_list_tools=list_tools,
+        on_call_tool=call_tool,
+        on_list_resources=list_resources,
+        on_read_resource=read_resource,
+        on_list_prompts=list_prompts,
+        on_get_prompt=get_prompt,
+        on_subscriptions_listen=ListenHandler(subscriptions),
+    )
+
+    async def discover(_ctx: ServerRequestContext, _params: RequestParams | None) -> DiscoverResult:
+        """server/discover, which replaces initialize from protocol 2026-07-28 on.
+
+        The library's own answer has no way to follow the tool groups in the
+        instructions, and it would promise change notifications for resources
+        and prompts, which never change here.
+        """
+        return DiscoverResult(
+            supported_versions=list(MODERN_PROTOCOL_VERSIONS),
+            capabilities=server.get_capabilities(NotificationOptions(tools_changed=True)),
+            instructions=_server_instructions(),
+        )
+
+    server.add_request_handler("server/discover", RequestParams, discover)
 
     # ── SSE helper ─────────────────────────────────────────────────────────
 
@@ -5053,7 +5124,7 @@ def create_server() -> Server:
 
         # Fail closed: the declared mcp floor has transport_security. A
         # fallback without security_settings would silently drop the Host
-        # allow-list (dead code under mcp>=1.30, but it failed open).
+        # allow-list (dead code under the declared floor, but it failed open).
         sse = SseServerTransport(
             "/messages/",
             security_settings=_sse_transport_settings(host, loopback),

@@ -5,7 +5,6 @@ rest, so `native_strings`/`native_exports` reported a smaller `libs_analyzed` wi
 1.4 GB APK has 211 arm64 libraries and one 706 MB `libbs.so`: 210 were analysed and the largest vanished.
 """
 
-import asyncio
 import json
 import zipfile
 from pathlib import Path
@@ -16,13 +15,10 @@ FIXTURE = Path(__file__).parent / "fixtures" / "libjni_fixture.so"
 
 
 def _call(tool, apk):
-    from mcp import types
-
     from android_re_mcp.server import create_server
+    from mcp_calls import call_tool
 
-    request = types.CallToolRequest(method="tools/call", params=types.CallToolRequestParams(
-        name=tool, arguments={"apk_path": str(apk)}))
-    result = asyncio.run(create_server().request_handlers[types.CallToolRequest](request)).root
+    result = call_tool(create_server(), tool, {"apk_path": str(apk)})
     return json.loads(result.content[0].text.replace(str(apk.parent), "<dir>"))
 
 

@@ -150,24 +150,19 @@ def test_server_instructions_cover_the_workflow(monkeypatch):
 
 def test_list_tools_sends_the_annotations_to_the_client(monkeypatch):
     """The hints live in TOOL_SCHEMAS; tools/list must carry them on the wire."""
-    import asyncio
+    from mcp_calls import list_tools
 
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "all")
 
-    from mcp.types import ListToolsRequest
-
-    srv = server_mod.create_server()
-    handler = srv.request_handlers[ListToolsRequest]
-    result = asyncio.run(handler(ListToolsRequest(method="tools/list")))
-    tools = {tool.name: tool for tool in result.root.tools}
+    tools = {tool.name: tool for tool in list_tools(server_mod.create_server())}
     assert tools, "tools/list returned nothing"
     for name, tool in tools.items():
         assert tool.annotations is not None, name
         expected = _by_name(name)["annotations"]
-        assert tool.annotations.readOnlyHint is expected["readOnlyHint"], name
-        assert tool.annotations.destructiveHint is expected["destructiveHint"], name
-    assert tools["adb_app_clear"].annotations.destructiveHint is True
-    assert tools["adb_ui_dump"].annotations.readOnlyHint is True
+        assert tool.annotations.read_only_hint is expected["readOnlyHint"], name
+        assert tool.annotations.destructive_hint is expected["destructiveHint"], name
+    assert tools["adb_app_clear"].annotations.destructive_hint is True
+    assert tools["adb_ui_dump"].annotations.read_only_hint is True
 
 
 # scrcpy_screenshot writes its PNG but is read-only by the WP16 decision

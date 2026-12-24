@@ -27,7 +27,7 @@ Review the change, not the whole repo, unless the user asks for a full audit. Us
 ## 4. Tests
 
 - [ ] Targeted tests pass; live/gated tests either ran or are explicitly skipped with a reason.
-- [ ] Full suite passes in the corrected environment (`mcp>=1.30,<2` plus extras).
+- [ ] Full suite passes in the corrected environment (`mcp>=2.4,<3` plus extras).
 - [ ] New failure modes have a test (missing jar, bad input, expected-hash mismatch, collision).
 - [ ] No new module-level `pytest.importorskip`/`pytestmark` hides unrelated tests.
 - [ ] Skips are counted separately from passes.
