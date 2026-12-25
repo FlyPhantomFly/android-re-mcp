@@ -64,8 +64,11 @@ def test_f01_one_check_that_raises_does_not_discard_the_other_findings(monkeypat
     result = sweep_mod.SweepHandler().vuln_sweep({"apk_path": str(COMPONENTS_APK)})
 
     # Before the fix the exception escaped vuln_sweep as reason=tool_exception
-    # and no check reported at all.
-    assert result["status"] == "ok", result
+    # and no check reported at all. "degraded" is a legitimate answer here and
+    # says nothing about this finding: it is what the sweep says when an
+    # external tool such as apkleaks is not installed, which is the case on CI.
+    assert result["status"] in ("ok", "degraded"), result
+    assert result.get("reason") != "tool_exception", result
     checks = result["output"]["checks"]
     assert checks["cleartext_urls"]["state"] == "error"
     assert "ValueError" in checks["cleartext_urls"]["reason"]
