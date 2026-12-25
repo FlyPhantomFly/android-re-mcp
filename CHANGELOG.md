@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- Pinned dexfile-cli 0.8.4 (`188a3102…`, was 0.8.3), with the fifteen fixes from a review of that jar. The ones that change what this server's tools answer: an APK whose entries carry the "encrypted" flag is read instead of refused, so `dex_extract`, `dex_strings` and the rest work on it without the server's own workaround; one badly named entry no longer fails a whole `dex_extract`, and is reported in `skipped` with `cannot_write`; one bad string offset no longer fails `dex_strings`, `dex_xrefs` and `dex_patch` for a whole APK, and names the entry in `skipped`; `dex_info`, `dex_convert` and `dex_split` refuse an APK and name `extract` instead of silently answering about whichever dex came first; `dex_extract` on a vdex writes each dex it holds, cut to its own size, instead of one copy of the input; `dex_xrefs` lists `.catch` handlers; and `dex_patch` reports `references_to_renamed_classes` when smali it added still names a class the same ops renamed. Run `android-re-mcp --setup` to update the jar.
+
 ### Fixed
 - `vuln_sweep` lost every finding, answering `reason=tool_exception`, when an APK held one long `http://` URL: the finding's title quotes the URL and the store refuses a title over 300 characters. Titles are elided where they are built, so the full value stays in the finding's description, and a check that raises now degrades to `state: error` with its reason instead of discarding the findings every other check produced.
 - A `vuln_sweep` with `record=true` overwrote an analyst's triage of a finding it had reported before, putting a dismissed, re-described finding back to `lead`/`medium` with the sweep's own words. `findings_update` marks a finding `triaged`, and a recorded sweep then refreshes only the machine-derived fields.

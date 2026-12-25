@@ -34,7 +34,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server; the extr
 
 If Frida is already pinned in your environment, leave out the `[frida]` extra and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper v108.0 (needs .NET 8+), dexfile-cli 0.8.3 and APKEditor 1.4.9 into `~/tools`, plus scrcpy 5.1 on Windows. `android-re-mcp --setup --plan` shows every download and path without touching anything. Install Java and adb yourself, and on Linux and macOS scrcpy and radare2 too, from your package manager.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper v108.0 (needs .NET 8+), dexfile-cli 0.8.4 and APKEditor 1.4.9 into `~/tools`, plus scrcpy 5.1 on Windows. `android-re-mcp --setup --plan` shows every download and path without touching anything. Install Java and adb yourself, and on Linux and macOS scrcpy and radare2 too, from your package manager.
 
 ## Connect it
 
