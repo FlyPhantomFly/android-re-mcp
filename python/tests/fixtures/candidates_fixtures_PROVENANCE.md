@@ -1,0 +1,7 @@
+# Provenance — fixtures for the 2026-12-24 audit's unreproduced candidates
+
+Built 2026-12-24 on this host by `build_candidates_fixtures.sh`, which rebuilds each one byte for byte. The sources are in `candidates_src/`; no fixture was written by hand as bytes.
+
+- `utf16pool.apk` `2b7ef244380a01da44752287c01babdd968b23aae1d4fae1815e3d9ccaa3b4aa` — aapt 34.0.0 (v1), whose `resources.arsc` string pool is UTF-16. Pins `android_google_services` reading UTF-16 runs.
+- `container041.dex` `3914f9033a55c71796dac95bcb2ce71b804c804809e2d8622f26b4ca59998336` — a two-part DEX 041 container written by the DexFile library inside the pinned dexfile-cli 0.8.4 jar (`Make041.java`). Both parts ran under `dalvikvm64` on f982678d, printing their URLs, so the container-relative offsets are ART's. Pins `_dex_strings` and `find_urls` reading every part.
+- `gadget_arm64.apk` `46e91049c3cec4bf91433ca6284b8edd33494de3c9a7b6990b536b42c9c41bf6` and `gadget_v7a.apk` `8258f7985d5d4f3807218620dea2f0ea2c0ee1d52e6a2381495ec2d5273900cf` — aapt 34.0.0, NDK 29.0.14206865 clang, dexfile-cli 0.8.4 `assemble`, zipalign. The launcher is an `<activity-alias>`; each carries one native lib for one ABI. `extractNativeLibs="false"` with the lib stored: an `inject_gadget` output of the arm64 one, installed on f982678d with a config listening on 27052, listened there both with that flag left `false` and set `true` (Frida 17.32.1), so the tool leaves the flag alone. The app was uninstalled afterwards.
