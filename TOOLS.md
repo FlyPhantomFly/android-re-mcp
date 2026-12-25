@@ -151,7 +151,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `smali_patch` | replace `search` text or regex in one `class_name` (`method_name` is optional, `use_regex` opt-in); keeps a `.bak` | a decompiled folder |
-| `inject_gadget` | full 6-step Frida-gadget embed for `abi`: decompile, copy .so, write `gadget_config`, patch loadLibrary into the manifest's application class (else the launcher activity) `<clinit>`, rebuild, sign with your `[signing]` config (the same signer run `apk_sign` uses); `signed` is true only when the signer produced exactly one existing output, otherwise `signed: false` with `sign_error` | apktool, java, gadget .so in `~/tools/gadgets` |
+| `inject_gadget` | full 6-step Frida-gadget embed for `abi` (default: the ABI of the APK's own native libraries): decompile, copy .so, write `gadget_config`, patch loadLibrary into the manifest's application class (else the launcher activity or activity-alias target) `<clinit>`, rebuild, sign with your `[signing]` config (the same signer run `apk_sign` uses); `signed` is true only when the signer produced exactly one existing output, otherwise `signed: false` with `sign_error` | apktool, java, gadget .so in `~/tools/gadgets` |
 | `apk_sign` | sign with uber-apk-signer (debug keystore or your `[signing]` config) | java, signer jar |
 | `apk_rebuild_sign` | apktool build + sign in one step | apktool, java, signer jar |
 

@@ -191,6 +191,7 @@ def test_analyze_full_framework_of_a_plain_app_is_still_native(tmp_path):
 
     assert _derive_framework(_APKID_FLUTTER_DEMO, _apk_entry_names(str(apk))) == "Native (Java/Kotlin)"
     assert _derive_framework({}, []) is None
+    assert _derive_framework({}, ["classes.dex"]) is None  # no apkid and no engine file: unknown, not "native"
 
 
 # ── code review of 1.20.1: zip_update's duplicate scan was quadratic ──────
@@ -314,3 +315,110 @@ def test_ui_text_async_partial_count_is_in_the_callers_characters(monkeypatch):
 
     assert result["reason"] == "partial_text", result
     assert result["output"]["typed_chars"] == 5
+
+
+# ── two server processes on one data folder must not lose each other's findings ──
+
+def _add_findings(home: str, worker: int, count: int) -> None:
+    os.environ["ANDROID_RE_MCP_HOME"] = home
+    from android_re_mcp.handlers.findings import FindingsHandler
+
+    handler = FindingsHandler()
+    for index in range(count):
+        result = handler.findings_add({"package": "com.example.race", "title": f"finding {worker}-{index}"})
+        assert result["status"] == "ok", result
+
+
+@pytest.mark.skipif(os.name == "nt", reason="uses fork")
+def test_findings_added_from_four_processes_are_all_kept(tmp_path):
+    import json
+    import multiprocessing
+
+    home = tmp_path / "data"
+    context = multiprocessing.get_context("fork")
+    workers = [context.Process(target=_add_findings, args=(str(home), w, 25)) for w in range(4)]
+    for process in workers:
+        process.start()
+    for process in workers:
+        process.join(60)
+    assert all(process.exitcode == 0 for process in workers)
+
+    store = next(home.rglob("findings.json"))
+    assert len(json.loads(store.read_text())["findings"]) == 100  # 27 to 51 with a thread lock only
+
+
+# ── inject_gadget: an <activity-alias> launcher, and the app's own ABI ────
+
+GADGET_ARM64_APK = Path(__file__).parent / "fixtures" / "gadget_arm64.apk"  # launcher on an <activity-alias>
+GADGET_V7A_APK = Path(__file__).parent / "fixtures" / "gadget_v7a.apk"      # 32-bit-only: lib/armeabi-v7a only
+
+
+def test_inject_gadget_finds_the_target_of_an_activity_alias_launcher(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    from android_re_mcp.handlers.apktoolbin import resolve_apktool
+    from android_re_mcp.handlers.patcher import PatcherHandler
+
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", _REAL_TOOLS_DIR)
+    resolved = resolve_apktool()
+    if isinstance(resolved, dict) or shutil.which("java") is None:
+        pytest.skip("apktool is not installed")
+    work = tmp_path / "work"
+    subprocess.run([*resolved[0], "d", "-f", "-o", str(work), str(GADGET_ARM64_APK)], check=True,
+                   capture_output=True, stdin=subprocess.DEVNULL)
+
+    target = PatcherHandler()._gadget_target_smali(work)
+
+    assert target is not None and target.name == "Main.smali", target
+
+
+def test_inject_gadget_picks_the_abi_the_app_already_runs_as(monkeypatch, tmp_path):
+    from android_re_mcp.handlers import apktoolbin
+    from android_re_mcp.handlers.patcher import PatcherHandler
+
+    asked: list[str] = []
+    monkeypatch.setattr(apktoolbin, "resolve_apktool", lambda tool="apktool": (["java", "-jar", "apktool.jar"], "2"))
+    monkeypatch.setattr(PatcherHandler, "_find_gadget", lambda self, path, abi: asked.append(abi))
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(GADGET_V7A_APK.read_bytes())
+
+    result = PatcherHandler().inject_gadget({"apk_path": str(apk)})
+
+    assert asked == ["armeabi-v7a"], asked  # arm64-v8a would make the app 64-bit and lose its own libraries
+    assert result["status"] == "missing_tool" and "armeabi-v7a" in result["error"]
+
+
+def test_inject_gadget_warns_when_the_abi_argument_is_not_the_apps(tmp_path, monkeypatch):
+    import shutil
+
+    from android_re_mcp.handlers.apktoolbin import resolve_apktool
+    from android_re_mcp.handlers.patcher import PatcherHandler
+
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", _REAL_TOOLS_DIR)
+    if isinstance(resolve_apktool(), dict) or shutil.which("java") is None:
+        pytest.skip("apktool is not installed")
+    if PatcherHandler()._find_gadget("", "arm64-v8a") is None:
+        pytest.skip("no arm64 frida-gadget in the tools folder")
+    apk = tmp_path / "app.apk"
+    apk.write_bytes(GADGET_V7A_APK.read_bytes())
+
+    result = PatcherHandler().inject_gadget({"apk_path": str(apk), "abi": "arm64-v8a"})
+
+    assert result["status"] == "ok", result
+    assert result["output"]["abi"] == "arm64-v8a"
+    assert any("armeabi-v7a" in warning for warning in result["output"]["warnings"]), result["output"]
+
+
+# ── rasp_bypass templates keep the memory they hand to a hooked call ──────
+
+def test_rasp_templates_never_pass_an_unretained_allocation_to_a_call():
+    """`args[0] = Memory.allocUtf8String(...)` leaves the only reference in a temporary Frida may collect."""
+    import re
+
+    from android_re_mcp.handlers import rasp
+
+    bare = re.compile(r"args\[\d+\]\s*=\s*Memory\.alloc")
+    offenders = [(vendor, name) for vendor, per in rasp._BYPASS_SCRIPTS.items()
+                 for name, script in per.items() if bare.search(script)]
+    assert offenders == []

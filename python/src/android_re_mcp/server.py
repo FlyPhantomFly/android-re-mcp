@@ -1923,7 +1923,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string"},
                 "abi": {"type": "string",
                         "enum": ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
-                        "default": "arm64-v8a"},
+                        "description": ("Gadget ABI. Default: the ABI of the APK's own native libraries "
+                                        "(arm64-v8a first), else arm64-v8a")},
                 "gadget_path": {"type": "string",
                                 "description": "Path to frida-gadget .so (optional — auto-detect)"},
                 "gadget_config": {"type": "string",

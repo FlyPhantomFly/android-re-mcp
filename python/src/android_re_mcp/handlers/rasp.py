@@ -125,7 +125,10 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), 
     onEnter: function(args) {
         var path = args[0].readUtf8String();
         if (path && (path.indexOf("frida") !== -1 || path.indexOf("gum-js") !== -1)) {
-            args[0] = Memory.allocUtf8String("/proc/self/cmdline");
+            // keep the allocation on the invocation context: a bare temporary may be collected
+            // while the native call still reads it
+            this.replacementPath = Memory.allocUtf8String("/proc/self/cmdline");
+            args[0] = this.replacementPath;
         }
     }
 });
@@ -178,7 +181,10 @@ Interceptor.attach(fopen, {
     onEnter: function(args) {
         var p = args[0].readUtf8String();
         if (p && (p.indexOf("frida") !== -1 || p.indexOf("27042") !== -1)) {
-            args[0] = Memory.allocUtf8String("/dev/null");
+            // keep the allocation on the invocation context: a bare temporary may be collected
+            // while the native call still reads it
+            this.replacementPath = Memory.allocUtf8String("/dev/null");
+            args[0] = this.replacementPath;
             console.log("[BYPASS] fopen frida path -> /dev/null");
         }
     }
@@ -273,7 +279,10 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), 
     onEnter: function(args) {
         var p = args[0].readUtf8String();
         if (p && p.indexOf("frida") !== -1) {
-            args[0] = Memory.allocUtf8String("/dev/null");
+            // keep the allocation on the invocation context: a bare temporary may be collected
+            // while the native call still reads it
+            this.replacementPath = Memory.allocUtf8String("/dev/null");
+            args[0] = this.replacementPath;
         }
     }
 });

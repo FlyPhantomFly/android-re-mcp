@@ -1,5 +1,26 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- `zip_extract` with `overwrite=true` deleted the existing file when the entry it was replacing did not read (damaged or really encrypted data). Each entry is written to a temporary file beside the target and replaces it only once it has read whole.
+- `apk_decompile` let apktool's `-f` empty an earlier `<apk>_apktool` folder, so a second call lost any smali edited for `apk_rebuild_sign`. The earlier folder is moved aside under a timestamped name, reported in `previous_out_dir`.
+- `smali_patch` raised `NotADirectoryError` when `smali_dir` named a file; it answers `reason=not_a_directory`.
+- `adb_crash_log` said nothing when `dumpsys dropbox` failed (dumpsys reports a missing service on stderr and exits 0); the reason is in `notes.dropbox`.
+- `adb_transport` connect reported "(no output)" when adb could not reach its server, which it reports on stderr only; that text is shown now.
+- `android_google_services` missed keys and URLs in a UTF-16 `resources.arsc` string pool, the format aapt v1 writes; the arsc scan reads UTF-16LE runs too.
+- `find_urls` and the server's other dex string reads saw only the first part of a DEX 041 container; every part is read (container-relative offsets, checked by running both parts of a container on f982678d).
+- `apk_analyze_full` called Flutter, React Native and Unity apps "Native (Java/Kotlin)", because apkid has no rules for them; their engine files (`libflutter.so`, `index.android.bundle`, `global-metadata.dat`, …) decide first.
+- `inject_gadget` did not find a launcher declared on an `<activity-alias>`, and defaulted to an arm64 gadget in a 32-bit-only app, which makes Android run it as 64-bit so its own libraries no longer load. The alias's `targetActivity` is patched, the default ABI is the one the APK's own libraries use, and an explicit `abi` that differs from them comes with a warning.
+- The findings store lost findings when two server processes shared one data folder (two MCP clients): 4 processes adding 25 findings each kept 27 to 51. Writers now hold a lock file beside the store.
+- `rasp_bypass`'s fopen templates handed the hooked call a `Memory.allocUtf8String` temporary nothing kept alive; the allocation is held on the invocation context for the length of the call.
+- `dex_patch` answered `ok` when dexfile-cli 0.8.4 reported `references_to_renamed_classes` (added smali naming a class the same ops renamed); it answers `warning` with that report in `next_step`.
+- `zip_update` counted duplicate entry names with a scan per entry, so one delete on a 20,000-entry zip took 26 s; it counts them in one pass.
+- `vuln_sweep` reported a MASVS control as `partial` when its only check had raised and assessed nothing; it is `not_assessed`.
+- Two `vuln_sweep` findings whose elided titles, or masked secrets, matched shared a fingerprint, and a recorded sweep stored the second as a duplicate of the first. An elided title and a masked secret now carry a short hash of the whole value.
+- A disabled group's property (`adb_ui_dump` `format`, `scrcpy_screenshot` `annotate`) was refused by the closed schema since 1.20.1, where it used to be dropped; it is dropped again, and a misspelled name is still refused.
+- `ui_text`'s `partial_text` count on the plain `input text` route was in plan characters (each space sent as `%s`, CRLF as one ENTER, a dead-key letter as two), so "send only the rest" resent from the wrong place, and the message named ADBKeyboard; it counts the caller's characters and names the route.
+
 ## [1.20.1] - 2026-12-24
 
 ### Changed

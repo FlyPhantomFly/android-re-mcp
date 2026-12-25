@@ -1629,7 +1629,7 @@ def _derive_framework(apkid_output: dict, entries: list[str] | None = None) -> s
         if guess != ["Native (Java/Kotlin)"]:
             return " + ".join(guess)
     if not apkid_output:
-        return "Native (Java/Kotlin)" if entries else None
+        return None  # no engine file and no apkid run: nothing identified it
     raw = _apkid_matches(apkid_output)
     if "flutter" in raw:
         return "Flutter"

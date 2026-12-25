@@ -17,6 +17,8 @@ import re
 import tempfile
 import threading
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -70,6 +72,41 @@ def _store_path(package: str) -> Path:
     if base not in path.parents:
         raise ValueError("package resolves outside the notes folder")
     return path
+
+
+@contextmanager
+def _store_lock(path: Path) -> Iterator[None]:
+    """Hold the store's lock: this process's threads, and every other process sharing the data folder.
+
+    Two servers on one data folder (two MCP clients) used to interleave their read-modify-write, and
+    each write dropped what the other had added since its read: 4 processes adding 25 findings each kept
+    27 to 51 of the 100."""
+    with _LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path.with_name(".findings.lock"), "a+b") as handle:
+            if os.name == "nt":
+                import msvcrt
+
+                handle.seek(0)
+                while True:
+                    try:
+                        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                        break
+                    except OSError:  # LK_LOCK gives up after ten seconds; keep waiting
+                        continue
+                try:
+                    yield
+                finally:
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _read_store(path: Path, package: str) -> dict:
@@ -527,7 +564,7 @@ class FindingsHandler:
         fields = {k: v for k, v in fields.items() if v is not None}
         try:
             path = _store_path(package)
-            with _LOCK:
+            with _store_lock(path):
                 data = _read_store(path, package)
                 candidate = _new_finding(package, fields)
                 existing = next(
@@ -585,7 +622,7 @@ class FindingsHandler:
                 raise ValueError("'severity' must be one of: " + ", ".join(_SEVERITIES))
             if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 1000:
                 raise ValueError("'limit' must be an integer between 1 and 1000")
-            with _LOCK:
+            with _LOCK:  # a read: writes land whole through os.replace
                 data = _read_store(path, package)
             all_findings = data["findings"]
             filtered = [
@@ -631,7 +668,7 @@ class FindingsHandler:
                     "provide at least one field to update: status, severity, confidence, "
                     "description, impact, recommendation, evidence"
                 )
-            with _LOCK:
+            with _store_lock(path):
                 data = _read_store(path, package)
                 target = next((f for f in data["findings"] if f.get("finding_id") == finding_id), None)
                 if target is None:
@@ -668,7 +705,7 @@ class FindingsHandler:
             path = _store_path(package)
             if fmt not in _FORMATS:
                 raise ValueError("'format' must be one of: " + ", ".join(_FORMATS))
-            with _LOCK:
+            with _LOCK:  # a read: writes land whole through os.replace
                 data = _read_store(path, package)
             findings = [
                 f for f in data["findings"]

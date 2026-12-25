@@ -314,10 +314,6 @@ class PatcherHandler:
             "armeabi-v7a": "armeabi-v7a", "arm": "armeabi-v7a",
             "x86_64": "x86_64", "x86": "x86",
         }
-        abi = abi_dirs.get(str(args.get("abi", "arm64-v8a")))
-        if abi is None:
-            return {"status": "error", "tool": "inject_gadget",
-                    "error": ("abi must be one of " + ", ".join(sorted(abi_dirs)))}
         gadget_path_arg = args.get("gadget_path", "")
         gadget_config = args.get("gadget_config", "")
         output_apk = args.get("output_apk", "")
@@ -325,6 +321,24 @@ class PatcherHandler:
         if not apk_path.exists():
             return {"status": "error", "tool": "inject_gadget",
                     "error": f"APK not found: {apk_path}"}
+
+        # The gadget must match the ABI the app already runs as: a lib/arm64-v8a/ gadget in a 32-bit-only
+        # app makes Android run it as 64-bit, and the app's own armeabi-v7a libraries then fail to load.
+        app_abis = self._apk_abis(apk_path)
+        warnings: list[str] = []
+        if args.get("abi") is None:
+            abi = next((a for a in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if a in app_abis), "arm64-v8a")
+            abi_source = "the APK's own native libraries" if app_abis else "default (the APK has no native libraries)"
+        else:
+            abi = abi_dirs.get(str(args.get("abi")))
+            if abi is None:
+                return {"status": "error", "tool": "inject_gadget",
+                        "error": ("abi must be one of " + ", ".join(sorted(abi_dirs)))}
+            abi_source = "the abi argument"
+            if app_abis and abi not in app_abis:
+                warnings.append(f"the APK's native libraries are for {', '.join(sorted(app_abis))}, not {abi}: "
+                                f"with the gadget in lib/{abi}/ Android runs the app as {abi} and its own "
+                                "libraries no longer load")
 
         # 1. Find or verify gadget .so
         if gadget_path_arg and not Path(gadget_path_arg).is_file():
@@ -462,6 +476,9 @@ class PatcherHandler:
             "tool": "inject_gadget",
             "output": {
                 "gadget_so": str(gadget_so),
+                "abi": abi,
+                "abi_source": abi_source,
+                **({"warnings": warnings} if warnings else {}),
                 "work_dir": str(work_dir),
                 "patched_class": patched_class,
                 "unsigned_apk": str(out_apk_unsigned),
@@ -544,13 +561,19 @@ class PatcherHandler:
     def _launcher_target(self, work_dir: Path, root, pkg: str) -> Optional[Path]:
         """The launcher activity's smali, via the MAIN/LAUNCHER intent filter."""
         android = "{http://schemas.android.com/apk/res/android}"
-        for activity in root.iter("activity"):
+        application = root.find("application")
+        components = list(application) if application is not None else []
+        for activity in components:
+            if activity.tag not in ("activity", "activity-alias"):
+                continue
             for filt in activity.iter("intent-filter"):
                 actions = {a.get(f"{android}name") for a in filt.findall("action")}
                 categories = {c.get(f"{android}name") for c in filt.findall("category")}
                 if "android.intent.action.MAIN" in actions and \
                         "android.intent.category.LAUNCHER" in categories:
-                    app_name = activity.get(f"{android}name")
+                    # an <activity-alias> launches its targetActivity, which is the class that runs
+                    app_name = activity.get(f"{android}targetActivity" if activity.tag == "activity-alias"
+                                            else f"{android}name")
                     if not app_name:
                         continue
                     if app_name.startswith("."):
@@ -609,6 +632,19 @@ class PatcherHandler:
             return content[:tail_start] + replaced + load_smali + content[insert_at:]
         # no locals/registers directive: the code needs one register — add it
         return content[:tail_start] + "    .locals 1\n" + load_smali + content[tail_start:]
+
+    @staticmethod
+    def _apk_abis(apk_path: Path) -> set[str]:
+        """The ABIs the APK carries native libraries for (lib/<abi>/*.so)."""
+        from android_re_mcp.handlers.apkscan import open_apk
+
+        try:
+            with open_apk(apk_path) as zf:
+                names = zf.namelist()
+        except Exception:  # noqa: BLE001 - apktool reports an unreadable APK itself
+            return set()
+        return {parts[1] for parts in (name.split("/") for name in names)
+                if len(parts) == 3 and parts[0] == "lib" and parts[2].endswith(".so")}
 
     def _inject_loadlibrary(self, work_dir: Path) -> Optional[str]:
         """Returns the patched smali path, or None when no target resolves."""
