@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.20.2] - 2026-12-24
 
 ### Fixed
 - `zip_extract` with `overwrite=true` deleted the existing file when the entry it was replacing did not read (damaged or really encrypted data). Each entry is written to a temporary file beside the target and replaces it only once it has read whole.
