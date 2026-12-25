@@ -11,6 +11,7 @@ a coverage matrix, and explicitly labelled leads (never exploitability claims).
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 import zipfile
@@ -48,11 +49,20 @@ _NATIVE_ABI_PREFERENCE = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
 _TITLE_LIMIT = 300
 
 
+def _value_tag(value: str) -> str:
+    """A short hash of *value*: a finding's title is its identity, so a cut or masked value keeps one."""
+    return hashlib.sha256(value.encode("utf-8", "surrogatepass")).hexdigest()[:8]
+
+
 def _elide(value: str, limit: int) -> str:
-    """Shorten *value* to *limit* characters, marking where it was cut."""
+    """Shorten *value* to *limit* characters, marking where it was cut and tagging the whole value.
+
+    Without the tag two long URLs that differ only past the cut shared a title, hence a fingerprint,
+    and a recorded sweep stored the second as a duplicate of the first."""
     if len(value) <= limit:
         return value
-    return value[: limit - 1].rstrip() + "…"
+    tag = " #" + _value_tag(value)
+    return value[: limit - 1 - len(tag)].rstrip() + "…" + tag
 
 _CHECK_SPECS: list[dict] = [
     {
@@ -540,9 +550,10 @@ def _manifest_extras(apk_path: str) -> dict:
 # ---------------------------------------------------------------------------
 
 def _mask(value: str) -> str:
+    """The value's first four and last two characters, plus a short hash so two secrets never share a mask."""
     if len(value) <= 8:
-        return "***"
-    return value[:4] + "..." + value[-2:]
+        return "*** #" + _value_tag(value)
+    return value[:4] + "..." + value[-2:] + " #" + _value_tag(value)
 
 
 def _risk_to_severity(risk: object) -> str:
@@ -1585,7 +1596,8 @@ class SweepHandler:
             ]
             if all(state == "checked" for state in states):
                 state = "checked"
-            elif all(state == "not_assessed" for state in states):
+            elif all(state in ("not_assessed", "error") for state in states):
+                # a check that raised assessed nothing either; only a checked or partial one makes it partial
                 state = "not_assessed"
             else:
                 state = "partial"

@@ -191,3 +191,126 @@ def test_analyze_full_framework_of_a_plain_app_is_still_native(tmp_path):
 
     assert _derive_framework(_APKID_FLUTTER_DEMO, _apk_entry_names(str(apk))) == "Native (Java/Kotlin)"
     assert _derive_framework({}, []) is None
+
+
+# ── code review of 1.20.1: zip_update's duplicate scan was quadratic ──────
+
+def test_zip_update_on_a_20000_entry_zip_does_not_take_quadratic_time(tmp_path):
+    import time
+
+    big = tmp_path / "big.zip"
+    with zipfile.ZipFile(big, "w") as zf:
+        for i in range(20000):
+            zf.writestr(f"assets/f{i}.txt", b"x")
+    start = time.monotonic()
+    result = ApkOpsHandler().zip_update({"zip_path": str(big), "output_apk": str(tmp_path / "out.zip"),
+                                         "ops": [{"op": "delete", "entry_path": "assets/f1.txt"}]})
+    elapsed = time.monotonic() - start
+    assert result["status"] == "ok" and result["output"]["results"] == [
+        {"op": "delete", "entry": "assets/f1.txt", "ok": True}], result
+    assert elapsed < 10, f"{elapsed:.1f} s (26 s with the per-entry rescan)"
+
+
+# ── code review of 1.20.1: a control whose only check raised is not "partial" ──
+
+def test_vuln_sweep_a_control_whose_only_check_raised_is_not_assessed(monkeypatch):
+    from android_re_mcp.handlers import sweep as sweep_mod
+
+    def boom(_self, _ctx):
+        raise ValueError("boom")
+
+    monkeypatch.setattr(sweep_mod.SweepHandler, "_eval_manifest_debuggable", boom)  # MASVS-RESILIENCE-4's only check
+    apk = Path(__file__).parent / "fixtures" / "exported_components.apk"
+
+    out = sweep_mod.SweepHandler().vuln_sweep({"apk_path": str(apk)})["output"]
+
+    assert out["checks"]["manifest_debuggable"]["state"] == "error"
+    assert out["coverage"]["MASVS-RESILIENCE-4"]["state"] == "not_assessed", out["coverage"]["MASVS-RESILIENCE-4"]
+
+
+# ── two findings must not share a title: elided titles and masked secrets ──
+
+def test_two_long_urls_that_differ_past_the_cut_stay_two_findings():
+    from android_re_mcp.handlers import sweep as sweep_mod
+
+    handler = sweep_mod.SweepHandler()
+    ctx = {"package": "com.example", "apk_path": "/tmp/x.apk", "sha256": "0" * 64}
+    base = "http://example.com/" + "a" * 400
+    first, second = (handler._finding(ctx, title=f"Cleartext URL {base}?q={q}", masvs=["MASVS-NETWORK-1"])
+                     for q in (1, 2))
+
+    assert len(first["title"]) <= 300 and len(second["title"]) <= 300
+    assert first["fingerprint"] != second["fingerprint"]
+
+
+def test_two_secrets_with_the_same_ends_get_different_masks():
+    from android_re_mcp.handlers.sweep import _mask
+
+    one, two = "AIzaSyB1111111111111111111111111111111ab", "AIzaSyB2222222222222222222222222222222ab"
+    assert _mask(one) != _mask(two)
+    assert "1111" not in _mask(one) and _mask(one).startswith("AIza...ab")
+    assert _mask("short1") != _mask("short2") and "short" not in _mask("short1")
+
+
+# ── code review of 1.20.1: a group's property while the group is off is dropped, not refused ──
+
+def test_a_disabled_groups_property_is_still_dropped_not_refused():
+    from android_re_mcp import guard
+    from android_re_mcp import server as server_mod
+
+    assert "device-extra" not in guard.enabled_groups()
+    assert server_mod._schema_problem("adb_ui_dump", {"format": "json"}) is None
+    assert server_mod._schema_problem("scrcpy_screenshot", {"annotate": True}) is None
+    # a misspelled name is still refused
+    assert server_mod._schema_problem("adb_ui_dump", {"formatt": "json"}) is not None
+
+
+# ── code review of 1.20.1: ui_text's partial count is in the caller's characters ──
+
+def _failing_on_call(n):
+    calls: list[tuple] = []
+
+    def fake_input(*tokens, serial=None, tool=""):
+        calls.append(tokens)
+        if len(calls) < n:
+            return {"status": "ok", "tool": tool, "output": {}}
+        return {"status": "error", "tool": tool, "error": "boom", "reason": "adb_input_failed"}
+    return fake_input
+
+
+@pytest.mark.parametrize(("text", "fail_on", "typed"), [
+    ("a b c\nd e", 2, 5),   # 'a%sb%sc' typed, then ENTER fails: five of the caller's characters, not seven
+    ("ab\r\ncd", 3, 4),     # 'ab', ENTER for CRLF, then 'cd' fails: a, b and the CRLF pair
+    ("éa\nb", 2, 2),        # dead-key 'é' is mark + base in the plan, one character to the caller
+])
+def test_ui_text_partial_count_is_in_the_callers_characters(monkeypatch, text, fail_on, typed):
+    from android_re_mcp.handlers import device as device_mod
+
+    handler = device_mod.DeviceHandler()
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    handler._input = _failing_on_call(fail_on)
+
+    result = handler.ui_text({"text": text})
+
+    assert result["reason"] == "partial_text", result
+    assert result["output"]["typed_chars"] == typed, result
+    assert "ADBKeyboard" not in result["error"] and "input text typed" in result["error"]
+
+
+def test_ui_text_async_partial_count_is_in_the_callers_characters(monkeypatch):
+    import asyncio
+
+    from android_re_mcp.handlers import device as device_mod
+
+    handler = device_mod.DeviceHandler()
+    monkeypatch.setattr(device_mod, "_check_adb", lambda: True)
+    sync_fake = _failing_on_call(2)
+
+    async def fake_input(*tokens, serial=None, tool=""):
+        return sync_fake(*tokens, serial=serial, tool=tool)
+
+    handler._input_unlocked_async = fake_input
+    result = asyncio.run(handler.ui_text_async({"text": "a b c\nd e"}))
+
+    assert result["reason"] == "partial_text", result
+    assert result["output"]["typed_chars"] == 5

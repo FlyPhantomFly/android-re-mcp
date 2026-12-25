@@ -566,6 +566,10 @@ class DexHandler:
                 # dexfile-cli 0.8.3+: a deletion may be meant (dead code), but code that reaches it fails
                 broken.append("still refers to classes the ops deleted (references_to_deleted_classes), "
                               "which fails at run time unless that code is never reached")
+            if payload.get("references_to_renamed_classes"):
+                # dexfile-cli 0.8.4+: smali an op added still names a class another op renamed
+                broken.append("has added code naming a class the ops renamed (references_to_renamed_classes); "
+                              "write the new name in the smali")
             if broken:
                 result["status"] = "warning"
                 payload["next_step"] = f"the result {' and '.join(broken)}; fix the ops before using it"

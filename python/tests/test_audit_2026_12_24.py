@@ -8,6 +8,7 @@ bytes — see fixtures/audit_fixtures_PROVENANCE.md.
 from __future__ import annotations
 
 import json
+import re
 import queue
 import zipfile
 from pathlib import Path
@@ -46,7 +47,8 @@ def test_f01_a_title_longer_than_the_store_limit_is_elided_not_raised():
     )
 
     assert len(finding["title"]) <= 300
-    assert finding["title"].endswith("…")
+    # the cut is marked, and a hash of the whole value follows it (the title is the finding's identity)
+    assert re.search(r"… #[0-9a-f]{8}$", finding["title"]), finding["title"]
     # The full value is still recoverable: only the label was shortened.
     assert long_url in finding["description"]
 

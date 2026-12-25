@@ -157,6 +157,24 @@ def test_references_to_deleted_classes_are_a_warning(jar, dex_file):
                for key in ("new_unresolved_references", "references_to_deleted_classes"))
 
 
+
+# what dexfile-cli 0.8.4 prints for ops that rename p.A to p.B and add p.C whose smali still calls p.A.m()
+_RENAMED = {"severity": "warning", "classes": [{"referenced": "p.A", "renamed_to": "p.B"}],
+            "message": "smali text this patch added still names a class the same ops file renamed, and the output "
+                       "does not define that name — the inserted code is not rewritten by the rename, so it fails at "
+                       "run time unless it is never reached; write the new name in the smali"}
+
+
+def test_references_to_renamed_classes_are_a_warning(jar, dex_file):
+    ops = [{"op": "rename", "target": "class", "class": "p.A", "new_name": "p.B"},
+           {"op": "add-class", "smali": ".class public Lp/C;\n.super Ljava/lang/Object;\n"}]
+    jar("0.8.4", {"ops": [{"op": "rename", "matched": 1}, {"op": "add-class", "matched": 1}],
+                  "references_to_renamed_classes": _RENAMED})
+    result = DexHandler().dex_patch({"dex_path": dex_file, "ops": ops})
+    assert result["status"] == "warning"
+    assert "references_to_renamed_classes" in result["result"]["next_step"]
+    assert result["result"]["references_to_renamed_classes"] == _RENAMED
+
 def test_a_dry_run_leaves_no_backup(jar, dex_file, tmp_path):
     calls = jar("0.8.0", {"ops": [{"op": "delete-class", "matched": 1}]})
     out = DexHandler().dex_patch({"dex_path": dex_file, "dry_run": True, "ops": [{"op": "delete-class", "class": "p.A"}]})

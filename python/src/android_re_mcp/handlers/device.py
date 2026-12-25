@@ -726,6 +726,29 @@ def _dead_key_rewrite(text: str) -> "str | None":
     return "".join(out)
 
 
+def _source_chars_typed(text: str, plan_typed: int, dead_keys: bool) -> int:
+    """How many characters of the caller's *text* the first *plan_typed* plan characters typed in full.
+
+    The plain ``input text`` route types a plan, not the text: CRLF becomes one ENTER and a dead-key
+    letter becomes mark + base. A partial failure must count in the caller's characters, or "send only
+    the rest" resends from the wrong place."""
+    done = 0
+    index = 0
+    while index < len(text):
+        ch = text[index]
+        width = 1
+        step = 1
+        if ch == "\r" and text[index + 1:index + 2] == "\n":
+            step = 2  # CRLF: two characters, one ENTER
+        elif dead_keys and ord(ch) >= 128:
+            width = len(uitree.compose_dead_key(ch) or ch)
+        if done + width > plan_typed:
+            break
+        done += width
+        index += step
+    return index
+
+
 # adb_ui_dump lists at most this many elements per window in its report.
 _UI_DUMP_REPORT_CAP = 150
 # Elements per page of a paged or JSON dump (device-extra group).
@@ -4546,14 +4569,15 @@ class DeviceHandler:
                 "--es", "msg", _sh_quote(text))
 
     @staticmethod
-    def _partial_text_error(text: str, typed: int, failure: str, warnings: list[str]) -> dict:
-        """ADBKeyboard stopped part-way. Another route would type the start twice."""
+    def _partial_text_error(text: str, typed: int, failure: str, warnings: list[str],
+                            route: str = "ADBKeyboard") -> dict:
+        """Typing stopped part-way. Another route would type the start twice."""
         output = {"typed_chars": typed, "total_chars": len(text)}
         if warnings:
             output["warning"] = " ".join(warnings)
         return _ui_error(
             "ui_text",
-            f"ADBKeyboard typed about {typed} of {len(text)} characters, then failed: {failure}. "
+            f"{route} typed about {typed} of {len(text)} characters, then failed: {failure}. "
             "Check the field with a fresh dump, then send only the rest (reason=partial_text)",
             reason="partial_text", output=output)
 
@@ -5204,7 +5228,8 @@ class DeviceHandler:
                         # reports this and the plain path did not).
                         if typed:
                             return self._partial_text_error(
-                                text, typed, result.get("error") or "keyevent failed", [])
+                                text, _source_chars_typed(text, typed, dead_key_text is not None),
+                                result.get("error") or "keyevent failed", [], route="input text")
                         return result
                     typed += 1
                     continue
@@ -5214,10 +5239,11 @@ class DeviceHandler:
                     if result.get("status") != "ok":
                         if typed:
                             return self._partial_text_error(
-                                text, typed, result.get("error") or "input text failed", [])
+                                text, _source_chars_typed(text, typed, dead_key_text is not None),
+                                result.get("error") or "input text failed", [], route="input text")
                         return result
                     calls += 1
-                    typed += len(payload)
+                    typed += len(payload.replace("%s", " "))  # plan characters: each %s is one space
         output = {"text": text, "serial": serial or "(auto)", "calls": calls}
         if clear_requested:
             output["cleared"] = True
@@ -5293,7 +5319,8 @@ class DeviceHandler:
                     if result.get("status") != "ok":
                         if typed:
                             return self._partial_text_error(
-                                text, typed, result.get("error") or "keyevent failed", [])
+                                text, _source_chars_typed(text, typed, dead_key_text is not None),
+                                result.get("error") or "keyevent failed", [], route="input text")
                         return result
                     typed += 1
                     continue
@@ -5304,10 +5331,11 @@ class DeviceHandler:
                     if result.get("status") != "ok":
                         if typed:
                             return self._partial_text_error(
-                                text, typed, result.get("error") or "input text failed", [])
+                                text, _source_chars_typed(text, typed, dead_key_text is not None),
+                                result.get("error") or "input text failed", [], route="input text")
                         return result
                     calls += 1
-                    typed += len(payload)
+                    typed += len(payload.replace("%s", " "))  # plan characters: each %s is one space
         output = {"text": text, "serial": serial or "(auto)", "calls": calls}
         if clear_requested:
             output["cleared"] = True

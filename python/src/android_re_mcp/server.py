@@ -4617,8 +4617,14 @@ def _schema_problem(name: str, arguments: dict) -> str | None:
     schema = next((s for s in TOOL_SCHEMAS if s["name"] == name), None)
     if schema is None or name in guard.disabled_tools():
         return None
+    enabled = guard.enabled_groups()
+    spec = guard.GROUP_PROPERTIES.get(name)
+    if spec is not None and spec[0] not in enabled and isinstance(arguments, dict):
+        # a group's own properties while the group is off are dropped by the guard, as they always were;
+        # the closed schema must not refuse the call before it gets there
+        arguments = {key: value for key, value in arguments.items() if key not in spec[1]}
     try:
-        jsonschema.validate(arguments, _listed_schema(schema, guard.enabled_groups())["inputSchema"])
+        jsonschema.validate(arguments, _listed_schema(schema, enabled)["inputSchema"])
     except jsonschema.ValidationError as exc:
         return exc.message
     return None

@@ -29,6 +29,7 @@ import time
 import zipfile
 import zlib
 import xml.etree.ElementTree as ET
+from collections import Counter
 from pathlib import Path
 
 from android_re_mcp.handlers.caps import cap_items
@@ -579,10 +580,8 @@ class ApkOpsHandler:
             # then holds one where the input held several. Duplicate names are
             # a known packer trick, so say what was dropped rather than losing
             # it silently.
-            collapsed_duplicates = sorted({
-                info.filename for info in all_infos
-                if sum(1 for other in all_infos if other.filename == info.filename) > 1
-            })
+            name_counts = Counter(info.filename for info in all_infos)  # one pass: an APK may hold 30,000 entries
+            collapsed_duplicates = sorted(name for name, count in name_counts.items() if count > 1)
             # Bytes are held in memory only for entries an op reads or rewrites;
             # untouched entries stream from src to the output at write time (R5-1).
             # final[name] is the op's bytes (None = untouched/renamed, still in src);
