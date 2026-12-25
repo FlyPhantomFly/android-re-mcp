@@ -140,11 +140,22 @@ This server runs commands on your phone and your computer, so treat its tools wi
 
 ## Companion servers
 
-Debuggers, emulators and full decompilers stay in their own MCP servers, so you only pay for the ones a session needs: `edbg`, `unidbg`, `renef`, `hermes-mcp`, `jadx`, `zword`, `rdx`, `rea`, `ghidra-mcp`, `ida-mcp` and `smali-lsp`. [MCP server suite](TOOLS.md#mcp-server-suite) has links and what each one adds.
+Debuggers, emulators and full decompilers stay in their own MCP servers, so you only pay for the ones a session needs: [`edbg`](https://github.com/FlyPhantomFly/android-edbg-mcp), [`unidbg`](https://github.com/FlyPhantomFly/android-unidbg-mcp), [`renef`](https://github.com/FlyPhantomFly/android-renef-mcp), [`hermes-mcp`](https://github.com/SymbioticSec/hermes-decomp), [`jadx`](https://github.com/FlyPhantomFly/android-jadx-mcp), [`zword`](https://github.com/sai2fast/zword), [`rdx`](https://github.com/Ch0pin/rdx), [`rea`](https://github.com/morluto/rea), [`ghidra-mcp`](https://github.com/clearbluejar/pyghidra-mcp), [`ida-mcp`](https://github.com/HexRaysSA/ida-mcp) and [`smali-lsp`](https://github.com/surendrajat/smali-lsp). [MCP server suite](TOOLS.md#mcp-server-suite) has what each one adds.
 
 ## Working on it
 
 The Python server lives in [`python/`](python) with its own README, config and tests. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to add a tool or a detection pattern, [SECURITY.md](SECURITY.md) is for reporting vulnerabilities, and [CHANGELOG.md](CHANGELOG.md) lists what changed.
+
+## Community
+
+<p align="center">
+  <a href="https://t.me/+WeB9czfzI54zNWY5">
+    <img src="https://img.shields.io/badge/Telegram-Reverse%20Engineering%20Discussion-2CA5E0?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: Reverse Engineering Discussion" />
+  </a><br />
+  <a href="https://t.me/Fly_Phantom_Fly">
+    <img src="https://img.shields.io/badge/Telegram-%40Fly__Phantom__Fly-26A5E4?style=for-the-badge&logo=telegram&logoColor=white" alt="Telegram: @Fly_Phantom_Fly" />
+  </a>
+</p>
 
 ## License
 
