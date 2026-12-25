@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.20.1] - 2026-12-24
 
 ### Changed
 - Pinned dexfile-cli 0.8.4 (`188a3102…`, was 0.8.3), with the fifteen fixes from a review of that jar. The ones that change what this server's tools answer: an APK whose entries carry the "encrypted" flag is read instead of refused, so `dex_extract`, `dex_strings` and the rest work on it without the server's own workaround; one badly named entry no longer fails a whole `dex_extract`, and is reported in `skipped` with `cannot_write`; one bad string offset no longer fails `dex_strings`, `dex_xrefs` and `dex_patch` for a whole APK, and names the entry in `skipped`; `dex_info`, `dex_convert` and `dex_split` refuse an APK and name `extract` instead of silently answering about whichever dex came first; `dex_extract` on a vdex writes each dex it holds, cut to its own size, instead of one copy of the input; `dex_xrefs` lists `.catch` handlers; and `dex_patch` reports `references_to_renamed_classes` when smali it added still names a class the same ops renamed. Run `android-re-mcp --setup` to update the jar.
@@ -24,6 +24,11 @@
 
 ### Changed
 - `dart_snapshot_info` no longer claims to identify AOT/JIT/AppJIT — it reports the snapshot magic, where it sits and the `_kDart*` sections, and does not separate AOT from JIT. `flutter_version` dropped `snapshot_hash`, which was always `null`, and no longer points at `dart_snapshot_info` for a hash that tool does not produce.
+
+### Verification
+- 2026-12-24: suite 2591 passed + 5 skipped on Python 3.13 with every extra and the published dexfile-cli 0.8.4 jar; ruff, schema (152, 0 drift) and docs-sync clean. GitHub CI ran Python 3.11, Python 3.13 and the jar-gated job green on the audit branch.
+- The 36 new cases in `test_audit_2026_12_24.py` cover all seventeen findings; **30 of them fail when the source fixes are stashed**, the other 6 pin unchanged behaviour. The manifest and native fixtures are real aapt2 2.20-13193326 and NDK 29.0.14206865 build artifacts, with sources, a rebuild script and recorded sha256s.
+- dexfile-cli 0.8.4 was verified as published, not only as built: `install_tool dexfile-cli` downloaded the release asset and checked it against the pinned sha256 (`188a3102…`), the jar reports `version=0.8.4`, and the suite above ran on it. A clean rebuild of the tag reproduces that hash byte for byte.
 
 ## [1.20.0] - 2026-12-24
 
