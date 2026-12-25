@@ -1,0 +1,4 @@
+<resources>
+    <string name="google_api_key">AIzaSyA00000000000000000000000000000000</string>
+    <string name="firebase_database_url">https://utf16-pool-demo.firebaseio.com</string>
+</resources>

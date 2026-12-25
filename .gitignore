@@ -21,6 +21,8 @@ node_modules/
 !python/tests/fixtures/exported_components.apk
 !python/tests/fixtures/exported_components_base.apk
 !python/tests/fixtures/libvariant_pcs.so
+# ...and the fixtures for the audit's unreproduced candidates (tests/fixtures/build_candidates_fixtures.sh)
+!python/tests/fixtures/utf16pool.apk
 
 # apktool / decompiled output folders
 *_decompiled/

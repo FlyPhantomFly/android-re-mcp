@@ -224,6 +224,14 @@ def _printable_strings(data: bytes, min_len: int = 8) -> str:
     return "\n".join(m.group(0).decode("ascii", "ignore") for m in rx.finditer(data))
 
 
+def _printable_strings_utf16le(data: bytes, min_len: int = 8) -> str:
+    """The printable-ASCII runs of *data* stored as UTF-16LE (what ``strings -a -el -n 8`` yields).
+
+    A resources.arsc string pool is UTF-16 unless its UTF-8 flag is set (aapt v1 wrote UTF-16)."""
+    rx = re.compile(rb"(?:[\x20-\x7e]\x00){%d,}" % min_len)
+    return "\n".join(m.group(0).decode("utf-16-le", "ignore") for m in rx.finditer(data))
+
+
 def scan_text(
     text: str,
     patterns: list[tuple[str, re.Pattern[str], str]],

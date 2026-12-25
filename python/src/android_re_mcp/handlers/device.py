@@ -1574,9 +1574,11 @@ class DeviceHandler:
                     "connected": True, "raw": (proc.stdout or "").strip(),
                 },
             }
+        # adb prints its own refusals on stdout, but a server it cannot reach only on stderr (exit 1)
+        detail = (proc.stdout or "").strip() or (proc.stderr or "").strip() or f"(no output, exited {proc.returncode})"
         return _ui_error(
             "adb_transport",
-            f"adb connect {normalized} failed: {(proc.stdout or '').strip() or '(no output)'} "
+            f"adb connect {normalized} failed: {detail} "
             "(reason=adb_connect_failed)",
             reason="adb_connect_failed",
         )

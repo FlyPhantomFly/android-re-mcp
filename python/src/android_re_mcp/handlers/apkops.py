@@ -75,6 +75,16 @@ _XREF_MATCH_CAP = 500  # resource_xref's match-walk cap, reported honestly
 logger = logging.getLogger(__name__)
 
 
+def _read_umask() -> int:
+    """The process umask, read once at import (os.umask can only be read by setting it)."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return mask
+
+
+_UMASK = _read_umask()
+
+
 class ApkOpsHandler:
     """Stateless APK/zip/resource operations (asyncio.to_thread pool)."""
 
@@ -492,20 +502,28 @@ class ApkOpsHandler:
                         continue
                     if info.flag_bits & 0x1:
                         result["encryption_flag"] = True
-                    writing = False
+                    partial: Path | None = None
                     try:
                         target.parent.mkdir(parents=True, exist_ok=True)
-                        # stream: the entry is never held in memory
-                        with z.open(info) as src, open(target, "wb") as fh:
-                            writing = True
-                            shutil.copyfileobj(src, fh)
+                        # stream: the entry is never held in memory. It goes to a temporary file beside the
+                        # target and replaces it only once it has read whole, so overwrite=true never loses
+                        # the existing file to an entry that turns out not to read.
+                        with z.open(info) as src:
+                            fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".part",
+                                                            dir=target.parent)
+                            partial = Path(tmp_name)
+                            with os.fdopen(fd, "wb") as fh:
+                                shutil.copyfileobj(src, fh)
+                        os.chmod(partial, 0o666 & ~_UMASK)  # mkstemp makes it 0600; a plain open() would not
+                        os.replace(partial, target)
+                        partial = None
                         result.update({"ok": True, "path": str(target),
                                        "bytes": info.file_size})
                     except (OSError, RuntimeError, zipfile.BadZipFile, zlib.error, EOFError) as exc:
                         # (RuntimeError covers NotImplementedError: an unsupported compression method)
                         # one bad entry never aborts the batch or hides prior writes
-                        if writing:
-                            target.unlink(missing_ok=True)  # no half-written file left behind
+                        if partial is not None:
+                            partial.unlink(missing_ok=True)  # no half-written file left behind
                         message = str(exc)
                         if info.flag_bits & 0x1:
                             message += " (the entry carries the encryption flag and its data does not read as plain: really encrypted, or damaged)"

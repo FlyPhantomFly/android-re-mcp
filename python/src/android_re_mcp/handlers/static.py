@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re as _re
 import subprocess
 import time
@@ -103,6 +104,21 @@ class StaticHandler:
         mode = args.get("mode", "full")
         out_dir = str(Path(apk_path).with_suffix("")) + "_apktool"
 
+        # apktool's -f empties the folder first. It may hold smali the analyst edited for
+        # apk_rebuild_sign, so an existing one is moved aside, never deleted.
+        previous = None
+        if os.path.lexists(out_dir):
+            previous = f"{out_dir}.{time.strftime('%Y%m%d-%H%M%S')}"
+            n = 1
+            while os.path.lexists(previous):
+                previous = f"{out_dir}.{time.strftime('%Y%m%d-%H%M%S')}.{n}"
+                n += 1
+            try:
+                os.replace(out_dir, previous)
+            except OSError as exc:
+                return {"status": "error", "tool": "apktool", "reason": "output_in_use",
+                        "error": f"{out_dir} exists and could not be moved aside ({exc}); nothing was decompiled"}
+
         cmd = [*prefix, "d", apk_path, "-o", out_dir, "-f"]
         if mode == "resources_only":
             cmd += ["--no-src"]
@@ -118,22 +134,30 @@ class StaticHandler:
                        stdin=subprocess.DEVNULL,
             )
             if proc.returncode == 0:
+                output = {"out_dir": out_dir, "mode": mode}
+                if previous:
+                    output["previous_out_dir"] = previous
+                    output["note"] = f"the earlier {Path(out_dir).name} was moved to {previous}, not deleted"
                 return {
                     "status": "ok",
                     "tool": "apktool",
-                    "output": {"out_dir": out_dir, "mode": mode},
+                    "output": output,
                     "raw": proc.stdout,
                 }
             error = jvm_text(proc.stderr) or proc.stdout
             result = {"status": "error", "tool": "apktool", "error": error, "raw": proc.stdout}
+            if previous:
+                result["previous_out_dir"] = previous
             hint = zip_flag_hint(error)
             if hint:
                 result["hint"] = hint
             return result
         except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": "apktool", "error": "Timeout after 300s"}
+            return {"status": "error", "tool": "apktool", "error": "Timeout after 300s",
+                    **({"previous_out_dir": previous} if previous else {})}
         except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": "apktool", "error": str(exc)}
+            return {"status": "error", "tool": "apktool", "error": str(exc),
+                    **({"previous_out_dir": previous} if previous else {})}
 
     # ── apk_decompile_java ─────────────────────────────────────────────────
 
@@ -447,7 +471,7 @@ class StaticHandler:
 
         apkid_out = stage_outputs.get("apkid", {})
         analysis: dict = {
-            "framework": _derive_framework(apkid_out),
+            "framework": _derive_framework(apkid_out, _apk_entry_names(apk_path)),
             "protection_tier": _derive_protection_tier(apkid_out, manifest_result),
             "top_findings": _top_findings(stage_outputs),
             "apkid": stage_outputs["apkid"],
@@ -1061,7 +1085,7 @@ def _mutf8(raw: bytes) -> str:
 
 
 def _dex_strings(data: bytes) -> list[str]:
-    """Every string in one DEX string table (class/method names and constants).
+    """Every string in a DEX string table, or in every part of a 041 container (class/method names and constants).
 
     A malformed header yields an empty list, never an exception: one bad dex in a
     multi-dex APK must not lose the other dexes (or the asset scan). Strings are
@@ -1069,8 +1093,25 @@ def _dex_strings(data: bytes) -> list[str]:
     """
     if len(data) < 0x70 or data[:4] != b"dex\n":
         return []
-    size = int.from_bytes(data[0x38:0x3C], "little")
-    offset = int.from_bytes(data[0x3C:0x40], "little")
+    if data[4:8] != b"041\x00":
+        return _dex_part_strings(data, 0)
+    # A DEX 041 container holds several dexes back to back, each header's file_size reaching the next one;
+    # their offsets count from the start of the container (checked on ART: f982678d ran both parts of one).
+    out: list[str] = []
+    header = 0
+    while header + 0x70 <= len(data) and data[header:header + 4] == b"dex\n":
+        out += _dex_part_strings(data, header)
+        part_size = int.from_bytes(data[header + 0x20:header + 0x24], "little")
+        if part_size < 0x70:
+            break
+        header += part_size
+    return out
+
+
+def _dex_part_strings(data: bytes, header: int) -> list[str]:
+    """The string table named by the dex header at *header*; its offsets count from the start of *data*."""
+    size = int.from_bytes(data[header + 0x38:header + 0x3C], "little")
+    offset = int.from_bytes(data[header + 0x3C:header + 0x40], "little")
     if size > 5_000_000 or offset < 0x70 or offset + 4 * size > len(data):
         return []
     out: list[str] = []
@@ -1565,10 +1606,30 @@ def _apkid_matches(apkid_output: dict) -> str:
     return str([entry.get("matches") for entry in files or [] if isinstance(entry, dict)]).lower()
 
 
-def _derive_framework(apkid_output: dict) -> str | None:
-    """Best-effort framework identification from apkid output; None when apkid gave none."""
+def _apk_entry_names(apk_path: str) -> list[str]:
+    """The APK's entry names, or none when it does not open as a zip."""
+    try:
+        with open_apk(apk_path) as zf:
+            return zf.namelist()
+    except Exception:  # noqa: BLE001 - the framework guess is best effort; the stages report a bad APK
+        return []
+
+
+def _derive_framework(apkid_output: dict, entries: list[str] | None = None) -> str | None:
+    """Best-effort framework identification; None when neither the APK's files nor apkid said anything.
+
+    apkid has no rules for Flutter, React Native or Unity apps (it reported "dexguard"/"r8" for the
+    FreeRASP Flutter and React Native demos and a Unity il2cpp game), so the engine files in the APK
+    (libflutter.so, index.android.bundle, global-metadata.dat, ...) decide first.
+    """
+    from android_re_mcp.handlers.framework_strings import _framework_guess
+
+    if entries:
+        guess = _framework_guess(entries)
+        if guess != ["Native (Java/Kotlin)"]:
+            return " + ".join(guess)
     if not apkid_output:
-        return None
+        return "Native (Java/Kotlin)" if entries else None
     raw = _apkid_matches(apkid_output)
     if "flutter" in raw:
         return "Flutter"

@@ -512,3 +512,18 @@ def test_find_adb_missing_returns_none(monkeypatch, tmp_path):
     )
     path, source = adb_resolution()
     assert path is None and source == "missing"
+
+
+def test_transport_connect_failure_shows_what_adb_printed_on_stderr(monkeypatch, tmp_path):
+    """A server adb cannot reach is reported on stderr only, exit 1 (this host's adb 37.0.3, server on tcp:1)."""
+    bin_dir = tmp_path / "bin-stderr"
+    bin_dir.mkdir()
+    adb = bin_dir / "adb"
+    adb.write_text("#!/bin/sh\necho '* cannot start server on remote host' >&2\n"
+                   "echo \"error: cannot connect to daemon at tcp:127.0.0.1:1: failed to connect to '127.0.0.1:1': "
+                   "Connection refused\" >&2\nexit 1\n")
+    adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    result = device_mod.DeviceHandler().adb_transport({"action": "connect", "address": "10.0.0.9:5555"})
+    assert result["status"] == "error" and result["reason"] == "adb_connect_failed"
+    assert "cannot connect to daemon" in result["error"] and "(no output)" not in result["error"]

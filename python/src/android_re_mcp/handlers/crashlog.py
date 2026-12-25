@@ -280,6 +280,10 @@ class CrashLogHandler:
         if "dropbox" in wanted:
             for tag in (*_DROPBOX_JAVA_TAGS, *_DROPBOX_NATIVE_TAGS):
                 proc = _adb("shell", "dumpsys", "dropbox", "--print", tag, serial=serial, timeout=60)
+                # dumpsys reports a missing or refused service on stderr and still exits 0
+                problem = (proc.stderr or "").strip()
+                if (proc.returncode != 0 or problem) and "dropbox" not in notes:
+                    notes["dropbox"] = problem[:200] or f"dumpsys dropbox exited {proc.returncode}"
                 crashes += parse_dropbox(proc.stdout or "")
         if "tombstones" in wanted:
             crashes += self._tombstones(serial, package, limit, notes)

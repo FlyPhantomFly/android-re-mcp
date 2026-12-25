@@ -82,9 +82,12 @@ class PatcherHandler:
         use_regex = bool(args.get("use_regex", False))
         method_name = args.get("method_name", "")
 
-        if not smali_dir.exists():
+        if not args.get("smali_dir") or not smali_dir.exists():
             return {"status": "error", "tool": "smali_patch",
                     "error": f"smali_dir '{smali_dir}' not found"}
+        if not smali_dir.is_dir():
+            return {"status": "error", "tool": "smali_patch", "reason": "not_a_directory",
+                    "error": f"smali_dir '{smali_dir}' is a file; give the apktool output directory"}
         if not class_name or not search:
             return {"status": "error", "tool": "smali_patch",
                     "error": "Provide class_name and search pattern"}

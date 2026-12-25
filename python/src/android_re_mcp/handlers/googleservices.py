@@ -34,6 +34,7 @@ from android_re_mcp.handlers.apkscan import (
     _env_max_mb,
     _open_zip,
     _printable_strings,
+    _printable_strings_utf16le,
     read_entry_ex,
     skip_reason_text,
 )
@@ -236,8 +237,9 @@ class GoogleServicesHandler:
                 "present": True,
                 "note": f"resources.arsc {skip_reason_text(why, cap)} — scan skipped",
             }
-        # strings -a -n 8 over the arsc, scanned with the Google patterns
-        results = apkscan.scan_text(_printable_strings(data), _GOOGLE_PATTERNS)
+        # strings -a -n 8 over the arsc, plus its UTF-16LE runs (a UTF-16 string pool), scanned with the Google patterns
+        text = _printable_strings(data) + "\n" + _printable_strings_utf16le(data)
+        results = apkscan.scan_text(text, _GOOGLE_PATTERNS)
         return {
             "present": True,
             "patterns": results,

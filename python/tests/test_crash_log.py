@@ -159,7 +159,7 @@ def test_a_crash_in_logcat_and_dropbox_is_kept_once_as_the_dropbox_entry():
 def fake_adb(monkeypatch, tmp_path):
     """A Python fake adb answering by substring of the joined argv; logs each call.
 
-    An answer that starts with @ names a file whose text is the answer."""
+    An answer that starts with @ names a file whose text is the answer; one that starts with ! goes to stderr."""
     def install(answers: dict[str, str]):
         table = tmp_path / "answers.json"
         table.write_text(json.dumps(answers))
@@ -175,7 +175,10 @@ joined = " ".join(argv)
 open({str(log)!r}, "a").write(joined + "\\n")
 for key, path in json.load(open({str(table)!r})).items():
     if key in joined:
-        sys.stdout.write(open(path[1:]).read() if path.startswith("@") else path)
+        if path.startswith("!"):  # an answer on stderr, exit 0 (how dumpsys reports a missing service)
+            sys.stderr.write(path[1:])
+        else:
+            sys.stdout.write(open(path[1:]).read() if path.startswith("@") else path)
         sys.exit(0)
 """)
         adb.chmod(adb.stat().st_mode | stat.S_IEXEC)
@@ -278,3 +281,11 @@ def test_a_short_pg_map_id_that_prefixes_the_trace_id_is_not_a_mismatch(tmp_path
     assert f"pg_map_id: {full[:16]}\n" in short.read_text()
     crash = crashlog.parse_logcat_crashes(LOGCAT, "2026")[0]
     assert "warning" not in retrace_frames(parse_mapping(short), crash["frames"])
+
+
+def test_a_dropbox_dumpsys_cannot_reach_is_a_note(fake_adb):
+    # f982678d's dumpsys for a service it does not have: stderr only, exit status 0
+    fake_adb({"shell date +%Y": "2026\n", "dumpsys dropbox": "!Can't find service: dropbox\n"})
+    out = crashlog.CrashLogHandler().adb_crash_log({"sources": ["dropbox"]})["output"]
+    assert out["crashes"] == []
+    assert out["notes"]["dropbox"] == "Can't find service: dropbox"
