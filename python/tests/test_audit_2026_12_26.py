@@ -358,6 +358,7 @@ def test_check_tools_r2_uses_dash_v(tmp_path, monkeypatch):
     r2 = tmp_path / "r2"
     r2.write_text('#!/bin/sh\nif [ "$1" = "-v" ]; then echo "radare2 5.9.8 0 @ linux"; else echo "Usage: r2"; fi\n')
     r2.chmod(0o755)
+    monkeypatch.setattr("android_re_mcp.clitools.find_cli", lambda name: str(r2) if name == "r2" else None)
     row = ct._check_binary("r2", "-v")
     assert row.version.startswith("radare2"), row
 
