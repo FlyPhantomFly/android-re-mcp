@@ -7,7 +7,7 @@
 
 android-re-mcp is an MCP server for Android reverse engineering. Point it at a device and a target app, then ask in plain language: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from **154 tools** (117 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
+The assistant picks from **155 tools** (118 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
 
 [Install](#install) · [Connect it](#connect-it) · [A first session](#a-first-session) · [The tool set](#the-tool-set) · [Tool groups](#tool-groups) · [Settings](#settings) · [Staying safe](#staying-safe) · [Companion servers](#companion-servers)
 

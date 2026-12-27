@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (154). `install_tool` is
+Every tool in `TOOL_SCHEMAS` at the time of writing (155). `install_tool` is
 hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
 `device-extra` tools are hidden until the group is on: run the matrix with
 `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
@@ -160,6 +160,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `so_xrefs` | `{"so_path":...,"address":"0x1ae0"}` | `ok`; scan-based; arm64 adds `adrp+ldr`/`adrp+str` refs and `page_loads` |
 | `rop_gadgets` | `{"so_path":...,"depth":3}` | `ok` |
 | `syscall_lookup` | `{"arch":"arm64","name":"openat"}` | `ok` |
+| `native_detect_imports` | `{"apk_path":...}` or `{"so_path":...}` | `ok`; unreadable dynamic symbols land in `skipped_packed` |
 | `native_svc_scan` | `{"so_path":".../arm64/lib.so"}` | `ok`, may be empty; arm64 only (`unsupported_arch` otherwise) |
 | `jni_bindings` | `{"apk_path":...}` or `{"apk_path":...,"abis":["arm64-v8a"]}` | `ok`; needs pyelftools, and dexfile-cli 0.8.0+ or androguard |
 | `mapping_lookup` | `{"mapping_path":...,"class_name":"a.b"}` | `ok`; `unmapped` is a fact |

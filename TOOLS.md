@@ -169,7 +169,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_exports` | exported symbols per library from the `abi` selected (each entry is `{name, type, size, bind}` with `type` one of `FUNC`/`OBJECT`/`IFUNC` and decimal-string `size` across readelf, `nm -S` and the pure-Python fallback; duplicate library entry names refused) | readelf/nm (or built-in ELF parser) |
 | `native_disasm` | radare2 disassembly of `target` (asm `pd`, `mode` graph/pseudocode), bounded by `n_instructions`; `target` takes a symbol, an `0x` virtual address (VA, e.g. symbol st_value — not a file offset on ELF where vaddr ≠ offset), or a symbol with a trailing `@plt` — bare `@`/`@@` are radare2 operators and are refused | radare2 |
 
-### Native ELF security & code search (6)
+### Native ELF security & code search (7)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
@@ -178,6 +178,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `rop_gadgets` | ROP gadget search ending in ret, bx, pop/ldm to pc, jmp-reg or call-reg (ARM32 is ARM mode only, no Thumb); `depth` bounds runs, `filter` narrows (the cap hint names it), `abi` selects the APK entry | capstone |
 | `native_crypto_constants` | AES s-box, SHA-1/MD5/SHA-256/SHA-512 IVs (big- and little-endian), MD5 T-table, CRC-32, TEA delta, Base64 alphabets, Blowfish P-array — file offset + VA; `abi` selects the APK entry; `variants: true` adds `variants {families, alphabets, limits}`: standard or perturbed MD5/SHA-1/SHA-256/AES, CRC-32/CRC-32C and TEA, and base64-shaped alphabets with their substitution count | nothing |
 | `syscall_lookup` | arm64/x86_64 syscall number ↔ name selected by `arch`, bundled from kernel headers | nothing |
+| `native_detect_imports` | which libraries import what detection code leans on: `ptrace`, `access`/`faccessat`, `__system_property_get`/`__system_property_read_callback`, `dlopen`/`android_dlopen_ext`, per library with categories, `imports_total`, its DT_NEEDED list and a `by_import` summary; `so_path`, or `apk_path` for every `lib/<abi>/*.so` (`abi`); section headers first, PT_DYNAMIC when they are missing or corrupted, and a library with no readable dynamic symbols goes to `skipped_packed` | pyelftools |
 | `native_svc_scan` | arm64 direct syscalls: every aligned `svc #0` in executable segments with file offset, VA and the syscall number and name when a `movz x8/w8` within 10 instructions sets it (`movk`-built or register numbers stay null as `ambiguous-write` or `unknown`), plus per-syscall counts; `so_path`, or `apk_path` with `abi` | nothing |
 
 ### DEX reading and surgery (14)

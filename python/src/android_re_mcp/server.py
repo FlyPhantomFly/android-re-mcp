@@ -934,6 +934,30 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "native_detect_imports",
+        "description": (
+            "Which native libraries import what detection code leans on: ptrace, access/faccessat, "
+            "__system_property_get/__system_property_read_callback and dlopen/android_dlopen_ext, read "
+            "from each library's dynamic symbol table, with its DT_NEEDED list. so_path for one library, "
+            "or apk_path for every lib/<abi>/*.so; libraries whose dynamic symbols cannot be read are "
+            "listed in skipped_packed. Pure Python (pyelftools)."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "so_path": {"type": "string", "description": "Absolute path to a .so file"},
+                "apk_path": {"type": "string", "description": "Absolute path to the APK (every lib/<abi>/*.so)"},
+                "abi": {"type": "string", "default": "arm64-v8a"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "native_svc_scan",
         "description": (
             "Find direct syscalls in an arm64 .so (or an APK's lib/arm64-v8a): every aligned "
@@ -5012,6 +5036,7 @@ def create_server() -> Server:
         "native_crypto_constants": sosec.native_crypto_constants,
         "syscall_lookup": sosec.syscall_lookup,
         "native_svc_scan": sosec.native_svc_scan,
+        "native_detect_imports": sosec.native_detect_imports,
         "native_map_address": sosec.native_map_address,
         "native_patch_string": sosec.native_patch_string,
         "native_patch_instructions": sosec.native_patch_instructions,

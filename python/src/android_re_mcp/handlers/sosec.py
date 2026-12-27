@@ -11,6 +11,7 @@ to the Android .so workflow:
   * native_crypto_constants — crypto constant tables (AES s-box, SHA IVs, ...)
   * syscall_lookup          — arm64/x86_64 syscall tables (from kernel headers)
   * native_svc_scan         — arm64 direct svc #0 sites and the syscall each makes
+  * native_detect_imports   — which libraries import ptrace, access, property readers, dlopen
 
 capstone is the optional ``[native]`` extra; the two capstone tools
 degrade to ``missing_tool`` without it, the other three are stdlib-only.
@@ -33,6 +34,7 @@ Honest limits (documented in each tool):
 
 from __future__ import annotations
 
+import io
 import os
 import re
 import shutil
@@ -1504,6 +1506,149 @@ class SoSecHandler:
             out["hint"] = info["hint"]
         return {"status": "ok", "tool": "syscall_lookup",
                 "output": {**out, "source": "bundled from Linux kernel headers (asm-generic + x86_64)"}}
+
+    # ── native_detect_imports ─────────────────────────────────────────────
+
+    # The imports a detection routine leans on; after AndroidDecryptHub's detect_modules
+    # (MIT, Copyright (c) 2026 taisuii) plus the two loaders its footprint counters watch.
+    _DETECT_IMPORTS = {
+        "ptrace": "debugger",
+        "access": "file probe",
+        "faccessat": "file probe",
+        "__system_property_get": "system property",
+        "__system_property_read_callback": "system property",
+        "dlopen": "dynamic loading",
+        "android_dlopen_ext": "dynamic loading",
+    }
+
+    @staticmethod
+    def _dynamic_imports(path: Path) -> tuple[list[str], list[str]] | str:
+        """``(undefined dynamic symbol names, DT_NEEDED)`` via pyelftools, or why they cannot be read.
+
+        Section headers are tried first; a sectionless (stripped or packed) library falls back to
+        PT_DYNAMIC. An empty, unreadable or missing dynamic symbol table is a reason, never ``[]``.
+        """
+        from elftools.common.exceptions import ELFError  # noqa: PLC0415
+        from elftools.elf.dynamic import DynamicSection, DynamicSegment  # noqa: PLC0415
+        from elftools.elf.elffile import ELFFile  # noqa: PLC0415
+        from elftools.elf.sections import SymbolTableSection  # noqa: PLC0415
+
+        errors = (ELFError, OSError, ValueError, KeyError, IndexError, AttributeError, TypeError, AssertionError)
+        symbols = None
+        needed: list[str] = []
+        problems: list[str] = []
+        try:
+            with open(path, "rb") as fh:
+                elf = ELFFile(fh)
+                # section headers first; packers corrupt them (a SHT_DYNSYM linked to SHT_DYNAMIC was
+                # met in the wild), so a failure there falls through to the PT_DYNAMIC segment
+                try:
+                    for section in elf.iter_sections():
+                        if isinstance(section, SymbolTableSection) and section["sh_type"] == "SHT_DYNSYM":
+                            symbols = list(section.iter_symbols())
+                        elif isinstance(section, DynamicSection):
+                            needed = [t.needed for t in section.iter_tags() if t.entry.d_tag == "DT_NEEDED"]
+                except errors as exc:
+                    problems.append(f"section headers: {type(exc).__name__}: {exc}")
+                    symbols, needed = None, []
+        except errors as exc:
+            return f"not a readable ELF ({type(exc).__name__}: {exc})"
+        if not symbols:
+            # pyelftools' segment reader still consults section headers when they exist, so read a
+            # copy whose e_shoff/e_shnum say there are none: that leaves PT_DYNAMIC alone
+            try:
+                image = bytearray(path.read_bytes())
+                if image[4] == 2:
+                    image[0x28:0x30] = bytes(8)
+                    image[0x3C:0x40] = bytes(4)
+                else:
+                    image[0x20:0x24] = bytes(4)
+                    image[0x30:0x34] = bytes(4)
+                for segment in ELFFile(io.BytesIO(bytes(image))).iter_segments():
+                    if isinstance(segment, DynamicSegment):
+                        needed = [t.needed for t in segment.iter_tags() if t.entry.d_tag == "DT_NEEDED"]
+                        symbols = list(segment.iter_symbols())
+                        break
+            except errors as exc:
+                problems.append(f"PT_DYNAMIC: {type(exc).__name__}: {exc}")
+                symbols = None
+        if not symbols and problems:
+            return "dynamic symbol table unreadable (" + "; ".join(problems) + ")"
+        if not symbols:
+            return "no dynamic symbol table (packed, stripped of its dynamic section, or static)"
+        imports = sorted({sym.name for sym in symbols
+                          if sym.name and sym["st_shndx"] == "SHN_UNDEF"})
+        return imports, needed
+
+    def native_detect_imports(self, args: dict) -> dict:
+        """[TOOL] Which libraries import ptrace, access/faccessat, property readers or dlopen."""
+        tool = "native_detect_imports"
+        so_path = args.get("so_path", "")
+        apk_path = args.get("apk_path", "")
+        abi = args.get("abi", "arm64-v8a")
+        skipped: list[dict] = []
+        if so_path:
+            path = Path(so_path)
+            if not path.is_file():
+                return {"status": "error", "tool": tool, "error": f"so_path '{so_path}' not found or not a file"}
+            with open(path, "rb") as fh:
+                if fh.read(4) != _ELF_MAGIC:
+                    return {"status": "error", "tool": tool, "error": f"so_path '{so_path}' is not an ELF file"}
+            libs = [path]
+        elif apk_path:
+            from android_re_mcp.handlers.native import ApkExtractionError, _extract_native_libs  # noqa: PLC0415
+            try:
+                libs = _extract_native_libs(apk_path, abi, skipped=skipped)
+            except ApkExtractionError as exc:
+                return {"status": "error", "tool": tool, "error": f"APK extraction failed: {exc}"}
+        else:
+            return {"status": "error", "tool": tool, "error": "Provide so_path or apk_path"}
+        names = [lib.name for lib in libs]
+        dups = sorted({n for n in names if names.count(n) > 1})
+        if dups:
+            return {"status": "error", "tool": tool,
+                    "error": "duplicate library entry names: " + ", ".join(dups[:10]),
+                    "hint": "duplicate zip entries detected — run zip_test or zip_extract the entries explicitly"}
+
+        results: list[dict] = []
+        packed: list[dict] = []
+        not_elf: list[str] = []
+        by_import: dict[str, list[str]] = {}
+        for lib in sorted(libs, key=lambda p: p.name):
+            with open(lib, "rb") as fh:
+                if fh.read(4) != _ELF_MAGIC:
+                    not_elf.append(lib.name)
+                    continue
+            read = self._dynamic_imports(lib)
+            if isinstance(read, str):
+                packed.append({"lib": lib.name, "reason": read})
+                continue
+            imports, needed = read
+            hits = [name for name in imports if name in self._DETECT_IMPORTS]
+            for name in hits:
+                by_import.setdefault(name, []).append(lib.name)
+            results.append({"lib": lib.name, "imports_of_interest": hits,
+                            "categories": sorted({self._DETECT_IMPORTS[n] for n in hits}),
+                            "imports_total": len(imports), "needed": needed})
+        out: dict = {
+            "libs_analyzed": len(results),
+            "with_imports_of_interest": sum(1 for r in results if r["imports_of_interest"]),
+            "by_import": {name: by_import[name] for name in self._DETECT_IMPORTS if name in by_import},
+            "libs": results,
+        }
+        if apk_path and not so_path:
+            out["abi"] = abi
+        if packed:
+            out["skipped_packed"] = packed
+        if not_elf:
+            out["not_elf"] = not_elf
+        if skipped:
+            out["skipped"] = skipped
+        out["note"] = ("Imports are undefined symbols of the dynamic symbol table: a library that resolves these "
+                       "functions with dlsym, or calls the kernel directly (see native_svc_scan), does not show "
+                       "here, and an import is code that can run, not code that did. Libraries whose dynamic "
+                       "symbols cannot be read are in skipped_packed, never reported as importing nothing.")
+        return {"status": "ok", "tool": tool, "output": out}
 
     # ── native_svc_scan ───────────────────────────────────────────────────
 
