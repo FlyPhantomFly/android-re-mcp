@@ -4,7 +4,7 @@
 Checks:
   * pyproject version vs top CHANGELOG version
   * README tool counts vs live TOOL_SCHEMAS count
-  * README dexfile-cli version vs the pin URL
+  * README.md, python/README.md and python/NOTICE.md dexfile-cli version mentions vs the pin URL
   * installer success message version vs the pin URL
   * installed jar SHA-256 vs the pin SHA-256
   * CHANGELOG "suite now N passed + M skipped" vs pytest collection here
@@ -45,6 +45,14 @@ def read(path: Path) -> str:
         return path.read_text(encoding="utf-8")
     except OSError:
         return ""
+
+
+_DEXFILE_VERSION_RE = re.compile(r"dexfile-cli[^\n]{0,160}?(\d+\.\d+\.\d+)")
+
+
+def doc_dexfile_versions(text: str) -> list[str]:
+    """Version strings named near 'dexfile-cli' in a documentation file."""
+    return _DEXFILE_VERSION_RE.findall(text)
 
 
 def sha256_file(path: Path) -> str | None:
@@ -269,8 +277,12 @@ def main() -> int:
     released_version = released_match.group(1) if released_match else None
 
     readme_text = read(readme)
+    package_readme_text = read(repo / "python" / "README.md")
+    notice_text = read(repo / "python" / "NOTICE.md")
     readme_tool_counts = [int(n) for n in re.findall(r"\b(\d+)\s+tools\b", readme_text)]
-    readme_versions = re.findall(r"dexfile-cli[^\n]{0,80}?(\d+\.\d+\.\d+)", readme_text)
+    readme_versions = doc_dexfile_versions(readme_text)
+    package_readme_versions = doc_dexfile_versions(package_readme_text)
+    notice_versions = doc_dexfile_versions(notice_text)
 
     live_schemas = schema_count(server_path)
     pin = pin_info(install_path)
@@ -322,6 +334,12 @@ def main() -> int:
         if pin["version"] and pin["version"] not in readme_versions:
             issue("readme-pin-mismatch", "medium",
                   f"README dexfile-cli versions={readme_versions}, pin={pin['version']}")
+        if pin["version"] and pin["version"] not in package_readme_versions:
+            issue("package-readme-pin-mismatch", "medium",
+                  f"python/README dexfile-cli versions={package_readme_versions}, pin={pin['version']}")
+        if pin["version"] and pin["version"] not in notice_versions:
+            issue("notice-pin-mismatch", "medium",
+                  f"python/NOTICE dexfile-cli versions={notice_versions}, pin={pin['version']}")
         if pin["installer_message_version"] != pin["version"]:
             issue("installer-message-mismatch", "low",
                   f"installer message says {pin['installer_message_version']!r}, pin is {pin['version']!r}")
@@ -351,6 +369,8 @@ def main() -> int:
             "readme_tool_counts": readme_tool_counts,
             "live_schema_count": live_schemas,
             "readme_dexfile_versions": readme_versions,
+            "package_readme_dexfile_versions": package_readme_versions,
+            "notice_dexfile_versions": notice_versions,
             "pin": pin,
             "jar": str(jar),
             "jar_sha256": actual_sha,

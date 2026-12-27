@@ -5,10 +5,11 @@ description: Manage tests that need dexfile-cli.jar, java, or a device. Use when
 
 # Android RE MCP Jar-Gated Tests
 
-`test_dex_tools.py` has a `ROUNDTRIP` marker that skips every jar-dependent
-test when `dexfile-cli.jar` or `java` is absent. A green suite on a machine
-without the jar therefore says nothing about those paths. This skill keeps
-that from becoming a silent hole.
+Jar-dependent tests use the `jar_gated(...)` decorator factory from
+`python/tests/jar_gate.py` (for example `ROUNDTRIP` in `test_dex_tools.py`
+and the aliases in the surgery tests). They skip when the pinned jar or
+`java` is absent, so a green suite on a machine without the jar says nothing
+about those paths. This skill keeps that from becoming a silent hole.
 
 ## Rules
 
@@ -53,7 +54,7 @@ between environments.
 
 ### 3. Pair each gated test
 
-For each `ROUNDTRIP` test, find the jar-free test that covers the same handler
+For each `jar_gated` test, find the jar-free test that covers the same handler
 path. `python/tests/test_dex_passthrough.py` covers the argv surface of the
 seven flag-bearing CLI dex tools, so `dex_patch`/`dex_assemble`/`dex_split`/
 `dex_merge`/`dex_validate` now have jar-free siblings; `dex_extract` and
@@ -82,6 +83,8 @@ A new gated test needs three things, or CI and `test_jar_skip_guard.py` fail:
 - a module-level alias built with `jar_gated(...)` from `python/tests/jar_gate.py` (as `ROUNDTRIP` in `test_dex_tools.py`), used as the test's marker;
 - its node id on a line of `scripts/jar_gated_required.txt`;
 - the `jar-gated: N` count bumped in `python/tests/test_skill_scripts.py`.
+
+CI's `jar-gated` job installs only `dexfile-cli.jar` and `apkeditor.jar`. A test that needs any other jar (for example `uber-apk-signer.jar`) must use a plain `pytest.mark.skipif`, not `jar_gated(...)`: `test_jar_skip_guard.py` requires every `jar_gated` test to be listed in `scripts/jar_gated_required.txt` and the jar job must execute it. Check the count with `jar_gated_report.py --repo .`.
 
 ## In CI
 

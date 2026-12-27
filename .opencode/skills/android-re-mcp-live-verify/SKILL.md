@@ -12,8 +12,10 @@ real catalog, and separates code failures from environment gaps.
 ## Rules
 
 - Verify **HEAD source**, not a long-running client session: a server started
-  before the last commit can expose fewer tools. Compare the live count with
-  `TOOL_SCHEMAS` minus `guard.disabled_tools()`.
+  before the last commit can expose fewer tools, and one started before a code
+  change keeps its old in-memory handlers until the MCP process is reconnected
+  or restarted. Compare the live count with `TOOL_SCHEMAS` minus
+  `guard.disabled_tools()`.
 - Record the device state with every dynamic result (serial, Android/API,
   root, SELinux, Frida version, spawn vs attach).
 - Read-only calls first. Tools that install, push, patch, reboot or stage a CA

@@ -113,3 +113,14 @@ def test_url_message_version_mismatch_is_reported(tmp_path):
     assert info["found"] is True
     assert info["version"] == "0.2.2"
     assert info["installer_message_version"] == "0.2.1", "the mismatch must be visible to the caller"
+
+
+def test_doc_dexfile_versions_cover_every_pinned_doc():
+    from android_re_mcp.setup.install_tool import _DEXFILE_CLI_VERSION, _PINNED
+
+    checker = _load()
+    assert _PINNED["dexfile-cli.jar"][0].endswith(f"/v{_DEXFILE_CLI_VERSION}/dexfile-cli.jar")
+    for rel in ("README.md", "python/README.md", "python/NOTICE.md"):
+        versions = checker.doc_dexfile_versions((REPO / rel).read_text(encoding="utf-8"))
+        assert _DEXFILE_CLI_VERSION in versions, (rel, versions)
+    assert checker.doc_dexfile_versions("installs dexfile-cli 0.8.3 today") == ["0.8.3"]

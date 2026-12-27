@@ -7,7 +7,7 @@ The question "does dexfile-cli work?" has several layers. Passing one layer does
 Inspect `python/src/android_re_mcp/setup/install_tool.py`:
 
 - `_PINNED["dexfile-cli.jar"]` has an https URL and a 64-hex SHA-256.
-- The URL version matches the pin documented in `CHANGELOG.md` and `README.md`. Read it from the URL (or `_DEXFILE_CLI_VERSION`) rather than memorizing it; the pin moves with every dexfile-cli release.
+- The URL version matches the pin documented in `CHANGELOG.md`, `README.md`, `python/README.md`, `python/NOTICE.md` and `TOOLS.md`. Read it from the URL (or `_DEXFILE_CLI_VERSION`) rather than memorizing it; the pin moves with every dexfile-cli release.
 - `_download` refuses non-https, hashes the stream, and only then `os.replace`s.
 - `_install_dexfile_cli` writes to `tools_dir() / "dexfile-cli.jar"` and its message names the same version as the pin. A stale message is a Low finding.
 - `_BINARY_INSTALLERS` registers the recipe under `"dexfile-cli"`.
@@ -74,7 +74,9 @@ cd python && PYTHONPATH=src python -m pytest tests/test_dex_tools.py -v
 Record:
 - pass/fail/skip counts;
 - whether `test_roundtrip_assemble_info_patch_convert` and `test_roundtrip_swap_into_apk` actually ran. If they skipped, say that the real jar was not exercised.
-- the newer validate/merge/cdex tests (clean validate, inherited-reference unknown count, truncation, super-is-interface, duplicate-class merge, cdex merge, cdex opt-in refusal and success, schema truthfulness).
+- the newer validate/merge/cdex tests (clean validate, inherited-reference unknown count, truncation, super-is-interface, duplicate-class merge, cdex merge, cdex opt-in refusal and success, schema truthfulness);
+- the recent real-jar surgery tests (`test_audit_2026_12_26_surgery.py`: synthetic/public `<clinit>` assembly preserving the body, and merge default output not clobbering an input);
+- whether every CI-required node ran: `scripts/check_jar_skips.py --require-run scripts/jar_gated_required.txt <junit.xml>`.
 - the specific behaviors covered: missing-tool honesty, `.bak` discipline, ops validation, caps, default target selection, compression preservation, pure-Python `dex_swap`, guard path checks.
 
 ## Layer 6 — known behavioral claims

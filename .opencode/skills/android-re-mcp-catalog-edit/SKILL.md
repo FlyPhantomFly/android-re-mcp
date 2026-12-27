@@ -25,7 +25,10 @@ sends one the handler drops.
 4. **A path/content argument still counts.** If it is positional rather than a
    flag, cover it in a round-trip or handler test and record it as exempt in
    the passthrough coverage set. Do not let “it is just a path” hide a dropped
-   argument.
+   argument. New write paths need `PATH_KEYS`/`WRITE_KEYS` coverage, and a
+   write destination that must stay away from `/etc` belongs in
+   `TOOL_WRITE_KEYS` (while a read-only source such as `adb_push`'s `local` is
+   exempt).
 5. **Every tool carries MCP `annotations`, and the default set stays a complete
    workflow.** `test_annotations.py` fails on a tool without them. A heavy or
    niche extra goes in an opt-in group (`guard.TOOL_GROUPS`, plus a

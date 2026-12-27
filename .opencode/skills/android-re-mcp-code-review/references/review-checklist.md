@@ -6,14 +6,14 @@ Review the change, not the whole repo, unless the user asks for a full audit. Us
 
 - [ ] The diff does what the commit message/PR claims, and nothing unrelated.
 - [ ] New behavior has a test; fixed behavior has a regression test.
-- [ ] Docs (README, TOOLS.md, USAGE.md, CHANGELOG, the agent skill under `.agents/skills/`) and schema descriptions match the code, not the intent.
+- [ ] Docs (`README.md`, `python/README.md`, `python/NOTICE.md`, `TOOLS.md`, `USAGE.md`, `CHANGELOG.md`, `AGENTS.md`/`CONTRIBUTING.md`, `.agents/skills/` and `.opencode/skills/`) and schema descriptions match the code, not the intent.
 
 ## 2. Wiring and contracts
 
 - [ ] Every new tool has a `TOOL_SCHEMAS` entry, an `_dispatch` target, and a real handler method.
 - [ ] Required schema arguments match handler access; defaults are not contradicted by handler logic.
 - [ ] `check_tools` `used_by` lists every tool that depends on the new binary/jar/module.
-- [ ] `guard.PATH_KEYS`, `WRITE_KEYS`, and `OUTPUT_SUFFIXES` cover new paths and output types.
+- [ ] `guard.PATH_KEYS`, `WRITE_KEYS`, `TOOL_WRITE_KEYS`, and `OUTPUT_SUFFIXES` cover new paths and output types.
 - [ ] Error paths return `ok`/`error`/`missing_tool` honestly; no uncaught exceptions.
 
 ## 3. Behavior and edge cases
@@ -30,6 +30,7 @@ Review the change, not the whole repo, unless the user asks for a full audit. Us
 - [ ] Full suite passes in the corrected environment (`mcp>=2.4,<3` plus extras).
 - [ ] New failure modes have a test (missing jar, bad input, expected-hash mismatch, collision).
 - [ ] No new module-level `pytest.importorskip`/`pytestmark` hides unrelated tests.
+- [ ] New tests pass in the CI shape (no extras, no host-only tools such as `r2`/`objection`); jar-gated additions are listed in `scripts/jar_gated_required.txt` and the count in `test_skill_scripts.py` is updated.
 - [ ] Skips are counted separately from passes.
 
 ## 5. Security and safety
@@ -41,7 +42,7 @@ Review the change, not the whole repo, unless the user asks for a full audit. Us
 
 ## 6. Release metadata
 
-- [ ] `pyproject.toml`, top `CHANGELOG.md`, README counts (total, default install, group sizes), and the dexfile-cli pin agree.
+- [ ] `pyproject.toml`, top `CHANGELOG.md`, README counts (total, default install, group sizes), and the dexfile-cli pin agree across `README.md`, `python/README.md`, `python/NOTICE.md` and `TOOLS.md`.
 - [ ] Installed jar SHA-256 matches the pin.
 - [ ] The claimed suite count matches a run in the documented environment.
 - [ ] `reports/` is ignored; the report filename carries the run date.

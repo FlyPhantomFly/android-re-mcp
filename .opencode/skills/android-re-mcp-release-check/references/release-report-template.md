@@ -15,6 +15,7 @@ CHECKS
 - dexfile-cli pin: <version>, SHA-256 <match/mismatch>, installed jar <path>
 - Installer message: <version> (<match/mismatch> with pin)
 - Suite count: CHANGELOG claims <N>; collected here <M>; hidden by module skips <K>
+- Pin mentions: README <versions> / python/README <versions> / NOTICE <versions> (pin <version>)
 
 ISSUES
 - I-01 (<severity>): <title>

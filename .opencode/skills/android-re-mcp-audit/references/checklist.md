@@ -6,6 +6,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 
 - [ ] `python/pyproject.toml`: version, `requires-python`, runtime dependency pins, extras (`frida`, `static`, `network`, `analysis`, `native`, `ui`, `all`, `dev`), console script, ruff/pytest config.
 - [ ] `README.md`: installed tool counts match `TOOL_SCHEMAS`; every documented extra maps to a handler that needs it; setup claims (pins, versions) match the installer.
+- [ ] `python/README.md` and `python/NOTICE.md` pin mentions match `setup/install_tool.py`; `release_check.py` checks all three docs.
 - [ ] `CHANGELOG.md`: newest entry describes the code that exists; no "fixed" claim is contradicted by the current source.
 - [ ] `CONTRIBUTING.md` conventions (structured JSON, `missing_tool` honesty, guard on every path, tests/fixtures) are followed by the modules under review.
 - [ ] `SECURITY.md` and transport claims match `server.py`/`__main__.py` (SSE loopback, token requirement).
@@ -25,7 +26,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 ## 3. Guard and path safety (`python/src/android_re_mcp/guard.py`, `paths.py`)
 
 - [ ] `PATH_KEYS` covers every host-side path argument in the schemas (especially new dex/apkops/native tools).
-- [ ] `WRITE_KEYS` covers every key that writes.
+- [ ] `WRITE_KEYS` covers every key that writes, and `TOOL_WRITE_KEYS` narrows `/etc` write bans per tool (read-only sources such as `adb_push` `local` may live under `/etc`).
 - [ ] `OUTPUT_SUFFIXES` entries name real tools and sensible suffixes.
 - [ ] Sensitive-home list still blocks credential and shell-rc locations; symlinks resolve before the check.
 - [ ] `ANDROID_RE_MCP_ALLOWED_DIRS`, `ANDROID_RE_MCP_DISABLE_TOOLS`, and `ANDROID_RE_MCP_ALLOW_INSTALL` behave as documented.
@@ -50,7 +51,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 
 - [ ] Every `_PINNED` URL is https and has a matching SHA-256; downloads verify before `os.replace`.
 - [ ] Every installer returns honest `ok` / `error` / `manual_required` and its success message names the version actually installed.
-- [ ] `check_tools` probes what the handler executes (`find_cli` for pip CLIs, `_check_java_jar` for jars).
+- [ ] `check_tools` probes what the handler executes (`find_cli` for pip CLIs, `_check_java_jar` for jars, `adb_resolution` for adb, `r2 -v`, `objection` via package metadata, a `mitmproxy` Python-module row) and treats a non-zero probe exit as unavailable.
 - [ ] Every `used_by` list names real tools, including all jar-dependent handlers.
 - [ ] `_check_java_jar` distinguishes missing java from missing jar.
 - [ ] `install_tool` stays off unless `ANDROID_RE_MCP_ALLOW_INSTALL=1`.
@@ -60,7 +61,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 
 - [ ] `apkops.py`: zip-slip refused, META-INF rename/delete guarded, `expected_sha256` honored, untouched entries byte-identical, build-check blockers have codes and hints.
 - [ ] `sosec.py`: VA/file-offset mapping is correct both ways; patch guards (`expected_text`, `expected_hex`) abort before writes; `.bak` discipline holds.
-- [ ] `native.py` / `rasp.py`: known-library fingerprints do not overlap ambiguously; ELF parsing degrades instead of throwing.
+- [ ] `native.py` / `rasp.py`: known-library fingerprints do not overlap ambiguously; ELF parsing degrades instead of throwing; `elf_checksec` reads canary/fortify from dynamic symbol names (not `.rodata` substrings); `native_exports` returns one symbol shape across readelf/`nm -S`/fallback; `inject_gadget` confines manifest class names to the decode tree.
 - [ ] `apkdiff.py`: manifest failure degrades honestly; section-level errors do not mask a clean result.
 
 ## 7. Tests and CI
@@ -70,6 +71,7 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 - [ ] `tests/test_guard.py` passes; injection and protected-path cases still refused.
 - [ ] Full suite counts are recorded (`passed`, `skipped`, `failed`). Every failure gets a cause category: code, environment, or test harness.
 - [ ] No module-level `pytest.importorskip` or `pytestmark = pytest.mark.skipif` could suppress unrelated tests when that dependency is absent; run `check_test_hygiene.py` and report the test-function count each would hide.
+- [ ] Tests isolate host-only binaries and optional extras (`r2`, `objection`, `gcc`, `node`, `mitmproxy`, `PIL`, `keystone`, `capstone`) with mocks or explicit skips; run a fresh `[dev]`-only venv and the jar-job shape.
 - [ ] `.github/workflows/`: CI Python versions, ruff/pytest commands, publish version match, artifact/action versions.
 - [ ] Tests do not depend on `~/tools`, a device, or a tool that happens to be on this host's PATH (adb, mitmdump, jadx): run the suite with those hidden, as GitHub's runners lack some of them.
 

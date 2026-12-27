@@ -9,8 +9,10 @@ The script catches metadata drift. These items need a human or the full audit sk
 - [ ] New tools have a schema entry, a dispatch target, a real handler, and (if they write files) guard path/suffix rules.
 - [ ] `check_tools` `used_by` lists cover every dependency added by the release; run `check_tool_registry.py` from the audit skill.
 - [ ] If the `android-re` MCP server is live, its exposed tool count equals `TOOL_SCHEMAS` minus `guard.disabled_tools()`, and `check_tools` reports the new dependencies as available.
-- [ ] The dexfile-cli pin, installer success message, README, TOOLS.md (`check_docs_sync.py` checks it), and CHANGELOG all name the same version; installed jar SHA-256 matches the pin.
+- [ ] The dexfile-cli pin, installer success message, `README.md`, `python/README.md`, `python/NOTICE.md` (`release_check.py` checks these), `TOOLS.md` (`check_docs_sync.py` checks it), and `CHANGELOG.md` all name the same version; installed jar SHA-256 matches the pin.
 - [ ] `CHANGELOG.md`'s suite count was produced in an environment with the declared extras and a compatible `mcp` version. If not, the entry says so.
 - [ ] Run `check_test_hygiene.py` from the audit skill: no new module-level `importorskip` hides unrelated tests.
 - [ ] No stale numbers remain from the previous release (old tool counts, old pin versions, old "suite now" lines quoted as current).
 - [ ] `--setup` docs still list every downloaded artifact the release needs.
+- [ ] Tests do not assume host-only binaries or optional extras (for example `r2`, `objection`, `gcc`, `node`, `mitmproxy`, `PIL`, `keystone`, `capstone`): isolate them with monkeypatch/fakes or skip with `pytest.importorskip` / `skipif`. Run the CI-shaped suite in a fresh `[dev]`-only venv (and the jar job shape) before tagging; GitHub runners lack `r2` and the extras.
+- [ ] Push the release commit to `master` and confirm all CI jobs (Python 3.11, Python 3.13, jar-gated) are green before creating the GitHub Release and approving the `pypi` deployment. Never move a tag that was already pushed; ship any fix as the next version.

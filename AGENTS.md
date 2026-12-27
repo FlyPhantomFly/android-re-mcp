@@ -57,7 +57,7 @@ For any new or changed tool:
 
 1. `TOOL_SCHEMAS` entry with MCP `annotations`, and `_dispatch` target (same name). Default set or opt-in group: the default stays a complete workflow, heavy extras go in `guard.TOOL_GROUPS` (group-only properties of a default tool in `guard.GROUP_PROPERTIES` and `server.GROUP_SCHEMA_EXTRAS`).
 2. A real handler method; required schema keys must match what the handler reads.
-3. Guard coverage for new path/output arguments (`PATH_KEYS`, `WRITE_KEYS`, `OUTPUT_SUFFIXES`) and any new identifier shape.
+3. Guard coverage for new path/output arguments (`PATH_KEYS`, `WRITE_KEYS`, `TOOL_WRITE_KEYS`, `OUTPUT_SUFFIXES`) and any new identifier shape.
 4. `check_tools` `used_by` lists for every binary/jar/python dependency.
 5. A jar-free passthrough test for each new argument, and a behavior test (jar/device-gated when it needs the real tool). Guard tests for a group tool turn its group on first; otherwise the group gate refuses every call and the test proves nothing.
 6. `TOOLS.md` tool row, CHANGELOG entry, a row in the live-verify `tool-matrix.md` (a test checks it), and the `.agents` routing skill if the user-facing workflow changed. New Frida scripts: source in `frida_scripts/src/`, bundle from `build_bundles.sh`, `index.py` entry, harness test.
