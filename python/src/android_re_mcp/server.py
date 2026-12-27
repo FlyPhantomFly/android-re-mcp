@@ -923,6 +923,29 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "native_svc_scan",
+        "description": (
+            "Find direct syscalls in an arm64 .so (or an APK's lib/arm64-v8a): every aligned "
+            "svc #0 in executable segments, with file offset, VA and the syscall number and name "
+            "when a movz x8/w8 sets it nearby. Direct syscalls bypass libc and GOT/PLT hooks. "
+            "Pure Python; arm64 only."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "so_path": {"type": "string", "description": "Absolute path to a .so file"},
+                "apk_path": {"type": "string", "description": "Absolute path to the APK (uses the largest lib/<abi>/*.so)"},
+                "abi": {"type": "string", "default": "arm64-v8a"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "native_map_address",
         "description": (
             "Map a virtual address ↔ file offset in a .so via its PT_LOAD "
@@ -4931,6 +4954,7 @@ def create_server() -> Server:
         "elf_checksec": sosec.elf_checksec,
         "native_crypto_constants": sosec.native_crypto_constants,
         "syscall_lookup": sosec.syscall_lookup,
+        "native_svc_scan": sosec.native_svc_scan,
         "native_map_address": sosec.native_map_address,
         "native_patch_string": sosec.native_patch_string,
         "native_patch_instructions": sosec.native_patch_instructions,

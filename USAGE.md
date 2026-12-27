@@ -173,6 +173,7 @@ For native libraries:
 - `native_crypto_constants` finds known AES, hash, CRC, TEA, Base64, and Blowfish tables and reports file offsets and virtual addresses.
 - `native_crypto_constants` with `variants: true` also tells a standard MD5, SHA-1, SHA-256 or AES from a perturbed one (a rewritten IV or round constants) and finds custom base64 alphabets.
 - `syscall_lookup` maps syscall numbers to names for arm64 and x86_64.
+- `native_svc_scan` finds the direct `svc #0` syscalls in an arm64 library, which bypass libc and GOT hooks, and names the syscall each one makes when it can.
 - `native_map_address` converts between virtual addresses and file offsets using the ELF program headers.
 
 To change a native string or instruction, use `native_patch_string` or `native_patch_instructions`. Both require a guard value such as `expected_text` or `expected_hex` so a stale offset does not patch the wrong bytes. `native_patch_string` replaces every exact byte occurrence of `expected_text` in the file (pick a distinctive string); `native_patch_instructions` enforces instruction alignment and whole-instruction NOP padding, and its optional `thumb` flag selects Thumb mode at an even ARM32 address. Patching an APK source requires an `output_path`; patching a loose `.so` writes a `.bak` file first.

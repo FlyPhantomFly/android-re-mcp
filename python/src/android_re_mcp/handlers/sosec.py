@@ -10,6 +10,7 @@ to the Android .so workflow:
   * rop_gadgets             — ROP gadget search with a filter (capstone)
   * native_crypto_constants — crypto constant tables (AES s-box, SHA IVs, ...)
   * syscall_lookup          — arm64/x86_64 syscall tables (from kernel headers)
+  * native_svc_scan         — arm64 direct svc #0 sites and the syscall each makes
 
 capstone is the optional ``[native]`` extra; the two capstone tools
 degrade to ``missing_tool`` without it, the other three are stdlib-only.
@@ -386,6 +387,105 @@ _DT_RUNPATH = 29
 _DT_FLAGS_1 = 0x6FFFFFFB
 _DF_BIND_NOW = 0x8
 _DF_1_NOW = 0x1
+
+
+# ── arm64 direct syscalls (native_svc_scan) ──────────────────────────────
+#
+# Ported from AndroidDecryptHub (MIT, Copyright (c) 2026 taisuii) at a0a2077f: svcScan in
+# daemon/src/analysis.ts and attributeSite in daemon/src/syscall_watch.ts.
+
+_SVC0 = 0xD4000001
+_SVC0_BYTES = _SVC0.to_bytes(4, "little")
+_PT_LOAD = 1
+_PF_X = 1
+_EM_AARCH64 = 183
+
+
+def _is_control_flow(word: int) -> bool:
+    """Exception-generating, branch, compare-and-branch, test-and-branch, ret, br and blr."""
+    return ((word & 0xFF000000) == 0xD4000000           # svc and the other exception generators
+            or (word & 0x7C000000) == 0x14000000         # b / bl
+            or (word & 0x7E000000) == 0x34000000         # cbz / cbnz
+            or (word & 0x7E000000) == 0x36000000         # tbz / tbnz
+            or (word & 0xFF000010) == 0x54000000         # b.cond
+            or (word & 0xFFFFFC1F) in (0xD65F0000, 0xD61F0000, 0xD63F0000))  # ret / br / blr
+
+
+def _may_write_x8(word: int) -> bool:
+    """Whether the instruction might write x8/w8. A false yes only costs coverage."""
+    if (word & 0x3B000000) == 0x39000000:              # LDR/STR (unsigned offset): bit 22 set = load
+        return (word >> 22) & 1 == 1 and word & 0x1F == 8
+    if (word & 0x3A000000) == 0x28000000:              # LDP/STP family
+        if (word >> 22) & 1 != 1:
+            return False
+        return word & 0x1F == 8 or (word >> 10) & 0x1F == 8
+    if _is_control_flow(word):
+        return False
+    return word & 0x1F == 8                            # anything else naming Rd = 8
+
+
+def attribute_svc_site(data: bytes, offset: int, lookback: int = 10) -> dict:
+    """``{nr, how, evidence}`` for the ``svc #0`` at file ``offset``.
+
+    Walks back at most ``lookback`` instructions for the ``movz x8/w8`` that sets the number.
+    Anything closer to the svc that may write x8 (including a ``movk``, which this does not
+    model) makes the site ``ambiguous-write``; a control-flow instruction ends the walk, so a
+    neighbouring stub's number is never borrowed. ``how`` is ``movz-imm``, ``movz-imm-lsl16``,
+    ``ambiguous-write`` or ``unknown``; ``nr`` is None unless the number was found.
+    """
+    evidence: list[str] = []
+    shadowed = False
+    for i in range(1, lookback + 1):
+        off = offset - i * 4
+        if off < 0:
+            break
+        word = int.from_bytes(data[off:off + 4], "little")
+        reg = "x8" if word & 0x80000000 else "w8"
+        masked = word & 0xFFE0001F
+        if masked in (0xD2800008, 0x52800008):         # movz x8/w8, #imm16
+            nr = (word >> 5) & 0xFFFF
+            evidence.append(f"movz {reg}, #{nr} @ {off:#x}")
+            return {"nr": None, "how": "ambiguous-write", "evidence": evidence} if shadowed else \
+                {"nr": nr, "how": "movz-imm", "evidence": evidence}
+        if masked in (0xD2A00008, 0x52A00008):         # movz x8/w8, #imm16, lsl #16
+            half = (word >> 5) & 0xFFFF
+            evidence.append(f"movz {reg}, #{half}, lsl #16 @ {off:#x}")
+            return {"nr": None, "how": "ambiguous-write", "evidence": evidence} if shadowed else \
+                {"nr": half << 16, "how": "movz-imm-lsl16", "evidence": evidence}
+        if masked in (0xF2800008, 0x72800008):         # movk x8/w8: half of a constant, not modelled
+            evidence.append(f"movk {reg} (not modelled) @ {off:#x}")
+            shadowed = True
+            continue
+        if _may_write_x8(word):
+            evidence.append(f"x8 write @ {off:#x}")
+            shadowed = True
+        if _is_control_flow(word):
+            evidence.append(f"control flow @ {off:#x}")
+            break
+    return {"nr": None, "how": "ambiguous-write" if shadowed else "unknown", "evidence": evidence}
+
+
+def scan_svc_sites(data: bytes, segments: list[dict]) -> tuple[list[tuple[int, int]], int, int]:
+    """``([(file offset, va)], executable PT_LOADs, bytes scanned)`` for every aligned ``svc #0``."""
+    sites: list[tuple[int, int]] = []
+    exec_segments = scanned = 0
+    for seg in segments:
+        if seg["type"] != _PT_LOAD or not seg["flags"] & _PF_X:
+            continue
+        exec_segments += 1
+        start = seg["offset"]
+        end = min(start + seg["filesz"], len(data))
+        if end <= start:
+            continue
+        scanned += (end - start) // 4 * 4
+        idx = data.find(_SVC0_BYTES, start, end)
+        while idx >= 0:
+            if (idx - start) % 4 == 0:
+                sites.append((idx, seg["vaddr"] + (idx - start)))
+                idx = data.find(_SVC0_BYTES, idx + 4, end)
+            else:
+                idx = data.find(_SVC0_BYTES, idx + 1, end)
+    return sites, exec_segments, scanned
 
 
 def checksec_data(name: str, data: bytes) -> dict:
@@ -1265,3 +1365,59 @@ class SoSecHandler:
             out["hint"] = info["hint"]
         return {"status": "ok", "tool": "syscall_lookup",
                 "output": {**out, "source": "bundled from Linux kernel headers (asm-generic + x86_64)"}}
+
+    # ── native_svc_scan ───────────────────────────────────────────────────
+
+    def native_svc_scan(self, args: dict) -> dict:
+        """[TOOL] arm64 direct ``svc #0`` sites in a .so, with the syscall each one makes."""
+        tool = "native_svc_scan"
+        loaded = _load_so(args, tool)
+        if isinstance(loaded, dict):
+            return loaded
+        name, data = loaded[:2]
+        if data[:4] != _ELF_MAGIC:
+            return {"status": "error", "tool": tool, "error": f"{name} is not an ELF file."}
+        machine = _elf_machine(data)
+        if machine != _EM_AARCH64 or data[4] != 2:
+            return {"status": "error", "tool": tool, "reason": "unsupported_arch",
+                    "error": f"{name} is not an arm64 ELF (e_machine {machine}); only arm64 svc sites are scanned.",
+                    "hint": "pass abi='arm64-v8a' for an APK, or the arm64 copy of the library."}
+        segments = self._program_headers(data)
+        if segments is None:
+            return {"status": "error", "tool": tool, "reason": "no_program_headers",
+                    "error": f"{name} has no readable program headers (packed or truncated), so no executable segment is known."}
+        table = dict(zip(map(int, self._ARM64_SYSCALL_NUMS.split()),
+                         self._ARM64_SYSCALL_NAMES.split(), strict=True))
+        found, exec_segments, scanned = scan_svc_sites(data, segments)
+        sites: list[dict] = []
+        counts = {"movz-imm": 0, "movz-imm-lsl16": 0, "ambiguous-write": 0, "unknown": 0}
+        by_syscall: dict[str, int] = {}
+        for offset, va in found:
+            attribution = attribute_svc_site(data, offset)
+            counts[attribution["how"]] += 1
+            nr = attribution["nr"]
+            syscall = None if nr is None else {"nr": nr, "name": table.get(nr)}
+            if syscall is not None:
+                key = syscall["name"] or f"#{nr}"
+                by_syscall[key] = by_syscall.get(key, 0) + 1
+            sites.append({"offset": offset, "va": va, "syscall": syscall,
+                          "how": attribution["how"], "evidence": attribution["evidence"]})
+        shown, info = cap_items(sites, "the site list is capped; syscalls and the counts cover every site")
+        out: dict = {
+            "lib": name, "arch": "arm64",
+            "exec_segments": exec_segments, "scanned_bytes": scanned,
+            "total": info["total"],
+            "attributed": counts["movz-imm"] + counts["movz-imm-lsl16"],
+            "ambiguous": counts["ambiguous-write"], "unknown": counts["unknown"],
+            "syscalls": dict(sorted(by_syscall.items(), key=lambda kv: (-kv[1], kv[0]))),
+            "sites": shown,
+        }
+        if info["truncated"]:
+            out["shown"] = info["shown"]
+            out["truncated"] = True
+            out["hint"] = info["hint"]
+        out["note"] = ("svc #0 in executable PT_LOAD segments, 4-byte aligned. The number comes from the closest "
+                       "movz x8/w8 within 10 instructions with no other x8 write or control flow in between; "
+                       "a movk-built or register-loaded number stays null (ambiguous or unknown), never guessed. "
+                       "Code decrypted or generated at runtime is not in the file.")
+        return {"status": "ok", "tool": tool, "output": out}
