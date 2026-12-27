@@ -12,7 +12,20 @@
  * whose dex base pointer is not always the first argument: every OpenCommon
  * export of the library it was found in is hooked, and the first few arguments
  * are checked for a dex magic.
+ *
+ * Config: {type:'config', WRITE_FILES:'true', SEND_BYTES:'false', MAX_BYTES:'134217728'}
+ *   WRITE_FILES  'false' leaves nothing in the app's data folder
+ *   SEND_BYTES   'true' sends each dex (once per base and size) as the binary payload of its event,
+ *                cut to MAX_BYTES (the unpack_runtime tool uses this)
+ * Messages:
+ *   {type:'dex_dump', event:'config', write_files, send_bytes, max_bytes}   (the config was applied)
+ *   {type:'dex_dump', event:'dumped', size, base, magic, ext, location, path?, sent?, truncated?, error?}
  */
+
+var WRITE_FILES = "true";
+var SEND_BYTES = "false";
+var MAX_BYTES = 134217728;
+var sentDex = {};
 
 /* Read a C++ std string (basic_string) to a nomal string */
 function readStdString(ptr_str) {
@@ -237,18 +250,40 @@ function checkMagic(dataAddr) {
 
 function dumpDexToFile(begin, dexInfo, processName, location) {
   let dexSize = ptr(begin).add(dexInfo.sizeOffset).readInt();
+  var event = { type: "dex_dump", event: "dumped", size: dexSize, base: ptr(begin).toString(),
+                magic: dexInfo.magicString, ext: dexInfo.ext, location: location || null };
   // the address too: two dex files of one size overwrote each other
   let dexPath = "/data/data/" + processName + "/" + dexSize + "_" + ptr(begin).toString() + "." + dexInfo.ext;
-  var dexFile = new File(dexPath, "wb");
+  if (WRITE_FILES !== "false") {
+    var dexFile = new File(dexPath, "wb");
 
-  dexFile.write(ptr(begin).readByteArray(dexSize));
-  dexFile.flush();
-  dexFile.close();
+    dexFile.write(ptr(begin).readByteArray(dexSize));
+    dexFile.flush();
+    dexFile.close();
+    event.path = dexPath;
+  }
+  if (SEND_BYTES === "true") {
+    var key = event.base + ":" + dexSize;
+    if (sentDex[key]) return;
+    sentDex[key] = true;
+    var n = Math.min(dexSize, MAX_BYTES);
+    try {
+      var bytes = ptr(begin).readByteArray(n);
+      event.sent = n;
+      event.truncated = n < dexSize;
+      send(event, bytes);
+    } catch (e) {
+      event.error = String(e);
+      send(event);
+    }
+  } else {
+    send(event);
+  }
 
   logPrint("magic        : " + dexInfo.magicString);
   logPrint("size         : " + dexSize);
   logPrint("orig location: " + location);
-  logPrint("dumped " + dexInfo.ext + " @ " + dexPath + "\n");
+  logPrint(WRITE_FILES !== "false" ? "dumped " + dexInfo.ext + " @ " + dexPath + "\n" : "sent " + dexInfo.ext + "\n");
 }
 
 function dumpDex(moduleFuncName, g_processName) {
@@ -319,8 +354,16 @@ if (g_moduleFunctionName !== "" && g_processName !== "") {
   dumpDex(g_moduleFunctionName, g_processName);
 }
 
-// Config protocol (uniform catalogue contract; dexDump needs no options)
+// Config protocol (uniform catalogue contract)
 function _onConfig(message) {
+    var c = (message && (message.payload || message.args)) || message || {};
+    if (c.WRITE_FILES !== undefined) WRITE_FILES = String(c.WRITE_FILES);
+    if (c.SEND_BYTES !== undefined) SEND_BYTES = String(c.SEND_BYTES);
+    if (c.MAX_BYTES !== undefined) {
+        var n = parseInt(c.MAX_BYTES, 10);
+        if (n > 0) MAX_BYTES = n;
+    }
+    send({ type: "dex_dump", event: "config", write_files: WRITE_FILES, send_bytes: SEND_BYTES, max_bytes: MAX_BYTES });
     recv("config", _onConfig);
 }
 recv("config", _onConfig);

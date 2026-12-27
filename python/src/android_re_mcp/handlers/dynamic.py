@@ -17,6 +17,7 @@ Tools (new — gap #3):
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -25,6 +26,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Optional
 
@@ -39,6 +41,8 @@ from android_re_mcp.frida_scripts.index import (
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
+from android_re_mcp.handlers import oracle as oracle_core
+from android_re_mcp.handlers import runtime_dex
 from android_re_mcp.paths import data_dir, tools_dir
 
 def _tools_dir() -> Path:
@@ -252,6 +256,10 @@ def attach_log_handler(script, queue=None):
 # frida-java-bridge. Compiled agents already carry their own copy.
 _JAVA_USE_RE = re.compile(r"(?<![\w.$])Java\s*[.\[]")
 _JAVA_BRIDGE_PATH = Path(__file__).resolve().parent.parent / "frida_scripts" / "java_bridge.js"
+# unpack_runtime resumes the spawned app only after dex_dump confirms its config, within this time.
+_UNPACK_ACK_SECONDS = 10
+# The oracle and java_inspect tools' RPC agent (bundled with the bridge; not in the catalogue).
+_JAVA_ORACLE_PATH = Path(__file__).resolve().parent.parent / "frida_scripts" / "java_oracle.js"
 
 
 def _needs_java_bridge(source: str) -> bool:
@@ -322,6 +330,11 @@ class DynamicHandler:
         # E-PY-15: lines drained from the queue but held back by the
         # output cap, so a later frida_read_output call can still get them.
         self._pending_output: list[str] = []
+        # oracle/java_inspect: their agent, the session it was loaded in, and the recorded calls
+        # (each bound to its session, so a respawn makes them stale instead of calling a new process)
+        self._oracle_script: Any = None
+        self._oracle_session: Any = None
+        self._oracle_templates = oracle_core.Templates()
 
     # =========================================================================
     # Original tools
@@ -1288,6 +1301,310 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
             output["truncated"] = True
             output["hint"] = "the scan stops at max_results; raise it to see more"
         return {"status": "ok", "tool": "frida_find_bytes", "output": output}
+
+    # =========================================================================
+    # oracle / java_inspect (opt-in group runtime-extra)
+    # =========================================================================
+
+    def _oracle_agent(self) -> Any:
+        """The java_oracle agent in the current session, loaded on first use."""
+        if self._oracle_script is not None and self._oracle_session is self._frida_session:
+            return self._oracle_script
+        script = create_agent(self._frida_session, _JAVA_ORACLE_PATH.read_text(encoding="utf-8"))
+        script.load()
+        self._oracle_script = script
+        self._oracle_session = self._frida_session
+        return script
+
+    def _oracle_invoke(self, timeout_ms: int) -> Any:
+        """invoke(spec, args) for oracle_core: one detached call, waited for up to *timeout_ms*."""
+        agent = self._oracle_agent()
+
+        def invoke(spec: dict, args: Any) -> dict:
+            try:
+                start = agent.exports_sync.call({
+                    "className": spec["className"], "method": spec["method"], "params": spec.get("params"),
+                    "field": spec.get("field") or "", "args": args, "detach": True})
+            except Exception as exc:  # noqa: BLE001 — frida RPC errors (target gone, script destroyed)
+                return {"ok": False, "error": f"agent call failed: {exc}"}
+            if not start.get("ok"):
+                return {"ok": False, "error": str(start.get("error") or "the agent refused the call")}
+            call_id = start["callId"]
+            deadline = time.monotonic() + timeout_ms / 1000
+            delay = 0.02
+            while True:
+                try:
+                    r = agent.exports_sync.result(call_id)
+                except Exception as exc:  # noqa: BLE001
+                    return {"ok": False, "error": f"agent result failed: {exc}"}
+                state = r.get("state")
+                if state == "done":
+                    return {"ok": True, "reply": r.get("result")}
+                if state in ("failed", "unknown"):
+                    return {"ok": False, "error": str(r.get("error") or state)}
+                if time.monotonic() >= deadline:
+                    return {"ok": False, "error": (
+                        f"oracle call still running after {timeout_ms} ms; its thread "
+                        f"android-re-mcp-oracle-{call_id} stays parked in the target"),
+                        "call": {"callId": call_id, "state": "running", "detached": start.get("detached")}}
+                time.sleep(delay)
+                delay = min(delay * 2, 0.12)
+
+        return invoke
+
+    @staticmethod
+    def _runtime_error(tool: str, reason: str, error: str, **extra: Any) -> dict:
+        return {"status": "error", "tool": tool, "reason": reason, "error": error, **extra}
+
+    def oracle(self, args: dict) -> dict:
+        """Record a call of the target's own Java method, replay it with patched arguments, and
+        report which inputs move the output (after AndroidDecryptHub's oracle)."""
+        action = args.get("action")
+        store = self._oracle_templates
+        if action == "list":
+            listed = store.listed()
+            for t in listed:
+                t["stale"] = store.get(t["id"])["session"] is not self._frida_session
+                t["baseline"] = oracle_core.to_json(t["baseline"])
+            return {"status": "ok", "tool": "oracle", "output": {"oracles": listed, "count": len(listed)}}
+        if action == "drop":
+            if args.get("id") is None:
+                return {"status": "ok", "tool": "oracle", "output": {"dropped": store.clear(), "all": True}}
+            if not store.drop(args["id"]):
+                return self._runtime_error("oracle", "unknown_oracle", f"unknown oracle id {args['id']}")
+            return {"status": "ok", "tool": "oracle", "output": {"dropped": 1, "id": args["id"]}}
+        if self._frida_session is None:
+            return self._runtime_error("oracle", "no_session",
+                                       "No active Frida session: frida_attach or frida_spawn the app first.")
+        timeout_ms = int(args.get("timeout_ms") or 20000)
+        try:
+            invoke = self._oracle_invoke(timeout_ms)
+            if action == "record":
+                spec = {"className": args["class_name"], "method": args["method"], "params": args.get("params"),
+                        "field": args.get("field") or "", "args": args.get("args") or []}
+                r = oracle_core.record(store, invoke, spec, args.get("extract") or "result", self._frida_session)
+            else:
+                if args.get("id") is None:
+                    return self._runtime_error("oracle", "bad_arguments", f"{action} needs id")
+                t = store.get(args["id"])
+                if t is None:
+                    return self._runtime_error("oracle", "unknown_oracle",
+                                               f"unknown oracle id {args['id']} (record one first)")
+                if t["session"] is not self._frida_session:
+                    return self._runtime_error("oracle", "stale_oracle", (
+                        f"oracle {t['id']} was recorded in a Frida session that has ended (detach, spawn or "
+                        "attach since): record it again"))
+                if action == "replay":
+                    r = oracle_core.replay(t, invoke, args.get("patches") or [])
+                    if r["ok"]:
+                        r["value"] = oracle_core.to_json(r["value"])
+                elif action == "diff":
+                    r = oracle_core.diff(t, invoke, args.get("variants") or [])
+                else:
+                    r = oracle_core.stability(t, invoke, args.get("repeat"), args.get("patches") or [])
+        except oracle_core.OracleError as exc:
+            return self._runtime_error("oracle", "bad_arguments", str(exc))
+        except Exception as exc:  # noqa: BLE001 — loading the agent (bridge, dead target)
+            return self._runtime_error("oracle", "agent_failed", f"oracle agent: {exc}")
+        if not r.pop("ok"):
+            reason = "call_timeout" if "still running" in r["error"] else "call_failed"
+            return self._runtime_error("oracle", reason, r.pop("error"), **({"output": r} if r else {}))
+        return {"status": "ok", "tool": "oracle", "output": {"action": action, **r}}
+
+    def java_inspect(self, args: dict) -> dict:
+        """List a class's members, read or write a field, or call a no-argument method, on a class
+        or on the object a static field holds (after AndroidDecryptHub's java_inspect)."""
+        if self._frida_session is None:
+            return self._runtime_error("java_inspect", "no_session",
+                                       "No active Frida session: frida_attach or frida_spawn the app first.")
+        action = args.get("action")
+        try:
+            if action == "invoke":
+                if not args.get("method"):
+                    return self._runtime_error("java_inspect", "bad_arguments", "invoke needs method")
+                timeout_ms = int(args.get("timeout_ms") or 20000)
+                r = self._oracle_invoke(timeout_ms)(
+                    {"className": args["class_name"], "method": args["method"], "params": "",
+                     "field": args.get("field") or ""}, [])
+                if not r["ok"]:
+                    reason = "call_timeout" if "still running" in r["error"] else "call_failed"
+                    return self._runtime_error("java_inspect", reason, r["error"])
+                return {"status": "ok", "tool": "java_inspect", "output": {"action": action, **r["reply"]}}
+            spec = {"action": action, "className": args["class_name"], "field": args.get("field") or "",
+                    "target_field": args.get("target_field") or ""}
+            if "value" in args:
+                spec["value"] = args["value"]
+            r = self._oracle_agent().exports_sync.inspect(spec)
+        except Exception as exc:  # noqa: BLE001 — loading the agent, frida RPC errors
+            return self._runtime_error("java_inspect", "agent_failed", f"java_inspect agent: {exc}")
+        if not r.pop("ok", False):
+            return self._runtime_error("java_inspect", "inspect_failed", str(r.get("error") or "inspect failed"))
+        return {"status": "ok", "tool": "java_inspect", "output": r}
+
+    # =========================================================================
+    # unpack_runtime (opt-in group runtime-extra)
+    # =========================================================================
+
+    def unpack_runtime(self, args: dict) -> dict:
+        """Spawn the app with dex_dump sending every dex ART opens, then dedupe the dumps by sha256,
+        read each with dexfile-cli and flag packer carriers (after AndroidDecryptHub's unpack)."""
+        try:
+            import frida  # noqa: F401 — availability check; used via _get_frida_device
+        except Exception:  # noqa: BLE001 — ImportError or a broken install
+            return _missing("frida", "pip install frida")
+        package = args.get("package", "")
+        wait = int(args.get("wait_seconds") or 20)
+        max_bytes = int(args.get("max_dex_bytes") or 128 * 1024 * 1024)
+        out_dir = data_dir() / "unpack" / package / time.strftime("%Y%m%d-%H%M%S")
+        try:
+            device = _get_frida_device(**_serial_kw(args))
+            pid = device.spawn([package])
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "error", "tool": "unpack_runtime", "error": str(exc)}
+
+        self._detach_existing()
+        self._reset_frida_state()
+        events: list[dict] = []
+        configured = threading.Event()
+        detached: dict = {}
+        lock = threading.Lock()
+        raw_dir = out_dir / "raw"
+        raw_dir.mkdir(parents=True, exist_ok=True)
+
+        def on_message(message: dict, data: Any) -> None:
+            if message.get("type") != "send" or not isinstance(message.get("payload"), dict):
+                return
+            payload = message["payload"]
+            if payload.get("type") != "dex_dump":
+                return
+            if payload.get("event") == "config":
+                configured.set()
+                return
+            if payload.get("event") != "dumped":
+                return
+            with lock:
+                entry = dict(payload)
+                if data:
+                    path = raw_dir / f"{len(events):03d}_{entry.get('base', 'x')}.dex"
+                    path.write_bytes(data)
+                    entry["file"] = str(path)
+                events.append(entry)
+
+        session = script = None
+        resumed = False
+        try:
+            session = device.attach(pid)
+            session.on("detached", lambda reason, crash=None: detached.setdefault("reason", str(reason)))
+            source = (Path(__file__).resolve().parent.parent / "frida_scripts" / "dex_dump.js").read_text(encoding="utf-8")
+            script = create_agent(session, source)
+            script.on("message", on_message)
+            script.load()
+            script.post({"type": "config", "WRITE_FILES": "false", "SEND_BYTES": "true", "MAX_BYTES": str(max_bytes)})
+            if not configured.wait(_UNPACK_ACK_SECONDS):
+                raise RuntimeError(f"dex_dump did not acknowledge its config within {_UNPACK_ACK_SECONDS} s")
+            device.resume(pid)
+            resumed = True
+            deadline = time.monotonic() + wait
+            while time.monotonic() < deadline and "reason" not in detached:
+                time.sleep(0.25)
+            ended_early = detached.get("reason")  # before our own detach below adds one
+        except Exception as exc:  # noqa: BLE001
+            if not resumed:
+                try:
+                    device.kill(pid)
+                except Exception:  # noqa: BLE001 — best effort
+                    pass
+            return {"status": "error", "tool": "unpack_runtime", "error": str(exc),
+                    "output": {"package": package, "pid": pid, "killed": not resumed}}
+        finally:
+            for closer in (lambda: script.unload() if script is not None else None,
+                           lambda: session.detach() if session is not None else None):
+                try:
+                    closer()
+                except Exception:  # noqa: BLE001 — the process may be gone
+                    pass
+
+        with lock:
+            dumped = list(events)
+        return {"status": "ok", "tool": "unpack_runtime",
+                "output": self._unpack_report(package, pid, out_dir, dumped, ended_early, wait)}
+
+    @staticmethod
+    def _unpack_report(package: str, pid: int, out_dir: Path, dumped: list[dict], detach_reason: Any,
+                       wait: int) -> dict:
+        from android_re_mcp.handlers.dex import DexHandler
+
+        dex = DexHandler()
+        by_sha: dict[str, dict] = {}
+        failed = []
+        reader_missing = None
+        for event in dumped:
+            if not event.get("file"):
+                failed.append({k: event.get(k) for k in ("base", "size", "location", "error")})
+                continue
+            raw = Path(event["file"])
+            data = raw.read_bytes()
+            sha = hashlib.sha256(data).hexdigest()
+            if sha in by_sha:
+                by_sha[sha]["seen_at"].append(event.get("base"))
+                raw.unlink()
+                continue
+            final = out_dir / f"{sha[:16]}.dex"
+            raw.replace(final)
+            row: dict = {"path": str(final), "sha256": sha, "size": len(data), "declared_size": event.get("size"),
+                         "base": event.get("base"), "seen_at": [event.get("base")], "location": event.get("location"),
+                         "magic": event.get("magic")}
+            if event.get("truncated"):
+                row["truncated"] = True
+            counts = None
+            info = dex._run("dex_info", ["info", str(final)])
+            if info.get("status") == "ok" and isinstance(info.get("result"), dict):
+                counts = runtime_dex.cli_counts(info["result"])
+                row["reader"] = "dexfile-cli"
+            elif info.get("status") == "missing_tool":
+                reader_missing = info.get("error")
+            else:
+                row["read_error"] = str(info.get("error") or info.get("status"))
+            if counts is None:
+                counts = runtime_dex.header_counts(data)
+                if counts is not None:
+                    row["reader"] = "header"
+            if counts is not None:
+                row["version"] = counts["version"]
+                if counts.get("parts"):
+                    row["parts"] = counts["parts"]
+                row.update(runtime_dex.classify_dex(len(data), counts["classes"], counts["methods"]))
+            by_sha[sha] = row
+        try:
+            (out_dir / "raw").rmdir()
+        except OSError:
+            pass
+        dexes = list(by_sha.values())
+        out: dict = {
+            "package": package, "pid": pid, "output_dir": str(out_dir), "waited_seconds": wait,
+            "dumped_events": len(dumped), "unique": len(dexes), "dexes": dexes,
+            "real_count": sum(1 for d in dexes if d.get("carrier") is False),
+            "carrier_count": sum(1 for d in dexes if d.get("carrier") is True),
+            "unclassified_count": sum(1 for d in dexes if "carrier" not in d),
+            "truncated_count": sum(1 for d in dexes if d.get("truncated")),
+            "limits": [
+                "only dex buffers ART opens through DexFileLoader::OpenCommon after the spawn; a packer that never "
+                "hands ART its real dex, or one loaded before Frida attached, is not seen",
+                "carrier means no classes or more than 1 MiB per class; a dex can declare classes whose code "
+                "items are still empty or encrypted, which this does not check",
+            ],
+        }
+        if failed:
+            out["failed"] = failed
+        if reader_missing:
+            out["reader_missing"] = reader_missing
+        if detach_reason:
+            out["detach_reason"] = detach_reason
+            out["warning"] = f"the Frida session ended before the wait was over ({detach_reason})"
+        if not dexes:
+            out["hint"] = ("no dex was dumped: raise wait_seconds, or drive the app to the screen that loads its "
+                           "code (a packer may decrypt only then)")
+        return out
 
     # =========================================================================
     # Internal helpers

@@ -128,6 +128,7 @@ EXEMPT_ARGV = {
     "objection_run": "positional package/command; serial (-S) is proven by "
                      "test_open_items.py::test_objection_run_names_the_device_by_serial",
     "frida_attach": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
+    "unpack_runtime": "dexfile-cli `info` on dump files it wrote itself under the data dir (no caller path reaches argv), plus the fixed stealth-forward read; covered by test_unpack_runtime.py",
     "frida_run_script": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "frida_spawn": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "frida_spawn_hluda": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",

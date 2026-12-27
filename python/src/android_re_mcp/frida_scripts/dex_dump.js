@@ -13764,6 +13764,10 @@ std_string_c_str (StdString * self)
     "dex_dump.entry.js"() {
       init_node_globals();
       init_frida_java_bridge();
+      var WRITE_FILES = "true";
+      var SEND_BYTES = "false";
+      var MAX_BYTES = 134217728;
+      var sentDex = {};
       function readStdString(ptr_str) {
         const isTiny = (ptr_str.readU8() & 1) === 0;
         if (isTiny) {
@@ -13915,15 +13919,44 @@ std_string_c_str (StdString * self)
       }
       function dumpDexToFile(begin, dexInfo, processName, location) {
         let dexSize = ptr(begin).add(dexInfo.sizeOffset).readInt();
+        var event = {
+          type: "dex_dump",
+          event: "dumped",
+          size: dexSize,
+          base: ptr(begin).toString(),
+          magic: dexInfo.magicString,
+          ext: dexInfo.ext,
+          location: location || null
+        };
         let dexPath = "/data/data/" + processName + "/" + dexSize + "_" + ptr(begin).toString() + "." + dexInfo.ext;
-        var dexFile = new File(dexPath, "wb");
-        dexFile.write(ptr(begin).readByteArray(dexSize));
-        dexFile.flush();
-        dexFile.close();
+        if (WRITE_FILES !== "false") {
+          var dexFile = new File(dexPath, "wb");
+          dexFile.write(ptr(begin).readByteArray(dexSize));
+          dexFile.flush();
+          dexFile.close();
+          event.path = dexPath;
+        }
+        if (SEND_BYTES === "true") {
+          var key = event.base + ":" + dexSize;
+          if (sentDex[key]) return;
+          sentDex[key] = true;
+          var n = Math.min(dexSize, MAX_BYTES);
+          try {
+            var bytes = ptr(begin).readByteArray(n);
+            event.sent = n;
+            event.truncated = n < dexSize;
+            send(event, bytes);
+          } catch (e) {
+            event.error = String(e);
+            send(event);
+          }
+        } else {
+          send(event);
+        }
         logPrint("magic        : " + dexInfo.magicString);
         logPrint("size         : " + dexSize);
         logPrint("orig location: " + location);
-        logPrint("dumped " + dexInfo.ext + " @ " + dexPath + "\n");
+        logPrint(WRITE_FILES !== "false" ? "dumped " + dexInfo.ext + " @ " + dexPath + "\n" : "sent " + dexInfo.ext + "\n");
       }
       function dumpDex(moduleFuncName, g_processName2) {
         if (moduleFuncName == "") {
@@ -13982,6 +14015,14 @@ std_string_c_str (StdString * self)
         dumpDex(g_moduleFunctionName, g_processName);
       }
       function _onConfig(message) {
+        var c = message && (message.payload || message.args) || message || {};
+        if (c.WRITE_FILES !== void 0) WRITE_FILES = String(c.WRITE_FILES);
+        if (c.SEND_BYTES !== void 0) SEND_BYTES = String(c.SEND_BYTES);
+        if (c.MAX_BYTES !== void 0) {
+          var n = parseInt(c.MAX_BYTES, 10);
+          if (n > 0) MAX_BYTES = n;
+        }
+        send({ type: "dex_dump", event: "config", write_files: WRITE_FILES, send_bytes: SEND_BYTES, max_bytes: MAX_BYTES });
         recv("config", _onConfig);
       }
       recv("config", _onConfig);

@@ -15,9 +15,11 @@ from android_re_mcp.server import TOOL_SCHEMAS
 PATH_NAME = re.compile(r"(_path|_dir|_file)$|^(file|from_file|to_file|src|dest|output)$", re.I)
 PATH_DESC = re.compile(r"\b(path|file|directory|folder)\b", re.I)
 
-# Nested values that are intentionally not host paths (none today). Add a
-# tool/key here only with a comment explaining why it is safe.
-NON_HOST_NESTED: set[tuple[str, str]] = set()
+# Nested values that are intentionally not host paths. Add a tool/key here
+# only with a comment explaining why it is safe.
+NON_HOST_NESTED: set[tuple[str, str]] = {
+    ("oracle", "path"),  # a JSON path into the call's arguments ('[0].$bytesHex'), never a file
+}
 
 
 def _is_pathish(name: str, spec: object) -> bool:

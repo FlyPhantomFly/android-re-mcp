@@ -8,6 +8,7 @@ Environment:
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -211,6 +212,8 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",
              "content_query"),
+    # Frida runtime extras: call and diff the app's own Java methods, inspect and set Java state.
+    "runtime-extra": ("oracle", "java_inspect", "unpack_runtime"),
 }
 
 _WARNED_GROUPS: set[str] = set()
@@ -229,6 +232,9 @@ GROUP_DESCRIPTIONS = {
     "ui": "UI convenience: taps by label, id or selector (with dry_run to list matches), waits, scroll-to",
     "vuln": ("OWASP MAS sweep, findings store, framework strings, runtime monitor, supply-chain "
              "audit, content provider queries"),
+    "runtime-extra": ("call the attached app's own Java methods and diff their output by input field "
+                      "(oracle), inspect and set Java state (java_inspect), dump the dex a packed app "
+                      "decrypts at runtime and flag carriers (unpack_runtime)"),
     "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
                      "collapsed dumps, annotated and element screenshots, node actions, ui_find, "
                      "separate transport tools, scrcpy mirroring, the hluda Frida spawn (brings ui along)"),
@@ -616,6 +622,12 @@ def validate(tool: str, args: Any) -> dict:
         if sources is not None and (not isinstance(sources, list) or not sources
                                     or any(s not in ("logcat", "dropbox", "tombstones") for s in sources)):
             raise GuardError("'sources' must be a non-empty list of logcat, dropbox, tombstones")
+    if tool in ("oracle", "java_inspect"):
+        _runtime_call_args(tool, args)
+    if tool == "unpack_runtime":
+        _match(args, "package", _PACKAGE, "an Android package name", required=True)
+        _int_arg(args, "wait_seconds", 3, 180)
+        _int_arg(args, "max_dex_bytes", 1 << 20, 1 << 29)
     if tool == "content_query":
         _match(args, "uri", _CONTENT_URI, "a content:// URI without spaces or quotes", required=True)
         projection = args.get("projection")
@@ -925,6 +937,73 @@ def validate(tool: str, args: Any) -> dict:
         if not 1024 <= port <= 65535:
             raise GuardError("'port' must be between 1024 and 65535")
     return args
+
+
+_JAVA_MEMBER = re.compile(r"[A-Za-z_$][\w$]{0,255}")
+_JAVA_PARAMS = re.compile(r"[\w$.\[\];, ]{0,1024}")
+_ORACLE_ACTIONS = ("record", "replay", "diff", "stability", "list", "drop")
+_INSPECT_ACTIONS = ("enum", "get", "set", "invoke")
+_MAX_RUNTIME_JSON = 1 << 20
+
+
+def _json_size(value: Any) -> int:
+    try:
+        return len(json.dumps(value))
+    except (TypeError, ValueError):
+        raise GuardError("arguments must be plain JSON") from None
+
+
+def _patches(value: Any, key: str) -> None:
+    if value is None:
+        return
+    if not isinstance(value, list) or len(value) > 64:
+        raise GuardError(f"'{key}' must be an array of at most 64 {{path, value}} objects")
+    for i, p in enumerate(value):
+        if not isinstance(p, dict) or set(p) - {"path", "value"} or not isinstance(p.get("path"), str):
+            raise GuardError(f"{key}[{i}] must be an object with a string 'path' and an optional 'value'")
+        if not p["path"] or len(p["path"]) > 512 or "\x00" in p["path"]:
+            raise GuardError(f"{key}[{i}].path must be 1 to 512 characters")
+
+
+def _runtime_call_args(tool: str, args: dict) -> None:
+    """oracle and java_inspect: names that reach the agent, and bounded JSON."""
+    actions = _ORACLE_ACTIONS if tool == "oracle" else _INSPECT_ACTIONS
+    action = args.get("action")
+    if action not in actions:
+        raise GuardError(f"'action' must be one of {', '.join(actions)}")
+    if args.get("class_name") is not None:
+        check_class_name(args["class_name"])
+    elif (tool == "oracle" and action == "record") or tool == "java_inspect":
+        raise GuardError(f"{action} needs class_name")
+    for key in ("method", "field", "target_field"):
+        _match(args, key, _JAVA_MEMBER, "a Java member name")
+    if tool == "oracle" and action == "record" and not args.get("method"):
+        raise GuardError("record needs method")
+    if args.get("params") is not None and (not isinstance(args["params"], str)
+                                           or not _JAVA_PARAMS.fullmatch(args["params"])):
+        raise GuardError("'params' must be Java type names separated by commas (e.g. 'int,byte[]')")
+    if args.get("args") is not None and not isinstance(args["args"], list):
+        raise GuardError("'args' must be an array")
+    if args.get("extract") is not None:
+        _text_arg(args, "extract", single_line=True)
+        if len(args["extract"]) > 512:
+            raise GuardError("'extract' must be at most 512 characters")
+    _int_arg(args, "id", 1, 1 << 31)
+    _int_arg(args, "repeat", -(1 << 31), 1 << 31)
+    _int_arg(args, "timeout_ms", 100, 120000)
+    _patches(args.get("patches"), "patches")
+    variants = args.get("variants")
+    if variants is not None:
+        if not isinstance(variants, list) or len(variants) > 32:
+            raise GuardError("'variants' must be an array of at most 32 {label, patches} objects")
+        for i, v in enumerate(variants):
+            if not isinstance(v, dict) or set(v) - {"label", "patches"}:
+                raise GuardError(f"variants[{i}] must be an object with 'label' and 'patches'")
+            if v.get("label") is not None and not isinstance(v["label"], (str, int)):
+                raise GuardError(f"variants[{i}].label must be a string")
+            _patches(v.get("patches"), f"variants[{i}].patches")
+    if _json_size({k: args.get(k) for k in ("args", "patches", "variants", "value")}) > _MAX_RUNTIME_JSON:
+        raise GuardError("args, patches, variants and value must fit in 1 MiB of JSON")
 
 
 def _int_arg(args: dict, key: str, lo: int, hi: int, required: bool = False) -> None:

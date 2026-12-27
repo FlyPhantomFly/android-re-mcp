@@ -68,6 +68,11 @@ for src in "$HERE"/src/*.js; do
     name="$(basename "$src" .js)"
     [ "$name" = "memory_scan" ] && continue
     out="$HERE/$name.js"
+    # java_oracle is the oracle/java_inspect tools' RPC agent, not a catalogue script: no config protocol
+    if [ "$name" = "java_oracle" ]; then
+        grep -q "frida-java-bridge" "$out" || { echo "[!] $name: no bridge — refusing" >&2; exit 1; }
+        continue
+    fi
     n_recv=$(grep -c 'recv("config"' "$out" || true)
     n_bridge=$(grep -c "frida-java-bridge" "$out" || true)
     if [ "$n_recv" -lt 2 ] || [ "$n_bridge" -lt 1 ]; then

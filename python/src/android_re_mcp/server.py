@@ -443,6 +443,108 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "oracle",
+        "description": (
+            "Call one of the attached app's own Java methods and find which inputs move its output. "
+            "record calls class_name.method with args and keeps them as a template, watching the value "
+            "at extract (default 'result', the return value); replay re-calls it with patches; diff runs "
+            "one replay per variant and names the sensitive and insensitive input paths (only "
+            "single-patch variants count); stability replays the same arguments repeat times (1-8, "
+            "default 3) to show hidden state; list and drop manage templates. Calls run detached on "
+            "their own thread, so a blocking method times out (timeout_ms) without stalling the session. "
+            "Arguments are JSON: byte[] as {'$bytesHex':'..'}, Object elements typed with {'$long':n} "
+            "and friends; other class parameters take null. Templates die with the Frida session. "
+            "After AndroidDecryptHub's oracle."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["record", "replay", "diff", "stability", "list", "drop"]},
+                "class_name": {"type": "string", "description": "record: the class (any loaded loader)."},
+                "method": {"type": "string", "description": "record: the method name."},
+                "params": {"type": "string", "description": "record: the overload, e.g. 'int,byte[]' ('' = no arguments); needed when there are several."},
+                "field": {"type": "string", "description": "record: a static field of class_name holding the receiver of an instance method."},
+                "args": {"type": "array", "items": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"]},
+                         "description": "record: the arguments, one JSON value each."},
+                "extract": {"type": "string", "description": "record: path of the value to watch in the reply (default 'result'; e.g. 'result[0].b5')."},
+                "id": {"type": "integer", "description": "replay, diff, stability, drop: the template (drop without id drops all)."},
+                "patches": {"type": "array", "maxItems": 64, "items": {"type": "object", "properties": {
+                    "path": {"type": "string", "description": "Dot/bracket path into args: '[1][0].$bytesHex', '[2]', '[0].key'."},
+                    "value": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"], "description": "The new value (any JSON)."}}, "required": ["path"]}},
+                "variants": {"type": "array", "maxItems": 32, "items": {"type": "object", "properties": {
+                    "label": {"type": "string"}, "patches": {"type": "array", "maxItems": 64, "items": {"type": "object", "properties": {
+                    "path": {"type": "string", "description": "Dot/bracket path into args: '[1][0].$bytesHex', '[2]', '[0].key'."},
+                    "value": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"], "description": "The new value (any JSON)."}}, "required": ["path"]}}}}},
+                "repeat": {"type": "integer", "description": "stability: runs, clamped to 1-8 (default 3)."},
+                "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 120000, "description": "Per call (default 20000)."},
+            },
+            "required": ["action"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "java_inspect",
+        "description": (
+            "Look at Java state in the attached app: enum lists a class's constructors, methods, fields, "
+            "superclass and interfaces; get reads a field and set writes one (final fields are refused; "
+            "the reply has before and after); invoke calls a no-argument method. target_field and method "
+            "act on class_name's statics, or with field on the object a static field holds. Values use the "
+            "oracle tool's JSON forms. After AndroidDecryptHub's java_inspect."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["enum", "get", "set", "invoke"]},
+                "class_name": {"type": "string"},
+                "field": {"type": "string", "description": "A static field of class_name whose object to act on."},
+                "target_field": {"type": "string", "description": "get, set: the field to read or write."},
+                "method": {"type": "string", "description": "invoke: a no-argument method."},
+                "value": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"], "description": "set: the new value (JSON)."},
+                "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 120000, "description": "invoke (default 20000)."},
+            },
+            "required": ["action", "class_name"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "unpack_runtime",
+        "description": (
+            "Dump the dex files a packed app decrypts at runtime, in one call: spawns package with the "
+            "dex_dump hooks (nothing written in the app's data folder), waits wait_seconds (default 20) "
+            "while ART opens dex buffers, then keeps one copy per sha256 under the data dir, reads each "
+            "with dexfile-cli (version, classes, methods) and flags packer carriers (no classes, or more "
+            "than 1 MiB per class). Reports real_count, carrier_count, truncated dumps (max_dex_bytes, "
+            "default 128 MiB) and the limits of the method. Needs a Frida server that can spawn (root). "
+            "After AndroidDecryptHub's unpack."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "serial": {"type": "string"},
+                "wait_seconds": {"type": "integer", "minimum": 3, "maximum": 180},
+                "max_dex_bytes": {"type": "integer", "minimum": 1048576, "maximum": 536870912},
+            },
+            "required": ["package"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "frida_read_output",
         "description": (
             "Drain buffered output from the active Frida session. Capped "
@@ -4926,6 +5028,9 @@ def create_server() -> Server:
         "frida_spawn": dynamic.frida_spawn,
         "frida_attach": dynamic.frida_attach,
         "frida_inject": dynamic.frida_inject,
+        "oracle": dynamic.oracle,
+        "java_inspect": dynamic.java_inspect,
+        "unpack_runtime": dynamic.unpack_runtime,
         "frida_read_output": dynamic.frida_read_output,
         "frida_detach": dynamic.frida_detach,
         "frida_status": dynamic.frida_status,

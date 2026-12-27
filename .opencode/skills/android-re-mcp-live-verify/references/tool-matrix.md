@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (155). `install_tool` is
+Every tool in `TOOL_SCHEMAS` at the time of writing (158). `install_tool` is
 hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
 `device-extra` tools are hidden until the group is on: run the matrix with
 `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
@@ -186,6 +186,9 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `frida_run_script` | `{"package":...,"script_name":"trace_class","config":{"CLASS_NAME":"android.app.Activity"},"serial":"<serial>"}` | `ok`; spawn path; `frida_read_output` then pages `trace_class` events and the app stays up |
 | `frida_memdump` | `{"package":...,"max_range_mb":1,"output_dir":...}` | `ok`; 562 ranges on a real app |
 | `frida_find_bytes` | `{"search_string":"something"}` | `ok`; empty matches are valid |
+| `oracle` | `{"action":"record","class_name":"android.util.Base64","method":"encodeToString","params":"byte[],int","args":[{"$bytesHex":"68656c6c6f"},2]}` after `frida_attach` (group `runtime-extra`) | `ok`; baseline `aGVsbG8=`; replay with a patched `[0].$bytesHex` says `changed: true` |
+| `java_inspect` | `{"action":"get","class_name":"java.lang.Integer","target_field":"MAX_VALUE"}` after `frida_attach` (group `runtime-extra`) | `ok`; value 2147483647; `set` on it is refused as final |
+| `unpack_runtime` | `{"package":...,"wait_seconds":12}` (group `runtime-extra`) | `ok`; an unpacked app's dexes match its APK's `classes*.dex` by sha256, `carrier_count` 0 |
 | `ssl_kill_switch` | `{"package":...}` | `ok` with the TrustManager message on a Java process (the server supplies the bridge); `error` `no_hook_installed` when nothing hooked |
 | `objection_run` | `{"package":...,"command":"env"}` with the stealth endpoint set | `ok`; a jailed-device failure carries the endpoint remedy |
 
