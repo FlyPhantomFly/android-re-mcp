@@ -40,7 +40,7 @@ The server also carries short playbooks as MCP prompts (`first-look`, `vuln-swee
 
 ## State what the evidence does not show
 
-Static observations are not execution: a manifest permission is a declaration, not an enforcement; a decompiled body is what the compiler accepted, not what the runtime loaded; a JNI export match is candidate presence, not proof of registration. Runtime registration, reflection, dynamic loading, and unpacked DEX remain unknown until a device run shows them. Record device state with every dynamic capture: root grants, SELinux mode, Frida availability, spawn versus attach. Preserve artifact digests and file paths in reports — offsets and addresses mean nothing without the build they came from.
+Static observations are not execution: a manifest permission is a declaration, not an enforcement; a decompiled body is what the compiler accepted, not what the runtime loaded; a JNI export match is candidate presence, not proof of registration. Runtime registration, reflection, dynamic loading, and unpacked DEX remain unknown until a device run shows them. Record device state with every dynamic capture: root grants, SELinux mode, Frida availability, spawn versus attach. Preserve artifact digests and file paths in reports — offsets and addresses mean nothing without the build they came from. `knowledge://evidence-hygiene` lists the reasoning mistakes behind confident wrong answers (sampled byte sensitivity, unproven execution, absence from a sample, absolute addresses read as offsets) and how to label verified, inferred and disproven statements.
 
 ## Honesty boundaries
 

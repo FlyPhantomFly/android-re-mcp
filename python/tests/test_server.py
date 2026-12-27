@@ -202,3 +202,16 @@ def test_unknown_tool_and_handler_exception_are_structured_tool_errors():
     }
     failed_body = json.loads(failed.content[0].text)
     assert "reason=tool_exception" in failed_body["error"]
+
+
+def test_evidence_hygiene_resource_is_served(tmp_path):
+    async def go(s):
+        listed = {str(r.uri) for r in (await s.list_resources()).resources}
+        return listed, await s.read_resource("knowledge://evidence-hygiene")
+
+    listed, resource = asyncio.run(_session_run(_env(tmp_path), go))
+    assert "knowledge://evidence-hygiene" in listed
+    text = resource.contents[0].text
+    assert text.startswith("# Evidence Hygiene")
+    assert sum(1 for line in text.splitlines() if line.startswith("## ") and line[3].isdigit()) == 9
+    assert "crypto_evidence" in text and "native_map_address" in text

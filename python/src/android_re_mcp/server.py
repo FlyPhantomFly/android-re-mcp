@@ -4353,6 +4353,11 @@ RESOURCE_DEFS = [
         "vuln-sweep.md",
         "OWASP MAS vulnerability-sweep checklist (MASVS v2.1.0, MASWE v1.0.0, MASTG v2.0.0) mapped to android-re-mcp tools",
     ),
+    (
+        "knowledge://evidence-hygiene",
+        "evidence-hygiene.md",
+        "Reasoning rules that keep a correct observation from becoming a wrong conclusion: byte sensitivity, execution controls, exhaustive counts, module offsets, loss",
+    ),
 ]
 
 # ---------------------------------------------------------------------------

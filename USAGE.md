@@ -290,7 +290,7 @@ Before installing, run `zip_test` on the archive, `apk_read_signature` on the si
 
 ## Knowledge packs and prompts
 
-The server exposes six knowledge resources that your client can read by URI:
+The server exposes seven knowledge resources that your client can read by URI:
 
 - `knowledge://detection-patterns` covers root, Frida, emulator, and integrity detection checks and their counters.
 - `knowledge://bypass-playbooks` contains escalation ladders for SSL pinning, root detection, Frida detection, and RASP products.
@@ -298,6 +298,7 @@ The server exposes six knowledge resources that your client can read by URI:
 - `knowledge://crypto-patterns` lists hardcoded keys, weak IVs, and insecure cipher patterns with search expressions.
 - `knowledge://common-mistakes` collects traps that show up on Android assessments.
 - `knowledge://vuln-sweep` is an OWASP MAS checklist: MASVS controls, MASWE weaknesses and MASTG tests mapped to the tools that check them.
+- `knowledge://evidence-hygiene` lists the reasoning mistakes that turn a correct observation into a wrong conclusion, and how to label verified, inferred and disproven findings.
 
 Eight guided prompts wrap the same material: `master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, and `stuck`. If your client has a prompt picker, these show up there. You can also ask the assistant to read the relevant resource or prompt by name when you start work on an unfamiliar target.
 

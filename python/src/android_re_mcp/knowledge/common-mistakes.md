@@ -67,6 +67,8 @@ Mistakes to avoid when assessing Android applications.
 
 ## Reporting
 
+The reasoning side of reporting (byte sensitivity, execution controls, exhaustive counts, labelling verified versus inferred) is in `knowledge://evidence-hygiene`.
+
 **Mistake**: Reporting "SSL pinning not implemented" without verifying  
 **Why it matters**: The app may implement pinning in a library not visible at Java layer. Test, don't assume.
 
