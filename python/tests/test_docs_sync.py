@@ -351,6 +351,15 @@ def test_shipped_usage_guide_is_in_sync():
     assert failures == []
 
 
+def _catalogue_word(checker) -> str:
+    """The catalogue's script count as the docs spell it ("sixteen"); the mutation below uses "eleven"."""
+    from android_re_mcp.frida_scripts.index import SCRIPT_CATALOGUE
+
+    word = checker._NUMBER_WORDS[len(SCRIPT_CATALOGUE)]
+    assert word != "eleven"
+    return word
+
+
 def test_package_readme_script_count_must_match_the_catalogue(tmp_path):
     # python/README.md said "Eleven hook scripts" after two scripts were added; only TOOLS.md was checked
     checker = _checker()
@@ -359,8 +368,10 @@ def test_package_readme_script_count_must_match_the_catalogue(tmp_path):
     shutil.copy(REPO_ROOT / "python/src/android_re_mcp/frida_scripts/index.py", index)
     shutil.copy(REPO_ROOT / "TOOLS.md", tmp_path / "TOOLS.md")
     readme = (REPO_ROOT / "python" / "README.md").read_text(encoding="utf-8")
+    word = _catalogue_word(checker)
+    assert f"{word.capitalize()} hook scripts" in readme
     for text, expect_failure in ((readme, False),
-                                 (readme.replace("Thirteen hook scripts", "Eleven hook scripts"), True)):
+                                 (readme.replace(f"{word.capitalize()} hook scripts", "Eleven hook scripts"), True)):
         (tmp_path / "python" / "README.md").write_text(text, encoding="utf-8")
         failures: list = []
         checker.check_frida_script_count(tmp_path, failures, [])
@@ -393,9 +404,10 @@ def test_readme_bundled_script_count_must_match_the_catalogue(tmp_path):
     shutil.copy(REPO_ROOT / "python/src/android_re_mcp/frida_scripts/index.py", index)
     shutil.copy(REPO_ROOT / "TOOLS.md", tmp_path / "TOOLS.md")
     readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
-    assert "thirteen bundled scripts" in readme
+    word = _catalogue_word(checker)
+    assert f"{word} bundled scripts" in readme
     for text, expect_failure in ((readme, False),
-                                 (readme.replace("thirteen bundled scripts", "eleven bundled scripts"), True)):
+                                 (readme.replace(f"{word} bundled scripts", "eleven bundled scripts"), True)):
         (tmp_path / "README.md").write_text(text, encoding="utf-8")
         failures: list = []
         checker.check_frida_script_count(tmp_path, failures, [])
