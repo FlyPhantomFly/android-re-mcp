@@ -136,6 +136,30 @@ SCRIPT_CATALOGUE: list[dict] = [
         "tags": ["webview", "devtools", "javascriptinterface", "debugging"],
         "usage": "inject (spawn or attach), then run the adb forward the 'debugging' event gives and open chrome://inspect; config: {type:'config', LOG_LOADS:'false'}",
     },
+    {
+        "name": "module_watch",
+        "file": "module_watch.js",
+        "category": "hooks",
+        "description": "Report every native library loaded from now on (dlopen, android_dlopen_ext) with handle, base and size: catches a runtime-decrypted .so at its first mapping",
+        "tags": ["dlopen", "loadlibrary", "module", "so", "packer", "native"],
+        "usage": "inject early via frida_spawn or frida_run_script; config: {type:'config', SKIP_SYSTEM:'true', FILTER:'libfoo'}",
+    },
+    {
+        "name": "detect_probe",
+        "file": "detect_probe.js",
+        "category": "detection",
+        "description": "Observe-only probe of the Java calls behind debugger, root, signature and device-fingerprint checks (Debug, Runtime.exec, getPackageInfo, Settings, TelephonyManager, MAC, installed apps, sensors); results are never changed",
+        "tags": ["detection", "root", "debugger", "signature", "fingerprint", "android_id", "observe"],
+        "usage": "inject via frida_spawn; config: {type:'config', FAMILIES:'debug,root,signature,fingerprint,file,adid', STACK:'false', MAX_HITS:'20', SUMMARY:1}",
+    },
+    {
+        "name": "ptr_walk",
+        "file": "ptr_walk.js",
+        "category": "memory",
+        "description": "Follow a pointer chain from module+offset (ASLR-safe) or an address, stripping TBI/MTE tags, and decode the final bytes (hex, ASCII, u32, u64, C string)",
+        "tags": ["pointer", "chain", "memory", "aslr", "mte", "tbi"],
+        "usage": "inject, then send one config per walk: {type:'config', MODULE:'libfoo.so', OFFSET:'0x1234', OFFSETS:['0x10','0x8'], SIZE:64}",
+    },
 ]
 
 _CATALOGUE_BY_NAME: dict[str, dict] = {s["name"]: s for s in SCRIPT_CATALOGUE}

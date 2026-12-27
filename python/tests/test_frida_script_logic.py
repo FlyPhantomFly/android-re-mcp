@@ -421,3 +421,251 @@ def test_ssl_multiple_unpinning_installs_the_engine_socket_hook():
         process.stdout.write(JSON.stringify({engine: has("OpenSSLEngineSocketImpl"), plain: has("OpenSSLSocketImpl")}));
     """, standalone=True)
     assert result == {"engine": True, "plain": True}
+
+
+# ── ptr_walk, module_watch (pure-native, ship as-is) and detect_probe ─────────
+
+_NATIVE = r"""
+const vm = require("vm"), fs = require("fs");
+const sent = [];
+let onConfig = null;
+const ctx = {send: (m) => sent.push(m), recv: (n, cb) => { onConfig = cb; }, String, JSON, BigInt, Number, Array, Error};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const result = (function () { BODY })();
+process.stdout.write(JSON.stringify(result));
+"""
+
+
+def _native(script: str, body: str) -> object:
+    out = subprocess.run([NODE, "-e", _NATIVE.replace("BODY", body), "--", str(SRC.parent / script)],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+# A flat fake address space: libfoo.so at 0x7000_0000 holding a tagged pointer to a heap struct, whose
+# +0x8 field points at a C string; 0x5000 is NULL; reads past 0x7100_0000 fail like an unmapped page.
+_MEM = r"""
+const mem = new Map();
+function put(addr, bytes) { bytes.forEach((b, i) => mem.set(addr + BigInt(i), b)); }
+function putPtr(addr, value) { const b = []; for (let i = 0n; i < 8n; i++) b.push(Number((value >> (8n * i)) & 0xffn)); put(addr, b); }
+putPtr(0x70001230n, 0xb400007ff0001000n);          // tagged (top byte 0xb4) heap pointer
+putPtr(0x7ff0001008n, 0x7ff0002000n);              // struct +0x8 -> string
+put(0x7ff0002000n, [...Buffer.from("token=abc\0")]);
+putPtr(0x70001238n, 0n);                           // NULL
+const m = {
+    module: (name) => name === "libfoo.so" || name === "/data/app/x/lib/arm64/libfoo.so"
+        ? {name: "libfoo.so", path: "/data/app/x/lib/arm64/libfoo.so", base: 0x70000000n} : null,
+    read: (addr, size) => {
+        if (addr >= 0x71000000n && addr < 0x7f00000000n) throw new Error("access violation accessing 0x" + addr.toString(16));
+        const out = [];
+        for (let i = 0n; i < BigInt(size); i++) out.push(mem.get(addr + i) || 0);
+        return Uint8Array.from(out);
+    },
+};
+"""
+
+
+def test_ptr_walk_follows_a_tagged_chain_from_module_offset():
+    out = _native("ptr_walk.js", _MEM + r"""
+        return ctx.walk({MODULE: "libfoo.so", OFFSET: "0x1230", OFFSETS: ["0", "0x8"], SIZE: 16}, m);
+    """)
+    assert out["ok"] is True
+    assert out["start"] == {"module": "libfoo.so", "path": "/data/app/x/lib/arm64/libfoo.so", "base": "0x70000000",
+                            "offset": "0x1230", "address": "0x70001230"}
+    assert out["hops"] == [
+        {"hop": 0, "offset": "0x0", "read_address": "0x70001230", "raw": "0xb400007ff0001000",
+         "pointer": "0x7ff0001000", "tag_stripped": True},
+        {"hop": 1, "offset": "0x8", "read_address": "0x7ff0001008", "raw": "0x7ff0002000",
+         "pointer": "0x7ff0002000", "tag_stripped": False},
+    ]
+    assert out["final_address"] == "0x7ff0002000" and out["cstring"] == "token=abc"
+    assert out["bytes_read"] == 16 and out["short_read"] is False
+    assert out["hex"].startswith("74 6f 6b 65 6e 3d 61 62 63 00")
+    assert out["u32"] == 0x656B6F74
+
+
+def test_ptr_walk_keeps_the_tag_when_asked_and_accepts_module_plus_offset():
+    out = _native("ptr_walk.js", _MEM + r"""
+        return ctx.walk({ADDR: "libfoo.so+0x1230", OFFSETS: "0", STRIP_TAGS: "false", SIZE: 8}, m);
+    """)
+    # without stripping, the tagged value is followed as is and lands in the "unmapped" window
+    assert out["hops"][0]["pointer"] == "0xb400007ff0001000" and out["hops"][0]["tag_stripped"] is False
+    assert out["ok"] is True and out["final_address"] == "0xb400007ff0001000"
+
+
+def test_ptr_walk_stops_loudly():
+    out = _native("ptr_walk.js", _MEM + r"""
+        return {
+            nul: ctx.walk({MODULE: "libfoo.so", OFFSET: "0x1238", OFFSETS: ["0", "0"]}, m),
+            unread: ctx.walk({ADDR: "0x71000010", OFFSETS: ["0"]}, m),
+            gone: ctx.walk({MODULE: "libbar.so", OFFSET: 0}, m),
+            hops: ctx.walk({ADDR: "0x1000", OFFSETS: ["0", "0", "0", "0", "0", "0", "0", "0", "0"]}, m),
+            bad: ctx.walk({ADDR: "0x1000", OFFSETS: ["zz"]}, m),
+            size: ctx.walk({ADDR: "0x1000", SIZE: 4097}, m),
+            none: ctx.walk({}, m),
+            neg: ctx.walk({MODULE: "libfoo.so", OFFSET: "-0x80000000"}, m),
+        };
+    """)
+    assert out["nul"]["code"] == "NULL_POINTER" and out["nul"]["stopped_at_hop"] == 0 and len(out["nul"]["hops"]) == 1
+    assert out["unread"]["code"] == "READ_FAILED" and "0x71000010" in out["unread"]["error"]
+    assert out["gone"]["code"] == "MODULE_NOT_FOUND"
+    assert out["hops"]["code"] == "BAD_CONFIG" and "at most 8" in out["hops"]["error"]
+    assert out["bad"]["code"] == "BAD_CONFIG" and "OFFSETS[0]" in out["bad"]["error"]
+    assert out["size"]["code"] == "BAD_CONFIG"
+    assert out["none"]["code"] == "BAD_CONFIG"
+    assert out["neg"]["code"] == "BAD_CONFIG" and "out of range" in out["neg"]["error"]
+
+
+def test_ptr_walk_reports_a_short_final_read():
+    out = _native("ptr_walk.js", r"""
+        const m = {module: () => null, read: (addr, size) => Uint8Array.from([0x41, 0x42])};
+        return ctx.walk({ADDR: "0x4000", SIZE: 64}, m);
+    """)
+    assert out["ok"] is True and out["short_read"] is True and out["bytes_read"] == 2
+    assert out["cstring"] == "AB" and "u32" not in out
+
+
+def test_ptr_walk_answers_each_config_message():
+    out = _native("ptr_walk.js", r"""
+        onConfig({payload: {}});
+        onConfig({payload: {ADDR: "nope"}});
+        return sent.map((s) => [s.type, s.ok, s.code]);
+    """)
+    assert out == [["ptr_walk", False, "BAD_CONFIG"], ["ptr_walk", False, "BAD_CONFIG"]]
+
+
+def test_module_watch_describes_loads_and_filters():
+    out = _native("module_watch.js", r"""
+        const mods = [{name: "libc.so", path: "/apex/com.android.runtime/lib64/bionic/libc.so", base: "0x7000", size: 4096},
+                      {name: "libpayload.so", path: "/data/app/x/lib/arm64/libpayload.so", base: "0x9000", size: 8192}];
+        const r = [];
+        r.push(ctx.describeLoad("android_dlopen_ext", "/data/app/x/lib/arm64/libpayload.so", 2, "0xabc", mods));
+        r.push(ctx.describeLoad("dlopen", "libpayload.so", 2, "0xabc", mods));        // soname, loaded before
+        r.push(ctx.describeLoad("dlopen", "/data/local/tmp/libmissing.so", 2, null, mods));
+        onConfig({payload: {SKIP_SYSTEM: "true"}});
+        r.push(ctx.describeLoad("dlopen", "/apex/com.android.runtime/lib64/bionic/libc.so", 2, "0x1", mods));
+        onConfig({payload: {FILTER: "pay"}});
+        r.push(ctx.describeLoad("dlopen", "/data/app/x/lib/arm64/libother.so", 2, "0x2", mods));
+        return r;
+    """)
+    assert out[0] == {"type": "module_watch", "event": "load", "api": "android_dlopen_ext",
+                      "path": "/data/app/x/lib/arm64/libpayload.so", "flags": 2, "handle": "0xabc", "ok": True,
+                      "first": True, "module": {"name": "libpayload.so", "path": "/data/app/x/lib/arm64/libpayload.so",
+                                                "base": "0x9000", "size": 8192}}
+    assert out[1]["first"] is True and out[1]["module"]["name"] == "libpayload.so"
+    assert out[2]["ok"] is False and "module" not in out[2]
+    assert out[3] is None and out[4] is None
+
+
+def test_module_watch_hooks_both_loaders_and_reports_the_load():
+    out = subprocess.run([NODE, "-e", r"""
+const vm = require("vm"), fs = require("fs");
+const sent = [], attached = {};
+function ptr(v) { return {v, isNull: () => v === 0, toInt32: () => v, readCString: () => v === 0 ? null : "/data/app/x/lib/arm64/libnew.so", toString: () => "0x" + v.toString(16)}; }
+const ctx = {
+    send: (m) => sent.push(m), recv: () => {}, String, JSON,
+    Process: {findModuleByName: (n) => n === "libdl.so" ? {findExportByName: (e) => e === "dlopen" ? "DL" : null} : null,
+              enumerateModules: () => [{name: "libnew.so", path: "/data/app/x/lib/arm64/libnew.so", base: "0x5000", size: 64}]},
+    Module: {findGlobalExportByName: (e) => e === "android_dlopen_ext" ? "EXT" : null},
+    Interceptor: {attach: (addr, cb) => { attached[addr] = cb; }},
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const self = {};
+attached.EXT.onEnter.call(self, [ptr(1), ptr(2)]);
+attached.EXT.onLeave.call(self, ptr(0xabc));
+process.stdout.write(JSON.stringify(sent));
+""", "--", str(SRC.parent / "module_watch.js")], capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    sent = json.loads(out.stdout)
+    assert sent[0] == {"type": "module_watch", "event": "installed", "hooked": ["dlopen", "android_dlopen_ext"], "failed": []}
+    assert sent[1]["api"] == "android_dlopen_ext" and sent[1]["handle"] == "0xabc" and sent[1]["flags"] == 2
+    assert sent[1]["module"] == {"name": "libnew.so", "path": "/data/app/x/lib/arm64/libnew.so", "base": "0x5000", "size": 64}
+
+
+def test_detect_probe_observes_without_changing_results():
+    result = _run("detect_probe.js", r"""
+        h.classes["android.os.Debug"].methods.isDebuggerConnected.orig = () => true;
+        h.classes["android.provider.Settings$Secure"].methods.getString.orig = (cr, key) => "a1b2c3";
+        h.classes["java.lang.ProcessBuilder"].methods.start.orig = () => "proc";
+        const cmd = ["su", "-c", "id"];
+        h.ctx.Java._method("java.lang.ProcessBuilder", "command").orig = () => ({size: () => cmd.length, get: (i) => cmd[i]});
+        const Debug = h.ctx.Java.use("android.os.Debug");
+        const Secure = h.ctx.Java.use("android.provider.Settings$Secure");
+        const Builder = h.ctx.Java.use("java.lang.ProcessBuilder");
+        const r1 = Debug.isDebuggerConnected();
+        const r2 = Secure.getString({resolver: 1}, "android_id");
+        const r3 = Builder.start();
+        return {returned: [r1, r2, r3], sent: h.sent, fatal: h.fatal};
+    """)
+    assert result["returned"] == [True, "a1b2c3", "proc"]
+    installed = result["sent"][0]
+    assert installed["event"] == "installed" and installed["families"] == ["debug", "root", "signature", "fingerprint"]
+    assert "java.io.File.exists" not in installed["hooked"] and installed["failed"] == []
+    # a hook on Runtime.exec made the target SIGSEGV at its first exec on f982678d
+    assert "java.lang.ProcessBuilder.start" in installed["hooked"]
+    assert not any("Runtime" in api for api in installed["hooked"])
+    hits = [s for s in result["sent"] if s["event"] == "hit"]
+    assert [(s["api"], s.get("ret"), s["args"]) for s in hits] == [
+        ("android.os.Debug.isDebuggerConnected", True, []),
+        ("android.provider.Settings$Secure.getString", "a1b2c3", ["android_id"]),
+        ("java.lang.ProcessBuilder.start", None, ["su -c id"]),
+    ]
+    assert result["fatal"] == []
+
+
+def test_detect_probe_caps_hits_and_switches_families():
+    result = _run("detect_probe.js", r"""
+        h.config({MAX_HITS: "2", STACK: "false"});
+        h.classes["android.os.Debug"].methods.waitingForDebugger.orig = () => false;
+        const Debug = h.ctx.Java.use("android.os.Debug");
+        for (let i = 0; i < 5; i++) Debug.waitingForDebugger();
+        h.config({SUMMARY: 1});
+        h.config({FAMILIES: "file, bogus"});
+        const fileImpl = h.classes["java.io.File"].methods.exists.impl !== null;
+        const debugImpl = h.classes["android.os.Debug"].methods.waitingForDebugger.impl;
+        return {sent: h.sent, fileImpl, debugImpl};
+    """)
+    hits = [s for s in result["sent"] if s["event"] == "hit"]
+    assert len(hits) == 2 and all("stack" not in s for s in hits)
+    summary = next(s for s in result["sent"] if s["event"] == "summary")
+    assert summary["counts"]["android.os.Debug.waitingForDebugger"] == 5
+    assert summary["suppressed"]["android.os.Debug.waitingForDebugger"] == 3
+    last = [s for s in result["sent"] if s["event"] == "installed"][-1]
+    assert last["families"] == ["file"] and last["hooked"] == ["java.io.File.exists"]
+    assert result["fileImpl"] is True and result["debugImpl"] is None
+
+
+def test_detect_probe_flags_signature_reads_and_lists_missing_classes():
+    result = _run("detect_probe.js", r"""
+        const use = h.ctx.Java.use;
+        h.ctx.Java.use = (name) => { if (name.indexOf("gms") >= 0) throw new Error("ClassNotFoundException: " + name); return use(name); };
+        h.config({FAMILIES: ["signature", "adid"], STACK: "false"});
+        h.classes["android.app.ApplicationPackageManager"].methods.getPackageInfo.orig = () => "info";
+        const pm = use("android.app.ApplicationPackageManager");
+        pm.getPackageInfo("com.x", 0x40);
+        pm.getPackageInfo("com.x", {getValue: () => 0});
+        return h.sent;
+    """)
+    installed = [s for s in result if s["event"] == "installed"][-1]
+    assert installed["failed"][0]["api"].endswith("AdvertisingIdClient.getAdvertisingIdInfo")
+    assert "ClassNotFoundException" in installed["failed"][0]["error"]
+    hits = [s for s in result if s["event"] == "hit"]
+    assert [s["signature_flags"] for s in hits] == [True, False]
+
+
+def test_detect_probe_reads_stacks_as_one_string_not_an_element_array():
+    """Throwable.getStackTrace() through the bridge killed the target at its first hooked call on f982678d."""
+    result = _run("detect_probe.js", r"""
+        h.ctx.Java._method("java.lang.Throwable", "$new").orig = () => ({getStackTrace: () => { h.fatal.push("getStackTrace"); return []; }});
+        h.ctx.Java._method("java.lang.Exception", "$new").orig = () => ({getStackTrace: () => { h.fatal.push("getStackTrace"); return []; }});
+        h.ctx.Java._method("android.util.Log", "getStackTraceString").orig = () =>
+            "java.lang.Throwable\n\tat android.os.Debug.isDebuggerConnected(Native Method)\n\tat com.x.Guard.check(Guard.java:12)\n";
+        h.classes["android.os.Debug"].methods.isDebuggerConnected.orig = () => false;
+        h.ctx.Java.use("android.os.Debug").isDebuggerConnected();
+        return {hit: h.sent.find((s) => s.event === "hit"), fatal: h.fatal};
+    """)
+    assert result["fatal"] == []
+    assert result["hit"]["stack"] == ["android.os.Debug.isDebuggerConnected(Native Method)", "com.x.Guard.check(Guard.java:12)"]

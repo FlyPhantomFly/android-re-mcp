@@ -181,7 +181,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `frida_inject` | `{"script":"send('x');"}` | `ok` after attach |
 | `frida_read_output` | `{}` | `ok`; drains/queues |
 | `frida_detach` | `{}` | `ok`; `unread_discarded` counts output that was never read |
-| `frida_list_scripts`, `frida_get_script` | `{}` / `{"name":"ssl_pinning_universal"}` | `ok`; 13 scripts |
+| `frida_list_scripts`, `frida_get_script` | `{}` / `{"name":"ssl_pinning_universal"}` | `ok`; 16 scripts |
 | `frida_run_script` (intents, WebView) | `{"package":"com.android.settings","script_name":"intent_monitor","serial":"<serial>"}`; `webview_debug` on an app with a WebView | `intent` events (getIntent, startService, ...); `webview` `debugging` event with the `adb forward` line, and the socket in `/proc/net/unix` |
 | `frida_run_script` | `{"package":...,"script_name":"trace_class","config":{"CLASS_NAME":"android.app.Activity"},"serial":"<serial>"}` | `ok`; spawn path; `frida_read_output` then pages `trace_class` events and the app stays up |
 | `frida_memdump` | `{"package":...,"max_range_mb":1,"output_dir":...}` | `ok`; 562 ranges on a real app |

@@ -511,7 +511,7 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "List built-in Frida JS scripts. Optional category filter.\n"
             "Categories: ssl_pinning, root_detection, frida_detection, "
-            "crypto, memory, hooks, storage, network, dump, ipc, webview"
+            "crypto, memory, hooks, storage, network, dump, ipc, webview, detection"
         ),
         "inputSchema": {
             "type": "object",
