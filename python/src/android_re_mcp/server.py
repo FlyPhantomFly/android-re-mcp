@@ -78,6 +78,7 @@ from android_re_mcp.handlers.framework_strings import FrameworkStringsHandler
 from android_re_mcp.handlers.runtime import RuntimeMonitorHandler
 from android_re_mcp.handlers.supplychain import SupplyChainHandler
 from android_re_mcp.handlers.content import ContentHandler
+from android_re_mcp.handlers.crypto_evidence import CryptoEvidenceHandler
 from android_re_mcp.handlers.sweep import SweepHandler
 from android_re_mcp.handlers.apkops import ApkOpsHandler
 from android_re_mcp.handlers.apiextractor import ApiExtractorHandler
@@ -2059,6 +2060,50 @@ TOOL_SCHEMAS: list[dict] = [
             "type": "object",
             "properties": {"apk_path": {"type": "string"}},
             "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "crypto_evidence",
+        "description": (
+            "Verify captured crypto bytes: for each observation {id, input (one byte field or a list of "
+            "chunks), output, key?, params?: {add?, xor?}, algorithms?, role?, parameter_label?, pairing?} "
+            "compute md5/sha1/sha256/sha512, hmac-*, xor, add-xor, hex-lower/upper, base64 or identity over "
+            "the input and report matched, mismatched or unavailable. A byte field is {hex|b64|utf8, "
+            "complete: true or expected_bytes, source: {kind: capture|hook-window|oracle|manual|derived, "
+            "session?, call_id?, tid?, hook_id?, seq?, capture_id?, pid?}}. Input and output pair only on a "
+            "shared session+call_id, one capture_id, the same session+tid+hook_id+seq, or pairing {basis: "
+            "'analyst', note}; truncated, unpaired or missing bytes are unavailable, never a mismatch. Also "
+            "groups observations by parameter fingerprint and links equal bytes between observations "
+            "(content equality, not causality). action=algorithms lists the candidates. Host-only."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["analyze", "algorithms"], "default": "analyze"},
+                "observations": {
+                    "type": "array",
+                    "maxItems": 128,
+                    "items": {"type": "object"},
+                    "description": "1 to 128 paired observations, each with a unique id",
+                },
+                "candidates": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["md5", "sha1", "sha256", "sha512", "hmac-md5", "hmac-sha1",
+                                                         "hmac-sha256", "hmac-sha512", "xor", "add-xor", "hex-lower",
+                                                         "hex-upper", "base64", "identity"]},
+                    "description": "Default algorithms for observations without their own (else the digests, plus HMACs when a key is given)",
+                },
+                "loss": {
+                    "type": "object",
+                    "description": "Capture coverage as the capture reported it: {complete?, dropped?, store_loss?, note?}",
+                },
+            },
         },
         "annotations": {
             "readOnlyHint": True,
@@ -4805,6 +4850,7 @@ def create_server() -> Server:
     native = NativeHandler()
     flutter = FlutterHandler()
     sosec = SoSecHandler()
+    crypto_evidence = CryptoEvidenceHandler()
     dex = DexHandler()
     apkops = ApkOpsHandler()
     apkeditor = ApkEditorHandler()
@@ -4942,6 +4988,7 @@ def create_server() -> Server:
         # static — deep androguard (Gap #7)
         "analyze_code": static.analyze_code,
         "find_crypto_usage": static.find_crypto_usage,
+        "crypto_evidence": crypto_evidence.crypto_evidence,
         "find_urls": static.find_urls,
         # native (Gap #1 + #8)
         "native_strings": native.native_strings,

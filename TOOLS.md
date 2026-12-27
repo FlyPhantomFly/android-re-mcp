@@ -62,6 +62,12 @@ Listed on every install, except `install_tool`, which needs `ANDROID_RE_MCP_ALLO
 
 The 12 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` compiled in, and a plain script that uses `Java` (from `rasp_bypass`, or your own in `frida_spawn`/`frida_attach`/`frida_inject`) is evaluated inside a bundled copy of the bridge — frida 17 removed the `Java` global from script runtimes, so raw sources would die with `ReferenceError` on every modern client (`memory_scan` is pure-native and ships as-is). Rebuild them with `python/src/android_re_mcp/frida_scripts/build_bundles.sh` after editing the raw sources in that folder's `src/`. The frida_* tools are stealth-first: they probe the stealth endpoint (`127.0.0.1:31337`, where the root start command `frida_server_push` returns runs the server) and fall back to normal USB discovery (27042) only when it is not answering. With `serial`, a stealth forward that belongs to another device is skipped; without it, two connected USB devices are refused (`ambiguous_device`) rather than guessed. Set `ANDROID_RE_MCP_FRIDA_ENDPOINT` or the user config `[frida] endpoint` to force a different endpoint (and skip the USB fallback).
 
+### Crypto verification (1)
+
+| Tool | What it does | Needs |
+| --- | --- | --- |
+| `crypto_evidence` | check captured bytes against a claimed algorithm: each of up to 128 `observations` pairs input chunks with an output (plus a key for HMACs and `params` masks for `xor`/`add-xor`), every byte field gives one of hex/b64/utf8, `complete: true` or `expected_bytes`, and a `source`; `candidates` (md5, sha1, sha256, sha512, hmac-*, xor, add-xor, hex-lower, hex-upper, base64, identity) are computed over the input and reported `matched`, `mismatched` or `unavailable` (truncated, unpaired or missing bytes are never a mismatch); pairing needs a shared session and `call_id`, one `capture_id`, the same session/`tid`/`hook_id`/`seq`, or an analyst note; `loss` carries capture coverage into `capture_collection_complete`; parameter fingerprints group shared keys and equal bytes are linked across observations (content equality, not causality); `action` `algorithms` lists the candidates | nothing |
+
 ### Anti-detection (1)
 
 | Tool | What it does | Needs |
@@ -163,7 +169,7 @@ Pinned build: ProxyPin **1.4.1** (versionCode 42, apk sha256 `731bd156d3485c41d1
 | `native_exports` | exported symbols per library from the `abi` selected (each entry is `{name, type, size, bind}` with `type` one of `FUNC`/`OBJECT`/`IFUNC` and decimal-string `size` across readelf, `nm -S` and the pure-Python fallback; duplicate library entry names refused) | readelf/nm (or built-in ELF parser) |
 | `native_disasm` | radare2 disassembly of `target` (asm `pd`, `mode` graph/pseudocode), bounded by `n_instructions`; `target` takes a symbol, an `0x` virtual address (VA, e.g. symbol st_value — not a file offset on ELF where vaddr ≠ offset), or a symbol with a trailing `@plt` — bare `@`/`@@` are radare2 operators and are refused | radare2 |
 
-### Native ELF security & code search (5)
+### Native ELF security & code search (6)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |

@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (153). `install_tool` is
+Every tool in `TOOL_SCHEMAS` at the time of writing (154). `install_tool` is
 hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
 `device-extra` tools are hidden until the group is on: run the matrix with
 `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
@@ -111,6 +111,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `search_strings` | `{"path":...,"pattern":"token"}` | `ok`; ripgrep |
 | `analyze_code` | `{"apk_path":...}` | `ok`; dexfile-cli 0.8.0+, else androguard (slow) |
 | `find_crypto_usage` | `{"apk_path":...}` | `ok`; same engine as `analyze_code` |
+| `crypto_evidence` | `{"observations":[{"id":"a","input":{"utf8":"abc","complete":true,"source":{"kind":"manual","session":"s","call_id":"c"}},"output":{"hex":"900150983cd24fb0d6963f7d28e17f72","complete":true,"source":{"kind":"manual","session":"s","call_id":"c"}},"algorithms":["md5"]}]}` | `ok`, `matched: 1`; host-only |
 | `find_urls` | `{"apk_path":...}` | `ok`; reads the DEX string table, seconds even on a multi-dex game |
 | `rasp_identify` | `{"apk_path":...}` | `ok`; vendor inventory |
 | `rasp_bypass` | `{"rasp_type":"guardsquare","protection":"root_detection"}` | `ok`; `rasp_type` is a vendor |

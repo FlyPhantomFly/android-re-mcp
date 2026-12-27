@@ -153,6 +153,7 @@ For focused reading without decompiling an entire app:
 - `dex_xrefs` finds the code that uses a class, method, field, or exact string, across all dex files of the APK. `dex_strings` searches the strings and can name the methods that use them.
 - `analyze_code` finds callers and callees for classes or methods. With dexfile-cli 0.8.0 or newer it takes seconds; without it androguard analyses the whole APK, which can be slow and memory heavy on large apps.
 - `find_crypto_usage` lists javax.crypto and java.security call sites with the API used. It uses the same engine as `analyze_code`.
+- `crypto_evidence` checks a claim like "this is HMAC-SHA256 with that key" against bytes you captured (for example with the `crypto_monitor` script): give it the input, output and key of each call and it says which algorithms match. Truncated or unpaired bytes come back `unavailable`, never as a mismatch, and a matching primitive never proves the final signature.
 
 For R8 or ProGuard builds, get the build's `mapping.txt`. `mapping_lookup` resolves an obfuscated class, method, or field name back to its original name. You can also pass `mapping_path` to `dex_read_pseudocode` or `dex_read_class_outline` to attach a clearly marked mapping block while keeping the raw names in the code text.
 
