@@ -564,30 +564,61 @@ def test_module_watch_describes_loads_and_filters():
     assert out[3] is None and out[4] is None
 
 
-def test_module_watch_hooks_both_loaders_and_reports_the_load():
-    out = subprocess.run([NODE, "-e", r"""
+_MODULE_WATCH_INSTALL = r"""
 const vm = require("vm"), fs = require("fs");
 const sent = [], attached = {};
 function ptr(v) { return {v, isNull: () => v === 0, toInt32: () => v, readCString: () => v === 0 ? null : "/data/app/x/lib/arm64/libnew.so", toString: () => "0x" + v.toString(16)}; }
+const EXPORTS = EXPORTS_JSON;
 const ctx = {
     send: (m) => sent.push(m), recv: () => {}, String, JSON,
-    Process: {findModuleByName: (n) => n === "libdl.so" ? {findExportByName: (e) => e === "dlopen" ? "DL" : null} : null,
+    Process: {pointerSize: 8,
+              findModuleByName: (n) => EXPORTS[n] ? {findExportByName: (e) => EXPORTS[n][e] || null} : null,
               enumerateModules: () => [{name: "libnew.so", path: "/data/app/x/lib/arm64/libnew.so", base: "0x5000", size: 64}]},
-    Module: {findGlobalExportByName: (e) => e === "android_dlopen_ext" ? "EXT" : null},
+    Module: {findGlobalExportByName: (e) => (EXPORTS.global || {})[e] || null},
     Interceptor: {attach: (addr, cb) => { attached[addr] = cb; }},
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
 const self = {};
-attached.EXT.onEnter.call(self, [ptr(1), ptr(2)]);
-attached.EXT.onLeave.call(self, ptr(0xabc));
-process.stdout.write(JSON.stringify(sent));
-""", "--", str(SRC.parent / "module_watch.js")], capture_output=True, text=True, timeout=60)
+const ext = attached.LOADER_EXT || attached.EXT;
+ext.onEnter.call(self, [ptr(1), ptr(2), ptr(0), ptr(0x1234)]);
+ext.onLeave.call(self, ptr(0xabc));
+process.stdout.write(JSON.stringify({sent, attached: Object.keys(attached).sort()}));
+"""
+
+
+def _module_watch_install(exports: dict) -> dict:
+    out = subprocess.run([NODE, "-e", _MODULE_WATCH_INSTALL.replace("EXPORTS_JSON", json.dumps(exports)), "--",
+                          str(SRC.parent / "module_watch.js")], capture_output=True, text=True, timeout=60)
     assert out.returncode == 0, out.stderr
-    sent = json.loads(out.stdout)
-    assert sent[0] == {"type": "module_watch", "event": "installed", "hooked": ["dlopen", "android_dlopen_ext"], "failed": []}
+    return json.loads(out.stdout)
+
+
+def test_module_watch_hooks_the_linker_entry_points_not_libdl():
+    # A hook on libdl's dlopen replaces its return address, which the linker uses to pick the caller's
+    # namespace: on the Android 16 emulator the EGL driver then failed to load and RenderThread aborted.
+    out = _module_watch_install({
+        "linker64": {"__loader_dlopen": "LOADER", "__loader_android_dlopen_ext": "LOADER_EXT"},
+        "libdl.so": {"dlopen": "DL", "android_dlopen_ext": "EXT"},
+    })
+    assert out["attached"] == ["LOADER", "LOADER_EXT"]
+    sent = out["sent"]
+    assert sent[0] == {"type": "module_watch", "event": "installed",
+                       "hooked": ["__loader_dlopen", "__loader_android_dlopen_ext"], "failed": []}
     assert sent[1]["api"] == "android_dlopen_ext" and sent[1]["handle"] == "0xabc" and sent[1]["flags"] == 2
     assert sent[1]["module"] == {"name": "libnew.so", "path": "/data/app/x/lib/arm64/libnew.so", "base": "0x5000", "size": 64}
+
+
+def test_module_watch_falls_back_to_libdl_without_the_linker_pair():
+    # before Android 8 the linker exports no __loader_ functions; one of the pair alone is not enough
+    out = _module_watch_install({
+        "linker64": {"__loader_dlopen": "LOADER"},
+        "libdl.so": {"dlopen": "DL"},
+        "global": {"android_dlopen_ext": "EXT"},
+    })
+    assert out["attached"] == ["DL", "EXT"]
+    assert out["sent"][0]["hooked"] == ["dlopen", "android_dlopen_ext"]
+    assert out["sent"][1]["api"] == "android_dlopen_ext" and out["sent"][1]["ok"] is True
 
 
 def test_detect_probe_observes_without_changing_results():

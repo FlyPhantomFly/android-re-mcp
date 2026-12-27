@@ -5,6 +5,14 @@
 // loads or decrypts a library, to catch the mapping at its first appearance.
 // After AndroidDecryptHub's module_watch (MIT, Copyright (c) 2026 taisuii).
 //
+// The hooks sit on the linker's __loader_dlopen and __loader_android_dlopen_ext, which libdl's
+// dlopen and android_dlopen_ext call with their caller's address as an argument. A hook on the
+// libdl functions themselves would replace their return address with Frida's trampoline, and the
+// linker picks the namespace a library loads in from that address: on the Android 16 emulator
+// the graphics driver then failed to load (EGL_NOT_INITIALIZED) and RenderThread aborted the app.
+// The libdl functions are hooked only when the linker does not export the __loader_ pair (before
+// Android 8); hooked names the functions in use.
+//
 // Pure-native: ships as-is, no frida-java-bridge.
 //
 // Config: {type:'config', SKIP_SYSTEM:'false', FILTER:''}
@@ -59,22 +67,32 @@ function describeLoad(api, path, flags, handle, modules) {
     return event;
 }
 
-function exportOf(name) {
-    var libdl = null;
-    try { libdl = Process.findModuleByName("libdl.so"); } catch (e) {}
-    var addr = libdl ? libdl.findExportByName(name) : null;
-    if (!addr && typeof Module.findGlobalExportByName === "function") addr = Module.findGlobalExportByName(name);
+function exportIn(moduleName, name) {
+    var m = null;
+    try { m = Process.findModuleByName(moduleName); } catch (e) {}
+    var addr = m ? m.findExportByName(name) : null;
+    if (!addr && moduleName === "libdl.so" && typeof Module.findGlobalExportByName === "function") addr = Module.findGlobalExportByName(name);
     return addr;
+}
+
+// [{api, symbol, addr}] for dlopen and android_dlopen_ext: the linker's entry points when it has
+// them, else libdl's exports.
+function hookTargets(find) {
+    var linker = Process.pointerSize === 8 ? "linker64" : "linker";
+    var pairs = [["dlopen", "__loader_dlopen"], ["android_dlopen_ext", "__loader_android_dlopen_ext"]];
+    var inner = pairs.map(function (p) { return { api: p[0], symbol: p[1], addr: find(linker, p[1]) }; });
+    if (inner.every(function (t) { return t.addr; })) return inner;
+    return pairs.map(function (p) { return { api: p[0], symbol: p[0], addr: find("libdl.so", p[0]) }; });
 }
 
 function install() {
     var hooked = [];
     var failed = [];
-    ["dlopen", "android_dlopen_ext"].forEach(function (api) {
+    hookTargets(exportIn).forEach(function (t) {
+        var api = t.api;
         try {
-            var addr = exportOf(api);
-            if (!addr) throw new Error("export not found");
-            Interceptor.attach(addr, {
+            if (!t.addr) throw new Error("export not found");
+            Interceptor.attach(t.addr, {
                 onEnter: function (args) {
                     this.path = args[0].isNull() ? null : args[0].readCString();
                     this.flags = args[1].toInt32();
@@ -88,9 +106,9 @@ function install() {
                     } catch (e) {}
                 },
             });
-            hooked.push(api);
+            hooked.push(t.symbol);
         } catch (e) {
-            failed.push({ api: api, error: String(e) });
+            failed.push({ api: t.symbol, error: String(e) });
         }
     });
     send({ type: "module_watch", event: "installed", hooked: hooked, failed: failed });
