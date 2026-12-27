@@ -108,6 +108,7 @@ _CONCEPTS = {
     "ssl_pinning", "frida_detection", "il2cpp_out", "smali_diagnostics",
     "dart_aot_snapshot", "dart_ffi_library", "blutter_frida", "dart_version",
     "android_re_mcp", "android_intent_action_view",
+    "android_dlopen_ext",  # a bionic function native_detect_imports looks for
 }
 
 
