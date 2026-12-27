@@ -124,3 +124,12 @@ def test_doc_dexfile_versions_cover_every_pinned_doc():
         versions = checker.doc_dexfile_versions((REPO / rel).read_text(encoding="utf-8"))
         assert _DEXFILE_CLI_VERSION in versions, (rel, versions)
     assert checker.doc_dexfile_versions("installs dexfile-cli 0.8.3 today") == ["0.8.3"]
+
+
+def test_github_description_must_state_the_live_tool_count():
+    review = _load().description_review
+    assert review("one MCP server, 152 tools: decompile, hook", 152) is None
+    assert review("one MCP server for Android", 152) is None  # states no count, so it cannot be stale
+    stale = review("one MCP server, 152 tools: decompile, hook", 158)
+    assert "[152] tools, TOOL_SCHEMAS has 158" in stale and "gh repo edit" in stale
+    assert "could not be reached" in review(None, 152)

@@ -6,6 +6,7 @@ The script catches metadata drift. These items need a human or the full audit sk
 - [ ] `SECURITY.md`'s supported rows (on a minor bump) and the version placeholder in `.github/ISSUE_TEMPLATE/bug_report.yml` name the new version.
 - [ ] `CHANGELOG.md` has an entry for every user-visible change in the release, including new/deleted tools and pin bumps.
 - [ ] `README.md` counts and `TOOLS.md` tables match `TOOL_SCHEMAS`; new tools have rows with honest "needs" columns.
+- [ ] When the number of tools changed: after the release is on `master`, the GitHub description states the new number (`gh repo edit FlyPhantomFly/android-re-mcp --description "..."`; the checker's `github-description` review item shows the current text), and `docs/social-preview-*.svg` do too.
 - [ ] New tools have a schema entry, a dispatch target, a real handler, and (if they write files) guard path/suffix rules.
 - [ ] `check_tools` `used_by` lists cover every dependency added by the release; run `check_tool_registry.py` from the audit skill.
 - [ ] If the `android-re` MCP server is live, its exposed tool count equals `TOOL_SCHEMAS` minus `guard.disabled_tools()`, and `check_tools` reports the new dependencies as available.

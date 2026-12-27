@@ -4,6 +4,7 @@
 Checks:
   * pyproject version vs top CHANGELOG version
   * README tool counts vs live TOOL_SCHEMAS count
+  * the GitHub description's tool count vs the same (a review item)
   * README.md, python/README.md and python/NOTICE.md dexfile-cli version mentions vs the pin URL
   * installer success message version vs the pin URL
   * installed jar SHA-256 vs the pin SHA-256
@@ -27,7 +28,10 @@ import os
 import re
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
+
+_REPO_API = "https://api.github.com/repos/FlyPhantomFly/android-re-mcp"
 
 
 def find_repo(start: Path) -> Path | None:
@@ -251,6 +255,27 @@ def collect_tests(repo: Path) -> dict:
     }
 
 
+def github_description() -> str | None:
+    """The repo's public description, or None when GitHub cannot be reached."""
+    request = urllib.request.Request(_REPO_API, headers={"User-Agent": "release-check"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return json.load(response).get("description") or ""
+    except (OSError, ValueError):
+        return None
+
+
+def description_review(text: str | None, live: int | None) -> str | None:
+    """What to do about the GitHub description, or None when it states the live tool count (or no count)."""
+    if text is None:
+        return "GitHub could not be reached: compare the repo description with the tool count by hand"
+    stated = [int(n) for n in re.findall(r"\b(\d+)\s+tools\b", text)]
+    if live is None or all(n == live for n in stated):
+        return None
+    return (f"the GitHub description says {stated} tools, TOOL_SCHEMAS has {live}. Once the release is on master: "
+            f"gh repo edit FlyPhantomFly/android-re-mcp --description \"...\". It is now: {text}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", default=".", help="Repository root or any path inside it")
@@ -359,6 +384,10 @@ def main() -> int:
                           f"{total}, with {hidden} more test functions suppressed by module-level skips. "
                           "Missing extras can explain the gap; verify in a full environment before changing the claim.",
             })
+
+    # Not an issue: until a release is published, the description is right about the previous one.
+    if drift := description_review(github_description(), live_schemas):
+        review.append({"check": "github-description", "detail": drift})
 
     report = {
         "ok": not issues,
