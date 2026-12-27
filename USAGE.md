@@ -171,6 +171,7 @@ For native libraries:
 - `elf_checksec` reports PIE, NX, RELRO, stack canary, fortify, and RUNPATH.
 - `so_xrefs` and `rop_gadgets` scan executable sections with capstone. They are explicitly limited: ARM32 is decoded in ARM mode only, and indirect references are not all followed.
 - `native_crypto_constants` finds known AES, hash, CRC, TEA, Base64, and Blowfish tables and reports file offsets and virtual addresses.
+- `native_crypto_constants` with `variants: true` also tells a standard MD5, SHA-1, SHA-256 or AES from a perturbed one (a rewritten IV or round constants) and finds custom base64 alphabets.
 - `syscall_lookup` maps syscall numbers to names for arm64 and x86_64.
 - `native_map_address` converts between virtual addresses and file offsets using the ELF program headers.
 

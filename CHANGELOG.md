@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `native_crypto_constants` takes `variants: true` to add a structural scan that says whether MD5, SHA-1, SHA-256 and AES are standard or perturbed (the anchor table found and the standard companion missing, with an `N/16 bytes` detail for a rewritten IV or round constants), reports CRC-32/CRC-32C and TEA, finds base64-shaped alphabets with their substitution count, and lists what a static scan cannot see; ported from AndroidDecryptHub's `crypto_variants.ts` (MIT) and checked against it on 159 real libraries with no difference. Without the flag the output is unchanged.
+
 ## [1.21.1] - 2026-12-26
 
 ### Added

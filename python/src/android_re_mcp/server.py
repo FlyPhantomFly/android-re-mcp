@@ -876,7 +876,9 @@ TOOL_SCHEMAS: list[dict] = [
             "lib/<abi>): AES s-box/inverse, SHA-256/SHA-512 IVs, SHA-1/MD5 "
             "magic, MD5 T-table, CRC-32 table, TEA/XTEA delta, Base64 "
             "alphabets, Blowfish P-array. Pure Python; hits carry file "
-            "offset and virtual address when resolvable."
+            "offset and virtual address when resolvable. variants=true adds "
+            "a structural scan that says whether MD5, SHA-1, SHA-256 and AES "
+            "are standard or perturbed and finds custom base64 alphabets."
         ),
         "inputSchema": {
             "type": "object",
@@ -884,6 +886,11 @@ TOOL_SCHEMAS: list[dict] = [
                 "so_path": {"type": "string", "description": "Absolute path to a .so file"},
                 "apk_path": {"type": "string", "description": "Absolute path to the APK (uses the largest lib/<abi>/*.so)"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
+                "variants": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Add variants {families, alphabets, limits}: standard vs perturbed implementations and base64-shaped alphabets",
+                },
             },
         },
         "annotations": {

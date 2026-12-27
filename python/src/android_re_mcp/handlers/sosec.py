@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Optional
 
 from android_re_mcp.handlers.caps import cap_items
+from android_re_mcp.handlers.crypto_variants import scan_crypto_variants
 
 _ELF_MAGIC = b"\x7fELF"
 
@@ -868,7 +869,23 @@ class SoSecHandler:
             out["shown"] = info["shown"]
             out["truncated"] = True
             out["hint"] = info["hint"]
+        if args.get("variants"):
+            out["variants"] = self._crypto_variants(data)
         return {"status": "ok", "tool": "native_crypto_constants", "output": out}
+
+    @staticmethod
+    def _crypto_variants(data: bytes) -> dict:
+        """The structural scan of ``crypto_variants`` with a ``va`` beside each offset."""
+        report = scan_crypto_variants(data)
+        for finding in report["families"]:
+            va = _va_of_offset(data, finding["anchor"]["offset"])
+            if va is not None:
+                finding["anchor"]["va"] = va
+        for alphabet in report["alphabets"]:
+            va = _va_of_offset(data, alphabet["offset"])
+            if va is not None:
+                alphabet["va"] = va
+        return report
 
     # ── native_map_address ────────────────────────────────────────────────
 
