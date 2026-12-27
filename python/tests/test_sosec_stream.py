@@ -247,3 +247,5 @@ def test_adrp_pairs_with_an_add_up_to_four_instructions_later(tmp_path, gap, fou
     so.write_bytes(blob)
     out = SoSecHandler().so_xrefs({"so_path": str(so), "address": hex(target)})["output"]
     assert (out["total"] == 1) is found, out
+    # the fifth instruction is out of reach: no pair, only the page load itself
+    assert ("page_loads" in out) is not found, out

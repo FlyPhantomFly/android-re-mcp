@@ -171,6 +171,7 @@ For native libraries:
 - `native_disasm` disassembles a function or virtual address (VA) with radare2, bounded by `n_instructions`.
 - `elf_checksec` reports PIE, NX, RELRO, stack canary, fortify, and RUNPATH.
 - `so_xrefs` and `rop_gadgets` scan executable sections with capstone. They are explicitly limited: ARM32 is decoded in ARM mode only, and indirect references are not all followed.
+- On arm64, `so_xrefs` follows an `adrp` through the next few instructions to the `add`, load or store that uses the page, so a table reached as `base + offset` is found; raise `scan_ahead` for scheduled or obfuscated code, and check `page_loads` before concluding that nothing references an address.
 - `native_crypto_constants` finds known AES, hash, CRC, TEA, Base64, and Blowfish tables and reports file offsets and virtual addresses.
 - `native_crypto_constants` with `variants: true` also tells a standard MD5, SHA-1, SHA-256 or AES from a perturbed one (a rewritten IV or round constants) and finds custom base64 alphabets.
 - `syscall_lookup` maps syscall numbers to names for arm64 and x86_64.

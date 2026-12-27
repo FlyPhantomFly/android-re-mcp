@@ -800,11 +800,13 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "so_xrefs",
         "description": (
             "Find code references to an address in a .so file (or an APK's "
-            "lib/<abi>): branch targets, adrp+add pairs and x86_64 [rip+disp] "
-            "operands resolved by a "
-            "capstone scan — literal pools, adrp+ldr/str accesses, GOT/PLT "
-            "indirection and movz/movk-built constants are not followed; "
-            "ARM32 is decoded in ARM mode only (no Thumb). Needs capstone ([native])."
+            "lib/<abi>) by a capstone scan: branch targets, x86_64 [rip+disp] "
+            "operands, and arm64 adrp pages followed through add, add lsl #12 "
+            "(also chained) and loads/stores within scan_ahead instructions "
+            "(exact, or up to window bytes past the address with near: true); "
+            "adrps of the page with no use in reach are listed in page_loads. Literal "
+            "pools, GOT/PLT indirection and movz/movk-built constants are "
+            "not followed; ARM32 is decoded in ARM mode only (no Thumb). Needs capstone ([native])."
         ),
         "inputSchema": {
             "type": "object",
@@ -813,6 +815,14 @@ TOOL_SCHEMAS: list[dict] = [
                 "apk_path": {"type": "string", "description": "Absolute path to the APK (uses the largest lib/<abi>/*.so)"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
                 "address": {"type": "string", "description": "Virtual address to look up (hex like 0x12340 or decimal)"},
+                "scan_ahead": {
+                    "type": "integer", "minimum": 1, "maximum": 16, "default": 4,
+                    "description": "arm64: instructions after an adrp searched for the add/load/store that uses its page",
+                },
+                "window": {
+                    "type": "integer", "minimum": 0, "maximum": 65536, "default": 0,
+                    "description": "arm64: also report loads/stores landing up to this many bytes past the address (near: true); 0 is exact",
+                },
             },
             "required": ["address"],
         },

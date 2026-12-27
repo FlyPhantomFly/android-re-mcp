@@ -66,3 +66,5 @@ def test_adrp_does_not_pair_with_an_add_across_a_gap(tmp_path, gap, found):
     so.write_bytes(blob)
     out = SoSecHandler().so_xrefs({"so_path": str(so), "address": hex(target)})["output"]
     assert (out["total"] == 1) is found, out
+    # across the gap there is no pair, only the page load itself
+    assert ("page_loads" in out) is not found, out

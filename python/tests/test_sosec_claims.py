@@ -110,7 +110,10 @@ def test_an_add_that_overwrites_the_page_register_ends_the_pairing(tmp_path):
 @needs_capstone
 def test_an_add_from_another_register_is_not_a_pair(tmp_path):
     code = _adrp(0x1000, 0x2000, reg=8) + _add_imm(0, 9, 0x20)
-    assert _xrefs(_elf64([(".text", code, 0x1000, 0x6)]), tmp_path, "0x2020")["total"] == 0
+    out = _xrefs(_elf64([(".text", code, 0x1000, 0x6)]), tmp_path, "0x2020")
+    assert out["total"] == 0
+    # the adrp of the target's page with nothing using x8 is listed apart from the refs
+    assert [r["address"] for r in out["page_loads"]["sites"]] == [0x1000]
 
 
 @needs_capstone

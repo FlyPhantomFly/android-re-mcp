@@ -157,7 +157,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `native_map_address` | `{"so_path":...,"address":"0x1ae0","address_kind":"va"}` | `ok` for file-backed bytes; a BSS/zero-fill VA answers `bss_zero_fill` |
 | `native_patch_string` | same-length replacement + `output_path` | `ok`; expected text must exist in the file (every byte occurrence is replaced; `sites` is capped with `truncated`) |
 | `native_patch_instructions` | exact `expected_hex` and an equal-size assembly block | `ok`; whole-instruction NOP padded; optional `thumb:true` selects Thumb at an even ARM32 address; unaligned/half-NOP writes refused |
-| `so_xrefs` | `{"so_path":...,"address":"0x1ae0"}` | `ok`; scan-based |
+| `so_xrefs` | `{"so_path":...,"address":"0x1ae0"}` | `ok`; scan-based; arm64 adds `adrp+ldr`/`adrp+str` refs and `page_loads` |
 | `rop_gadgets` | `{"so_path":...,"depth":3}` | `ok` |
 | `syscall_lookup` | `{"arch":"arm64","name":"openat"}` | `ok` |
 | `native_svc_scan` | `{"so_path":".../arm64/lib.so"}` | `ok`, may be empty; arm64 only (`unsupported_arch` otherwise) |

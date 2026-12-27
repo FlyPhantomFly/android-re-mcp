@@ -18,10 +18,11 @@ Every heavy list rides the E-PY-15 caps (cap_items) with the honest total
 and a narrowing hint; nothing here cuts mid-JSON.
 
 Honest limits (documented in each tool):
-  * so_xrefs is scan-based: branch targets, adrp+add pairs and x86_64
-    [rip+disp] operands are resolved; literal-pool data references, adrp+ldr/str data accesses,
-    GOT/PLT indirection and addresses built with movz/movk are not
-    followed (the last was claimed here once and never implemented).
+  * so_xrefs is scan-based: branch targets, x86_64 [rip+disp] operands and
+    arm64 adrp pages (followed through add, add lsl #12 and loads/stores) are
+    resolved; literal-pool data references, GOT/PLT indirection and addresses
+    built with movz/movk are not followed (the last was claimed here once and
+    never implemented).
   * rop_gadgets decodes the forward instruction stream (resyncing past
     data), so gadgets starting mid-instruction are not found — exact on
     fixed-width ARM64, best-effort on variable-width x86.
@@ -351,7 +352,6 @@ _ARM_MODE_NOTE = {"arm": (" ARM32 is decoded in ARM mode only: Thumb and Thumb-2
                           "and may include instructions that are really Thumb data.")}
 
 _RIP_REL = re.compile(r"\[rip ([+-]) (0x[0-9a-fA-F]+|\d+)\]")  # x86_64: capstone's `[rip + 0xff4]`
-_ADD_IMM = re.compile(r"^(\w+), (\w+), #(0x[0-9a-fA-F]+|\d+)$")  # add Xd, Xn, #imm (no shift)
 
 _HEX_TAIL = re.compile(r"(0x[0-9a-fA-F]+)(?!.*0x[0-9a-fA-F]+)")
 
@@ -387,6 +387,123 @@ _DT_RUNPATH = 29
 _DT_FLAGS_1 = 0x6FFFFFFB
 _DF_BIND_NOW = 0x8
 _DF_1_NOW = 0x1
+
+
+# ── arm64 adrp-based references (so_xrefs) ─────────────────────────────
+#
+# The ADRP, ADD (immediate) and LDR (immediate) decoders follow AndroidDecryptHub's
+# daemon/src/elf_xref.ts (MIT, Copyright (c) 2026 taisuii) at a0a2077f; the load/store decoder is
+# widened to the whole unsigned-offset family (stores, bytes and halfwords) and the pairing tracks
+# registers through chained adds.
+
+def decode_adrp(word: int, pc: int) -> tuple[int, int] | None:
+    """``(rd, page)`` for ADRP, else None."""
+    if word & 0x9F000000 != 0x90000000:
+        return None
+    imm = ((((word >> 5) & 0x7FFFF) << 2) | ((word >> 29) & 0x3)) << 12
+    if imm & 0x100000000:
+        imm -= 0x200000000
+    return word & 0x1F, ((pc & ~0xFFF) + imm) & 0xFFFFFFFFFFFFFFFF
+
+
+def decode_add_imm(word: int) -> dict | None:
+    """ADD (immediate), 32- or 64-bit: ``{rd, rn, imm, shift, is64}`` with ``imm`` already shifted."""
+    top = word & 0xFF800000
+    if top not in (0x91000000, 0x11000000):
+        return None
+    shift = 12 if (word >> 22) & 1 else 0
+    return {"rd": word & 0x1F, "rn": (word >> 5) & 0x1F, "imm": ((word >> 10) & 0xFFF) << shift,
+            "shift": shift, "is64": top == 0x91000000}
+
+
+def decode_ldst_imm(word: int) -> dict | None:
+    """Load/store register, unsigned immediate offset: ``{rt, rn, offset, bytes, load}``.
+
+    Covers the integer forms (strb/ldrb/ldrsb ... str/ldr, prfm) and the SIMD/FP forms up to 128
+    bits; ``offset`` is imm12 scaled by the access size.
+    """
+    if word & 0x3B000000 != 0x39000000:
+        return None
+    size, opc = word >> 30, (word >> 22) & 0x3
+    if (word >> 26) & 1:  # SIMD/FP: opc bit 1 widens to 128 bits, bit 0 is the load bit
+        scale = size | ((opc & 2) << 1)
+        if scale > 4:
+            return None
+        load = bool(opc & 1)
+    else:
+        scale, load = size, opc != 0
+    return {"rt": word & 0x1F, "rn": (word >> 5) & 0x1F,
+            "offset": ((word >> 10) & 0xFFF) << scale, "bytes": 1 << scale, "load": load}
+
+
+def _ends_pairing(word: int) -> bool:
+    """Unconditional branches, calls and returns: register values do not survive them."""
+    return ((word & 0x7C000000) == 0x14000000                       # b / bl
+            or (word & 0xFFFFFC1F) in (0xD65F0000, 0xD61F0000, 0xD63F0000)  # ret / br / blr
+            or (word & 0xFFFFFFFF) in (0xD65F0BFF, 0xD65F0FFF))      # retaa / retab
+
+
+def _writes_reg(word: int, reg: int) -> bool:
+    """Whether the instruction may overwrite ``reg``; a false yes only ends a pairing early."""
+    if _is_control_flow(word):
+        return False  # bits 4:0 of a branch are not a destination; _ends_pairing decides about branches
+    ldst = decode_ldst_imm(word)
+    if ldst is not None:
+        return ldst["load"] and ldst["rt"] == reg
+    if (word & 0x3B200400) == 0x38000400 and (word >> 5) & 0x1F == reg:  # pre/post-index writeback
+        return True
+    if (word & 0x3A000000) == 0x28000000:  # load/store pair: a load writes Rt and Rt2
+        return bool((word >> 22) & 1) and reg in (word & 0x1F, (word >> 10) & 0x1F)
+    return word & 0x1F == reg
+
+
+def adrp_refs(words: list[tuple[int, int]], target: int, window: int = 0) -> list[dict]:
+    """References to ``target`` from the ADRP that is ``words[0]``.
+
+    ``words`` is ``[(address, word), ...]``: the adrp and the contiguous instructions after it.
+    Registers derived from the page by ``add #imm`` are followed; an add that lands exactly on the
+    target is an ``add``/``add-lsl12`` reference, a load or store whose address is the target is a
+    ``ldr``/``str`` reference, and one landing within ``window`` bytes after it is reported with
+    ``near``. When the adrp loads the target's page and nothing in the window uses the register,
+    the adrp itself is reported as ``adrp-only``. Each entry is ``{address, form, value, ...}``.
+    """
+    address, word = words[0]
+    decoded = decode_adrp(word, address)
+    if decoded is None or decoded[0] == 31:
+        return []
+    rd, page = decoded
+    tracked = {rd: page}
+    out: list[dict] = []
+    consumed = False
+    for at, follow in words[1:]:
+        add = decode_add_imm(follow)
+        ldst = decode_ldst_imm(follow) if add is None else None
+        if add is not None and add["rn"] in tracked:
+            consumed = True
+            mask = 0xFFFFFFFFFFFFFFFF if add["is64"] else 0xFFFFFFFF
+            value = (tracked[add["rn"]] + add["imm"]) & mask
+            if value == target:
+                out.append({"address": at, "form": "add-lsl12" if add["shift"] else "add", "value": value})
+            tracked[add["rd"]] = value
+        elif ldst is not None and ldst["rn"] in tracked:
+            consumed = True
+            value = (tracked[ldst["rn"]] + ldst["offset"]) & 0xFFFFFFFFFFFFFFFF
+            if target <= value < target + max(window, 1):
+                entry = {"address": at, "form": "ldr" if ldst["load"] else "str", "value": value,
+                         "width": ldst["bytes"]}
+                if value != target:
+                    entry["near"] = True
+                out.append(entry)
+            if ldst["load"]:
+                tracked.pop(ldst["rt"], None)
+        else:
+            for reg in [r for r in tracked if _writes_reg(follow, r)]:
+                del tracked[reg]
+        if not tracked or _ends_pairing(follow):
+            break
+    if not consumed and page == target & ~0xFFF:
+        out.append({"address": address, "form": "adrp-only", "value": page})
+    return out
 
 
 # ── arm64 direct syscalls (native_svc_scan) ──────────────────────────────
@@ -739,6 +856,11 @@ class SoSecHandler:
 
     # ── so_xrefs ──────────────────────────────────────────────────────────
 
+    @staticmethod
+    def _word_at(data: bytes, section: dict, address: int) -> int:
+        offset = section["offset"] + (address - section["vaddr"])
+        return int.from_bytes(data[offset:offset + 4], "little")
+
     def so_xrefs(self, args: dict) -> dict:
         """[TOOL] Find code references to an address in a .so (scan-based)."""
         loaded = _load_so(args, "so_xrefs")
@@ -768,10 +890,13 @@ class SoSecHandler:
         if md is None:
             return {"status": "error", "tool": "so_xrefs", "error": arch}
 
+        scan_ahead = int(args.get("scan_ahead", 4))
+        window = int(args.get("window", 0))
         refs: list[dict] = []
+        page_loads: list[dict] = []
         for section in _exec_sections(data):
             stream = _iter_insns(md, data, section["offset"], section["size"], section["vaddr"])
-            for _prev, insn, ahead in _with_context(stream, 0, 4):
+            for _prev, insn, ahead in _with_context(stream, 0, scan_ahead):
                 mnem = insn["mnemonic"]
                 # 1. branches whose target is the address
                 if _is_branch(machine, insn) and "[" not in insn["op_str"]:  # [..] is a load of the target
@@ -789,27 +914,32 @@ class SoSecHandler:
                         if ea == target:
                             refs.append({"address": insn["address"], "insn": f"{mnem} {insn['op_str']}".strip(),
                                          "kind": "rip-relative", "section": section["name"]})
-                # 3. adrp Xn, page + `add Xd, Xn, #lo12` -> the computed address. Xd may be another register
-                # (the page register stays live for a second add) and the pairing ends when anything
-                # overwrites Xn; a shifted immediate is not matched (the old parse read its shift amount).
+                # 3. adrp Xn, page and the instructions after it that use Xn (or a register an add
+                # derived from it): add, add lsl #12, and loads/stores from the page. The walk stops at
+                # undecodable bytes, a branch or return, or when every tracked register is overwritten.
                 if arch == "arm64" and mnem == "adrp":
-                    page = _hex_in(insn["op_str"])
-                    reg = insn["op_str"].split(",")[0].strip()
-                    if page is not None:
-                        next_at = insn["address"] + insn["size"]
-                        for follow in ahead:
-                            if follow["address"] != next_at:
-                                break  # undecodable bytes sit between the two: the pairing cannot run through them
-                            next_at += follow["size"]
-                            fm, fops = follow["mnemonic"], follow["op_str"]
-                            if fm not in ("add", "ldr", "ldrb"):
-                                break
-                            m = _ADD_IMM.match(fops) if fm == "add" else None
-                            if m is not None and m.group(2) == reg and page + int(m.group(3), 0) == target:
-                                refs.append({"address": follow["address"], "insn": f"{fm} {fops}",
-                                             "kind": "adrp+add", "section": section["name"]})
-                            if fops.split(",")[0].strip() == reg:
-                                break  # the page register is overwritten: the pairing is over
+                    words = [(insn["address"], self._word_at(data, section, insn["address"]))]
+                    next_at = insn["address"] + insn["size"]
+                    for follow in ahead:
+                        if follow["address"] != next_at:
+                            break  # undecodable bytes sit between the two: the pairing cannot run through them
+                        words.append((follow["address"], self._word_at(data, section, follow["address"])))
+                        next_at += follow["size"]
+                    by_address = {insn["address"]: insn, **{f["address"]: f for f in ahead}}
+                    for ref in adrp_refs(words, target, window):
+                        found = by_address[ref["address"]]
+                        entry = {"address": ref["address"], "insn": f"{found['mnemonic']} {found['op_str']}".strip(),
+                                 "section": section["name"]}
+                        if ref["form"] == "adrp-only":
+                            page_loads.append(entry)
+                            continue
+                        entry["kind"] = "adrp+add" if ref["form"] == "add" else f"adrp+{ref['form']}"
+                        if ref["form"] != "add":
+                            entry["value"] = hex(ref["value"])
+                        for key in ("width", "near"):
+                            if key in ref:
+                                entry[key] = ref[key]
+                        refs.append(entry)
         refs.sort(key=lambda r: r["address"])
         shown, info = cap_items(
             refs, "the ref list is capped — raise ANDROID_RE_MCP_MAX_OUTPUT_LINES or scan a narrower .so")
@@ -819,9 +949,18 @@ class SoSecHandler:
             out["shown"] = info["shown"]
             out["truncated"] = True
             out["hint"] = info["hint"]
-        note = ("scan-based: branch targets, adrp+add pairs and x86_64 [rip+disp] operands are resolved; "
-                "literal pools, adrp+ldr/str "
-                "data accesses, GOT/PLT indirection and movz/movk-built constants are not followed."
+        if page_loads:
+            page_loads.sort(key=lambda r: r["address"])
+            loads_shown, loads_info = cap_items(page_loads, "raise scan_ahead to resolve more of them")
+            out["page_loads"] = {"total": loads_info["total"], "sites": loads_shown}
+            if loads_info["truncated"]:
+                out["page_loads"]["truncated"] = True
+        note = ("scan-based: branch targets, x86_64 [rip+disp] operands and arm64 adrp pages are resolved; after an "
+                f"adrp the next {scan_ahead} instructions are followed for add, add lsl #12 (through chained adds) "
+                "and loads/stores from the page, exact unless window is set (window hits carry near: true). An adrp of "
+                "the target's page whose register nothing in that reach uses is listed in page_loads, not refs: its "
+                "use may be further on, often for another address in the same page; "
+                "literal pools, GOT/PLT indirection and movz/movk-built constants are not followed."
                 + _ARM_MODE_NOTE.get(arch, ""))
         return {"status": "ok", "tool": "so_xrefs", "output": {**out, "note": note}}
 
