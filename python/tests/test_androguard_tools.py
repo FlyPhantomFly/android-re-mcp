@@ -12,7 +12,21 @@ import pytest
 
 from android_re_mcp.handlers import static as static_mod
 
-pytest.importorskip("androguard")
+@pytest.fixture
+def real_androguard():
+    if static_mod._load_androguard() is None:
+        pytest.skip("androguard is not installed")
+
+
+@pytest.fixture
+def fake_androguard_loader(monkeypatch):
+    """Run the androguard fallback branch against monkeypatched _analyze_apk fakes."""
+    from android_re_mcp.handlers.dex import DexHandler
+
+    monkeypatch.setattr(static_mod, "_load_androguard", lambda: (object,))
+    monkeypatch.setattr(DexHandler, "methods_with_calls", lambda self, *a, **k: None)
+    monkeypatch.setattr(DexHandler, "class_references", lambda self, *a, **k: None)
+
 
 FIXTURE = Path(__file__).parent / "fixtures" / "notesdemo.apk"
 
@@ -76,7 +90,7 @@ def _stub_analysis(*classes):
 
 # ── manifest_parse (integration, real fixture) ────────────────────────────
 
-def test_manifest_parse_fixture_fields():
+def test_manifest_parse_fixture_fields(real_androguard):
     out = static_mod.StaticHandler().manifest_parse({"apk_path": str(FIXTURE)})
     assert out["status"] == "ok", out.get("error")
     o = out["output"]
@@ -90,7 +104,7 @@ def test_manifest_parse_fixture_fields():
     assert o["network_security_config"] is None
 
 
-def test_manifest_parse_dangerous_permissions():
+def test_manifest_parse_dangerous_permissions(real_androguard):
     out = static_mod.StaticHandler().manifest_parse({"apk_path": str(FIXTURE)})
     o = out["output"]
     assert "android.permission.INTERNET" in o["permissions"]
@@ -102,12 +116,12 @@ def test_manifest_parse_dangerous_permissions():
     }
 
 
-def test_manifest_parse_categorization_off_by_default():
+def test_manifest_parse_categorization_off_by_default(real_androguard):
     out = static_mod.StaticHandler().manifest_parse({"apk_path": str(FIXTURE)})
     assert "permission_categorization" not in out["output"]
 
 
-def test_manifest_parse_categorization_with_reasons():
+def test_manifest_parse_categorization_with_reasons(real_androguard):
     out = static_mod.StaticHandler().manifest_parse({
         "apk_path": str(FIXTURE), "categorize_permissions": True,
     })
@@ -161,7 +175,7 @@ def test_permission_triage_table_matches_npm():
     assert _is_dangerous("android.permission.INTERNET") is False
 
 
-def test_manifest_parse_exported_component_sets():
+def test_manifest_parse_exported_component_sets(real_androguard):
     out = static_mod.StaticHandler().manifest_parse({"apk_path": str(FIXTURE)})
     o = out["output"]
     assert o["exported_activities"] == [
@@ -174,7 +188,7 @@ def test_manifest_parse_exported_component_sets():
     assert len(o["exported_components"]) == 5
 
 
-def test_manifest_parse_exported_mode_markers():
+def test_manifest_parse_exported_mode_markers(real_androguard):
     """Auto-export reasons are surfaced, not silent."""
     out = static_mod.StaticHandler().manifest_parse({"apk_path": str(FIXTURE)})
     by_name = {c["name"]: c for c in out["output"]["components"]}
@@ -194,7 +208,8 @@ def test_manifest_parse_exported_mode_markers():
     assert all(name.startswith("com.example.notes.") for name in by_name)
 
 
-def test_manifest_parse_reports_missing_file():
+def test_manifest_parse_reports_missing_file(monkeypatch):
+    monkeypatch.setattr(static_mod, "_load_androguard", lambda: (object,))
     out = static_mod.StaticHandler().manifest_parse({"apk_path": "/nowhere/app.apk"})
     assert out["status"] == "error"
     assert "not found" in out["error"]
@@ -202,7 +217,7 @@ def test_manifest_parse_reports_missing_file():
 
 # ── analyze_code / find_crypto_usage across xref record shapes ────────────
 
-def test_analyze_code_with_v4_xref_tuples(monkeypatch):
+def test_analyze_code_with_v4_xref_tuples(monkeypatch, fake_androguard_loader):
     cls = _FakeClass("Lcom/example/notes/Notes;", [
         _FakeMethod(
             "onCreate",
@@ -229,7 +244,7 @@ def test_analyze_code_with_v4_xref_tuples(monkeypatch):
         ["com.other.App.launch"]
 
 
-def test_analyze_code_with_v3_method_objects(monkeypatch):
+def test_analyze_code_with_v3_method_objects(monkeypatch, fake_androguard_loader):
     cls = _FakeClass("Lcom/example/notes/Notes;", [
         _FakeMethod(
             "work",
@@ -246,7 +261,7 @@ def test_analyze_code_with_v3_method_objects(monkeypatch):
     assert method["callees"] == ["java.lang.String.valueOf"]
 
 
-def test_analyze_code_bad_max_results_falls_back(monkeypatch):
+def test_analyze_code_bad_max_results_falls_back(monkeypatch, fake_androguard_loader):
     cls = _FakeClass("Lcom/example/notes/Notes;", [_FakeMethod("a")])
     monkeypatch.setattr(static_mod, "_analyze_apk", _stub_analysis(cls))
     out = static_mod.StaticHandler().analyze_code(
@@ -255,7 +270,7 @@ def test_analyze_code_bad_max_results_falls_back(monkeypatch):
     assert out["status"] == "ok"
 
 
-def test_find_crypto_usage_with_v4_xref_tuples(monkeypatch):
+def test_find_crypto_usage_with_v4_xref_tuples(monkeypatch, fake_androguard_loader):
     cls = _FakeClass("Lcom/example/notes/Notes;", [
         _FakeMethod("encrypt", xref_to=(
             (_Named("Ljavax/crypto/Cipher;"), _Named("doFinal"), 4),
@@ -277,7 +292,7 @@ def test_find_crypto_usage_with_v4_xref_tuples(monkeypatch):
     assert o["summary"] == {"Cipher": 1}
 
 
-def test_find_crypto_usage_ignores_crypto_classes_themselves(monkeypatch):
+def test_find_crypto_usage_ignores_crypto_classes_themselves(monkeypatch, fake_androguard_loader):
     cipher = _FakeClass("Ljavax/crypto/Cipher;", [_FakeMethod("doFinal", xref_to=(
         ((_Named("Ljavax/crypto/Cipher;"), _Named("doFinal"), 0),),
     ))])

@@ -117,7 +117,7 @@ def adb_resolution() -> tuple[str | None, str]:
     if override:
         candidate = Path(override).expanduser()
         if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate), "override"
+            return os.path.abspath(candidate), "override"
         raise AdbResolutionError(
             f"ANDROID_RE_MCP_ADB_PATH={override} is not an executable file"
         )
@@ -171,19 +171,26 @@ def resolve_il2cpp_dumper(windows: bool | None = None) -> Il2CppDumperPlan:
         return next((r / name for r in roots if (r / name).is_file()), None)
 
     plain = first("Il2CppDumper")
+    if plain is not None and not (windows or os.access(plain, os.X_OK)):
+        # A non-executable file named Il2CppDumper cannot run directly; do not let
+        # it shadow a runnable .dll+dotnet install.
+        plain = None
     if plain is None:
         on_path = find_cli("Il2CppDumper")
         plain = Path(on_path) if on_path else None
     if plain is not None:
-        return Il2CppDumperPlan([str(plain)], None, str(plain))
+        abs_plain = os.path.abspath(plain)
+        return Il2CppDumperPlan([abs_plain], None, abs_plain)
     dll, exe = first("Il2CppDumper.dll"), first("Il2CppDumper.exe")
     if windows and exe is not None:
-        return Il2CppDumperPlan([str(exe)], None, str(exe))
+        abs_exe = os.path.abspath(exe)
+        return Il2CppDumperPlan([abs_exe], None, abs_exe)
     if dll is not None:
         dotnet = find_cli("dotnet")
+        abs_dll = os.path.abspath(dll)
         if dotnet is None:
-            return Il2CppDumperPlan(None, "no_dotnet", str(dll))
-        return Il2CppDumperPlan([dotnet, str(dll)], None, str(dll))
+            return Il2CppDumperPlan(None, "no_dotnet", abs_dll)
+        return Il2CppDumperPlan([os.path.abspath(dotnet), abs_dll], None, abs_dll)
     if exe is not None:
-        return Il2CppDumperPlan(None, "apphost_only", str(exe))
+        return Il2CppDumperPlan(None, "apphost_only", os.path.abspath(exe))
     return Il2CppDumperPlan(None, "not_installed", None)

@@ -136,7 +136,8 @@ def test_a_logcat_date_after_today_is_from_last_year():
 def test_a_native_crash_in_logcat_and_a_tombstone_is_kept_once_as_the_tombstone():
     tombstone = {**crashlog.parse_tombstone(TOMBSTONE), "source": "tombstones"}
     line = crashlog.parse_logcat_crashes(NATIVE_LOGCAT, "2026", "12-23")[3]
-    line["pid"] = tombstone["pid"]  # the same crash: same pid, same signal number
+    line["pid"] = tombstone["pid"]  # the same crash: same pid, same signal number, same time
+    line["time"] = tombstone["time"]
     [kept] = crashlog._dedupe([line, tombstone])
     assert kept is tombstone and kept["also_in"] == ["logcat"]
 

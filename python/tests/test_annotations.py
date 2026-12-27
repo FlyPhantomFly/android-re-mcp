@@ -77,12 +77,16 @@ def test_matrix_ui_tap_selector_per_supplement():
     assert annotations["destructiveHint"] is False
 
 
-OPEN_WORLD = {"adb_transport", "adb_connect", "adb_disconnect", "adb_mdns_connect", "adb_switch_transport"}
+OPEN_WORLD = {
+    "adb_transport", "adb_connect", "adb_disconnect", "adb_mdns_connect", "adb_switch_transport",
+    # install_tool downloads from GitHub/Maven over HTTPS and runs pip/npm.
+    "install_tool",
+}
 
 
 def test_device_local_tools_are_open_world_false():
     # Every tool except the transport tools (WP16: they reach the network or
-    # mDNS) is device/APK-local.
+    # mDNS) and install_tool (downloads over the internet) is device/APK-local.
     for schema in TOOL_SCHEMAS:
         if schema["name"] in OPEN_WORLD:
             assert schema["annotations"]["openWorldHint"] is True

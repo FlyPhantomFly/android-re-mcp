@@ -41,21 +41,22 @@ def _mcp_server(tools, auth_token=GOOD_TOKEN, up=None):
             raise urllib.error.URLError("Connection refused")
         if token != auth_token:
             return 401, "text/plain", None, b"unauthorized"
+        req_id = payload.get("id", 1)
         if method == "initialize":
             return 200, "application/json", "sess-1", json.dumps(
-                _rpc({"serverInfo": SERVER_INFO, "protocolVersion": "2024-11-05"})).encode()
+                _rpc({"serverInfo": SERVER_INFO, "protocolVersion": "2024-11-05"}, ident=req_id)).encode()
         if method == "notifications/initialized":
             return 202, "text/plain", None, b""
         if method == "tools/list":
             return 200, "application/json", None, json.dumps(
-                _rpc({"tools": tools})).encode()
+                _rpc({"tools": tools}, ident=req_id)).encode()
         if method == "tools/call":
             name = payload["params"]["name"]
             if name == "big_output":
                 return 200, "application/json", None, json.dumps(
-                    _rpc({"content": [{"type": "text", "text": "x" * 30000}]})).encode()
+                    _rpc({"content": [{"type": "text", "text": "x" * 30000}]}, ident=req_id)).encode()
             return 200, "application/json", None, json.dumps(
-                _rpc({"content": [{"type": "text", "text": json.dumps({"echo": payload["params"]})}]})).encode()
+                _rpc({"content": [{"type": "text", "text": json.dumps({"echo": payload["params"]})}]}, ident=req_id)).encode()
         return 400, "text/plain", None, b"bad request"
 
     calls: list = []
@@ -204,13 +205,14 @@ def test_token_is_not_sent_when_another_uid_owns_the_port(env, monkeypatch):
 def test_status_tolerates_empty_content(env, monkeypatch):
     def server(port, token, payload, timeout=10.0, session_id=None):
         method = payload.get("method", "")
+        req_id = payload.get("id", 1)
         if method == "initialize":
             return 200, "application/json", "sess-1", json.dumps(
-                _rpc({"serverInfo": SERVER_INFO})).encode()
+                _rpc({"serverInfo": SERVER_INFO}, ident=req_id)).encode()
         if method == "tools/list":
-            return 200, "application/json", None, json.dumps(_rpc({"tools": TOOLS})).encode()
+            return 200, "application/json", None, json.dumps(_rpc({"tools": TOOLS}, ident=req_id)).encode()
         if method == "tools/call":
-            return 200, "application/json", None, json.dumps(_rpc({"content": []})).encode()
+            return 200, "application/json", None, json.dumps(_rpc({"content": []}, ident=req_id)).encode()
         return 202, "text/plain", None, b""
 
     _mount(monkeypatch, server)

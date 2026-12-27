@@ -494,7 +494,16 @@ class NativeHandler:
         so_path = args.get("so_path", "")
         apk_path = args.get("apk_path", "")
         abi = args.get("abi", "arm64-v8a")
-        min_len = int(args.get("min_len", 8))
+        raw_min_len = args.get("min_len")
+        try:
+            min_len = 8 if raw_min_len is None else int(raw_min_len)
+        except (TypeError, ValueError):
+            return {"status": "error", "tool": "native_strings", "reason": "invalid_argument",
+                    "error": "min_len must be an integer between 1 and 4096"}
+        if isinstance(raw_min_len, bool) or not 1 <= min_len <= 4096 or (
+                raw_min_len is not None and not isinstance(raw_min_len, (int, str))):
+            return {"status": "error", "tool": "native_strings", "reason": "invalid_argument",
+                    "error": "min_len must be an integer between 1 and 4096"}
         interesting_only = bool(args.get("interesting_only", True))
 
         if so_path and not Path(so_path).is_file():
@@ -514,6 +523,16 @@ class NativeHandler:
         else:
             return {"status": "error", "tool": "native_strings",
                     "error": "Provide so_path or apk_path"}
+
+        counts: dict[str, int] = {}
+        for so in so_files:
+            counts[so.name] = counts.get(so.name, 0) + 1
+        dup_names = sorted(n for n, c in counts.items() if c > 1)
+        if dup_names:
+            return {"status": "error", "tool": "native_strings",
+                    "error": ("duplicate library entry names would overwrite each other in results: "
+                              + ", ".join(dup_names[:10])),
+                    "hint": "duplicate zip entries detected — run zip_test or zip_extract the entries explicitly"}
 
         all_results: dict[str, dict] = {}
         # E-PY-15: cap each lib's string list (ANDROID_RE_MCP_MAX_OUTPUT_LINES,
@@ -556,7 +575,9 @@ class NativeHandler:
                     capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                            stdin=subprocess.DEVNULL,
                 )
-                return [s.strip() for s in proc.stdout.splitlines() if s.strip()]
+                if proc.returncode == 0:
+                    return [s.strip() for s in (proc.stdout or "").splitlines() if s.strip()]
+                # non-zero exit (bad -n value, unreadable input) must not pass off "" as 0 strings
             except Exception:  # noqa: BLE001
                 pass
 
@@ -609,6 +630,16 @@ class NativeHandler:
         else:
             return {"status": "error", "tool": "native_exports",
                     "error": "Provide so_path or apk_path"}
+
+        dup_counts: dict[str, int] = {}
+        for so in so_files:
+            dup_counts[so.name] = dup_counts.get(so.name, 0) + 1
+        dup_names = sorted(n for n, c in dup_counts.items() if c > 1)
+        if dup_names:
+            return {"status": "error", "tool": "native_exports",
+                    "error": ("duplicate library entry names would overwrite each other in exports: "
+                              + ", ".join(dup_names[:10])),
+                    "hint": "duplicate zip entries detected — run zip_test or zip_extract the entries explicitly"}
 
         all_results: dict[str, list[dict]] = {}
         not_elf: list[str] = []
@@ -666,22 +697,26 @@ class NativeHandler:
             except Exception:  # noqa: BLE001
                 pass
 
-        # Try nm
+        # Try nm (same {name, type, size, bind} shape as the readelf path)
         if _check("nm"):
             try:
                 proc = subprocess.run(
-                    ["nm", "--dynamic", "--defined-only", str(so_path)],
+                    ["nm", "--dynamic", "--defined-only", "-S", str(so_path)],
                     capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
                     stdin=subprocess.DEVNULL,
                 )
-                exports = self._parse_nm(proc.stdout)
-                if exports:
-                    return exports
+                if proc.returncode == 0:
+                    exports = self._parse_nm(proc.stdout)
+                    if exports:
+                        return exports
             except Exception:  # noqa: BLE001
                 pass
 
-        # Pure ELF fallback
-        return self._parse_elf_exports(so_path)
+        # Pure ELF fallback (normalized to the readelf {name, type, size, bind} shape)
+        return [
+            {"name": r["name"], "type": r["type"], "size": r["size"], "bind": r["bind"]}
+            for r in self._parse_elf_exports(so_path)
+        ]
 
     def _parse_readelf(self, output: str) -> list[dict]:
         """Parse `readelf -W --dyn-syms` rows: Num: Value Size Type Bind Vis Ndx Name.
@@ -730,11 +765,43 @@ class NativeHandler:
         return exports
 
     def _parse_nm(self, output: str) -> list[dict]:
+        """Parse `nm -S --dynamic --defined-only` rows into the readelf shape.
+
+        Columns are `<addr> <size> <code> <name>` (or `<addr> <code> <name>` when
+        size is omitted). Non code/data symbol kinds (absolute `A`, etc.) are
+        skipped, matching readelf's FUNC/OBJECT/IFUNC filter.
+        """
         exports = []
+        code_map = {
+            "T": "FUNC", "W": "FUNC", "I": "IFUNC",
+            "D": "OBJECT", "B": "OBJECT", "R": "OBJECT", "S": "OBJECT", "G": "OBJECT", "V": "OBJECT",
+        }
         for line in output.splitlines():
-            parts = line.strip().split(None, 2)
-            if len(parts) == 3:
-                exports.append({"address": parts[0], "type": parts[1], "name": parts[2]})
+            parts = line.strip().split(None, 3)
+            if len(parts) == 4:
+                _addr, raw_size, code, raw_name = parts
+                try:
+                    size = str(int(raw_size, 16))
+                except ValueError:
+                    size = "0"
+            elif len(parts) == 3:
+                _addr, code, raw_name = parts
+                size = "0"
+            else:
+                continue
+            if len(code) != 1:
+                continue
+            sym_type = code_map.get(code.upper())
+            if sym_type is None:
+                continue
+            name = raw_name.split("@")[0]
+            if not name:
+                continue
+            if code in ("W", "w", "V", "v"):
+                bind = "WEAK"
+            else:
+                bind = "LOCAL" if code.islower() else "GLOBAL"
+            exports.append({"name": name, "type": sym_type, "size": size, "bind": bind})
         return exports
 
     def _parse_elf_exports(self, so_path: Path) -> list[dict]:
@@ -843,7 +910,7 @@ class NativeHandler:
     # =========================================================================
 
     def native_disasm(self, args: dict) -> dict:
-        """Disassemble a function or offset in a .so using radare2 (r2).
+        """Disassemble a function or virtual address (VA) in a .so using radare2 (r2).
 
         Requires radare2 (`r2`) on PATH.
         """
@@ -851,7 +918,7 @@ class NativeHandler:
             return _missing("r2", "sudo apt install radare2  OR  brew install radare2")
 
         so_path = args.get("so_path", "")
-        target = args.get("target", "")        # symbol name or 0x<hex> offset
+        target = args.get("target", "")        # symbol name or 0x<hex> virtual address (VA)
         n_instructions = max(1, min(int(args.get("n_instructions", 32)), 2000))
         mode = args.get("mode", "asm")         # asm | graph | pseudocode
 
@@ -865,7 +932,7 @@ class NativeHandler:
         # uses '@'/'@@' as its own operators and a 'foo@@bar' target would run an iterator.
         if not re.fullmatch(SYMBOL_PATTERN, target):
             return {"status": "error", "tool": "native_disasm",
-                    "error": "target must be a symbol name, an 0x offset, or a symbol with an @plt suffix"}
+                    "error": "target must be a symbol name, an 0x virtual address (VA), or a symbol with an @plt suffix"}
         if target.startswith("0x"):
             seek = target
         elif target.endswith("@plt"):
@@ -878,7 +945,7 @@ class NativeHandler:
         elif mode == "pseudocode":
             r2_cmds = f"aaa; pdg @ {seek}"
         else:
-            r2_cmds = f"aaa; pd {n_instructions} @ {seek}; pif @ {seek}"
+            r2_cmds = f"aaa; pd {n_instructions} @ {seek};"
 
         def run_r2(commands: str) -> subprocess.CompletedProcess:
             return subprocess.run(
@@ -953,43 +1020,56 @@ class NativeHandler:
                    else Path(apk_path).parent / "il2cpp_out" / artifact_key(apk_path)).resolve()
         # 1.10.0 extracted straight into out_dir: a failed extraction left a
         # STALE global-metadata.dat next to the new .so and the dump paired
-        # them. Stage both, move only when both landed (R7-15).
-        staging = Path(str(out_dir) + ".staging")
-        staged_metadata = staging / "global-metadata.dat"
-        staged_so = staging / f"libil2cpp_{abi}.so"
+        # them. Stage both in a UNIQUE per-call directory, move only when both
+        # landed, and clean only this call's staging on every exit path (R7-15).
+        import tempfile
+
+        staging: Path | None = None
         metadata_path = out_dir / "global-metadata.dat"
         il2cpp_so_path = out_dir / f"libil2cpp_{abi}.so"
 
         try:
-            with open_apk(apk_path) as zf:
-                picked, ambiguity = _pick_il2cpp_entries(zf.namelist(), abi)
-                if ambiguity:
-                    return {"status": "error", "tool": "il2cpp_dump",
-                            "error": f"cannot choose the IL2CPP inputs: {ambiguity}"}
-                if picked["metadata"] is None:
-                    return {"status": "error", "tool": "il2cpp_dump",
-                            "error": "global-metadata.dat not found in APK. Is this a Unity IL2CPP app?"}
-                if picked["lib"] is None:
-                    return {"status": "error", "tool": "il2cpp_dump",
-                            "error": f"libil2cpp.so for abi={abi} not found in APK."}
-                cap = entry_cap_mb()
-                staging.mkdir(parents=True, exist_ok=True)
-                for key, target in (("metadata", staged_metadata), ("lib", staged_so)):
-                    data, why = read_entry_ex(zf, zf.getinfo(picked[key]), cap)
-                    if data is None:
-                        shutil.rmtree(staging, ignore_errors=True)
+            try:
+                out_dir.parent.mkdir(parents=True, exist_ok=True)
+                staging = Path(tempfile.mkdtemp(prefix=f"{out_dir.name}.staging-", dir=str(out_dir.parent)))
+            except OSError as exc:
+                return {"status": "error", "tool": "il2cpp_dump",
+                        "error": f"cannot create staging dir beside {out_dir}: {exc}"}
+            staged_metadata = staging / "global-metadata.dat"
+            staged_so = staging / f"libil2cpp_{abi}.so"
+            try:
+                with open_apk(apk_path) as zf:
+                    picked, ambiguity = _pick_il2cpp_entries(zf.namelist(), abi)
+                    if ambiguity:
                         return {"status": "error", "tool": "il2cpp_dump",
-                                "error": f"'{picked[key]}' is {skip_reason_text(why, cap)}"}
-                    target.write_bytes(data)
-        except Exception as exc:  # noqa: BLE001
-            shutil.rmtree(staging, ignore_errors=True)
-            return {"status": "error", "tool": "il2cpp_dump",
-                    "error": f"APK extraction failed: {exc}"}
+                                "error": f"cannot choose the IL2CPP inputs: {ambiguity}"}
+                    if picked["metadata"] is None:
+                        return {"status": "error", "tool": "il2cpp_dump",
+                                "error": "global-metadata.dat not found in APK. Is this a Unity IL2CPP app?"}
+                    if picked["lib"] is None:
+                        return {"status": "error", "tool": "il2cpp_dump",
+                                "error": f"libil2cpp.so for abi={abi} not found in APK."}
+                    cap = entry_cap_mb()
+                    for key, target in (("metadata", staged_metadata), ("lib", staged_so)):
+                        data, why = read_entry_ex(zf, zf.getinfo(picked[key]), cap)
+                        if data is None:
+                            return {"status": "error", "tool": "il2cpp_dump",
+                                    "error": f"'{picked[key]}' is {skip_reason_text(why, cap)}"}
+                        target.write_bytes(data)
+            except Exception as exc:  # noqa: BLE001
+                return {"status": "error", "tool": "il2cpp_dump",
+                        "error": f"APK extraction failed: {exc}"}
 
-        out_dir.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(staged_metadata), str(metadata_path))
-        shutil.move(str(staged_so), str(il2cpp_so_path))
-        shutil.rmtree(staging, ignore_errors=True)
+            try:
+                out_dir.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(staged_metadata), str(metadata_path))
+                shutil.move(str(staged_so), str(il2cpp_so_path))
+            except OSError as exc:
+                return {"status": "error", "tool": "il2cpp_dump",
+                        "error": f"cannot move staged IL2CPP inputs into {out_dir}: {exc}"}
+        finally:
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
 
         # What was already in the folder (an explicit output_dir can hold an older
         # dump.cs): only a file this run creates or rewrites counts.

@@ -124,10 +124,11 @@ class MethodRecord:
                 # target_line was never the obfuscated target line. Kept one
                 # release for compatibility.
                 **({"source_line": int(self.line_start),
-                    "target_line": int(self.line_end),
-                    "original_start_line": int(self.line_start),
+                    "original_start_line": int(self.line_start)}
+                   if self.line_start else {}),
+                **({"target_line": int(self.line_end),
                     "original_end_line": int(self.line_end)}
-                   if self.line_start and self.line_end else {}),
+                   if self.line_end else {}),
                 **({"obfuscated_range": self.obfuscated_range}
                    if self.obfuscated_range else {}),
                 **({"inlined_here": self.inlined[:_MAX_CANDIDATES]} if self.inlined else {})}
@@ -320,6 +321,11 @@ def retrace_frame(parsed: ParsedMapping, text: str) -> dict:
         in_range = [m for m in methods if _range_contains(m.obfuscated_range, line) is not None]
         if in_range:
             methods = in_range
+        elif any(m.obfuscated_range for m in methods):
+            # Range data exists for this obfuscated method and the frame's line is
+            # outside all of it: a name-only match would claim the wrong method.
+            return {**base, "status": "unmapped", "class": record.original,
+                    "note": f"line {line} is outside the mapped line ranges for method {method}"}
     groups = _dedupe_originals(methods) if methods else []
     if not groups:
         return {**base, "status": "unmapped", "class": record.original,

@@ -21,8 +21,10 @@ import hashlib
 import json
 import logging
 import os
+import posixpath
 import re
 import shutil
+import stat
 import subprocess
 import tempfile
 import time
@@ -630,14 +632,14 @@ class ApkOpsHandler:
                         data = self._op_payload(op)
                         if name in source_of:
                             raise ValueError("entry already exists (use replace)")
-                        if name.upper().startswith("META-INF/"):
-                            results.append({"op": "add", "entry": name, "warning":
-                                            "META-INF entries affect signatures — re-sign with apk_sign"})
                         final[name] = data
                         source_of[name] = name
                         order.append(name)
-                        results.append({"op": "add", "entry": name, "ok": True,
-                                        "after_size": len(data)})
+                        entry_res: dict = {"op": "add", "entry": name, "ok": True,
+                                           "after_size": len(data)}
+                        if self._is_meta_inf(name):
+                            entry_res["warning"] = "META-INF entries affect signatures — re-sign with apk_sign"
+                        results.append(entry_res)
                     elif op_type == "replace":
                         name = str(op.get("entry_path", ""))
                         bad = self._entry_name_problem(name)
@@ -656,9 +658,12 @@ class ApkOpsHandler:
                             before = source_info.file_size
                             changed = before != len(data) or zlib.crc32(data) & 0xFFFFFFFF != source_info.CRC
                         final[name] = data
-                        results.append({"op": "replace", "entry": name, "ok": True,
-                                        "before_size": before, "after_size": len(data),
-                                        "changed": changed})
+                        rep_res: dict = {"op": "replace", "entry": name, "ok": True,
+                                         "before_size": before, "after_size": len(data),
+                                         "changed": changed}
+                        if self._is_meta_inf(name):
+                            rep_res["warning"] = "META-INF entries affect signatures — re-sign with apk_sign"
+                        results.append(rep_res)
                     elif op_type == "patch":
                         name = str(op.get("entry_path", ""))
                         if name not in source_of:
@@ -668,16 +673,19 @@ class ApkOpsHandler:
                         if not r.get("ok"):
                             raise ValueError(r.get("error", "patch failed"))
                         final[name] = r["data"]
-                        results.append({"op": "patch", "entry": name, "ok": True,
-                                        "byte_offset": r["byte_offset"],
-                                        "before_size": r["before_size"],
-                                        "after_size": r["after_size"]})
+                        patch_res: dict = {"op": "patch", "entry": name, "ok": True,
+                                           "byte_offset": r["byte_offset"],
+                                           "before_size": r["before_size"],
+                                           "after_size": r["after_size"]}
+                        if self._is_meta_inf(name):
+                            patch_res["warning"] = "META-INF entries affect signatures — re-sign with apk_sign"
+                        results.append(patch_res)
                     elif op_type == "rename":
                         src_name, dst_name = str(op.get("from", "")), str(op.get("to", ""))
                         bad = self._entry_name_problem(dst_name)
                         if bad:
                             raise ValueError(bad)
-                        if src_name.upper().startswith("META-INF/") or dst_name.upper().startswith("META-INF/"):
+                        if self._is_meta_inf(src_name) or self._is_meta_inf(dst_name):
                             raise ValueError("renaming META-INF entries breaks signatures — refused")
                         if src_name not in source_of:
                             raise ValueError("entry not found")
@@ -691,16 +699,16 @@ class ApkOpsHandler:
                         name = str(op.get("entry_path", ""))
                         if name not in source_of:
                             raise ValueError("entry not found")
-                        if name.upper().startswith("META-INF/"):
-                            results.append({"op": "delete", "entry": name, "warning":
-                                            "deleting META-INF entries breaks signatures — re-sign"})
                         final.pop(name, None)
                         del source_of[name]
                         order.remove(name)
-                        results.append({"op": "delete", "entry": name, "ok": True})
+                        del_res: dict = {"op": "delete", "entry": name, "ok": True}
+                        if self._is_meta_inf(name):
+                            del_res["warning"] = "deleting META-INF entries breaks signatures — re-sign"
+                        results.append(del_res)
                     else:
                         raise ValueError("unknown op (add|replace|patch|rename|delete)")
-                except ValueError as exc:
+                except (ValueError, TypeError) as exc:
                     errors.append({"op": op_type, "entry": op.get("entry_path") or op.get("from"),
                                    "error": str(exc)})
 
@@ -716,8 +724,13 @@ class ApkOpsHandler:
                 if not bak.exists():
                     shutil.copy2(zip_path, bak)
 
-            tmp = Path(str(target) + ".tmp")
+            tmp = None
             try:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(dir=str(target.parent),
+                                                prefix=f".{target.name}.", suffix=".tmp")
+                os.close(fd)
+                tmp = Path(tmp_name)
                 with zipfile.ZipFile(tmp, "w") as dst:
                     for name in order:
                         if name in final and final[name] is not None:
@@ -744,15 +757,17 @@ class ApkOpsHandler:
                                 new_info.compress_type = dst.compression
                                 with src.open(infos[src_name]) as fsrc, dst.open(new_info, "w") as fdst:
                                     shutil.copyfileobj(fsrc, fdst)
+                mode_from = target if target.exists() else Path(zip_path)
+                os.chmod(tmp, stat.S_IMODE(mode_from.stat().st_mode))
                 tmp.replace(target)
             except (zipfile.BadZipFile, OSError, RuntimeError, zlib.error, EOFError) as exc:
                 # RuntimeError: an encrypted entry or an unsupported compression method;
                 # zlib.error / EOFError: a damaged stream. All raise during streaming.
                 return {"status": "error", "tool": "zip_update", "error": str(exc)}
             finally:
-                # a partial .tmp never survives a failed write; after a successful
-                # replace() the path is gone, so this is a no-op (T18)
-                tmp.unlink(missing_ok=True)
+                # only our own private mkstemp path is ever removed
+                if tmp is not None:
+                    tmp.unlink(missing_ok=True)
         finally:
             src.close()
 
@@ -771,6 +786,10 @@ class ApkOpsHandler:
             out["note"] = ("some ops failed — see errors; the rest were applied" if applied else
                            "no op was applied: the output is a copy of the input — see errors")
         return {"status": "ok" if applied else "warning", "tool": "zip_update", "output": out}
+
+    @staticmethod
+    def _is_meta_inf(name: str) -> bool:
+        return posixpath.normpath(name).upper().startswith("META-INF/")
 
     @staticmethod
     def _entry_name_problem(name: str) -> str | None:
@@ -811,8 +830,12 @@ class ApkOpsHandler:
         replacement_hex = str(op.get("replacement_hex", "")).replace(" ", "").lower()
         if offset is None or not replacement_hex or not expected_hex:
             return {"ok": False, "error": "patch needs byte_offset, expected_hex and replacement_hex"}
+        if isinstance(offset, bool) or not isinstance(offset, int):
+            if isinstance(offset, str) and offset.strip().lstrip("-").isdigit():
+                offset = int(offset.strip())
+            else:
+                return {"ok": False, "error": "byte_offset must be a non-negative integer"}
         try:
-            offset = int(offset)
             replacement = bytes.fromhex(replacement_hex)
         except ValueError as exc:
             return {"ok": False, "error": f"bad patch values: {exc}"}
@@ -1009,7 +1032,7 @@ class ApkOpsHandler:
             dex_names: list[str] = []
             checked = 0
             failures: list[dict] = []
-            unread: list[str] = []
+            unread: list[str] = []  # only over-cap skips (corrupt/encrypted dex are failures)
             try:
                 with open_apk(apk_path) as z, tempfile.TemporaryDirectory(
                         dir=scratch_dir("build-check")) as scratch:
@@ -1018,7 +1041,10 @@ class ApkOpsHandler:
                     for name in dex_names:
                         data, why = read_entry_ex(z, z.getinfo(name), cap)
                         if data is None:
-                            unread.append(f"{name}: {skip_reason_text(why, cap)}")
+                            if why == "over_cap":
+                                unread.append(f"{name}: {skip_reason_text(why, cap)}")
+                            else:
+                                failures.append({"file": name, "error": skip_reason_text(why, cap)})
                             continue
                         checked += 1
                         # cheap magic check first: a non-dex blob must fail
@@ -1054,12 +1080,15 @@ class ApkOpsHandler:
                     "code": "NO_DEX_ENTRIES",
                     "message": ("no classes*.dex entries in the archive — the dex stage "
                                 "checked nothing (split APK or resources-only artifact?)")})
-            elif checked:
-                dex_ok = not failures
+            elif checked or failures:
+                # Every dex must have been read and passed; an unreadable dex beside a
+                # good one is still a broken build, and an over-cap skip is unproven.
+                dex_ok = False if (failures or unread) else True
                 if failures:
                     blockers.append({"code": "DEX_UNREADABLE", "message": json.dumps(failures)[:800],
-                                     "fix_hint": "dex_info on each file for the full error"})
-                if not (jar.is_file() and java):
+                                     "fix_hint": "re-extract the APK or inspect entries with zip_test; "
+                                                 "corrupt/encrypted/non-dex entries cannot load"})
+                if checked and not (jar.is_file() and java):
                     warnings.append({"code": "DEXFILE_CLI_MISSING",
                                      "message": "dexfile-cli.jar/java not available — "
                                                 "only the magic check ran",
@@ -1377,7 +1406,7 @@ class ApkOpsHandler:
 
         hex_full = f"0x{rid:08x}"
         # smali writes a framework id without its leading zero (0x1080000)
-        use = re.compile(rf"(?:0x0*{rid:x}|{rid:08x})(?![0-9a-f])")
+        use = re.compile(rf"(?<![0-9a-f])(?:0x0*{rid:x}|{rid:08x})(?![0-9a-f])")
         matches = []
         base = Path(smali_dir)
         hit_cap = False

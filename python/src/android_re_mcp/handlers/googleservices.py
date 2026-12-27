@@ -133,7 +133,7 @@ class GoogleServicesHandler:
                 "parse_error": f"entry {skip_reason_text(why, cap)}",
             }
         try:
-            parsed = json.loads(data.decode("utf-8", "replace"))
+            parsed = json.loads(data.decode("utf-8-sig"))
         except (ValueError, UnicodeDecodeError):
             return {
                 "present": True,
@@ -212,11 +212,26 @@ class GoogleServicesHandler:
             xml = source.read_text("utf-8", errors="replace")
         except OSError as exc:
             return {"source": str(source), "error": str(exc)}
+        import xml.etree.ElementTree as ET
+
+        try:
+            root = ET.fromstring(xml)
+        except ET.ParseError as exc:
+            return {"source": str(source), "error": f"strings.xml is not valid XML: {exc}"}
+        # ElementTree skips XML comments (so commented-out keys never match) and
+        # decodes entities (&amp; -> &). Keep key-list order like the old loop did.
+        values_by_name: dict[str, list[str]] = {}
+        for el in root.iter():
+            tag = el.tag if isinstance(el.tag, str) else ""
+            if tag != "string" and not tag.endswith("}string"):
+                continue
+            name = (el.get("name") or "").lower()
+            if name:
+                values_by_name.setdefault(name, []).append("".join(el.itertext()).strip())
         found: list[dict] = []
         for key in _GOOGLE_STRING_KEYS:
-            rx = re.compile(r"""name=["']%s["'][^>]*>([^<]+)<""" % re.escape(key), re.I)
-            for match in rx.finditer(xml):
-                found.append({"key": key, "value": match.group(1).strip()})
+            for val in values_by_name.get(key, []):
+                found.append({"key": key, "value": val})
         return {
             "source": str(source),
             "keys_checked": len(_GOOGLE_STRING_KEYS),

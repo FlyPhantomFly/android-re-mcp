@@ -21,6 +21,7 @@ import inspect
 import ipaddress
 import json
 import logging
+import weakref
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -686,7 +687,7 @@ TOOL_SCHEMAS: list[dict] = [
                     "type": "string",
                     "description": "Hex bytes to find, e.g. 'deadbeef01020304'",
                 },
-                "max_results": {"type": "integer", "default": 20},
+                "max_results": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100000},
             },
         },
         "annotations": {
@@ -711,7 +712,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "so_path": {"type": "string", "description": "Path to a .so file"},
                 "apk_path": {"type": "string", "description": "Path to APK (extracts all .so)"},
                 "abi": {"type": "string", "default": "arm64-v8a"},
-                "min_len": {"type": "integer", "default": 8},
+                "min_len": {"type": "integer", "default": 8, "minimum": 1, "maximum": 4096},
                 "interesting_only": {"type": "boolean", "default": True,
                                      "description": "Filter to URLs, keys, long class names"},
             },
@@ -747,7 +748,7 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "native_disasm",
         "description": (
-            "Disassemble a function or offset in a .so using radare2 (r2).\n"
+            "Disassemble a function or virtual address (VA) in a .so using radare2 (r2).\n"
             "Supports asm, graph, and pseudocode output modes (pseudocode uses the r2ghidra plugin, else radare2's simpler pdc)."
         ),
         "inputSchema": {
@@ -755,7 +756,7 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "so_path": {"type": "string"},
                 "target": {"type": "string",
-                           "description": "Symbol name or 0x<hex> offset to disassemble"},
+                           "description": "Symbol name or 0x<hex> virtual address (VA) to disassemble"},
                 "n_instructions": {"type": "integer", "default": 32},
                 "mode": {"type": "string", "enum": ["asm", "graph", "pseudocode"],
                          "default": "asm"},
@@ -918,9 +919,10 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "native_map_address",
         "description": (
             "Map a virtual address ↔ file offset in a .so via its PT_LOAD "
-            "segments (both directions), with the covering segment's type/"
+            "segments (both directions, file-backed bytes only), with the covering segment's type/"
             "flags and whether the address sits in executable memory. "
-            "Unmapped addresses are honest errors. Pure Python."
+            "BSS/zero-fill addresses (no file offset exists), past-EOF offsets and unmapped addresses "
+            "are honest errors. Pure Python."
         ),
         "inputSchema": {
             "type": "object",
@@ -975,8 +977,11 @@ TOOL_SCHEMAS: list[dict] = [
             "Assemble replacement instructions (keystone) into a .so at a "
             "virtual address: expected_hex must match the current bytes "
             "(stale-offset protection), the assembled code must fit the "
-            "expected block (NOP-padded, arch-correct). keystone-engine is "
-            "the optional [native] extra."
+            "expected block (NOP-padded, arch-correct; address and block length "
+            "must be instruction-aligned — 4-byte multiples for AArch64/ARM, "
+            "even bytes for Thumb, refused otherwise). `thumb` forces Thumb or "
+            "ARM mode on ARM32 libraries (default: Thumb at an odd address). "
+            "keystone-engine is the optional [native] extra."
         ),
         "inputSchema": {
             "type": "object",
@@ -984,9 +989,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "so_path": {"type": "string"}, "apk_path": {"type": "string"},
                 "abi": {"type": "string", "default": "arm64-v8a",
                         "description": "With apk_path, load from lib/<abi>/ (default arm64-v8a)"},
-                "address": {"type": "string", "description": "Virtual address (hex)"},
-                "expected_hex": {"type": "string", "description": "The current bytes at that address"},
+                "address": {"type": "string", "description": "Virtual address (hex); odd = Thumb on ARM32 unless thumb given"},
+                "expected_hex": {"type": "string", "description": "The current bytes at that address (whole instruction multiples: 4 bytes for AArch64/ARM, 2-byte multiples for Thumb)"},
                 "replacement_assembly": {"type": "string", "description": "Assembly for the arch, e.g. 'mov x0, #1'"},
+                "thumb": {"type": "boolean", "description": "ARM32 mode: true = Thumb, false = ARM (default: Thumb when address is odd, else ARM)"},
                 "padding_mode": {"type": "string", "enum": ["nop"], "default": "nop"},
                 "output_path": {"type": "string", "description": "Default: in-place (.bak first)"},
             },
@@ -1756,7 +1762,7 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "jni_bindings",
         "description": (
-            "Link ACC_NATIVE declarations from the APK's root classes*.dex to "
+            "Link ACC_NATIVE declarations from the APK's root ART dex files (classes.dex, classes2.dex, …) to "
             "JNI candidates in the bundled ELF libraries: exported symbols "
             "whose names follow the JNI derivation rules (short form, and the "
             "__-suffixed long form for overloads) plus static "
@@ -2708,8 +2714,28 @@ TOOL_SCHEMAS: list[dict] = [
                 },
                 "flags": {
                     "type": "array",
-                    "items": {"type": "string"},
-                    "description": "Intent.FLAG_* names (see the flag table in the description)",
+                    "items": {
+                        "type": "string",
+                        "enum": [
+                            "FLAG_ACTIVITY_BROUGHT_TO_FRONT", "FLAG_ACTIVITY_CLEAR_TOP",
+                            "FLAG_ACTIVITY_CLEAR_WHEN_TASK_RESET", "FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS",
+                            "FLAG_ACTIVITY_FORWARD_RESULT", "FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY",
+                            "FLAG_ACTIVITY_MULTIPLE_TASK", "FLAG_ACTIVITY_NEW_DOCUMENT",
+                            "FLAG_ACTIVITY_NEW_TASK", "FLAG_ACTIVITY_NO_ANIMATION",
+                            "FLAG_ACTIVITY_NO_HISTORY", "FLAG_ACTIVITY_NO_USER_ACTION",
+                            "FLAG_ACTIVITY_PREVIOUS_IS_TOP", "FLAG_ACTIVITY_REORDER_TO_FRONT",
+                            "FLAG_ACTIVITY_RESET_TASK_IF_NEEDED", "FLAG_ACTIVITY_SINGLE_TOP",
+                            "FLAG_ACTIVITY_TASK_ON_HOME", "FLAG_DEBUG_LOG_RESOLUTION",
+                            "FLAG_FROM_BACKGROUND", "FLAG_GRANT_READ_URI_PERMISSION",
+                            "FLAG_GRANT_WRITE_URI_PERMISSION", "FLAG_GRANT_PERSISTABLE_URI_PERMISSION",
+                            "FLAG_GRANT_PREFIX_URI_PERMISSION", "FLAG_RECEIVER_REGISTERED_ONLY",
+                            "FLAG_RECEIVER_REPLACE_PENDING", "FLAG_RECEIVER_FOREGROUND",
+                            "FLAG_RECEIVER_NO_ABORT", "FLAG_RECEIVER_EXCLUDE_BACKGROUND",
+                            "FLAG_RECEIVER_INCLUDE_BACKGROUND", "FLAG_RECEIVER_VISIBLE_TO_INSTANT_APPS",
+                            "FLAG_RECEIVER_OFFLOAD",
+                        ],
+                    },
+                    "description": "Intent.FLAG_* names (one of the enum values; activities also get FLAG_ACTIVITY_NEW_TASK)",
                 },
                 "serial": {"type": "string", "description": "Device serial (optional)"},
             },
@@ -3719,7 +3745,7 @@ TOOL_SCHEMAS: list[dict] = [
             "readOnlyHint": False,
             "destructiveHint": True,
             "idempotentHint": False,
-            "openWorldHint": False,
+            "openWorldHint": True,
         },
     },
     # ── device-extra group (opt-in: ANDROID_RE_MCP_TOOL_GROUPS=device-extra) ──
@@ -3919,9 +3945,10 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "Run up to 20 UI steps in one call: each step is {tool, args} with "
             "tool one of ui_tap, ui_swipe, ui_text, ui_key, ui_tap_text, ui_tap_id, "
-            "ui_tap_selector, ui_wait_for, ui_wait_idle, ui_scroll_to, ui_scroll, "
+            "ui_tap_selector, ui_wait_for, ui_wait_idle, ui_scroll_to, ui_find, ui_scroll, "
             "ui_long_press, ui_double_tap, ui_drag, ui_dismiss_keyboard, or delay "
-            "{milliseconds 1-10000}. Every step is checked before any runs; "
+            "{milliseconds 1-10000}. Every step's arguments are checked against "
+            "that tool's closed schema and the guard before any runs; "
             "`stop_on_error` (default true) stops at the first failure; "
             "`final_dump` appends a dump report; `serial` fills each step."
         ),
@@ -3932,8 +3959,20 @@ TOOL_SCHEMAS: list[dict] = [
                     "type": "array",
                     "items": {
                         "type": "object",
-                        "properties": {"tool": {"type": "string"}, "args": {"type": "object"}},
+                        "properties": {
+                            "tool": {
+                                "type": "string",
+                                "enum": [
+                                    "ui_tap", "ui_swipe", "ui_text", "ui_key", "ui_tap_text", "ui_tap_id",
+                                    "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to", "ui_find",
+                                    "ui_scroll", "ui_long_press", "ui_double_tap", "ui_drag",
+                                    "ui_dismiss_keyboard", "delay",
+                                ],
+                            },
+                            "args": {"type": "object"},
+                        },
                         "required": ["tool"],
+                        "additionalProperties": False,
                     },
                 },
                 "stop_on_error": {"type": "boolean", "default": True},
@@ -4475,7 +4514,10 @@ def _sse_transport_settings(host: str, loopback: bool):
     return TransportSecuritySettings(
         enable_dns_rebinding_protection=True,
         allowed_hosts=hosts,
-        allowed_origins=["http://127.0.0.1:*", "http://localhost:*"],
+        # Every allowed Host pattern's own HTTP origin must also be allowed:
+        # [::1] browsers send Origin http://[::1]:port and LAN clients on a
+        # specific bind send http://<bind-host>:port (mcp checks both headers).
+        allowed_origins=[f"http://{pattern}" for pattern in hosts],
     )
 
 
@@ -4608,6 +4650,57 @@ def _listed_schema(schema: dict, enabled_groups: set[str]) -> dict:
 # The request being answered, for the one tool (tool_groups) that has to notify its caller.
 _request_ctx: contextvars.ContextVar[ServerRequestContext] = contextvars.ContextVar("request_ctx")
 
+# Process-wide weak cleanup registry: ONE atexit callback for all create_server()
+# instances (repeated create_server() calls in tests/embedders used to pin every
+# DeviceHandler/NetworkHandler in global atexit for the life of the process).
+_LIVE_SERVER_CLEANUPS: list[tuple["weakref.ReferenceType[object]", str]] = []
+_ATEXIT_HOOK_INSTALLED = False
+
+
+def _run_registered_cleanups() -> None:
+    alive: list[tuple["weakref.ReferenceType[object]", str]] = []
+    for ref, method_name in _LIVE_SERVER_CLEANUPS:
+        obj = ref()
+        if obj is not None:
+            alive.append((ref, method_name))
+            try:
+                getattr(obj, method_name)()
+            except Exception:  # noqa: BLE001 — best-effort exit cleanup
+                pass
+    _LIVE_SERVER_CLEANUPS[:] = alive
+
+
+def _register_server_cleanups(specs: tuple) -> Callable[[], None]:
+    """Register weak cleanup refs once at exit; return a one-shot cleanup for this server."""
+    global _ATEXIT_HOOK_INSTALLED
+    entries = [(weakref.ref(obj), method_name) for obj, method_name in specs]
+    _LIVE_SERVER_CLEANUPS.extend(entries)
+    if not _ATEXIT_HOOK_INSTALLED:
+        atexit.register(_run_registered_cleanups)
+        _ATEXIT_HOOK_INSTALLED = True
+
+    def _cleanup() -> None:
+        refs = {id(ref) for ref, _method_name in entries}
+        done_targets: set[int] = set()
+        for ref, method_name in list(entries):
+            obj = ref()
+            if obj is None:
+                continue
+            # Each (target, method) once; shutdown methods themselves are idempotent.
+            key = id(obj)
+            if key in done_targets:
+                continue
+            done_targets.add(key)
+            try:
+                getattr(obj, method_name)()
+            except Exception:  # noqa: BLE001 — best-effort shutdown
+                pass
+        _LIVE_SERVER_CLEANUPS[:] = [
+            (r, m) for (r, m) in _LIVE_SERVER_CLEANUPS if id(r) not in refs
+        ]
+
+    return _cleanup
+
 
 def _schema_problem(name: str, arguments: dict) -> str | None:
     """Why the arguments do not fit the tool's listed schema, or None.
@@ -4670,10 +4763,12 @@ def create_server() -> Server:
     device = DeviceHandler()
     hermes = HermesHandler(device)
     device_extra = DeviceExtraHandler(device)
-    atexit.register(device.shutdown_ui_services)
-    atexit.register(device.shutdown_shell_jobs)
     network = NetworkHandler()
-    atexit.register(network.shutdown)
+    _cleanup_server_resources = _register_server_cleanups((
+        (device, "shutdown_ui_services"),
+        (device, "shutdown_shell_jobs"),
+        (network, "shutdown"),
+    ))
     proxypin = ProxyPinHandler()
     signing = SigningHandler()
     memory = MemoryHandler()
@@ -5038,7 +5133,7 @@ def create_server() -> Server:
             text = f"# {filename}\n\n_Content not yet available._\n"
         else:
             text = path.read_text(encoding="utf-8")
-        return ReadResourceResult(contents=[TextResourceContents(uri=uri, mime_type="text/plain", text=text)])
+        return ReadResourceResult(contents=[TextResourceContents(uri=uri, mime_type="text/markdown", text=text)])
 
     # ── List prompts ───────────────────────────────────────────────────────
 
@@ -5118,7 +5213,7 @@ def create_server() -> Server:
                     options,
                 )
         finally:
-            await asyncio.to_thread(device.shutdown_ui_services)
+            await asyncio.to_thread(_cleanup_server_resources)
 
     async def run_sse(host: str = "127.0.0.1", port: int = 8765) -> None:
         import os
@@ -5176,7 +5271,7 @@ def create_server() -> Server:
         try:
             await uvicorn.Server(config).serve()
         finally:
-            await asyncio.to_thread(device.shutdown_ui_services)
+            await asyncio.to_thread(_cleanup_server_resources)
 
     # Attach transport helpers to the server object so __main__ can call them
     server.run_stdio = run_stdio  # type: ignore[attr-defined]

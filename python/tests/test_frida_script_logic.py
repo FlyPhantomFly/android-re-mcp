@@ -16,7 +16,11 @@ from android_re_mcp.clitools import find_cli
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "android_re_mcp" / "frida_scripts" / "src"
 NODE = find_cli("node")
-pytestmark = pytest.mark.skipif(not NODE, reason="needs node")
+@pytest.fixture(autouse=True)
+def _require_node():
+    if not NODE:
+        pytest.skip("needs node")
+
 
 # A stub of the frida-java-bridge surface the scripts touch. Every Java.use() call hands out a new
 # wrapper, as the bridge does, and a method call through a wrapper runs the hooked implementation.

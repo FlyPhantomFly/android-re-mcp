@@ -456,7 +456,7 @@ def _decoded_tree(tmp_path: Path) -> Path:
     import tarfile
     with tarfile.open(Path(__file__).parent / "fixtures"
                       / "notesdemo_apktool_decode.tar.gz") as t:
-        t.extractall(tmp_path)
+        t.extractall(tmp_path, filter="data")
     return tmp_path / "dec"
 
 

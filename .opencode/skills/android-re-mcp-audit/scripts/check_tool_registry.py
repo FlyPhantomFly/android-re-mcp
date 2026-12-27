@@ -151,7 +151,17 @@ def list_constants(tree: ast.AST) -> dict[str, list[str]]:
 
 def _used_by_names(node: ast.AST | None, constants: dict[str, list[str]]) -> list[str]:
     if isinstance(node, ast.List):
-        return [s for s in (const_str(elt) for elt in node.elts) if s]
+        out: list[str] = []
+        for elt in node.elts:
+            items = (
+                constants.get(elt.value.id, [])
+                if isinstance(elt, ast.Starred) and isinstance(elt.value, ast.Name)
+                else [const_str(elt)]
+            )
+            for item in items:
+                if item and item not in out:
+                    out.append(item)
+        return out
     if isinstance(node, ast.Name):
         return constants.get(node.id, [])
     return []

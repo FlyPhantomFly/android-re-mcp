@@ -19,11 +19,19 @@ class _Proc:
 
 
 def _fake_run(monkeypatch, captured: dict):
-    def run(cmd, **kwargs):
-        captured["cmd"] = cmd
-        return _Proc()
+    class _FakePopen:
+        def __init__(self, cmd, **kwargs):
+            captured["cmd"] = cmd
+            self.returncode = 0
+            self.pid = 12345
 
-    monkeypatch.setattr(dynamic.subprocess, "run", run)
+        def communicate(self, timeout=None):
+            return "ok", ""
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(dynamic.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(dynamic, "_check_tool", lambda name: True)
 
 
@@ -45,12 +53,18 @@ def test_endpoint_becomes_network_flags(monkeypatch):
 
 
 def test_jailed_objection_failure_names_the_remedy(monkeypatch):
-    class P:
-        returncode = 1
-        stdout = ""
-        stderr = "frida.NotSupportedError: need Gadget to attach on jailed Android"
+    class _FakePopen:
+        def __init__(self, cmd, **kwargs):
+            self.returncode = 1
+            self.pid = 12345
 
-    monkeypatch.setattr(dynamic.subprocess, "run", lambda cmd, **kwargs: P())
+        def communicate(self, timeout=None):
+            return "", "frida.NotSupportedError: need Gadget to attach on jailed Android"
+
+        def kill(self):
+            pass
+
+    monkeypatch.setattr(dynamic.subprocess, "Popen", _FakePopen)
     monkeypatch.setattr(dynamic, "_check_tool", lambda name: True)
     result = dynamic.DynamicHandler().objection_run(
         {"package": "com.example.notes", "command": "env"}

@@ -93,7 +93,8 @@ def ensure_tools_on_path() -> None:
     """Append the tools directory (and known subfolders) to PATH, last so system tools win."""
     td = tools_dir()
     extra = [td, td / "jadx" / "bin", td / "platform-tools", td / "il2cppdumper", td / "scrcpy"]
-    current = os.environ.get("PATH", "").split(os.pathsep)
+    raw_path = os.environ.get("PATH", "")
+    current = raw_path.split(os.pathsep) if raw_path else []
     add = [str(p) for p in extra if p.is_dir() and str(p) not in current]
     if add:
         os.environ["PATH"] = os.pathsep.join(current + add)

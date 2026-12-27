@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -474,75 +475,95 @@ class FlutterHandler:
         _sweep_stale_staged_inputs()
         prepared_dir.mkdir(parents=True, exist_ok=True)
 
-        if apk_path and Path(apk_path).exists():
-            try:
-                with open_apk(apk_path) as zf:
-                    app_entry = f"lib/{abi}/libapp.so"
-                    flutter_entry = f"lib/{abi}/libflutter.so"
-                    if app_entry not in zf.namelist():
-                        return {"status": "error", "tool": "blutter",
-                                "error": f"APK has no {app_entry} for abi={abi}"}
-                    app = _read_entry(zf, zf.getinfo(app_entry), entry_cap_mb())
-                    if app is None:
-                        return {"status": "error", "tool": "blutter",
-                                "error": f"{app_entry} exceeds ANDROID_RE_MCP_MAX_ENTRY_MB"}
-                    flutter = None
-                    if flutter_entry in zf.namelist():
-                        flutter = _read_entry(zf, zf.getinfo(flutter_entry), entry_cap_mb())
-                    if flutter is None and not dart_version:
-                        return {
-                            "status": "error", "tool": "blutter",
-                            "error": (f"APK has no {flutter_entry} for abi={abi}; pass "
-                                      "dart_version to run Blutter without libflutter.so"),
-                        }
-            except Exception as exc:  # noqa: BLE001
-                return {"status": "error", "tool": "blutter", "error": str(exc)}
-            libapp_path = prepared_dir / "libapp.so"
-            libapp_path.write_bytes(app)
-            if flutter is not None:
-                (prepared_dir / "libflutter.so").write_bytes(flutter)
-        elif so_path:
-            libapp_path = Path(so_path)
-            if not dart_version:
-                sibling = libapp_path.parent / "libflutter.so"
-                if not sibling.exists():
-                    return {
-                        "status": "error",
-                        "tool": "blutter",
-                        "error": (
-                            f"Blutter needs libflutter.so next to {libapp_path.name}; "
-                            "pass apk_path (both libs are in the APK) or pass "
-                            "dart_version to run without libflutter"
-                        ),
-                    }
-                (prepared_dir / "libapp.so").write_bytes(libapp_path.read_bytes())
-                (prepared_dir / "libflutter.so").write_bytes(sibling.read_bytes())
-        else:
-            return {"status": "error", "tool": "blutter",
-                    "error": "libapp.so not found — provide so_path or apk_path"}
-
-        # --dart-version switches Blutter to its no-libflutter path, where the
-        # positional input must be the libapp.so FILE. Otherwise it needs the
-        # directory holding both libraries.
-        blutter_input = libapp_path if dart_version else prepared_dir
-
-        # Keep Blutter's output out of its input directory (the old default
-        # put `blutter_out` inside the staged libapp/libflutter pair).
-        out_dir = (Path(output_dir) if output_dir else
-                   scratch_dir("blutter", f"out-{time.time_ns()}"))
-        out_dir.mkdir(parents=True, exist_ok=True)
-
-        # Build blutter command
-        cmd = [sys.executable, str(blutter_script), str(blutter_input), str(out_dir)]
-        if dart_version:
-            cmd += ["--dart-version", dart_version]
-
-        before = _tree_snapshot(out_dir)
         try:
-            proc = subprocess.run(
-                cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT_LONG,
-                       stdin=subprocess.DEVNULL,
+            if apk_path and Path(apk_path).exists():
+                try:
+                    with open_apk(apk_path) as zf:
+                        app_entry = f"lib/{abi}/libapp.so"
+                        flutter_entry = f"lib/{abi}/libflutter.so"
+                        if app_entry not in zf.namelist():
+                            return {"status": "error", "tool": "blutter",
+                                    "error": f"APK has no {app_entry} for abi={abi}"}
+                        app = _read_entry(zf, zf.getinfo(app_entry), entry_cap_mb())
+                        if app is None:
+                            return {"status": "error", "tool": "blutter",
+                                    "error": f"{app_entry} exceeds ANDROID_RE_MCP_MAX_ENTRY_MB"}
+                        flutter = None
+                        if flutter_entry in zf.namelist():
+                            flutter = _read_entry(zf, zf.getinfo(flutter_entry), entry_cap_mb())
+                        if flutter is None and not dart_version:
+                            return {
+                                "status": "error", "tool": "blutter",
+                                "error": (f"APK has no {flutter_entry} for abi={abi}; pass "
+                                          "dart_version to run Blutter without libflutter.so"),
+                            }
+                except Exception as exc:  # noqa: BLE001
+                    return {"status": "error", "tool": "blutter", "error": str(exc)}
+                libapp_path = prepared_dir / "libapp.so"
+                libapp_path.write_bytes(app)
+                if flutter is not None:
+                    (prepared_dir / "libflutter.so").write_bytes(flutter)
+            elif so_path:
+                libapp_path = Path(so_path)
+                if not dart_version:
+                    sibling = libapp_path.parent / "libflutter.so"
+                    if not sibling.exists():
+                        return {
+                            "status": "error",
+                            "tool": "blutter",
+                            "error": (
+                                f"Blutter needs libflutter.so next to {libapp_path.name}; "
+                                "pass apk_path (both libs are in the APK) or pass "
+                                "dart_version to run without libflutter"
+                            ),
+                        }
+                    (prepared_dir / "libapp.so").write_bytes(libapp_path.read_bytes())
+                    (prepared_dir / "libflutter.so").write_bytes(sibling.read_bytes())
+            else:
+                return {"status": "error", "tool": "blutter",
+                        "error": "libapp.so not found — provide so_path or apk_path"}
+
+            # --dart-version switches Blutter to its no-libflutter path, where the
+            # positional input must be the libapp.so FILE. Otherwise it needs the
+            # directory holding both libraries.
+            blutter_input = libapp_path if dart_version else prepared_dir
+
+            # Keep Blutter's output out of its input directory (the old default
+            # put `blutter_out` inside the staged libapp/libflutter pair).
+            out_dir = (Path(output_dir) if output_dir else
+                       scratch_dir("blutter", f"out-{time.time_ns()}"))
+            out_dir.mkdir(parents=True, exist_ok=True)
+
+            # Build blutter command
+            cmd = [sys.executable, str(blutter_script), str(blutter_input), str(out_dir)]
+            if dart_version:
+                cmd += ["--dart-version", dart_version]
+
+            before = _tree_snapshot(out_dir)
+            proc = subprocess.Popen(
+                cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
+                stdin=subprocess.DEVNULL, start_new_session=(os.name != "nt"),
             )
+            try:
+                stdout, stderr = proc.communicate(timeout=_TIMEOUT_LONG)
+            except subprocess.TimeoutExpired:
+                # Kill the whole build group (blutter spawns cmake/ninja/clang grandchildren);
+                # subprocess.run's timeout only killed the direct child.
+                if os.name != "nt":
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except OSError:
+                        pass
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.communicate(timeout=5)
+                except Exception:  # noqa: BLE001
+                    pass
+                raise
+            returncode = proc.returncode
 
             def found(*parts: str, directory: bool = False) -> Optional[str]:
                 target = out_dir.joinpath(*parts)
@@ -564,22 +585,22 @@ class FlutterHandler:
             # `stdout or stderr` lost the exception line. Combine both streams
             # for the tail and carry it in the error text itself, the way F-60
             # does for Hermes.
-            combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
+            combined = ((stdout or "") + "\n" + (stderr or "")).strip()
             output = {
                 "libapp_path": str(libapp_path),
                 "output_dir": str(out_dir),
                 "files": output_files,
                 "raw_tail": combined[-2000:],
-                "returncode": proc.returncode,
+                "returncode": returncode,
                 "note": (
                     "Load ida_script/addNames.py in IDA Pro to name the Dart functions; "
                     "blutter_frida.js is a Frida script template for the app."
                 ),
             }
             tail = combined[-400:]
-            if proc.returncode != 0:
+            if returncode != 0:
                 return {"status": "error", "tool": "blutter", "output": output,
-                        "error": (f"Blutter exited {proc.returncode} — its output "
+                        "error": (f"Blutter exited {returncode} — its output "
                                   f"ended with: {tail}")}
             if not wrote_asm:
                 return {"status": "error", "tool": "blutter", "output": output,
@@ -589,7 +610,7 @@ class FlutterHandler:
             return {"status": "ok", "tool": "blutter", "output": output}
         except subprocess.TimeoutExpired:
             return {"status": "error", "tool": "blutter",
-                    "error": "Blutter timed out after 600s (large app — try --dart-version to skip auto-detect)"}
+                    "error": f"Blutter timed out after {_TIMEOUT_LONG:g}s (large app — try --dart-version to skip auto-detect)"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "blutter", "error": str(exc)}
         finally:

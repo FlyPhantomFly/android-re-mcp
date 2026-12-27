@@ -69,6 +69,10 @@ class FakeDevice:
                 if self.activated:
                     return SimpleNamespace(returncode=0, stdout=f"{self.live_sha}  /apex/.../{CERT_FILE}\n", stderr="")
                 return SimpleNamespace(returncode=1, stdout="", stderr="No such file or directory")
+            if f"sha256sum /system/etc/security/cacerts/{CERT_FILE}" in joined:
+                if getattr(self, "activated_system", False):
+                    return SimpleNamespace(returncode=0, stdout=f"{self.live_sha}  /system/etc/.../{CERT_FILE}\n", stderr="")
+                return SimpleNamespace(returncode=1, stdout="", stderr="No such file or directory")
             if "getprop sys.boot_completed" in joined:
                 self.reboot_polls += 1
                 return SimpleNamespace(returncode=0, stdout="1\n", stderr="")

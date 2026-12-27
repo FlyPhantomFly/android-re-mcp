@@ -167,14 +167,14 @@ Resources can be queried directly with `resource_table_list`, `resource_read`, a
 For native libraries:
 
 - `native_strings` and `native_exports` work on a `.so` file or on all libraries in an APK for a chosen ABI.
-- `native_disasm` disassembles a function or offset with radare2.
+- `native_disasm` disassembles a function or virtual address (VA) with radare2, bounded by `n_instructions`.
 - `elf_checksec` reports PIE, NX, RELRO, stack canary, fortify, and RUNPATH.
 - `so_xrefs` and `rop_gadgets` scan executable sections with capstone. They are explicitly limited: ARM32 is decoded in ARM mode only, and indirect references are not all followed.
 - `native_crypto_constants` finds known AES, hash, CRC, TEA, Base64, and Blowfish tables and reports file offsets and virtual addresses.
 - `syscall_lookup` maps syscall numbers to names for arm64 and x86_64.
 - `native_map_address` converts between virtual addresses and file offsets using the ELF program headers.
 
-To change a native string or instruction, use `native_patch_string` or `native_patch_instructions`. Both require a guard value such as `expected_text` or `expected_hex` so a stale offset does not patch the wrong bytes. Patching an APK source requires an `output_path`; patching a loose `.so` writes a `.bak` file first.
+To change a native string or instruction, use `native_patch_string` or `native_patch_instructions`. Both require a guard value such as `expected_text` or `expected_hex` so a stale offset does not patch the wrong bytes. `native_patch_string` replaces every exact byte occurrence of `expected_text` in the file (pick a distinctive string); `native_patch_instructions` enforces instruction alignment and whole-instruction NOP padding, and its optional `thumb` flag selects Thumb mode at an even ARM32 address. Patching an APK source requires an `output_path`; patching a loose `.so` writes a `.bak` file first.
 
 For Flutter, start with `flutter_version` and `dart_snapshot_info`. `blutter_extract` runs Blutter to recover Dart symbols and object pools. For React Native, `hermes_decode` extracts and decodes a Hermes bytecode bundle, with optional `function` or `modules` selectors when using hermes-decomp. For Unity IL2CPP, `il2cpp_dump` produces `dump.cs` and `script.json` with Il2CppDumper.
 
@@ -188,7 +188,7 @@ Common device tools:
 - `adb_shell_start` runs a long command (tcpdump, logcat variants, `top`) in the background and returns a `process_id`. Page its output with `adb_shell_output`, starting at `offset` 0 and continuing from `next_offset`; call `adb_shell_output` without a `process_id` to list the jobs, and stop one with `adb_shell_kill`. Jobs end at their timeout (30 minutes by default) or when the server stops.
 - `adb_install` installs an APK with `install -r -t`.
 - `adb_pull` and `adb_push` move files between host and device.
-- `adb_logcat_start`, `adb_logcat_read`, and `adb_logcat_stop` capture logcat in the background. Use `filter` to narrow the capture.
+- `adb_logcat_start`, `adb_logcat_read`, and `adb_logcat_stop` capture logcat in the background. Use `filter` to narrow the capture (logcat flag tokens such as `-c` and `-f` are refused).
 - `scrcpy_screenshot` captures a PNG using adb alone; mirroring with `scrcpy_start` is in the `device-extra` group.
 - `adb_app_pull` copies an installed app off the phone, base APK and splits, into a folder named after its version; `merge: true` also builds one unsigned APK from them for `apk_decompile`.
 - `adb_app_data` copies an app's private data folder off the phone (root, or run-as for a debuggable app) and summarizes its shared preferences and SQLite databases; the copy is readable only by you.
@@ -249,8 +249,8 @@ The network tools start mitmproxy on the host and read its capture file.
 1. Call `mitm_start` with a port (default 8080). It binds to 127.0.0.1 and writes a `.mitm` capture file.
 2. Run `adb reverse tcp:8080 tcp:8080` on the host and set the device's HTTP proxy to `127.0.0.1:8080`.
 3. If nothing shows up, call `traffic_diagnose`. It checks the device proxy, the reverse, the host listener, the CA in the system store and any VPN, and says what to fix. It changes nothing.
-4. Use the app, then call `mitm_read_flows` to read structured flows. Use `filter_url`, `filter_method`, and `max_flows` to narrow large captures.
-5. Call `mitm_export_har` if you want a HAR for Chrome DevTools or Burp. Call `mitm_stop` when finished and note the capture path it reports.
+4. Use the app, then call `mitm_read_flows` to read structured flows. Use `filter_url`, `filter_method`, and `max_flows` to narrow large captures; `filtered_flows`/`total_flows` say when the cap cut the list.
+5. Call `mitm_export_har` if you want a HAR for Chrome DevTools or Burp (binary bodies are base64-encoded with `content.encoding: "base64"` and exact byte size). Call `mitm_stop` when finished and note the capture path it reports.
 
 Plain HTTP works as soon as the proxy is set. HTTPS needs the mitmproxy CA trusted by the app as a system CA. `mitm_start` creates the CA in `~/.mitmproxy` under the server's HOME. On a rooted KernelSU device with the system CA module installed, `mitm_install_ca` stages the PEM file into the module and verifies its hash. It refuses a missing module, an unparseable PEM file, and private key paths. Without `reboot: true` it reports `reboot_required`; with `reboot: true` it reboots, waits for boot, and verifies the merged store. See the HTTPS interception steps in [TOOLS.md](TOOLS.md#network-7) for the module setup. Certificate pinning in the app still needs `ssl_kill_switch` or a pinning bypass script.
 

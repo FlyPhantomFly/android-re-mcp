@@ -422,15 +422,25 @@ def test_frida_run_script_passes_serial_to_spawn(monkeypatch):
 
 
 def test_objection_run_names_the_device_by_serial(monkeypatch):
-    import types
-
     from android_re_mcp.handlers import dynamic
 
     ran = []
+
+    class _FakePopen:
+        def __init__(self, cmd, **kw):
+            ran.append(cmd)
+            self.returncode = 0
+            self.pid = 1
+
+        def communicate(self, timeout=None):
+            return "", ""
+
+        def kill(self):
+            pass
+
     monkeypatch.setattr(dynamic, "_check_tool", lambda name: True)
     monkeypatch.setattr(dynamic, "frida_endpoint", lambda: None)
-    monkeypatch.setattr(dynamic.subprocess, "run",
-                        lambda cmd, **kw: ran.append(cmd) or types.SimpleNamespace(returncode=0, stdout="", stderr=""))
+    monkeypatch.setattr(dynamic.subprocess, "Popen", _FakePopen)
     dynamic.DynamicHandler().objection_run({"package": "com.example", "command": "env", "serial": "f982678d"})
     cmd = ran[0]
     assert cmd[cmd.index("-S") + 1] == "f982678d" and cmd.index("-S") < cmd.index("run")

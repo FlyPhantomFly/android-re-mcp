@@ -50,13 +50,13 @@ def _missing(tool: str) -> dict:
     }
 
 
-def _wrote_since(out_dir: Path, started: float) -> bool:
-    """True when out_dir holds at least one file written during this run (stops at the first)."""
+def _wrote_since(out_dir: Path) -> bool:
+    """True when a fresh (non-pre-existing) out_dir holds at least one file from this run."""
     if not out_dir.is_dir():
         return False
     for path in out_dir.rglob("*"):
         try:
-            if path.is_file() and path.stat().st_mtime >= started - 2:
+            if path.is_file():
                 return True
         except OSError:
             continue
@@ -176,8 +176,23 @@ class StaticHandler:
                 return _not_found("apk_decompile_java", apk_path)
             out_dir = str(Path(apk_path).with_suffix("")) + "_jadx"
 
+            # Move an earlier <stem>_jadx aside (never merge/delete it): merging left stale
+            # classes from another APK/version in out_dir to be mistaken for this APK's code.
+            previous = None
+            if os.path.lexists(out_dir):
+                previous = f"{out_dir}.{time.strftime('%Y%m%d-%H%M%S')}"
+                n = 1
+                while os.path.lexists(previous):
+                    previous = f"{out_dir}.{time.strftime('%Y%m%d-%H%M%S')}.{n}"
+                    n += 1
+                try:
+                    os.replace(out_dir, previous)
+                except OSError as exc:
+                    return {"status": "error", "tool": "jadx", "reason": "output_in_use",
+                            "error": f"{out_dir} exists and could not be moved aside ({exc}); nothing was decompiled"}
+
+            prev_kw = {"previous_out_dir": previous} if previous else {}
             try:
-                started = time.time()
                 proc = subprocess.run(
                     [jadx_cli, "-d", out_dir, apk_path],
                     capture_output=True,
@@ -185,7 +200,8 @@ class StaticHandler:
                     timeout=_TIMEOUT_LONG,
                            stdin=subprocess.DEVNULL,
                 )
-                wrote = _wrote_since(Path(out_dir), started)
+                # out_dir is fresh (any earlier folder was moved aside), so any file in it is this run's.
+                wrote = _wrote_since(Path(out_dir))
                 counted = _re.search(r"finished with errors, count: (\d+)", proc.stdout + proc.stderr)
                 if proc.returncode == 0:
                     # pass-6 F-103: jadx exits 0 on input it cannot read and writes nothing, so
@@ -196,10 +212,14 @@ class StaticHandler:
                         return {
                             "status": "error",
                             "tool": "jadx",
+                            **prev_kw,
                             "error": "jadx exited 0 but wrote no output for "
                                      f"'{apk_path}': " + ("; ".join(errors) or "it did not recognise the input"),
                         }
                     output = {"out_dir": out_dir, "engine": "jadx"}
+                    if previous:
+                        output["previous_out_dir"] = previous
+                        output["note"] = f"the earlier {Path(out_dir).name} was moved to {previous}, not deleted"
                     if counted:
                         output["jadx_errors"] = int(counted.group(1))
                     return {
@@ -216,18 +236,20 @@ class StaticHandler:
                         "status": "ok",
                         "tool": "jadx",
                         "output": {"out_dir": out_dir, "engine": "jadx",
-                                   "jadx_errors": int(counted.group(1))},
+                                   "jadx_errors": int(counted.group(1)),
+                                   **({"previous_out_dir": previous} if previous else {})},
                         "raw": proc.stdout,
                     }
                 return {
                     "status": "error",
                     "tool": "jadx",
+                    **prev_kw,
                     "error": proc.stderr or proc.stdout,
                 }
             except subprocess.TimeoutExpired:
-                return {"status": "error", "tool": "jadx", "error": "Timeout after 300s"}
+                return {"status": "error", "tool": "jadx", "error": "Timeout after 300s", **prev_kw}
             except Exception as exc:  # noqa: BLE001
-                return {"status": "error", "tool": "jadx", "error": str(exc)}
+                return {"status": "error", "tool": "jadx", "error": str(exc), **prev_kw}
 
         # jadx unavailable — degrade to apktool instead of failing the call
         from android_re_mcp.handlers.apktoolbin import resolve_apktool
@@ -804,13 +826,13 @@ class StaticHandler:
         class_filter = args.get("class_filter", "")
         method_filter = args.get("method_filter", "")
         try:
-            max_results = int(args.get("max_results", 100))
+            max_results = max(1, int(args.get("max_results", 100)))
         except (TypeError, ValueError):
             max_results = 100
 
         from android_re_mcp.handlers.dex import DexHandler
 
-        scan = DexHandler().methods_with_calls(apk_path, class_filter, method_filter, max(1, max_results))
+        scan = DexHandler().methods_with_calls(apk_path, class_filter, method_filter, max_results)
         if scan is not None:
             return {
                 "status": "ok",
@@ -838,6 +860,7 @@ class StaticHandler:
             except Exception:  # noqa: BLE001 — one damaged dex must not lose the APK
                 dx, dex_skipped = _analyze_apk_per_dex(apk_path)
             results: list[dict] = []
+            total_matches = 0
 
             for cls in dx.get_classes():
                 class_name = _clean_class_name(getattr(cls, "name", cls))
@@ -849,29 +872,26 @@ class StaticHandler:
                     if method_filter and method_filter.lower() not in m_name.lower():
                         continue
 
-                    callers = [
-                        _format_ref(*_xref_names(ref))
-                        for ref in method.get_xref_from()
-                    ]
-                    callees = [
-                        _format_ref(*_xref_names(ref))
-                        for ref in method.get_xref_to()
-                    ]
-                    results.append({
-                        "class": class_name,
-                        "method": m_name,
-                        "callers": callers[:20],
-                        "callees": callees[:20],
-                    })
-
-                    if len(results) >= max_results:
-                        break
-
-                if len(results) >= max_results:
-                    break
+                    total_matches += 1
+                    if len(results) < max_results:
+                        callers = [
+                            _format_ref(*_xref_names(ref))
+                            for ref in method.get_xref_from()
+                        ]
+                        callees = [
+                            _format_ref(*_xref_names(ref))
+                            for ref in method.get_xref_to()
+                        ]
+                        results.append({
+                            "class": class_name,
+                            "method": m_name,
+                            "callers": callers[:20],
+                            "callees": callees[:20],
+                        })
 
             output: dict = {
-                "total": len(results),
+                "total": total_matches,
+                "truncated": total_matches > len(results),
                 "class_filter": class_filter,
                 "method_filter": method_filter,
                 "methods": results,
@@ -930,10 +950,18 @@ class StaticHandler:
             return _missing("androguard")
 
         try:
+            dex_skipped: list[dict] = []
+            if scan is not None:
+                iterable = _calls_in_scan(scan)
+            else:
+                try:
+                    dx = _analyze_apk(apk_path)[2]
+                except Exception:  # noqa: BLE001 — one damaged dex must not lose the APK
+                    dx, dex_skipped = _analyze_apk_per_dex(apk_path)
+                iterable = _calls_in_analysis(dx)
             crypto_usages: list[dict] = []
             seen: set[tuple] = set()
-            for class_name, method_name, callee_cls in (
-                    _calls_in_scan(scan) if scan is not None else _calls_in_analysis(_analyze_apk(apk_path)[2])):
+            for class_name, method_name, callee_cls in iterable:
                 key = (class_name, method_name, callee_cls)
                 if callee_cls in _CRYPTO_APIS and class_name not in crypto_classes and key not in seen:
                     seen.add(key)
@@ -944,18 +972,24 @@ class StaticHandler:
                         "api_class": _clean_class_name(callee_cls),
                     })
 
+            out: dict = {
+                "total_usages": len(crypto_usages),
+                "usages": crypto_usages,
+                "summary": {
+                    api: sum(1 for u in crypto_usages if u["crypto_api"] == api)
+                    for api in set(u["crypto_api"] for u in crypto_usages)
+                },
+                **_unexamined(scan or {}),
+            }
+            if dex_skipped:
+                out["skipped"] = dex_skipped
+                out["note"] = (f"{len(dex_skipped)} dex entr"
+                               f"{'y was' if len(dex_skipped) == 1 else 'ies were'} not parsed "
+                               "(see skipped); the results cover the rest")
             return {
                 "status": "ok",
                 "tool": "find_crypto_usage",
-                "output": {
-                    "total_usages": len(crypto_usages),
-                    "usages": crypto_usages,
-                    "summary": {
-                        api: sum(1 for u in crypto_usages if u["crypto_api"] == api)
-                        for api in set(u["crypto_api"] for u in crypto_usages)
-                    },
-                    **_unexamined(scan or {}),
-                },
+                "output": out,
             }
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "find_crypto_usage", "error": str(exc)}
@@ -1530,7 +1564,7 @@ def _component_entries(apk) -> list[dict]:
 
     * ``explicit``            — android:exported given, value wins
     * ``auto-intent-filter``  — no attribute, has intent filter, targetSdk < 31
-    * ``auto-pre-17``         — provider with minSdk or targetSdk < 17 (auto-exported)
+    * ``auto-pre-17``         — provider with targetSdk < 17 (targetSdk defaults to minSdk when unset)
     * ``default-false``       — no attribute and no default that makes it exported
     """
     try:
@@ -1556,7 +1590,7 @@ def _component_entries(apk) -> list[dict]:
             if explicit is not None:
                 exported, mode = manifest_flag(apk, explicit) or False, "explicit"
             elif tag == "provider":
-                exported = min_sdk < 17 or target_sdk < 17
+                exported = target_sdk < 17
                 mode = "auto-pre-17" if exported else "default-false"
             else:
                 exported = has_filter and target_sdk < 31

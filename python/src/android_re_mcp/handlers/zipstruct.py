@@ -16,10 +16,10 @@ visible without any Java:
   at a local header signature.
 
 Proof discipline: an entry is only called fake when the bytes prove it —
-a raw deflate stream that decompresses without a password, or stored data
-that starts with a known APK payload magic (a real ZipCrypto-encrypted
-entry would start with 12 bytes of keystream and match no magic). Entries
-that cannot be proven stay unclaimed.
+a complete raw deflate stream that reaches end-of-stream with matching
+length and CRC-32, or stored data that starts with a known APK payload magic
+(a real ZipCrypto-encrypted entry is random ciphertext after 12 keystream
+bytes and matches neither). Entries that cannot be proven stay unclaimed.
 """
 
 from __future__ import annotations
@@ -86,13 +86,25 @@ def fake_encryption(path: str | Path) -> dict[str, Any]:
                     continue  # data descriptors / odd sizes: no proof
                 data = _entry_data(fh, data_offset, csize)
                 if method == zipfile.ZIP_DEFLATED:
+                    # Real ZipCrypto ciphertext can start with a valid-looking partial
+                    # deflate prefix (0.5% of random streams yield 1+ bytes before
+                    # failing). Only a COMPLETE stream reaching EOF with exact length
+                    # and CRC-32 match proves plain data.
+                    import zlib
+
+                    if csize > _DATA_READ_CAP or not (0 < info.file_size <= _DATA_READ_CAP):
+                        continue
                     try:
-                        out = zlib_inflate(data)
+                        dec = zlib.decompressobj(-15)
+                        out = dec.decompress(data, info.file_size + 1) + dec.flush()
                     except Exception:  # noqa: BLE001 — random bytes: inflate fails
                         continue
+                    if not (dec.eof and not dec.unused_data and len(out) == info.file_size
+                            and (zlib.crc32(out) & 0xFFFFFFFF) == info.CRC):
+                        continue
                     proven.append({"name": info.filename, "method": "deflate",
-                                   "evidence": f"raw deflate stream decompresses without a "
-                                               f"password ({len(out)}+ bytes out)"})
+                                   "evidence": f"complete raw deflate stream decompresses without a "
+                                               f"password to {len(out)} bytes with matching CRC-32"})
                 elif method == zipfile.ZIP_STORED:
                     hit = next(((kind, magic) for magic, kind in _KNOWN_MAGICS
                                 if data.startswith(magic)), None)
@@ -115,15 +127,7 @@ def fake_encryption(path: str | Path) -> dict[str, Any]:
     }
 
 
-def zlib_inflate(data: bytes) -> bytes:
-    """Raw-deflate decompress with a bounded window (first 1 MB is plenty of
-    proof; a trailing-data error still counts as success in the caller)."""
-    import zlib
 
-    out = zlib.decompressobj(-15).decompress(data, _DATA_READ_CAP)
-    if not out:
-        raise ValueError("no output")
-    return out
 
 
 def path_anomalies(names: list[str]) -> list[dict[str, Any]]:

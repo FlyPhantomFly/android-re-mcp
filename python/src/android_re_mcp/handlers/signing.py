@@ -7,12 +7,15 @@ Tools: apk_sign, apk_rebuild_sign
 from __future__ import annotations
 
 import logging
+import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from android_re_mcp.clitools import find_cli, jvm_text
 from android_re_mcp.config import config_problem, load_config, signer_jar
-from android_re_mcp.paths import artifact_key, scratch_dir
+from android_re_mcp.handlers.apkscan import clear_encryption_flags
+from android_re_mcp.paths import artifact_key, data_dir, scratch_dir
 
 logger = logging.getLogger(__name__)
 
@@ -135,60 +138,73 @@ class SigningHandler:
         # (artifact_key = stem + hash of path/size/mtime): a shared dir let
         # a/app.apk and b/app.apk, or any two base.apk, overwrite each
         # other's signed output and return the same path (pass-2 F-26).
-        out_dir = scratch_dir("signing", artifact_key(apk_path))
-        before = snapshot_dir(out_dir)
-        cmd = sign_command(apk_path, out_dir=str(out_dir))
-
+        # Java's zip code refuses entries with bit 0 set (invalid CEN header) even
+        # after signing; strip fake encryption flags on a scratch copy first, as
+        # the dex tools already do, and sign that copy.
+        tmp_in = Path(tempfile.mkdtemp(prefix="apk-sign-in-", dir=data_dir()))
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
-        except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": "uber-apk-signer", "error": "Timeout after 120s"}
-        except FileNotFoundError:
-            return {"status": "missing_tool", "tool": "uber-apk-signer",
-                    "error": "java not found on PATH; uber-apk-signer needs it.",
-                    "hint": "Install a JDK/JRE 17+ (e.g. sudo apt install default-jre)."}
-        except Exception as exc:  # noqa: BLE001
-            return {"status": "error", "tool": "uber-apk-signer", "error": str(exc)}
+            sign_input = Path(apk_path)
+            flags_cleared = clear_encryption_flags(apk_path, tmp_in / Path(apk_path).name)
+            if flags_cleared:
+                sign_input = tmp_in / Path(apk_path).name
 
-        def _no_jvm_banner(text: str) -> str:
-            return "\n".join(line for line in (text or "").splitlines()
-                             if not line.startswith("Picked up "))
+            out_dir = scratch_dir("signing", artifact_key(apk_path))
+            before = snapshot_dir(out_dir)
+            cmd = sign_command(str(sign_input), out_dir=str(out_dir))
 
-        if proc.returncode != 0:
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                return {"status": "error", "tool": "uber-apk-signer", "error": "Timeout after 120s"}
+            except FileNotFoundError:
+                return {"status": "missing_tool", "tool": "uber-apk-signer",
+                        "error": "java not found on PATH; uber-apk-signer needs it.",
+                        "hint": "Install a JDK/JRE 17+ (e.g. sudo apt install default-jre)."}
+            except Exception as exc:  # noqa: BLE001
+                return {"status": "error", "tool": "uber-apk-signer", "error": str(exc)}
+
+            def _no_jvm_banner(text: str) -> str:
+                return "\n".join(line for line in (text or "").splitlines()
+                                 if not line.startswith("Picked up "))
+
+            if proc.returncode != 0:
+                return {
+                    "status": "error",
+                    "tool": "uber-apk-signer",
+                    "output": {"apk_path": apk_path, "signed_path": None},
+                    "raw": proc.stdout,
+                    "error": _no_jvm_banner(proc.stderr or proc.stdout),
+                }
+
+            matches = fresh_signer_output(out_dir, sign_input, before)
+            if len(matches) != 1:
+                stale = len(signer_output_candidates(out_dir, sign_input))
+                return {
+                    "status": "error",
+                    "tool": "uber-apk-signer",
+                    "output": {"apk_path": apk_path, "signed_path": None},
+                    "raw": proc.stdout,
+                    "error": (f"the signer exited 0 but {len(matches)} fresh signed outputs "
+                              f"matched ({stale} pre-existing file(s) not counted); expected "
+                              "exactly one new '<unsigned>-aligned-*Signed.apk' in the "
+                              "private signing dir"),
+                }
+
+            signed = matches[0]
+            idsig = signed.with_name(signed.name + ".idsig")
             return {
-                "status": "error",
+                "status": "ok",
                 "tool": "uber-apk-signer",
-                "output": {"apk_path": apk_path, "signed_path": None},
+                "output": {
+                    "apk_path": apk_path,
+                    "signed_path": str(signed),
+                    "idsig": str(idsig) if idsig.is_file() else None,
+                    **({"encryption_flags_cleared": True} if flags_cleared else {}),
+                },
                 "raw": proc.stdout,
-                "error": _no_jvm_banner(proc.stderr or proc.stdout),
             }
-
-        matches = fresh_signer_output(out_dir, Path(apk_path), before)
-        if len(matches) != 1:
-            stale = len(signer_output_candidates(out_dir, Path(apk_path)))
-            return {
-                "status": "error",
-                "tool": "uber-apk-signer",
-                "output": {"apk_path": apk_path, "signed_path": None},
-                "raw": proc.stdout,
-                "error": (f"the signer exited 0 but {len(matches)} fresh signed outputs "
-                          f"matched ({stale} pre-existing file(s) not counted); expected "
-                          "exactly one new '<unsigned>-aligned-*Signed.apk' in the "
-                          "private signing dir"),
-            }
-
-        signed = matches[0]
-        idsig = signed.with_name(signed.name + ".idsig")
-        return {
-            "status": "ok",
-            "tool": "uber-apk-signer",
-            "output": {
-                "apk_path": apk_path,
-                "signed_path": str(signed),
-                "idsig": str(idsig) if idsig.is_file() else None,
-            },
-            "raw": proc.stdout,
-        }
+        finally:
+            shutil.rmtree(tmp_in, ignore_errors=True)
 
     def apk_rebuild_sign(self, args: dict) -> dict:
         smali_dir = args.get("smali_dir", "")

@@ -212,10 +212,13 @@ def _parse_cyclonedx(path: str, identity: dict) -> dict:
             if isinstance(item, dict) and item.get("ref"):
                 affects.append(str(item["ref"])[:200])
         source = vuln.get("source") if isinstance(vuln.get("source"), dict) else {}
+        analysis = vuln.get("analysis") if isinstance(vuln.get("analysis"), dict) else {}
+        analysis_state = str(analysis.get("state")).strip().lower() if analysis.get("state") else None
         vulnerabilities.append({
             "id": str(vuln.get("id", ""))[:200] or f"vuln-{len(vulnerabilities) + 1}",
             "source": str(source.get("name", "cyclonedx"))[:120],
             "severity": severity,
+            "analysis_state": analysis_state,
             "description": str(vuln.get("description", ""))[:600],
             "recommendation": str(vuln.get("recommendation", ""))[:300],
             "affects": affects[:10],

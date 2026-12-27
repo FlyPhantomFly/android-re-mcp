@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from datetime import datetime
 from typing import Optional
 
 from android_re_mcp.handlers.device import _adb, _adb_device_failure, _check_adb, _missing_adb, _ui_error
@@ -222,17 +223,47 @@ def _dedupe_key(crash: dict) -> tuple:
     return (crash.get("pid"), crash.get("exception") or crash.get("signal"))
 
 
+def _crash_ts(value: Optional[str]) -> Optional[float]:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(value[:19], "%Y-%m-%d %H:%M:%S").timestamp()
+    except ValueError:
+        return None
+
+
 def _dedupe(crashes: list[dict]) -> list[dict]:
     """One crash seen by several sources is kept once: the dropbox entry, else the
-    tombstone, else the logcat one."""
-    seen: dict[tuple, dict] = {}
+    tombstone, else the logcat one.
+
+    Only cross-source entries within 60 s of each other (and not of two different
+    known packages) merge: PIDs are reused and the same NullPointerException
+    recurs, so two logcat crashes or two crashes hours apart are never collapsed.
+    """
     out: list[dict] = []
     for crash in sorted(crashes, key=lambda c: _SOURCE_RANK.get(c["source"].split(":")[0], 3)):
         key = _dedupe_key(crash)
-        if crash.get("pid") is not None and key in seen:
-            seen[key].setdefault("also_in", []).append(crash["source"])
+        base_src = crash["source"].split(":")[0]
+        match = None
+        if crash.get("pid") is not None:
+            for prev in out:
+                if prev["source"].split(":")[0] == base_src:
+                    continue
+                if _dedupe_key(prev) != key:
+                    continue
+                pa, pb = prev.get("package"), crash.get("package")
+                if pa and pb and str(pa).split(" ")[0] != str(pb).split(" ")[0]:
+                    continue
+                t1, t2 = _crash_ts(prev.get("time")), _crash_ts(crash.get("time"))
+                if t1 is None or t2 is None or abs(t1 - t2) > 60:
+                    continue
+                match = prev
+                break
+        if match is not None:
+            also = match.setdefault("also_in", [])
+            if crash["source"] not in also and crash["source"] != match["source"]:
+                also.append(crash["source"])
             continue
-        seen[key] = crash
         out.append(crash)
     return out
 
@@ -319,25 +350,45 @@ class CrashLogHandler:
             notes["tombstones"] = "needs root (su); dropbox keeps native crashes without it"
             return []
         listing = _adb("shell", "su -c 'ls -t /data/tombstones'", serial=serial, timeout=15)
+        if listing.returncode != 0:
+            notes["tombstones"] = ((listing.stderr or listing.stdout or "").strip()[:200]
+                                   or f"listing tombstones exited {listing.returncode}")
+            return []
         names = [n.strip() for n in (listing.stdout or "").split()
                  if re.fullmatch(r"tombstone_\d+", n.strip())]
         if package and names:
-            # read only the Cmdline of each, then the heads of the matching ones
-            probe = _adb("shell", "su -c 'for f in " + " ".join(f"/data/tombstones/{n}" for n in names)
-                         + "; do echo \"$f $(grep -m1 ^Cmdline: $f)\"; done'", serial=serial, timeout=30)
-            keep = []
-            for line in (probe.stdout or "").splitlines():
-                path, _, cmd = line.partition(" ")
-                process = cmd.replace("Cmdline:", "").strip()
-                if process == package or process.startswith(package + ":"):
-                    keep.append(path.rsplit("/", 1)[-1])
-            names = [n for n in names if n in keep]
+            # read only the Cmdline of each (in bounded batches), then the heads of the matching ones
+            keep_set: set[str] = set()
+            for start in range(0, len(names), 50):
+                batch = names[start:start + 50]
+                probe = _adb("shell", "su -c 'for f in " + " ".join(f"/data/tombstones/{n}" for n in batch)
+                             + "; do echo \"$f $(grep -m1 ^Cmdline: $f)\"; done'", serial=serial, timeout=30)
+                if probe.returncode != 0:
+                    notes["tombstones"] = ("the package filter probe failed: "
+                                           + ((probe.stderr or probe.stdout or "").strip()[:200]
+                                              or f"exited {probe.returncode}"))
+                    return []
+                for line in (probe.stdout or "").splitlines():
+                    path, _, cmd = line.partition(" ")
+                    process = cmd.replace("Cmdline:", "").strip()
+                    if process == package or process.startswith(package + ":"):
+                        keep_set.add(path.rsplit("/", 1)[-1])
+            names = [n for n in names if n in keep_set]
         out = []
+        unreadable = 0
         for name in names[:limit]:
             head = _adb("shell", f"su -c 'head -n {_TOMBSTONE_HEAD_LINES} /data/tombstones/{name}'",
                         serial=serial, timeout=30)
+            if head.returncode != 0:
+                unreadable += 1
+                continue
             entry = parse_tombstone(head.stdout or "")
+            if not (entry.get("pid") or entry.get("signal") or entry.get("time")):
+                unreadable += 1
+                continue
             entry["source"] = "tombstones"
             entry["path"] = f"/data/tombstones/{name}"
             out.append(entry)
+        if unreadable:
+            notes.setdefault("tombstones", f"{unreadable} tombstone file(s) could not be read (rotated or unreadable)")
         return out

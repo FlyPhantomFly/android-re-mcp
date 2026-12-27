@@ -38,6 +38,8 @@ logger = logging.getLogger(__name__)
 
 from android_re_mcp.config import ui_resident_service, ui_untrusted_warning
 from android_re_mcp.guard import (
+    GuardError,
+    logcat_filter_tokens,
     HBC_MODULES_PATTERN, UI_COORD_MAX, UI_KEYCODE_PATTERN, control_char_report,
     is_mdns_address as guard_is_mdns_address, ui_key_name,
 )
@@ -969,7 +971,7 @@ def _parse_ui_xml(xml_text: str, tool: str) -> tuple[dict, "uitree.UiNode | None
     """
     try:
         root = ElementTree.fromstring(xml_text)
-    except ElementTree.ParseError as exc:
+    except (ElementTree.ParseError, RecursionError, ValueError) as exc:
         return ({
             "status": "error",
             "tool": tool,
@@ -978,46 +980,55 @@ def _parse_ui_xml(xml_text: str, tool: str) -> tuple[dict, "uitree.UiNode | None
             "raw": xml_text[:2000],
         }, None)
 
-    hierarchy = root if root.tag == "hierarchy" else root.find("hierarchy")
-    if hierarchy is None:
-        hierarchy = root
-    rotation = hierarchy.get("rotation")
+    try:
+        hierarchy = root if root.tag == "hierarchy" else root.find("hierarchy")
+        if hierarchy is None:
+            hierarchy = root
+        rotation = hierarchy.get("rotation")
 
-    windows_meta: list[dict] = []
-    nodes: list[uitree.UiNode] = []
-    roots: list[uitree.UiNode] = []
-    window_els = [child for child in hierarchy if child.tag == "window"]
-    if window_els:
-        for win_el in window_els:
-            meta = _parse_window_attrs(win_el)
-            windows_meta.append(meta)
-            for node_el in win_el:
+        windows_meta: list[dict] = []
+        nodes: list[uitree.UiNode] = []
+        roots: list[uitree.UiNode] = []
+        window_els = [child for child in hierarchy if child.tag == "window"]
+        if window_els:
+            for win_el in window_els:
+                meta = _parse_window_attrs(win_el)
+                windows_meta.append(meta)
+                for node_el in win_el:
+                    if node_el.tag == "node":
+                        roots.append(uitree.build_nodes(node_el, None, meta, nodes))
+            degraded = hierarchy.get("degraded") == "true"
+        else:
+            # One-shot uiautomator dumps (and v1 resident XML) carry nodes
+            # directly: a single implicit window, multi-window unavailable.
+            degraded = True
+            for node_el in hierarchy:
                 if node_el.tag == "node":
-                    roots.append(uitree.build_nodes(node_el, None, meta, nodes))
-        degraded = hierarchy.get("degraded") == "true"
-    else:
-        # One-shot uiautomator dumps (and v1 resident XML) carry nodes
-        # directly: a single implicit window, multi-window unavailable.
-        degraded = True
-        for node_el in hierarchy:
-            if node_el.tag == "node":
-                roots.append(uitree.build_nodes(node_el, None, None, nodes))
+                    roots.append(uitree.build_nodes(node_el, None, None, nodes))
 
-    package = None
-    if windows_meta:
-        # WP2 compat: the old single-window `package` key comes from the
-        # focused window (its window comes first in z-order for overlays,
-        # so the first parsed node may belong to systemui).
-        focused = next(
-            (w for w in windows_meta if w.get("focused")), None,
-        ) or next((w for w in windows_meta if w.get("active")), None)
-        if focused and focused.get("pkg"):
-            package = focused["pkg"]
-    if package is None:
-        package = next(
-            (node.package for node in nodes if node.package), None,
-        )
-    elements = [node.element() for node in nodes if uitree.interesting(node)]
+        package = None
+        if windows_meta:
+            # WP2 compat: the old single-window `package` key comes from the
+            # focused window (its window comes first in z-order for overlays,
+            # so the first parsed node may belong to systemui).
+            focused = next(
+                (w for w in windows_meta if w.get("focused")), None,
+            ) or next((w for w in windows_meta if w.get("active")), None)
+            if focused and focused.get("pkg"):
+                package = focused["pkg"]
+        if package is None:
+            package = next(
+                (node.package for node in nodes if node.package), None,
+            )
+        elements = [node.element() for node in nodes if uitree.interesting(node)]
+    except (RecursionError, ValueError) as exc:
+        return ({
+            "status": "error",
+            "tool": tool,
+            "reason": "ui_xml_parse_error",
+            "error": f"UI XML parse error: {type(exc).__name__}: {str(exc)[:200]} (reason=ui_xml_parse_error)",
+            "raw": xml_text[:2000],
+        }, None)
 
     result = {
         "status": "ok",
@@ -1227,6 +1238,7 @@ class DeviceHandler:
                 "failure": None,
                 "started": time.time(),
                 "deadline": time.monotonic() + timeout_minutes * 60,
+                "finished_at": None,
                 "head": bytearray(),
                 "tail": bytearray(),
                 "half": half,
@@ -1304,6 +1316,7 @@ class DeviceHandler:
                 if job["state"] == "running" and code is not None:
                     job["state"] = "exited"
                     job["exit_code"] = code
+                    job["finished_at"] = time.monotonic()
             self._shell_prune_finished()
 
     def _shell_watchdog(self, job: dict) -> None:
@@ -1320,12 +1333,14 @@ class DeviceHandler:
                     if job["state"] == "running":
                         job["state"] = "exited"
                         job["exit_code"] = code
+                        job["finished_at"] = time.monotonic()
                 return
             if time.monotonic() >= job["deadline"]:
                 with job["lock"]:
                     if job["state"] != "running":
                         return
                     job["state"] = "timed_out"
+                    job["finished_at"] = time.monotonic()
                     job["failure"] = (
                         "the job exceeded its timeout and was killed (SIGKILL to "
                         "the process group)"
@@ -1340,7 +1355,7 @@ class DeviceHandler:
             finished = sorted(
                 ((jid, job) for jid, job in list(self._shell_jobs.items())
                  if job["state"] != "running"),
-                key=lambda pair: pair[1]["started"],
+                key=lambda pair: pair[1].get("finished_at") or pair[1]["started"],
             )
             excess = len(finished) - self._SHELL_MAX_FINISHED
             for jid, _job in finished[:max(0, excess)]:
@@ -1489,6 +1504,7 @@ class DeviceHandler:
                     },
                 }
             job["state"] = "killed"
+            job["finished_at"] = time.monotonic()
             job["failure"] = "killed via adb_shell_kill (SIGKILL to the process group)"
         _kill_process_group(job["proc"])
         return {
@@ -1528,6 +1544,7 @@ class DeviceHandler:
             if job["state"] == "running":
                 with job["lock"]:
                     job["state"] = "killed"
+                    job["finished_at"] = time.monotonic()
                     job["failure"] = "the server shut down"
                 _kill_process_group(job["proc"])
 
@@ -1956,6 +1973,11 @@ class DeviceHandler:
     # ── adb_logcat_start ───────────────────────────────────────────────────
 
     def adb_logcat_start(self, args: dict) -> dict:
+        if args.get("filter") is not None:
+            try:
+                logcat_filter_tokens(args["filter"], "filter")
+            except GuardError as exc:
+                return {"status": "error", "tool": "adb", "reason": "invalid_argument", "error": str(exc)}
         if not _check_adb():
             return _missing_adb()
         if self._logcat_running:
@@ -1968,12 +1990,13 @@ class DeviceHandler:
             return {"status": "ok", "tool": "adb", "output": output}
 
         filter_str = args.get("filter") or "*:V"
+        filter_tokens = logcat_filter_tokens(filter_str, "filter")
         serial = args.get("serial")
 
         cmd = [_adb_bin()]
         if serial:
             cmd += ["-s", serial]
-        cmd += ["logcat", *filter_str.split()]
+        cmd += ["logcat", *filter_tokens]
 
         try:
             # stderr rides the same pipe as stdout: adb's own diagnostics ("device
@@ -2003,13 +2026,15 @@ class DeviceHandler:
             self._logcat_queue = queue.Queue(maxsize=50_000)
             self._logcat_dropped = 0
 
+            q = self._logcat_queue
+
             def _reader():
                 try:
                     for line in proc.stdout:  # type: ignore[union-attr]
                         if self._logcat_proc is not proc:
-                            return  # stopped, or replaced by a newer capture
-                        if not self._logcat_queue.full():
-                            self._logcat_queue.put(line.rstrip("\n"))
+                            return  # replaced by a newer capture after a timed-out stop
+                        if not q.full():
+                            q.put(line.rstrip("\n"))
                         else:
                             # The buffer is full: this line is gone. Count it so
                             # adb_logcat_read can say the log has a hole instead
@@ -2077,16 +2102,24 @@ class DeviceHandler:
 
     def adb_logcat_stop(self, args: dict) -> dict:  # noqa: ARG002
         self._logcat_running = False
-        if self._logcat_proc:
+        proc = self._logcat_proc
+        thread = self._logcat_thread
+        if proc is not None:
             try:
-                self._logcat_proc.terminate()
-                self._logcat_proc.wait(timeout=5)
+                proc.terminate()
+                proc.wait(timeout=5)
             except Exception:  # noqa: BLE001
                 try:
-                    self._logcat_proc.kill()
+                    proc.kill()
+                    proc.wait(timeout=5)
                 except Exception:  # noqa: BLE001
                     pass
-            self._logcat_proc = None
+        # Let the reader drain the pipe to EOF into the queue before detaching
+        # it from the capture; otherwise lines flushed at exit are dropped.
+        if thread is not None:
+            thread.join(timeout=2.0)
+        self._logcat_proc = None
+        self._logcat_thread = None
 
         # Drain remaining buffer
         remaining: list[str] = []
@@ -3552,9 +3585,8 @@ class DeviceHandler:
                     grouped = False
                     per_window = [elements]
             lines.append("")
-            for window, window_elements in zip(
-                windows, per_window if grouped else [elements], strict=False,
-            ):
+
+            def append_window_header(window: dict) -> None:
                 kind = window.get("type") or "WINDOW"
                 pkg = window.get("pkg") or ""
                 marks = []
@@ -3568,8 +3600,21 @@ class DeviceHandler:
                              + (f" {pkg}" if pkg else "")
                              + (f", title {title!r}" if title else "")
                              + f"{mark_text})")
-                self._ui_dump_lines(lines, window_elements[:_UI_DUMP_REPORT_CAP],
-                                    len(window_elements))
+
+            if grouped:
+                for window, window_elements in zip(windows, per_window, strict=False):
+                    append_window_header(window)
+                    self._ui_dump_lines(lines, window_elements[:_UI_DUMP_REPORT_CAP],
+                                        len(window_elements))
+            else:
+                # Never dump all windows' elements under window 0 or drop the
+                # remaining windows' headers when grouping did not line up.
+                for window in windows:
+                    append_window_header(window)
+                if elements:
+                    lines.append("")
+                    lines.append("--- Elements (window attribution unavailable) ---")
+                    self._ui_dump_lines(lines, elements[:_UI_DUMP_REPORT_CAP], len(elements))
         elif shown:
             lines.append("")
             lines.append("--- Elements (text / desc / id / bounds / flags) ---")
@@ -4582,13 +4627,15 @@ class DeviceHandler:
             reason="partial_text", output=output)
 
     def _adbkeyboard_type_sync(self, text: str, serial: Optional[str]) -> dict:
+        """ADBKeyboard route; *text* is the caller's original string (for partial_text offsets)."""
         if not _check_adb():
             return _missing_adb()
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
         with self._sync_ui_lock:
             component, active, _detail, was_disabled = self._adbkeyboard_probe_sync(serial)
             if component is None:
                 return self._clipboard_type_sync(
-                    text, serial, adbkeyboard_available=False,
+                    normalized, serial, adbkeyboard_available=False,
                 )
             previous = active
             switched = False
@@ -4616,7 +4663,7 @@ class DeviceHandler:
                         failure = detail or "ADBKeyboard IME did not become ready"
                 if not failure:
                     api = self._android_api_sync(serial)
-                    for step_kind, value in _type_steps(text):
+                    for step_kind, value in _type_steps(normalized):
                         if step_kind == "key":
                             result = self._input("keyevent", value, serial=serial,
                                                  tool="ui_text")
@@ -4657,10 +4704,11 @@ class DeviceHandler:
                 if restore_warning:
                     warnings.append(restore_warning)
             if failure and typed:
-                return self._partial_text_error(text, typed, failure, warnings)
+                return self._partial_text_error(
+                    text, _source_chars_typed(text, typed, False), failure, warnings)
             if failure:
                 result = self._clipboard_type_sync(
-                    text, serial, adbkeyboard_available=True,
+                    normalized, serial, adbkeyboard_available=True,
                     adbkeyboard_failure=failure,
                 )
                 if warnings:
@@ -4679,13 +4727,15 @@ class DeviceHandler:
             }
 
     async def _adbkeyboard_type_async(self, text: str, serial: Optional[str]) -> dict:
+        """Async ADBKeyboard route; *text* is the caller's original string."""
         if not _check_adb():
             return _missing_adb()
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
         async with self._ui_guard():
             component, active, _detail, was_disabled = await self._adbkeyboard_probe_async(serial)
             if component is None:
                 return await self._clipboard_type_async(
-                    text, serial, adbkeyboard_available=False,
+                    normalized, serial, adbkeyboard_available=False,
                 )
             previous = active
             switched = False
@@ -4714,7 +4764,7 @@ class DeviceHandler:
                         failure = detail or "ADBKeyboard IME did not become ready"
                 if not failure:
                     api = await self._android_api_async(serial)
-                    for step_kind, value in _type_steps(text):
+                    for step_kind, value in _type_steps(normalized):
                         if step_kind == "key":
                             result = await self._input_unlocked_async(
                                 "keyevent", value, serial=serial, tool="ui_text",
@@ -4766,10 +4816,11 @@ class DeviceHandler:
                     if restore_warning:
                         warnings.append(restore_warning)
             if failure and typed:
-                return self._partial_text_error(text, typed, failure, warnings)
+                return self._partial_text_error(
+                    text, _source_chars_typed(text, typed, False), failure, warnings)
             if failure:
                 result = await self._clipboard_type_async(
-                    text, serial, adbkeyboard_available=True,
+                    normalized, serial, adbkeyboard_available=True,
                     adbkeyboard_failure=failure,
                 )
                 if warnings:
@@ -4881,6 +4932,15 @@ class DeviceHandler:
             type_name, error = _intent_extra_type(key, value, extras_types)
             if error:
                 return _ui_error("adb_send_intent", error,
+                                 reason="invalid_argument")
+            if "\x00" in key:
+                return _ui_error("adb_send_intent", "an extra key contains a NUL byte",
+                                 reason="invalid_argument")
+            if type_name == "string" and "\x00" in str(value):
+                return _ui_error("adb_send_intent", f"extra {key!r} contains a NUL byte",
+                                 reason="invalid_argument")
+            if type_name == "string_array" and any("\x00" in str(item) for item in value):
+                return _ui_error("adb_send_intent", f"extra {key!r} has an array item with a NUL byte",
                                  reason="invalid_argument")
             if type_name == "string":
                 extra_args += ["--es", _sh_quote(key), _sh_quote(str(value))]
@@ -5215,7 +5275,7 @@ class DeviceHandler:
             if cleared.get("status") != "ok":
                 return cleared
         if dead_key_text is None and _non_ascii(text):
-            return self._adbkeyboard_type_sync(normalized_text, serial)
+            return self._adbkeyboard_type_sync(text, serial)
         with self._sync_ui_lock:
             calls = 0
             typed = 0  # characters the field already holds
@@ -5307,7 +5367,7 @@ class DeviceHandler:
             if cleared.get("status") != "ok":
                 return cleared
         if dead_key_text is None and _non_ascii(text):
-            return await self._adbkeyboard_type_async(normalized_text, serial)
+            return await self._adbkeyboard_type_async(text, serial)
         async with self._ui_guard():
             calls = 0
             typed = 0  # characters the field already holds

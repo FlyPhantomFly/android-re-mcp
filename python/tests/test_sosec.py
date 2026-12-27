@@ -110,6 +110,58 @@ def _elf64_phdr(entries: list[tuple[int, int, bytes]], machine: int = 183) -> by
     return bytes(ehdr) + contents + phdrs
 
 
+def _elf64_with_dynsym(sym_names: list[str], extra_blob: bytes = b"", extra_dynamic: bytes = b"") -> bytes:
+    """Sectionless ELF64 with PT_LOAD, PT_DYNAMIC, DT_STRTAB/DT_SYMTAB/DT_HASH.
+
+    `sym_names` become real dynamic symbol entries; `extra_blob` is placed in the
+    segment outside the symbol/string tables (to test that .rodata strings do not
+    count as symbols).
+    """
+    strtab = b"\x00" + b"".join(n.encode() + b"\x00" for n in sym_names)
+    st_name_off = {n: strtab.index(n.encode()) for n in sym_names}
+    syms = bytearray(24)  # null symbol entry 0
+    for n in sym_names:
+        syms += struct.pack("<IBBHQQ", st_name_off[n], 0x12, 0, 0, 0, 0)
+    nchain = 1 + len(sym_names)
+    hashes = struct.pack("<III", 1, nchain, 0) + b"\x00" * (4 * nchain)
+
+    def align8(b: bytes) -> bytes:
+        return b + b"\x00" * ((-len(b)) % 8)
+
+    str_blob = align8(strtab)
+    sym_off = len(str_blob)
+    hash_off = sym_off + len(syms)
+    payload = str_blob + bytes(syms) + hashes + extra_blob
+    dyn_placeholder = b"\x00" * 128
+    blob = bytearray(_elf64_phdr([
+        (1, 5, payload),
+        (0x6474E551, 0x6, b""),
+        (0x6474E552, 0x4, b""),
+        (2, 0x6, dyn_placeholder),
+    ]))
+    phoff = struct.unpack_from("<Q", blob, 0x20)[0]
+    load_va = dyn_file_off = 0
+    for i in range(4):
+        b = phoff + i * 0x38
+        p_type = struct.unpack_from("<I", blob, b)[0]
+        if p_type == 1:
+            load_va = struct.unpack_from("<Q", blob, b + 16)[0]
+        elif p_type == 2:
+            dyn_file_off = struct.unpack_from("<Q", blob, b + 8)[0]
+    tags = [
+        (5, load_va + 0),                     # DT_STRTAB
+        (10, len(strtab)),                    # DT_STRSZ
+        (6, load_va + sym_off),               # DT_SYMTAB
+        (4, load_va + hash_off),              # DT_HASH
+        (24, 0),                              # DT_BIND_NOW
+        (0x6FFFFFFB, 1),                      # DT_FLAGS_1 NOW
+    ]
+    packed = b"".join(struct.pack("<QQ", t, v) for t, v in tags) + struct.pack("<QQ", 0, 0)
+    assert len(packed) <= 128
+    blob[dyn_file_off:dyn_file_off + len(packed)] = packed
+    return bytes(blob)
+
+
 # ── so_xrefs ──────────────────────────────────────────────────────────────
 
 try:
@@ -203,19 +255,11 @@ def test_rop_gadgets_cap_keeps_total_and_hints(monkeypatch):
 
 # ── elf_checksec ──────────────────────────────────────────────────────────
 
-def test_elf_checksec_hardened_elf():
-    dynamic = struct.pack("<QQ", 24, 0)                 # DT_BIND_NOW
-    dynamic += struct.pack("<QQ", 0x6FFFFFFB, 0x1)      # DT_FLAGS_1 DF_1_NOW
-    blob = _elf64_phdr([
-        (0x6474E551, 0x6, b""),                          # PT_GNU_STACK RW (no X)
-        (0x6474E552, 0x4, b""),                          # PT_GNU_RELRO
-        (2, 0x6, dynamic),                               # PT_DYNAMIC
-    ]) + b"__stack_chk_fail\x00__memcpy_chk\x00"
-    import tempfile
-    with tempfile.NamedTemporaryFile(suffix=".so", delete=False) as fh:
-        fh.write(blob)
-        path = fh.name
-    out = SoSecHandler().elf_checksec({"so_path": path})["output"]
+def test_elf_checksec_hardened_elf(tmp_path):
+    blob = _elf64_with_dynsym(["__stack_chk_fail", "__memcpy_chk"])
+    path = tmp_path / "hardened.so"
+    path.write_bytes(blob)
+    out = SoSecHandler().elf_checksec({"so_path": str(path)})["output"]
     f = out["features"]
     assert f["pie"]["value"] is True
     assert f["nx"]["value"] is True

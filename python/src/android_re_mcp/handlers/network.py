@@ -315,6 +315,8 @@ class NetworkHandler:
         self._mitm_proc: Optional[subprocess.Popen] = None
         self._mitm_capture_path: Optional[str] = None
         self._mitm_port: Optional[int] = None
+        self._frida_session = None
+        self._ssl_kill_script = None
 
     # ── mitm_start ─────────────────────────────────────────────────────────
 
@@ -347,6 +349,9 @@ class NetworkHandler:
         try:
             err_file = capture_dir / "mitm.err"
             self._mitm_err_file = err_file
+            # Start reading this run's stderr after any earlier run's text so a
+            # silent startup crash never quotes yesterday's exception.
+            err_offset = err_file.stat().st_size if err_file.exists() else 0
             # The child inherits its own copy of the descriptor; the parent's copy
             # closes here instead of lingering for the life of the server.
             with open(err_file, "ab") as err_fh:
@@ -365,7 +370,11 @@ class NetworkHandler:
             if self._mitm_proc.poll() is not None:
                 # 1.10.0 reported started: true after the fixed sleep without
                 # checking; a proxy that died on startup now answers honestly
-                tail = err_file.read_text(errors="replace")[-300:] if err_file.exists() else ""
+                tail = ""
+                if err_file.exists():
+                    with open(err_file, "rb") as fh:
+                        fh.seek(err_offset)
+                        tail = fh.read(65536)[-12000:].decode("utf-8", errors="replace")[-300:]
                 code = self._mitm_proc.returncode
                 self._mitm_proc = None  # nothing runs, so mitm_stop has nothing to stop
                 return {"status": "error", "tool": "mitmproxy",
@@ -398,6 +407,19 @@ class NetworkHandler:
         """Stop the proxy with the server: nothing could stop it later, and it would keep the port."""
         if self._mitm_proc is not None and self._mitm_proc.poll() is None:
             self.mitm_stop({})
+        script = getattr(self, "_ssl_kill_script", None)
+        session = getattr(self, "_frida_session", None)
+        if script is not None:
+            try:
+                script.unload()
+            except Exception:  # noqa: BLE001
+                pass
+        if session is not None:
+            try:
+                session.detach()
+            except Exception:  # noqa: BLE001
+                pass
+        self._ssl_kill_script = self._frida_session = None
 
     # ── mitm_stop ──────────────────────────────────────────────────────────
 
@@ -405,15 +427,29 @@ class NetworkHandler:
         if self._mitm_proc is None:
             return {"status": "ok", "tool": "mitmproxy", "output": {"message": "not running"}}
 
+        proc = self._mitm_proc
+        exited = False
         try:
-            self._mitm_proc.terminate()
-            self._mitm_proc.wait(timeout=10)
+            proc.terminate()
+            proc.wait(timeout=10)
+            exited = True
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(timeout=5)
+                exited = True
+            except Exception:  # noqa: BLE001
+                pass
         except Exception:  # noqa: BLE001
-            self._mitm_proc.kill()
+            pass
+        if not exited and proc.poll() is None:
+            return {"status": "error", "tool": "mitmproxy",
+                    "error": "mitmdump did not exit after terminate and kill; keeping process handle"}
 
         capture_path = self._mitm_capture_path
         self._mitm_proc = None
         self._mitm_capture_path = None
+        self._mitm_port = None
 
         return {
             "status": "ok",
@@ -501,10 +537,18 @@ class NetworkHandler:
                          "Install FlyPhantomFly/mitm-ca-system first (TOOLS.md, Network: HTTPS interception setup).",
             }
 
+        # Android 14+ mounts into the Conscrypt APEX; older Android uses
+        # /system/etc/security/cacerts (and module bind-mounts cover both).
+        def _live_states() -> tuple[bool, bool]:
+            apex = _su(f"sha256sum {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
+            sys_store = _su(f"sha256sum {shlex.quote('/system/etc/security/cacerts/' + cert_file)}")
+            return (apex.returncode == 0 and sha in (apex.stdout or ""),
+                    sys_store.returncode == 0 and sha in (sys_store.stdout or ""))
+
         already = _su(f"sha256sum {shlex.quote(module_dir + '/certs/' + cert_file)}")
         staged_now = not (already.returncode == 0 and sha in (already.stdout or ""))
-        live = _su(f"sha256sum {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
-        activated = live.returncode == 0 and sha in (live.stdout or "")
+        activated_apex, activated_system = _live_states()
+        activated = activated_apex or activated_system
 
         if staged_now:
             scratch = (f"/data/local/tmp/mitm_install_ca.{os.getpid()}."
@@ -592,8 +636,8 @@ class NetworkHandler:
                                "sha256": sha, "rebooted": True,
                                "reboot_required": True},
                 }
-            live = _su(f"sha256sum {shlex.quote('/apex/com.android.conscrypt/cacerts/' + cert_file)}")
-            activated = live.returncode == 0 and sha in (live.stdout or "")
+            activated_apex, activated_system = _live_states()
+            activated = activated_apex or activated_system
 
         return {
             "status": "ok",
@@ -604,7 +648,8 @@ class NetworkHandler:
                 "sha256": sha,
                 "already_staged": not staged_now,
                 "rebooted": rebooted,
-                "activated_in_apex_store": activated,
+                "activated_in_apex_store": activated_apex,
+                "activated_in_system_cacerts": activated_system,
                 "reboot_required": not activated,
                 "note": ("the module merges the staged cert into the system trust store at boot; "
                          "uninstall the module and reboot to restore stock trust"),
@@ -893,9 +938,6 @@ class NetworkHandler:
                     self.sink.append(item)
 
             script.set_log_handler(quiet_log_handler(_ListQueue(messages)))
-            self._frida_device = device
-            self._frida_session = session
-            self._ssl_kill_script = script
 
             def on_message(msg: dict, _data):  # noqa: ANN001
                 if msg.get("type") == "send":
@@ -919,6 +961,23 @@ class NetworkHandler:
                 return {"status": "error", "tool": "ssl_kill_switch", "reason": "no_hook_installed",
                         "error": f"no pinning hook was installed: {why} (reason=no_hook_installed)",
                         "output": {"package": package, "messages": messages}}
+            # New session is live: detach any previous ssl_kill_switch session so
+            # repeated calls never leave an orphan hook running in another app.
+            previous_session = getattr(self, "_frida_session", None)
+            previous_script = getattr(self, "_ssl_kill_script", None)
+            if previous_session is not None and previous_session is not session:
+                if previous_script is not None:
+                    try:
+                        previous_script.unload()
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    previous_session.detach()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._frida_device = device
+            self._frida_session = session
+            self._ssl_kill_script = script
             return {
                 "status": "ok",
                 "tool": "ssl_kill_switch",
@@ -946,7 +1005,8 @@ class NetworkHandler:
             session.detach()
         except Exception:  # noqa: BLE001 — the app may be gone already
             pass
-        self._frida_session = self._ssl_kill_script = None
+        if getattr(self, "_frida_session", None) is session:
+            self._frida_session = self._ssl_kill_script = None
 
     # ── mitm_read_flows — Gap #4 ───────────────────────────────────────────
 
@@ -974,6 +1034,25 @@ class NetworkHandler:
                 "error": "No capture file found. Run mitm_start first or supply capture_path.",
             }
 
+        # The reader runs `import mitmproxy` under the SERVER's Python (not the
+        # mitmdump binary the gate checks); probe importability honestly.
+        try:
+            probe = subprocess.run(
+                [sys.executable, "-c", "import mitmproxy"],
+                capture_output=True, text=True, errors="replace", timeout=30,
+                stdin=subprocess.DEVNULL,
+            )
+        except subprocess.TimeoutExpired:
+            return {"status": "error", "tool": "mitm_read_flows",
+                    "error": (f"could not check that 'mitmproxy' imports under the server's Python "
+                              f"({sys.executable}): the import probe timed out after 30s")}
+        if probe.returncode != 0:
+            detail = (probe.stderr or "").strip().splitlines()
+            return {"status": "missing_tool", "tool": "mitm_read_flows",
+                    "error": (f"'mitmproxy' is not importable by the server's Python "
+                              f"({sys.executable}): {detail[-1][:200] if detail else 'import failed'}"),
+                    "hint": "pip install mitmproxy into the interpreter running android-re-mcp"}
+
         filter_url = args.get("filter_url", "")
         filter_method = (args.get("filter_method", "") or "").upper()
         max_flows = _coerce_int(args.get("max_flows"), 50, lo=1, hi=100_000)
@@ -986,8 +1065,10 @@ class NetworkHandler:
             "import sys, json\n"
             "filter_url = sys.argv[2].lower()\n"
             "filter_method = sys.argv[3].upper()\n"
+            "max_flows = int(sys.argv[4])\n"
             "flows = []\n"
             "total = 0\n"
+            "matched_total = 0\n"
             + _FLOW_READER +
             "with open(sys.argv[1], 'rb') as fh:\n"
             "    for f in read_flows(fh):\n"
@@ -995,46 +1076,49 @@ class NetworkHandler:
             "        total += 1\n"
             "        if filter_url and filter_url not in f.request.pretty_url.lower(): continue\n"
             "        if filter_method and f.request.method.upper() != filter_method: continue\n"
-            "        entry = {\n"
-            "            'method': f.request.method,\n"
-            "            'url': f.request.pretty_url,\n"
-            "            'request_headers': dict(f.request.headers),\n"
-            "            'request_body': (f.request.get_text(strict=False) or '')[:2000],\n"
-            "            'response_code': f.response.status_code if f.response else None,\n"
-            "            'response_headers': dict(f.response.headers) if f.response else {},\n"
-            "            'response_body': (f.response.get_text(strict=False) or '')[:2000] if f.response else '',\n"
-            "        }\n"
-            "        flows.append(entry)\n"
-            "print(json.dumps({'total': total, 'flows': flows, 'read_error': read_error}))\n"
+            "        matched_total += 1\n"
+            "        if len(flows) < max_flows:\n"
+            "            flows.append({\n"
+            "                'method': f.request.method,\n"
+            "                'url': f.request.pretty_url,\n"
+            "                'request_headers': dict(f.request.headers),\n"
+            "                'request_body': (f.request.get_text(strict=False) or '')[:2000],\n"
+            "                'response_code': f.response.status_code if f.response else None,\n"
+            "                'response_headers': dict(f.response.headers) if f.response else {},\n"
+            "                'response_body': (f.response.get_text(strict=False) or '')[:2000] if f.response else '',\n"
+            "            })\n"
+            "print(json.dumps({'total': total, 'matched_total': matched_total, 'flows': flows, 'read_error': read_error}))\n"
         )
 
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", read_script, capture_path, filter_url, filter_method],
+                [sys.executable, "-c", read_script, capture_path, filter_url, filter_method, str(max_flows)],
                 capture_output=True, text=True, errors="replace", timeout=30,
                 stdin=subprocess.DEVNULL,
             )
             if proc.returncode != 0:
                 return {"status": "error", "tool": "mitm_read_flows",
-                        "error": proc.stderr[:1000]}
+                        "error": (proc.stderr or "")[-1000:]}
 
             import json as _json
             parsed = _json.loads(proc.stdout)
             total_flows: int = parsed["total"]
             filtered: list[dict] = parsed["flows"]
+            matched_total = parsed.get("matched_total", len(filtered))
             read_error = parsed.get("read_error")
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "mitm_read_flows", "error": str(exc)}
 
+        shown_flows = filtered[:max_flows]
         output = {
             "capture_path": capture_path,
             "total_flows": total_flows,
-            "filtered_flows": len(filtered),
-            "flows": filtered[:max_flows],
+            "filtered_flows": matched_total,
+            "flows": shown_flows,
         }
         if read_error:
             output["read_error"] = read_error
-        if len(filtered) > max_flows:
+        if matched_total > len(shown_flows) or len(filtered) > max_flows:
             output["truncated"] = True
             output["hint"] = "raise max_flows, or narrow with filter_url or filter_method"
         return {"status": "ok", "tool": "mitm_read_flows", "output": output}
@@ -1092,13 +1176,37 @@ class NetworkHandler:
         output_path = args.get("output_path",
                                str(Path(capture_path).with_suffix(".har")))
 
-        # Fall back: manual HAR construction from the Python API
+        # HAR 1.2: text bodies go in content.text; binary bodies go base64 with
+        # content.encoding = 'base64'. content.size is always the full decoded byte
+        # count; text truncation (4000 chars) is reported separately via comment.
         har_script = (
             "from mitmproxy import io as mio, http\n"
-            "import sys, json, datetime\n"
+            "import sys, json, datetime, base64\n"
             "entries = []\n"
             "no_response = 0\n"
             "truncated = 0\n"
+            "def _valid_utf8(b):\n"
+            "    try:\n"
+            "        b.decode('utf-8')\n"
+            "        return True\n"
+            "    except UnicodeDecodeError:\n"
+            "        return False\n"
+            "def _is_text_body(raw, ctype):\n"
+            "    if not raw:\n"
+            "        return True\n"
+            "    ct = (ctype or '').lower()\n"
+            "    if ct.startswith('text/') or any(k in ct for k in ('json', 'xml', 'javascript', 'x-www-form-urlencoded', 'html', 'svg')):\n"
+            "        return True\n"
+            "    if ct.startswith(('image/', 'audio/', 'video/')) or any(k in ct for k in ('octet-stream', 'protobuf', 'gzip', 'zip', 'pdf', 'wasm')):\n"
+            "        return False\n"
+            "    return b'\\x00' not in raw and _valid_utf8(raw)\n"
+            "def _body(raw, ctype):\n"
+            "    raw = raw or b''\n"
+            "    if _is_text_body(raw, ctype):\n"
+            "        t = raw.decode('utf-8', 'replace')\n"
+            "        cut = len(t) > 4000\n"
+            "        return t[:4000], len(raw), cut, False\n"
+            "    return base64.b64encode(raw).decode('ascii'), len(raw), False, True\n"
             + _FLOW_READER +
             "with open(sys.argv[1], 'rb') as fh:\n"
             "    for f in read_flows(fh):\n"
@@ -1108,10 +1216,16 @@ class NetworkHandler:
             "            # is evidence, not garbage — count it, keep it out of HAR\n"
             "            no_response += 1\n"
             "            continue\n"
-            "        req_text = f.request.get_text(strict=False) or ''\n"
-            "        resp_text = f.response.get_text(strict=False) or ''\n"
-            "        if len(req_text) > 4000 or len(resp_text) > 4000:\n"
+            "        req_ct = f.request.headers.get('content-type', '')\n"
+            "        resp_ct = f.response.headers.get('content-type', '')\n"
+            "        req_txt, req_size, req_cut, req_b64 = _body(f.request.get_content(strict=False), req_ct)\n"
+            "        resp_txt, resp_size, resp_cut, resp_b64 = _body(f.response.get_content(strict=False), resp_ct)\n"
+            "        if req_cut or resp_cut:\n"
             "            truncated += 1\n"
+            "        content = {'size': resp_size, 'mimeType': resp_ct, 'text': resp_txt,\n"
+            "                   'comment': 'binary body base64-encoded' if resp_b64 else ('body text truncated to 4000 chars' if resp_cut else '')}\n"
+            "        if resp_b64:\n"
+            "            content['encoding'] = 'base64'\n"
             "        entries.append({\n"
             "            'startedDateTime': datetime.datetime.fromtimestamp(f.request.timestamp_start, datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),\n"
             "            'request': {\n"
@@ -1123,7 +1237,7 @@ class NetworkHandler:
             "                'cookies': [],\n"
             "                'headersSize': -1,\n"
             "                'bodySize': len(f.request.raw_content or b''),\n"
-            "                **({'postData': {'mimeType': f.request.headers.get('content-type',''), 'text': req_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(req_text) > 4000 else ''}} if f.request.raw_content else {}),\n"
+            "                **({'postData': {'mimeType': req_ct, 'text': req_txt, 'comment': 'base64-encoded binary body' if req_b64 else ('body text truncated to 4000 chars' if req_cut else '')}} if f.request.raw_content else {}),\n"
             "            },\n"
             "            'response': {\n"
             "                'status': f.response.status_code,\n"
@@ -1131,7 +1245,7 @@ class NetworkHandler:
             "                'httpVersion': 'HTTP/1.1',\n"
             "                'headers': [{'name': k, 'value': v} for k, v in f.response.headers.items()],\n"
             "                'cookies': [],\n"
-            "                'content': {'size': len(f.response.get_content(strict=False) or b''), 'mimeType': f.response.headers.get('content-type',''), 'text': resp_text[:4000], 'comment': 'body text truncated to 4000 chars' if len(resp_text) > 4000 else ''},\n"
+            "                'content': content,\n"
             "                'redirectURL': '',\n"
             "                'headersSize': -1,\n"
             "                'bodySize': len(f.response.raw_content or b''),\n"
@@ -1153,7 +1267,7 @@ class NetworkHandler:
             )
             if proc2.returncode != 0:
                 return {"status": "error", "tool": "mitm_export_har",
-                        "error": proc2.stderr[:1000]}
+                        "error": (proc2.stderr or "")[-1000:]}
 
             stats: dict = {}
             for line in reversed((proc2.stdout or "").strip().splitlines()):
@@ -1175,11 +1289,12 @@ class NetworkHandler:
                        if stats.get("no_response") else {}),
                     **({"read_error": stats["read_error"]} if stats.get("read_error") else {}),
                     **({"truncated_bodies": stats["truncated_bodies"],
-                        "truncation_note": "bodies longer than 4000 chars are truncated in the HAR text; "
-                                "content.size still reports the full length"}
+                        "truncation_note": "text bodies longer than 4000 chars are truncated in the HAR text; "
+                                "content.size reports the full byte length"}
                        if stats.get("truncated_bodies") else {}),
                     "message": proc2.stdout.strip(),
-                    "note": "Open in Chrome DevTools (Network → Import) or Burp Suite (Import HAR).",
+                    "note": ("Open in Chrome DevTools (Network → Import) or Burp Suite (Import HAR). "
+                             "Binary bodies are base64-encoded with content.encoding='base64'."),
                 },
             }
         except subprocess.TimeoutExpired:

@@ -194,7 +194,11 @@ def parse_bounds_str(value: Optional[str]) -> Optional[tuple[int, int, int, int]
     match = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", value.strip())
     if not match:
         return None
-    l, t, r, b = (int(part) for part in match.groups())
+    try:
+        l, t, r, b = (int(part) for part in match.groups())
+    except ValueError:
+        # Python caps int() decimal parsing at 4300 digits; oversized bounds do not parse.
+        return None
     return (l, t, r, b)
 
 
@@ -219,14 +223,22 @@ def interesting(node: UiNode) -> bool:
     )
 
 
+# Real Android hierarchies are tens of levels deep. An explicit cap keeps deep
+# nesting deterministic (androguard's import sets sys recursionlimit to 5000)
+# and far below any C/Python stack overflow.
+MAX_UI_NODE_DEPTH = 512
+
+
 def build_nodes(node_el, parent: Optional[UiNode], window: Optional[dict],
-                out: list[UiNode]) -> UiNode:
+                out: list[UiNode], _depth: int = 0) -> UiNode:
     """Convert one XML `<node>` element (and its subtree) into UiNodes.
 
     `out` receives every node in document order; the flat element list is
     filtered from it afterwards. Unknown attributes are ignored; known
-    attributes tolerate absence.
+    attributes tolerate absence. Raises ValueError past MAX_UI_NODE_DEPTH.
     """
+    if _depth >= MAX_UI_NODE_DEPTH:
+        raise ValueError(f"UI node nesting exceeds {MAX_UI_NODE_DEPTH} levels")
     node = UiNode()
     node.parent = parent
     node.window = window
@@ -269,7 +281,7 @@ def build_nodes(node_el, parent: Optional[UiNode], window: Optional[dict],
     out.append(node)
     for child in node_el:
         if child.tag == "node":
-            build_nodes(child, node, window, out)
+            build_nodes(child, node, window, out, _depth + 1)
     return node
 
 

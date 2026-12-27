@@ -80,7 +80,14 @@ _SIGNER_TOOLS = ["apk_sign", "apk_rebuild_sign", "inject_gadget"]
 _APKTOOL_TOOLS = ["apk_decompile", "apk_decompile_java", "android_api_extractor", "inject_gadget",
                   "apk_rebuild_sign"]
 _APKEDITOR_TOOLS = ["apk_merge_splits", "adb_app_pull"]
-_JAVA_TOOLS = list(dict.fromkeys([*_SIGNER_TOOLS, *_APKTOOL_TOOLS, *_APKEDITOR_TOOLS, *_DEXFILE_CLI_TOOLS]))
+# Flat literal list (dedup of the four families above) so AST-based audit scripts can read it.
+_JAVA_TOOLS = [
+    "apk_sign", "apk_rebuild_sign", "inject_gadget", "apk_decompile", "apk_decompile_java",
+    "android_api_extractor", "apk_merge_splits", "adb_app_pull", "dex_info", "dex_extract",
+    "dex_convert", "dex_patch", "dex_assemble", "dex_split", "dex_read_class_outline",
+    "dex_validate", "dex_disassemble", "dex_xrefs", "dex_strings", "analyze_code",
+    "find_crypto_usage", "jni_bindings", "vuln_sweep", "dex_merge",
+]
 
 
 # ---------------------------------------------------------------------------
@@ -141,14 +148,20 @@ def _check_binary(
         )
         # A JVM prints "Picked up JAVA_TOOL_OPTIONS: ..." before anything else when that variable is set,
         # and that line is not a version (pass-2 F-39: java reported it, proxy settings included).
-        lines = [ln for ln in (result.stdout or result.stderr).strip().splitlines()
-                 if not ln.lower().startswith("picked up ")]
+        lines = [ln for ln in ((result.stdout or "") + "\n" + (result.stderr or "")).strip().splitlines()
+                 if ln.strip() and not ln.lower().startswith("picked up ")]
+        if result.returncode != 0:
+            detail = " | ".join(ln.strip() for ln in lines)[:300] or f"exited {result.returncode}"
+            return ToolStatus(name=name, kind=kind, available=False, path=path, used_by=used_by,
+                              error=f"{version_flag} exited {result.returncode}: {detail}",
+                              install_hint=hint)
         version = lines[0].strip() if lines else "unknown"
         return ToolStatus(name=name, kind=kind, available=True, version=version, path=path, used_by=used_by)
     except subprocess.TimeoutExpired:
         return ToolStatus(name=name, kind=kind, available=True, version="timeout", path=path, used_by=used_by)
     except Exception as exc:  # noqa: BLE001
-        return ToolStatus(name=name, kind=kind, available=True, path=path, error=str(exc), used_by=used_by)
+        return ToolStatus(name=name, kind=kind, available=False, path=path, error=str(exc),
+                          install_hint=hint, used_by=used_by)
 
 
 def _dist_version(dist: str) -> str:
@@ -253,7 +266,7 @@ def _check_python_module(
         mod = importlib.import_module(mod_name)
         version = getattr(mod, "__version__", None) or getattr(mod, "VERSION", "installed")
         return ToolStatus(name=name, kind="python", available=True, version=str(version), used_by=used_by)
-    except (ImportError, ValueError) as exc:
+    except Exception as exc:  # noqa: BLE001 — OSError (missing .so) or module-level errors belong to this row
         return ToolStatus(
             name=name, kind="python", available=False, used_by=used_by,
             error=str(exc), install_hint=hint or f"pip install {name}",
@@ -442,7 +455,7 @@ def _check_java_jar(
             )
         version_note = f"{parsed[0]}.{parsed[1]}" if parsed else "unknown (java -version unparseable)"
     jar_path = Path(jar_path_str)
-    if jar_path.exists():
+    if jar_path.is_file():
         if pin_sha:
             # an existing jar is not necessarily the PINNED jar: after a pin
             # bump, --setup must reinstall a stale file, not skip it because
@@ -524,7 +537,7 @@ def _check_file(display_name: str, paths: list[str], kind: str = "binary", hint:
     """Check that at least one file path from *paths* exists."""
     used_by = used_by or []
     for p in paths:
-        if Path(p).exists():
+        if Path(p).is_file():
             return ToolStatus(name=display_name, kind=kind, available=True, path=p, used_by=used_by)
     return ToolStatus(
         name=display_name, kind=kind, available=False, used_by=used_by,
@@ -573,35 +586,61 @@ def check_all_tools(read_only: bool = False) -> dict:
         _PROBE.reset(probe_token)  # a check that raised must not leave plan mode switched on for the next caller
 
 
-def _adb_tool_row() -> ToolStatus:
-    """The adb check_tools row: reports which adb resolution won (WP5.7)."""
-    row = _check_binary(
-        "adb", "version",
-        hint="Run android-re-mcp --setup, or install adb yourself",
-        used_by=["adb_devices", "adb_transport", "adb_shell", "adb_install",
-                 "adb_pull", "adb_push",
-                 "adb_logcat_start", "adb_logcat_read", "adb_logcat_stop",
-                 "adb_shell_start", "adb_shell_output", "adb_shell_kill",
-                 "adb_ui_dump", "scrcpy_screenshot", "ui_tap", "ui_swipe",
-                 "ui_text", "ui_key", "ui_tap_text", "ui_tap_id",
-                 "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to",
-                 "adb_send_intent", "adb_app_launch", "adb_app_stop",
-                 "adb_app_clear", "adb_app_foreground", "adb_app_pull", "adb_app_data", "adb_crash_log", "content_query",
-                 "frida_server_push", "frida_spawn_hluda", "mitm_install_ca", "traffic_diagnose",
-                 "proxypin_connect", "proxypin_status", "proxypin_tools",
-                 "proxypin_call", "runtime_monitor", "ui_scroll", "ui_long_press",
-                 "ui_double_tap", "ui_drag", "adb_open_uri", "adb_apps", "ui_open_panel",
-                 "ui_dismiss_keyboard", "adb_power", "ui_screenshot_annotated",
-                 "ui_node_screenshot", "ui_node_action", "ui_node_info", "ui_find", "adb_connect",
-                 "adb_disconnect", "adb_mdns_connect", "adb_switch_transport"],
-    )
+def _same_path(a: str | Path, b: str | Path) -> bool:
     try:
-        _adb_path, _adb_source = adb_resolution()
-    except AdbResolutionError as _exc:
-        _adb_source = f"override error: {_exc}"
-    if row.available and row.version and _adb_source != "path":
-        row.version = f"{row.version} (adb resolved via {_adb_source})"
-    return row
+        return Path(a).resolve() == Path(b).resolve()
+    except OSError:
+        return Path(a) == Path(b)
+
+
+def _adb_tool_row() -> ToolStatus:
+    """The adb check_tools row: probes the adb `adb_resolution()` actually selects (WP5.7)."""
+    used_by = ["adb_devices", "adb_transport", "adb_shell", "adb_install",
+               "adb_pull", "adb_push",
+               "adb_logcat_start", "adb_logcat_read", "adb_logcat_stop",
+               "adb_shell_start", "adb_shell_output", "adb_shell_kill",
+               "adb_ui_dump", "scrcpy_screenshot", "ui_tap", "ui_swipe",
+               "ui_text", "ui_key", "ui_tap_text", "ui_tap_id",
+               "ui_tap_selector", "ui_wait_for", "ui_wait_idle", "ui_scroll_to",
+               "adb_send_intent", "adb_app_launch", "adb_app_stop",
+               "adb_app_clear", "adb_app_foreground", "adb_app_pull", "adb_app_data", "adb_crash_log", "content_query",
+               "frida_server_push", "frida_spawn_hluda", "mitm_install_ca", "traffic_diagnose",
+               "proxypin_connect", "proxypin_status", "proxypin_tools",
+               "proxypin_call", "runtime_monitor", "ui_scroll", "ui_long_press",
+               "ui_double_tap", "ui_drag", "adb_open_uri", "adb_apps", "ui_open_panel",
+               "ui_dismiss_keyboard", "adb_power", "ui_screenshot_annotated",
+               "ui_node_screenshot", "ui_node_action", "ui_node_info", "ui_find", "adb_connect",
+               "adb_disconnect", "adb_mdns_connect", "adb_switch_transport"]
+    hint = "Run android-re-mcp --setup, or install adb yourself"
+    try:
+        adb_path, source = adb_resolution()
+    except AdbResolutionError as exc:
+        return ToolStatus(name="adb", kind="binary", available=False, used_by=used_by,
+                          error=str(exc), install_hint="Fix or unset ANDROID_RE_MCP_ADB_PATH")
+    if adb_path is None:
+        return ToolStatus(name="adb", kind="binary", available=False, used_by=used_by,
+                          error="adb not found on PATH or in the Android SDK platform-tools",
+                          install_hint=hint)
+    if not _PROBE.get():
+        return ToolStatus(name="adb", kind="binary", available=True, version=None,
+                          path=adb_path, used_by=used_by)
+    try:
+        r = subprocess.run([adb_path, "version"], capture_output=True, text=True,
+                           errors="replace", timeout=10, stdin=subprocess.DEVNULL)
+    except Exception as exc:  # noqa: BLE001
+        return ToolStatus(name="adb", kind="binary", available=False, path=adb_path,
+                          error=str(exc), install_hint=hint, used_by=used_by)
+    if r.returncode != 0:
+        detail = (r.stderr or r.stdout or "").strip()[:300] or f"exited {r.returncode}"
+        return ToolStatus(name="adb", kind="binary", available=False, path=adb_path,
+                          error=f"adb version exited {r.returncode}: {detail}",
+                          install_hint=hint, used_by=used_by)
+    lines = [ln.strip() for ln in (r.stdout or r.stderr or "").splitlines() if ln.strip()]
+    version = lines[0] if lines else "unknown"
+    if source != "path":
+        version = f"{version} (adb resolved via {source})"
+    return ToolStatus(name="adb", kind="binary", available=True, version=version,
+                      path=adb_path, used_by=used_by)
 
 
 def _check_all_tools(read_only: bool) -> dict:
@@ -639,9 +678,9 @@ def _check_all_tools(read_only: bool) -> dict:
         _check_java_jar(
             "apktool",
             str(apktool_path),
-            pin_sha=_apktool_pin_sha() if apktool_path == default_apktool else None,
+            pin_sha=_apktool_pin_sha() if _same_path(apktool_path, default_apktool) else None,
             tool_version=(_pinned_version("_APKTOOL")
-                          if apktool_path == default_apktool else None),
+                          if _same_path(apktool_path, default_apktool) else None),
             min_java=(8, 0),
             used_by=_APKTOOL_TOOLS,
             hint=(
@@ -665,7 +704,7 @@ def _check_all_tools(read_only: bool) -> dict:
         _check_python_module("androguard", hint="Run android-re-mcp --setup, or install androguard yourself",
                              used_by=["manifest_parse", "analyze_code", "find_crypto_usage",
                                       "apk_analyze_full", "jni_bindings", "apk_diff", "resource_xref",
-                                      "vuln_sweep", "supply_chain_audit"]),
+                                      "resource_read", "vuln_sweep", "supply_chain_audit"]),
         _check_python_module("quark-engine", "quark", hint="Run android-re-mcp --setup, or install quark-engine yourself",
                              used_by=["quark_scan", "apk_analyze_full", "vuln_sweep"]),
         _check_binary("rg", "--version", hint="Manual install required (ripgrep)",
@@ -699,7 +738,8 @@ def _check_all_tools(read_only: bool) -> dict:
         _check_binary("frida (CLI)", "--version", binary_name="frida",
                       hint="Run android-re-mcp --setup, or install frida-tools yourself",
                       used_by=["frida_server_push", "frida_spawn_hluda"]),
-        _check_binary("objection", "--version", hint="Run android-re-mcp --setup, or install objection yourself",
+        _check_binary("objection", "--version", kind="python", dist="objection",
+                      hint="Run android-re-mcp --setup, or install objection yourself",
                       used_by=["objection_run"]),
 
         # ── Device binaries on device (optional — need to be pushed) ──────
@@ -736,9 +776,12 @@ def _check_all_tools(read_only: bool) -> dict:
         # ── Network ────────────────────────────────────────────────────────
         _check_binary("mitmdump", "--version", hint="Run android-re-mcp --setup, or install mitmproxy yourself",
                       used_by=["mitm_start", "mitm_stop", "mitm_read_flows", "mitm_export_har"]),
+        _check_python_module("mitmproxy", "mitmproxy",
+                             hint="Run android-re-mcp --setup, or pip install mitmproxy into the server's Python environment",
+                             used_by=["mitm_read_flows", "mitm_export_har"]),
 
         # ── Binary analysis / RE (optional) ───────────────────────────────
-        _check_binary("r2", "--version", hint="Manual install required",
+        _check_binary("r2", "-v", hint="Manual install required",
                       used_by=["native_disasm"]),
 
         # ── Signing & JAR tools ────────────────────────────────────────────
@@ -748,10 +791,10 @@ def _check_all_tools(read_only: bool) -> dict:
             hint="Run android-re-mcp --setup, or install_tool uber-apk-signer",
             # a configured [signing].jar_path may be any build; only the
             # default location is the artifact the pin describes
-            pin_sha=_signer_pin_sha() if Path(jar_path) == default_signer else None,
+            pin_sha=_signer_pin_sha() if _same_path(jar_path, default_signer) else None,
             tool_version=(
                 _pinned_version("_UBER_APK_SIGNER_VERSION")
-                if Path(jar_path) == default_signer else None
+                if _same_path(jar_path, default_signer) else None
             ),
             used_by=_SIGNER_TOOLS,
         ),
@@ -761,7 +804,7 @@ def _check_all_tools(read_only: bool) -> dict:
             min_java=(17, 0),  # the jar's classes are major 61 (Java 17)
             pin_sha=_dexfile_pin_sha(),
             tool_version=_pinned_version("_DEXFILE_CLI_VERSION"),
-            used_by=_DEXFILE_CLI_TOOLS,
+            used_by=[*_DEXFILE_CLI_TOOLS, "apk_build_check"],
             hint=(
                 "Run android-re-mcp --setup, or install_tool dexfile-cli "
                 "(https://github.com/FlyPhantomFly/dexfile-cli/releases); Java 17+ required"
@@ -771,9 +814,9 @@ def _check_all_tools(read_only: bool) -> dict:
         _check_java_jar(
             "apkeditor",
             str(apkeditor_path),
-            pin_sha=_apkeditor_pin_sha() if apkeditor_path == default_apkeditor else None,
+            pin_sha=_apkeditor_pin_sha() if _same_path(apkeditor_path, default_apkeditor) else None,
             tool_version=(_pinned_version("_APKEDITOR_VERSION")
-                          if apkeditor_path == default_apkeditor else None),
+                          if _same_path(apkeditor_path, default_apkeditor) else None),
             min_java=(8, 0),
             used_by=_APKEDITOR_TOOLS,
             hint=(
@@ -811,7 +854,7 @@ def _check_all_tools(read_only: bool) -> dict:
         # ── Runtimes ───────────────────────────────────────────────────────
         _check_binary("java", "-version",
                       hint="Install JDK 17 or newer from https://adoptium.net/ (dexfile-cli needs 17; the other jars run on 8)",
-                      used_by=_JAVA_TOOLS),
+                      used_by=[*_JAVA_TOOLS, "apk_build_check"]),
         _check_dotnet(used_by=["il2cpp_dump"]),
         # No node/npm rows: _NPM_TOOLS in install_tool.py is empty since the npm retirement, so nothing
         # needs them, and a host without Node read as "degraded" for nothing (pass-2 F-39).

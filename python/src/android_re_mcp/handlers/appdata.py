@@ -33,6 +33,7 @@ _DEFAULT_MAX_MB = 256
 _PULL_TIMEOUT = 600
 _MAX_PREF_FILES = 20
 _MAX_PREF_ENTRIES = 50
+_MAX_SET_ITEMS = 100
 _MAX_TABLES = 30
 _SAMPLE_ROWS = 3
 _MAX_VALUE = 200
@@ -97,16 +98,23 @@ def summarize_prefs(folder: Path) -> list[dict]:
             out.append({"file": path.name, "error": f"not XML: {exc}"})
             continue
         entries = []
-        for node in list(root):
+        children = list(root)
+        for node in children[:_MAX_PREF_ENTRIES]:
+            entry: dict = {"name": node.get("name"), "type": node.tag}
             if node.tag == "set":
-                value: object = [_clip(c.text or "") for c in node]
-            elif node.tag == "string":
-                value = _clip(node.text or "")
+                value: object = [_clip(c.text or "") for c in list(node)[:_MAX_SET_ITEMS]]
+                entry["value"] = value
+                if len(node) > _MAX_SET_ITEMS:
+                    entry["value_total"] = len(node)
             else:
-                value = node.get("value")
-            entries.append({"name": node.get("name"), "type": node.tag, "value": value})
-        out.append({"file": path.name, "entries": entries[:_MAX_PREF_ENTRIES],
-                    **({"entries_total": len(entries)} if len(entries) > _MAX_PREF_ENTRIES else {})})
+                if node.tag == "string":
+                    value = _clip(node.text or "")
+                else:
+                    value = node.get("value")
+                entry["value"] = value
+            entries.append(entry)
+        out.append({"file": path.name, "entries": entries,
+                    **({"entries_total": len(children)} if len(children) > _MAX_PREF_ENTRIES else {})})
     return out
 
 

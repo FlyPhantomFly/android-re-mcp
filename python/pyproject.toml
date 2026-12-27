@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "android-re-mcp"
-version = "1.20.2"
+version = "1.21.0"
 description = "Android dynamic analysis MCP server: adb, Frida, mitmproxy, apktool, jadx"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -46,7 +46,7 @@ Changelog = "https://github.com/FlyPhantomFly/android-re-mcp/blob/master/CHANGEL
 packages = ["src/android_re_mcp"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src", "tests", "README.md", "LICENSE", "NOTICE.md", "pyproject.toml"]
+include = ["/src", "/README.md", "/LICENSE", "/NOTICE.md", "/pyproject.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

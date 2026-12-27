@@ -245,7 +245,7 @@ class ApkEditorHandler:
                 for path in sorted(source.glob("*.apk")):
                     with open_apk(path) as module:
                         names.extend(module.namelist())
-        except (zipfile.BadZipFile, OSError):
+        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError):
             return None
         return names
 
@@ -270,7 +270,7 @@ class ApkEditorHandler:
                             "name": path.name, "size": path.stat().st_size,
                             **self._module_stats_from_names(z.namelist()),
                         })
-        except (zipfile.BadZipFile, OSError):
+        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError):
             pass
         return {"splits": splits, "count": len(splits)}
 
@@ -278,7 +278,7 @@ class ApkEditorHandler:
         try:
             with z.open(info) as fh, open_apk(fh) as module:
                 return self._module_stats_from_names(module.namelist())
-        except zipfile.BadZipFile:
+        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError):
             return {}
 
     def _module_stats_from_names(self, names: list[str]) -> dict:
@@ -307,7 +307,7 @@ class ApkEditorHandler:
                                                n.endswith((".RSA", ".DSA", ".EC"))
                                                for n in names),
                 }
-        except (zipfile.BadZipFile, OSError):
+        except (zipfile.BadZipFile, OSError, RuntimeError, EOFError):
             stats["error"] = "output is not readable as a zip"
         return stats
 

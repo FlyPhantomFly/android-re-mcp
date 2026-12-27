@@ -489,7 +489,8 @@ class DeviceExtraHandler:
         if max_size and max(width, height) > int(max_size):
             scale = int(max_size) / max(width, height)
             image = image.resize((round(width * scale), round(height * scale)))
-        target = self._save(image, args.get("output_path"), tool, quality=args.get("quality"))
+        suffix = ".jpg" if args.get("quality") is not None else ".png"
+        target = self._save(image, args.get("output_path"), tool, suffix=suffix, quality=args.get("quality"))
         out = {"screenshot_path": str(target), "image_size": list(image.size),
                "marks": legend, "mark_count": len(marks)}
         if len(marks) > len(shown):
@@ -577,6 +578,11 @@ class DeviceExtraHandler:
         if action == "custom":
             query["label"] = args.get("label") or ""
         path = "/action?" + urllib.parse.urlencode(query)
+        # UiDumpService caps the whole request line at 4096 bytes ("GET " + path + " HTTP/1.1").
+        if len(path) > 4080:
+            return dev._ui_error(tool, "the selector and value are too long for the resident service's "
+                                 "URL limit; use a shorter value (ui_text types long text) or narrow the selector",
+                                 reason="value_too_long")
         status, _headers, body, http_error = dev._http_get_sync(
             record["port"], path, max(1.0, deadline - time.monotonic()), record.get("token"))
         if http_error:
@@ -585,9 +591,16 @@ class DeviceExtraHandler:
         try:
             payload = json.loads(body.decode("utf-8", "replace"))
         except ValueError:
-            # A service from before /action answers a plain-text 404.
-            return dev._ui_error(tool, "the running UI service has no /action endpoint; restart the "
-                                 "server so it pushes the current service", reason="resident_outdated")
+            if status == 404:
+                # A service from before /action answers a plain-text 404.
+                return dev._ui_error(tool, "the running UI service has no /action endpoint; restart the "
+                                     "server so it pushes the current service", reason="resident_outdated")
+            snippet = body.decode("utf-8", "replace").strip()[:200]
+            return dev._ui_error(tool, f"resident service answered HTTP {status}: {snippet or 'non-JSON response'}",
+                                 reason="resident_error")
+        if not isinstance(payload, dict):
+            return dev._ui_error(tool, f"resident service returned a non-object JSON answer (HTTP {status})",
+                                 reason="resident_error")
         if status == 200 and payload.get("status") == "ok":
             payload.pop("status", None)
             return _ok(tool, **dev._with_caution(payload))

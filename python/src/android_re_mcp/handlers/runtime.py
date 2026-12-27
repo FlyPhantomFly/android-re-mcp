@@ -104,8 +104,12 @@ class _LogcatCapture:
             self.error = "adb not found on PATH"
             return False
         try:
+            from android_re_mcp import guard
+
+            filter_tokens = guard.logcat_filter_tokens(self._filter_text, "logcat_filter",
+                                                      max_chars=200, max_tokens=10)
             self.since = self._device_now()
-            cmd = [*self._prefix, "logcat", "-T", self.since, *self._filter_text.split()]
+            cmd = [*self._prefix, "logcat", "-T", self.since, *filter_tokens]
             self._proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.PIPE,
@@ -162,8 +166,11 @@ class _LogcatCapture:
             "started": self.started,
             "lines": shown,
             "total": total,
-            "truncated": len(lines) > len(shown),
+            "truncated": len(lines) > len(shown) or total > len(lines),
         }
+        if total > len(lines):
+            out["dropped"] = total - len(lines)
+            out["hint_dropped"] = f"{total - len(lines)} line(s) exceeded the 5000-line capture buffer and were not retained"
         if self.error:
             out["error"] = self.error
         elif proc is not None and proc.returncode not in (None, 0, -15):
@@ -220,6 +227,14 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
     device = None
     session = None
     pid = None
+    detached_ev = threading.Event()
+    watch = {"running": False, "early_reason": None}
+
+    def on_detached(*args) -> None:
+        reason = str(args[0]) if args and args[0] is not None else "detached"
+        if watch["running"]:
+            watch["early_reason"] = reason
+            detached_ev.set()
 
     def on_message(message: dict, data: object = None) -> None:  # noqa: ARG001
         total["count"] += 1
@@ -242,25 +257,31 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
         result["pid"] = pid
         session = device.attach(pid)
         result["attached"] = True
+        try:
+            session.on("detached", on_detached)
+        except Exception:  # noqa: BLE001 — session mocks/older runtimes without signals
+            pass
         script = attach_log_handler(create_agent(session, content), log_sink)
         script.on("message", on_message)
         script.load()
         result["script_loaded"] = True
         if config:
-            script.post({"type": "config", **config})
+            script.post({**config, "type": "config"})
             result["config_sent"] = True
         device.resume(pid)
         result["resumed"] = True
         deadline = time.monotonic() + duration_s
-        while True:
+        watch["running"] = True
+        while not detached_ev.is_set():
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            time.sleep(min(0.1, remaining))
+            detached_ev.wait(min(0.1, remaining))
     except Exception as exc:  # noqa: BLE001
         result["status"] = "error"
         result["error"] = f"{type(exc).__name__}: {exc}"
     finally:
+        watch["running"] = False
         if session is not None:
             try:
                 session.detach()
@@ -273,6 +294,14 @@ def _run_frida_monitor(package: str, content: str, config: Optional[dict],
                 device.kill(pid)
             except Exception:  # noqa: BLE001
                 pass
+
+    if watch["early_reason"] is not None:
+        result["detached_early"] = True
+        result["detach_reason"] = watch["early_reason"]
+        result["warning"] = (f"the target detached before duration_s elapsed ({watch['early_reason']}); "
+                             "observations cover only the time it ran")
+    elif result.get("detach_error") and result["status"] == "ok":
+        result["warning"] = f"Frida session detach failed at cleanup: {result['detach_error']}"
 
     for line in log_sink.items:
         messages.append({"type": "log", "text": line})
@@ -340,6 +369,12 @@ class RuntimeMonitorHandler:
                     or len(logcat_filter) > 200 or len(logcat_filter.split()) > 10):
                 return {"status": "error", "tool": "runtime_monitor",
                         "error": "logcat_filter must be a single-line adb logcat filter (max 200 chars, 10 tokens)"}
+            from android_re_mcp import guard
+
+            try:
+                guard.logcat_filter_tokens(logcat_filter, "logcat_filter", max_chars=200, max_tokens=10)
+            except guard.GuardError as exc:
+                return {"status": "error", "tool": "runtime_monitor", "error": str(exc)}
 
         device_state = {"serial": serial, **_collect_device_state(serial)}
         capture: Optional[_LogcatCapture] = None
@@ -443,9 +478,13 @@ class RuntimeMonitorHandler:
                     "script_loaded": frida_result.get("script_loaded"),
                     "config_sent": frida_result.get("config_sent"),
                     "detached": frida_result.get("detached"),
+                    **({"detach_error": frida_result["detach_error"]} if frida_result.get("detach_error") else {}),
+                    **({"detached_early": True, "detach_reason": frida_result.get("detach_reason")}
+                       if frida_result.get("detached_early") else {}),
                     "total_messages": frida_result.get("total_messages", len(messages)),
                     "truncated": bool(frida_result.get("truncated")),
                 },
+                **({"warning": frida_result["warning"]} if frida_result.get("warning") else {}),
                 "messages": messages,
                 "logcat": logcat,
                 "observations": shown_observations,

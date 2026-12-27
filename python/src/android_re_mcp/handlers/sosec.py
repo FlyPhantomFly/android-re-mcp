@@ -331,7 +331,7 @@ def _is_branch(machine: int, insn: dict) -> bool:
     if mnem in _BRANCH_MNEMONICS or mnem.startswith("j"):
         return True
     if machine == 183:  # capstone prints conditional branches as b.eq, b.ne ...
-        return mnem.startswith("b.")
+        return mnem.startswith("b.") or mnem in ("retaa", "retab")
     if machine == 40:  # bne, bleq, blx ... are not in the generic set
         return bool(_ARM_BRANCH.fullmatch(mnem)) or _is_terminator(machine, insn)
     return False
@@ -358,6 +358,19 @@ def _hex_in(text: str) -> int | None:
     """The last hex number in a capstone operand string, if any."""
     m = _HEX_TAIL.search(text)
     return int(m.group(1), 16) if m else None
+
+
+def _branch_dest(op_str: str) -> int | None:
+    """Branch target from the last operand (capstone prints small targets in decimal like #8)."""
+    part = op_str.rsplit(",", 1)[-1].strip()
+    if part.startswith("#"):
+        part = part[1:].strip()
+    try:
+        if part.lower().startswith("0x") or part.lower().startswith("-0x"):
+            return int(part, 16)
+        return int(part, 10)
+    except ValueError:
+        return _hex_in(op_str)
 
 
 # ── the handler ───────────────────────────────────────────────────────────
@@ -443,9 +456,142 @@ def checksec_data(name: str, data: bytes) -> dict:
         elif tag == _DT_RPATH:
             rpath = True
 
-    canary = b"__stack_chk_fail" in data or b"__stack_chk_guard" in data
-    chk_names = sorted({m.group(0) for m in re.finditer(rb"[A-Za-z_][A-Za-z0-9_]{2,30}_chk\b", data)
-                        if not m.group(0).startswith(b"__stack_chk")})
+    def _dynsym_names() -> set[str]:
+        """Dynamic symbol names (including undefined imports) from SHT_DYNSYM or PT_DYNAMIC.
+
+        Raw substring search over the file mistook .rodata strings like
+        "__stack_chk_fail" for stack-canary imports and any "*_chk" text for FORTIFY.
+        """
+        names: set[str] = set()
+        w = 8 if is64 else 4
+        entsz = 24 if is64 else 16
+        off_f, size_f, link_f, ents_f = ((24, 32, 40, 56) if is64 else (16, 20, 24, 36))
+        sh_off = int.from_bytes(data[0x28:0x30] if is64 else data[0x20:0x24], "little")
+        shentsize = int.from_bytes(data[0x3A:0x3C] if is64 else data[0x2E:0x30], "little")
+        shnum = int.from_bytes(data[0x3C:0x3E] if is64 else data[0x32:0x34], "little")
+
+        def read_cstr(buf: bytes, offset: int) -> "str | None":
+            if offset < 0 or offset >= len(buf):
+                return None
+            end = buf.find(b"\x00", offset)
+            if end < 0:
+                return None
+            return buf[offset:end].decode("utf-8", "replace") or None
+
+        if sh_off and shnum and shentsize >= (64 if is64 else 40) and sh_off + shnum * shentsize <= len(data):
+            for i in range(shnum):
+                b = sh_off + i * shentsize
+                if int.from_bytes(data[b + 4:b + 8], "little") != 11:  # SHT_DYNSYM
+                    continue
+                sy_off = int.from_bytes(data[b + off_f:b + off_f + w], "little")
+                sy_size = int.from_bytes(data[b + size_f:b + size_f + w], "little")
+                sh_link = int.from_bytes(data[b + link_f:b + link_f + 4], "little")
+                sy_ents = int.from_bytes(data[b + ents_f:b + ents_f + w], "little") or entsz
+                if sy_ents < entsz or sh_link >= shnum or sy_off + sy_size > len(data):
+                    continue
+                sb = sh_off + sh_link * shentsize
+                st_off = int.from_bytes(data[sb + off_f:sb + off_f + w], "little")
+                st_size = int.from_bytes(data[sb + size_f:sb + size_f + w], "little")
+                if st_off + st_size > len(data):
+                    continue
+                strtab = data[st_off:st_off + st_size]
+                for idx in range(min(sy_size // sy_ents, 200_000)):
+                    s_pos = sy_off + idx * sy_ents
+                    st_name = int.from_bytes(data[s_pos:s_pos + 4], "little")
+                    nm = read_cstr(strtab, st_name)
+                    if nm:
+                        names.add(nm)
+            return names
+        names.clear()
+
+        # Sectionless fallback via PT_LOAD VA mapping and PT_DYNAMIC entries.
+        loads: list[tuple[int, int, int]] = []
+        dyn_tags: dict[int, int] = {}
+        phoff = int.from_bytes(data[0x20:0x28] if is64 else data[0x1C:0x20], "little")
+        phentsize = int.from_bytes(data[0x36:0x38] if is64 else data[0x2A:0x2C], "little")
+        phnum = int.from_bytes(data[0x38:0x3A] if is64 else data[0x2C:0x2E], "little")
+        if phoff and phentsize >= (56 if is64 else 32) and phoff + phnum * phentsize <= len(data):
+            for i in range(phnum):
+                b = phoff + i * phentsize
+                p_type = int.from_bytes(data[b:b + 4], "little")
+                po_f, pv_f, ps_f = ((8, 16, 32) if is64 else (4, 8, 16))
+                p_off = int.from_bytes(data[b + po_f:b + po_f + w], "little")
+                p_va = int.from_bytes(data[b + pv_f:b + pv_f + w], "little")
+                p_fs = int.from_bytes(data[b + ps_f:b + ps_f + w], "little")
+                if p_type == 1:
+                    loads.append((p_va, p_off, p_fs))
+                elif p_type == _PT_DYNAMIC and p_off < len(data):
+                    dbytes = data[p_off:p_off + max(0, min(p_fs, len(data) - p_off))]
+                    step = 16 if is64 else 8
+                    for j in range(len(dbytes) // step):
+                        tag = int.from_bytes(dbytes[j * step:j * step + w], "little")
+                        val = int.from_bytes(dbytes[j * step + w:(j + 1) * step], "little")
+                        if tag == 0:
+                            break
+                        dyn_tags[tag] = val
+
+        def va_to_off(va: int) -> int | None:
+            for vaddr, off, filesz in loads:
+                if vaddr <= va < vaddr + filesz:
+                    mapped = off + (va - vaddr)
+                    return mapped if mapped < len(data) else None
+            return va if va < len(data) else None
+
+        str_va, sym_va, str_sz = dyn_tags.get(5), dyn_tags.get(6), dyn_tags.get(10)
+        if not str_va or not sym_va or not str_sz:
+            return set()
+        str_off, sym_off = va_to_off(str_va), va_to_off(sym_va)
+        if str_off is None or sym_off is None or str_off + str_sz > len(data):
+            return set()
+        count = 0
+        h_addr = dyn_tags.get(4)
+        gh_addr = dyn_tags.get(0x6FFFFEF5)
+        h_off = va_to_off(h_addr) if h_addr else None
+        gh_off = va_to_off(gh_addr) if gh_addr else None
+        if h_off is not None and h_off + 8 <= len(data):
+            count = int.from_bytes(data[h_off + 4:h_off + 8], "little")
+        elif gh_off is not None and gh_off + 16 <= len(data):
+            nbuckets = int.from_bytes(data[gh_off:gh_off + 4], "little")
+            symoffset = int.from_bytes(data[gh_off + 4:gh_off + 8], "little")
+            bloom_size = int.from_bytes(data[gh_off + 8:gh_off + 12], "little")
+            buckets_off = gh_off + 16 + bloom_size * w
+            chains_off = buckets_off + nbuckets * 4
+            max_idx = symoffset - 1
+            if 0 < nbuckets <= 1_000_000 and buckets_off + nbuckets * 4 <= len(data):
+                steps = 0
+                for bi in range(nbuckets):
+                    bpos = buckets_off + bi * 4
+                    idx = int.from_bytes(data[bpos:bpos + 4], "little")
+                    if idx == 0:
+                        continue
+                    while steps < 500_000:
+                        cpos = chains_off + (idx - symoffset) * 4
+                        if cpos < 0 or cpos + 4 > len(data):
+                            break
+                        cval = int.from_bytes(data[cpos:cpos + 4], "little")
+                        steps += 1
+                        if idx > max_idx:
+                            max_idx = idx
+                        idx += 1
+                        if cval & 1:
+                            break
+            count = max_idx + 1 if max_idx >= symoffset else 0
+        count = min(count, 200_000)
+        if sym_off >= len(data):
+            return set()
+        count = min(count, (len(data) - sym_off) // entsz)
+        strtab = data[str_off:str_off + str_sz]
+        for idx in range(count):
+            s_pos = sym_off + idx * entsz
+            nm = read_cstr(strtab, int.from_bytes(data[s_pos:s_pos + 4], "little"))
+            if nm:
+                names.add(nm)
+        return names
+
+    sym_names = _dynsym_names()
+    canary = "__stack_chk_fail" in sym_names or "__stack_chk_guard" in sym_names
+    chk_names = sorted(n.encode("utf-8") for n in sym_names
+                       if n.endswith("_chk") and not n.startswith("__stack_chk"))
     fortify = bool(chk_names)
 
     nx = None
@@ -528,7 +674,7 @@ class SoSecHandler:
                 mnem = insn["mnemonic"]
                 # 1. branches whose target is the address
                 if _is_branch(machine, insn) and "[" not in insn["op_str"]:  # [..] is a load of the target
-                    dest = _hex_in(insn["op_str"])
+                    dest = _branch_dest(insn["op_str"])
                     if dest == target:
                         refs.append({"address": insn["address"], "insn": f"{mnem} {insn['op_str']}".strip(),
                                      "kind": "branch", "section": section["name"]})
@@ -582,7 +728,7 @@ class SoSecHandler:
 
     # ARM32 (machine 40) is decided by _is_terminator: it has no `ret`
     _TERMINATORS = {
-        183: {"ret"},
+        183: {"ret", "retaa", "retab"},
         62: {"ret", "jmp", "call"},
         3: {"ret", "jmp", "call"},
     }
@@ -801,15 +947,27 @@ class SoSecHandler:
         for seg in segments:
             if seg["type"] != self._PT_LOAD:
                 continue
+            # A segment's file-backed extent ends at filesz AND at EOF (never map past EOF).
+            backed_end_off = min(seg["offset"] + seg["filesz"], len(data))
+            backed_end_va = seg["vaddr"] + max(0, backed_end_off - seg["offset"])
             if kind == "va" and seg["vaddr"] <= addr < seg["vaddr"] + seg["memsz"]:
+                if addr >= backed_end_va:
+                    return {"status": "error", "tool": "native_map_address",
+                            "reason": "bss_zero_fill",
+                            "error": (f"va 0x{addr:x} is in the zero-fill (BSS) region of a PT_LOAD segment "
+                                      f"in '{name}' — it has no file-backed bytes to map")}
                 file_offset = seg["offset"] + (addr - seg["vaddr"])
+                if file_offset >= len(data):
+                    continue
                 return self._map_result(name, addr, kind, "file_offset",
-                                        file_offset, seg, file_offset < seg["offset"] + seg["filesz"])
+                                        file_offset, seg, True)
             if kind == "file_offset" and seg["offset"] <= addr < seg["offset"] + seg["filesz"]:
+                if addr >= len(data) or addr >= backed_end_off:
+                    continue
                 va = seg["vaddr"] + (addr - seg["offset"])
                 return self._map_result(name, addr, kind, "va", va, seg, True)
         return {"status": "error", "tool": "native_map_address",
-                "error": f"{kind} 0x{addr:x} is not mapped by any PT_LOAD segment in '{name}'"}
+                "error": f"{kind} 0x{addr:x} is not mapped by any file-backed PT_LOAD range in '{name}'"}
 
     @staticmethod
     def _map_result(name: str, addr: int, in_kind: str, out_kind: str,
@@ -869,11 +1027,21 @@ class SoSecHandler:
         if "ok" not in written:
             return written
         target = written["target"]
-        return {"status": "ok", "tool": "native_patch_string", "output": {
-            "lib": name, "out": str(target), "occurrences": len(sites), "sites": sites,
+        occurrences = len(sites)
+        shown_sites, info = cap_items(sites, "narrow expected_text to reduce matching sites")
+        out = {
+            "lib": name, "out": str(target), "occurrences": occurrences, "sites": shown_sites,
             **({"backup": str(written["bak"])} if written["bak"] else {}),
-            "note": "the remainder is zero-padded; re-sign/repack afterwards "
-                    "(zip_update swap back into the APK, then apk_sign)"}}
+            "note": "every byte occurrence of expected_text is replaced (exact-byte match anywhere "
+                    "in the file, which can also hit substrings, DT_NEEDED sonames or section names — "
+                    "pick a distinctive string); the remainder is zero-padded; re-sign/repack afterwards "
+                    "(zip_update swap back into the APK, then apk_sign)",
+        }
+        if info["truncated"]:
+            out["shown"] = info["shown"]
+            out["truncated"] = True
+            out["hint"] = info["hint"]
+        return {"status": "ok", "tool": "native_patch_string", "output": out}
     # ── native_patch_instructions ─────────────────────────────────────────
 
     def native_patch_instructions(self, args: dict) -> dict:
@@ -906,11 +1074,37 @@ class SoSecHandler:
 
         segments = self._program_headers(data)
         machine = _elf_machine(data)
-        thumb = machine == 40 and bool(addr & 1)
+        thumb_arg = args.get("thumb")
+        if thumb_arg is not None and not isinstance(thumb_arg, bool):
+            return {"status": "error", "tool": "native_patch_instructions",
+                    "error": "thumb must be a boolean when given"}
+        if machine != 40 and thumb_arg is not None:
+            return {"status": "error", "tool": "native_patch_instructions",
+                    "error": "thumb is only meaningful for 32-bit ARM libraries"}
+        thumb = machine == 40 and (thumb_arg if isinstance(thumb_arg, bool) else bool(addr & 1))
         # an odd code address is the ARM/Thumb interworking marker: the
-        # executable bytes live at the EVEN file offset (addr & ~1), while
-        # keystone still wants the odd address for PC-relative encodings
+        # executable bytes live at the EVEN file offset (addr & ~1); keystone
+        # Thumb mode also wants the even instruction address for PC-relative ops
         effective = (addr & ~1) if thumb else addr
+
+        # Alignment and whole-instruction block checks: _nop_fill pads with
+        # multi-byte NOPs, so an odd/half-instruction block size would overwrite
+        # part of the following instruction with half a NOP.
+        if machine == 183 or (machine == 40 and not thumb):
+            if effective % 4 != 0:
+                return {"status": "error", "tool": "native_patch_instructions",
+                        "error": f"address 0x{addr:x} is not 4-byte aligned for {'AArch64' if machine == 183 else 'ARM'} code"}
+            if len(expected) % 4 != 0 or not expected:
+                return {"status": "error", "tool": "native_patch_instructions",
+                        "error": "expected_hex must be a non-empty multiple of 4 bytes for AArch64/ARM instructions"}
+        elif machine == 40 and thumb:
+            if effective % 2 != 0:
+                return {"status": "error", "tool": "native_patch_instructions",
+                        "error": f"address 0x{addr:x} is not 2-byte aligned for Thumb code"}
+            if len(expected) % 2 != 0 or not expected:
+                return {"status": "error", "tool": "native_patch_instructions",
+                        "error": "expected_hex must be a non-empty multiple of 2 bytes for Thumb instructions"}
+
         file_offset = None
         in_zero_fill = False
         if segments:
@@ -936,7 +1130,7 @@ class SoSecHandler:
                     "error": "address extends past end of file"}
 
         try:
-            assembled = self._assemble(machine, assembly, addr, thumb)
+            assembled = self._assemble(machine, assembly, effective if thumb else addr, thumb)
         except ImportError:
             return {"status": "missing_tool", "tool": "native_patch_instructions",
                     "error": "keystone-engine is not installed in this Python environment.",

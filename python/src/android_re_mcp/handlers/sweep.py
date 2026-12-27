@@ -427,17 +427,16 @@ def _manifest_extras(apk_path: str) -> dict:
                     exported = manifest_flag(apk, explicit) or False
                     mode = "explicit"
                 elif tag == "provider":
-                    exported = min_sdk < 17 or target_sdk < 17
+                    exported = target_sdk < 17  # Android defaults provider export by targetSdk (targetSdk defaults to minSdk)
                     mode = "auto-pre-17" if exported else "default-false"
                 else:
                     exported = has_filter and target_sdk < 31
                     mode = "auto-intent-filter" if exported else "default-false"
+                # Android applies readPermission/writePermission to providers only;
+                # on activities/services/receivers they protect nothing.
+                perm_keys = ("permission", "readPermission", "writePermission") if tag == "provider" else ("permission",)
                 permissions = [
-                    value for value in (
-                        element.get(_ANDROID_NS + "permission"),
-                        element.get(_ANDROID_NS + "readPermission"),
-                        element.get(_ANDROID_NS + "writePermission"),
-                    ) if value
+                    value for value in (element.get(_ANDROID_NS + k) for k in perm_keys) if value
                 ]
                 # a component without its own inherits <application android:permission>
                 if not permissions and attrs.get("permission"):
@@ -567,6 +566,8 @@ def _risk_to_severity(risk: object) -> str:
 
 def _normalize_sbom_severity(value: object) -> str:
     text = str(value or "").lower()
+    if text == "none":
+        return "info"  # CVSS severity 'none' (0.0) is not a medium-severity vulnerability
     if text in ("critical", "high", "medium", "low", "info"):
         return text
     return "medium"
@@ -1220,11 +1221,16 @@ class SweepHandler:
         skipped: list[dict] = []
         assessed = 0
         abi = None
+        other_abis: list[str] = []
         lib_details: list[dict] = []
         try:
             with open_apk(ctx["apk_path"]) as zf:
                 cap = entry_cap_mb()
                 abi, lib_entries = self._choose_native_abi(zf)
+                all_abis = sorted({parts[1] for n in zf.namelist()
+                                   if (parts := n.split("/")) and len(parts) == 3 and parts[0] == "lib"
+                                   and parts[2].endswith(".so")})
+                other_abis = [a for a in all_abis if a != abi]
                 if abi and len(lib_entries) > 100:
                     skipped.append({"entry": f"{len(lib_entries) - 100} more libraries", "reason": "library list cap"})
                     lib_entries = lib_entries[:100]
@@ -1236,8 +1242,8 @@ class SweepHandler:
                         continue
                     try:
                         output = checksec_data(entry.rsplit("/", 1)[-1], data)
-                    except ValueError as exc:
-                        skipped.append({"entry": entry, "reason": str(exc)})
+                    except Exception as exc:  # noqa: BLE001 — one malformed .so must not discard the rest
+                        skipped.append({"entry": entry, "reason": str(exc) or type(exc).__name__})
                         continue
                     assessed += 1
                     features = output.get("features", {})
@@ -1284,7 +1290,7 @@ class SweepHandler:
                                 evidence=[self._evidence(ctx, "elf_checksec", entry,
                                                          "canary=false (no __stack_chk_* symbols)")],
                             ))
-        except (OSError, zipfile.BadZipFile, Exception) as exc:  # noqa: BLE001
+        except (OSError, zipfile.BadZipFile) as exc:
             return {"state": "not_assessed", "reason": f"native scan failed: {type(exc).__name__}: {exc}",
                     "findings": []}
         details = {
@@ -1293,12 +1299,19 @@ class SweepHandler:
             "libraries": lib_details[:100],
             "skipped": skipped[:50],
         }
+        if other_abis:
+            details["other_abis_not_checked"] = other_abis
         if abi is None:
             details["note"] = "no native libraries found in the APK"
             return {"state": "checked", "findings": [], "details": details}
         if assessed == 0:
             return {"state": "not_assessed", "reason": "no native libraries could be assessed",
                     "findings": [], "details": details}
+        if other_abis:
+            reason = f"checked {abi} only; other ABIs not examined: {', '.join(other_abis)}"
+            if skipped:
+                reason += f"; {len(skipped)} native library entries skipped"
+            return {"state": "partial", "reason": reason, "findings": findings, "details": details}
         if skipped:
             return {"state": "partial",
                     "reason": f"{len(skipped)} native library entries skipped",
@@ -1410,18 +1423,33 @@ class SweepHandler:
                     "findings": [], "details": details}
         if sbom is None:
             return {"state": "partial", "reason": "sbom_not_parsed", "findings": [], "details": details}
-        findings: list[dict] = []
-        for vuln in sbom.get("vulnerabilities") or []:
-            if len(findings) >= _MAX_VULN_FINDINGS:
-                break
-            if not isinstance(vuln, dict):
+        skip_states = {"resolved", "not_affected", "false_positive"}
+        applicable: list[dict] = []
+        excluded = 0
+        for item in sbom.get("vulnerabilities") or []:
+            if not isinstance(item, dict):
                 continue
+            if str(item.get("analysis_state") or "").lower() in skip_states:
+                excluded += 1  # CycloneDX marks these resolved / not applicable to this component
+                continue
+            applicable.append(item)
+        details["vulnerabilities_applicable"] = len(applicable)
+        if excluded:
+            details["excluded_by_analysis_state"] = excluded
+        findings: list[dict] = []
+        for vuln in applicable:
+            if len(findings) >= _MAX_VULN_FINDINGS:
+                details["findings_capped"] = True
+                break
             vid = str(vuln.get("id", "unknown"))
             description = str(vuln.get("description", ""))[:800]
             affects = vuln.get("affects") or []
+            # Title is the finding's identity: include the affected component so the
+            # same CVE hitting two packages does not dedupe into one store entry.
+            label = f"{vid} ({affects[0]})" if affects else vid
             findings.append(self._finding(
                 ctx,
-                title=f"Known vulnerability in dependency: {vid}",
+                title=f"Known vulnerability in dependency: {label}",
                 masvs=["MASVS-CODE-3"],
                 maswe=["MASWE-0044"],
                 mastg_tests=["MASTG-TEST-0272", "MASTG-TEST-0274"],
@@ -1479,8 +1507,10 @@ class SweepHandler:
                     "findings": []}
         output = ctx["outputs"].get("quark_scan", {}) or {}
         matches = output.get("matches") if isinstance(output.get("matches"), list) else []
+        mc = output.get("match_count")
+        matches_total = mc if isinstance(mc, int) and not isinstance(mc, bool) and mc >= len(matches) else len(matches)
         details = {
-            "matches_total": len(matches),
+            "matches_total": matches_total,
             "sample_matches": matches[:20],
             "note": "quark rule matches are behaviour leads; keyword/rule coverage depends on the installed rule set",
         }
@@ -1612,12 +1642,22 @@ class SweepHandler:
             }
 
         record_result = None
-        if record:
+        real_pkg = (manifest_out.get("package_name")
+                    if isinstance(manifest_out.get("package_name"), str) and manifest_out.get("package_name")
+                    else None)
+        if record and real_pkg is None:
+            record_result = {
+                "requested": len(findings), "added": 0, "duplicates": 0,
+                "errors": [], "skipped": len(findings),
+                "note": ("findings not recorded: the APK's package name is unknown (manifest stage failed); "
+                         "recording into a shared 'unknown' store would mix unrelated apps and triage"),
+            }
+        elif record:
             added = duplicates = 0
             record_errors: list[str] = []
             for finding in findings:
                 payload = {
-                    "package": package,
+                    "package": real_pkg,
                     "title": finding["title"],
                     "masvs": finding.get("masvs", []),
                     "maswe": finding.get("maswe", []),

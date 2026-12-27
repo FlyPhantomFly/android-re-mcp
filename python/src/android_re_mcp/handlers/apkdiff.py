@@ -139,24 +139,37 @@ def _secret_delta(
         old_entry = old.get(name)
         new_entry = new.get(name)
         if old_entry is None and new_entry is not None:
-            new_only.append({
+            item = {
                 "pattern": name,
                 "risk": new_entry["risk"],
                 "matches": new_entry["matches"][:3],
-            })
+            }
+            if len(new_entry["matches"]) > len(item["matches"]):
+                item["matches_total"] = len(new_entry["matches"])
+            new_only.append(item)
         elif old_entry is not None and new_entry is None:
-            old_only.append({
+            item = {
                 "pattern": name,
                 "risk": old_entry["risk"],
                 "matches": old_entry["matches"][:3],
-            })
+            }
+            if len(old_entry["matches"]) > len(item["matches"]):
+                item["matches_total"] = len(old_entry["matches"])
+            old_only.append(item)
         elif old_entry is not None and new_entry is not None:
             old_set = set(old_entry["matches"])
             new_set = set(new_entry["matches"])
-            gained = [m for m in new_entry["matches"] if m not in old_set][:3]
-            lost = [m for m in old_entry["matches"] if m not in new_set][:3]
+            gained_full = [m for m in new_entry["matches"] if m not in old_set]
+            lost_full = [m for m in old_entry["matches"] if m not in new_set]
+            gained = gained_full[:3]
+            lost = lost_full[:3]
             if gained or lost:
-                changed.append({"pattern": name, "risk": new_entry["risk"], "gained": gained, "lost": lost})
+                entry = {"pattern": name, "risk": new_entry["risk"], "gained": gained, "lost": lost}
+                if len(gained_full) > len(gained):
+                    entry["gained_total"] = len(gained_full)
+                if len(lost_full) > len(lost):
+                    entry["lost_total"] = len(lost_full)
+                changed.append(entry)
     return new_only, changed, old_only
 
 
@@ -200,14 +213,16 @@ def _manifest_facts(apk_path: str) -> dict | None:
                     if explicit is not None:
                         is_exported = bool(manifest_flag(apk, explicit))
                     elif tag == "provider":
-                        is_exported = min_sdk < 17 or target_sdk < 17
+                        is_exported = target_sdk < 17
                     else:
                         is_exported = (el.find("intent-filter") is not None
                                        and target_sdk < 31)
                     if not is_exported:
                         continue
                     raw = el.get(_ANDROID_NS + "name")
-                    name = "(anonymous)" if not raw else (pkg + raw if raw.startswith(".") else raw)
+                    name = ("(anonymous)" if not raw else
+                            pkg + raw if raw.startswith(".") else
+                            f"{pkg}.{raw}" if "." not in raw else raw)
                     exported.append(f"{name} ({tag})")
         return {
             "package": pkg or None,

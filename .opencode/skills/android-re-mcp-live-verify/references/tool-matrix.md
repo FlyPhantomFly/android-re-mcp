@@ -67,7 +67,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `ui_drag` | `{"x1":2,"y1":2,"x2":2,"y2":2,"serial":"<serial>"}` | `ok`; `draganddrop_unsupported` before Android 8 |
 | `ui_open_panel` | `{"panel":"notifications"}` then `{"panel":"collapse"}` | `ok`; `statusbar_unsupported` on builds without it |
 | `ui_dismiss_keyboard` | `{"serial":"<serial>"}` | `ok`; `dismissed` false when no keyboard shows |
-| `ui_batch` | `{"steps":[{"tool":"ui_key","args":{"key":"KEYCODE_WAKEUP"}},{"tool":"delay","args":{"milliseconds":100}}]}` | `ok`; one result per step |
+| `ui_batch` | `{"steps":[{"tool":"ui_key","args":{"key":"KEYCODE_WAKEUP"}},{"tool":"delay","args":{"milliseconds":100}}]}` | `ok`; one result per step; a step with an unknown arg or tool is refused (`guard_refused`) before any step runs |
 | `ui_find` | `{"class_name":"TextView","max_results":3}` | `ok`; an empty list is not an error |
 | `ui_screenshot_annotated` | `{"max_size":1080}` | `ok` with `marks`; `missing_tool` without Pillow |
 | `ui_node_screenshot` | `{"bounds":"[0,0][100,100]","output_path":".../node.png"}` | `ok`; needs Pillow |
@@ -151,11 +151,11 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `native_strings` | `{"so_path":...,"interesting_only":true}` | `ok` |
 | `native_exports` | `{"so_path":...}` | `ok` |
 | `native_disasm` | `{"so_path":...,"target":"<export or 0x...>"}` | `ok`; radare2 |
-| `elf_checksec` | `{"so_path":...}` | `ok` |
+| `elf_checksec` | `{"so_path":...}` | `ok`; canary/fortify read from dynamic symbol names |
 | `native_crypto_constants` | `{"so_path":...}` | `ok`, may be empty |
-| `native_map_address` | `{"so_path":...,"address":"0x1ae0","address_kind":"va"}` | `ok` |
-| `native_patch_string` | same-length replacement + `output_path` | `ok`; expected text must exist |
-| `native_patch_instructions` | exact `expected_hex` and an equal-size assembly block | `ok`; shorter only, NOP padded |
+| `native_map_address` | `{"so_path":...,"address":"0x1ae0","address_kind":"va"}` | `ok` for file-backed bytes; a BSS/zero-fill VA answers `bss_zero_fill` |
+| `native_patch_string` | same-length replacement + `output_path` | `ok`; expected text must exist in the file (every byte occurrence is replaced; `sites` is capped with `truncated`) |
+| `native_patch_instructions` | exact `expected_hex` and an equal-size assembly block | `ok`; whole-instruction NOP padded; optional `thumb:true` selects Thumb at an even ARM32 address; unaligned/half-NOP writes refused |
 | `so_xrefs` | `{"so_path":...,"address":"0x1ae0"}` | `ok`; scan-based |
 | `rop_gadgets` | `{"so_path":...,"depth":3}` | `ok` |
 | `syscall_lookup` | `{"arch":"arm64","name":"openat"}` | `ok` |
@@ -191,8 +191,8 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | Tool | Representative call | Notes / expected gaps |
 | --- | --- | --- |
 | `mitm_start` | `{"port":18080}` | `ok` with `listening` true; `port_in_use` when something holds the port |
-| `mitm_read_flows` | `{}` after real traffic through the proxy | `ok`; empty before the first flow |
-| `mitm_export_har` | `{"output_path":".../flows.har"}` | `ok` after flows |
+| `mitm_read_flows` | `{}` after real traffic through the proxy | `ok`; empty before the first flow; `total_flows`/`filtered_flows`/`truncated` report when `max_flows` caps it |
+| `mitm_export_har` | `{"output_path":".../flows.har"}` | `ok` after flows; binary bodies are base64 with `content.encoding: "base64"` |
 | `mitm_stop` | `{}` | `ok` |
 | `traffic_diagnose` | `{"serial":"<serial>"}` | `ok`; read-only, `next_steps` lists the fixes |
 | `mitm_install_ca` | `{"module_dir":"/data/adb/modules/mitm-ca-system"}` | `ok` when the module exists; cert-only PEM |

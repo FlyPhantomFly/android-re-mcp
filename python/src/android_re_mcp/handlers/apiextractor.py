@@ -41,7 +41,7 @@ _ANNOTATION = re.compile(
 # the port drops the space so canonical field declarations are found too.
 # through the type's terminating ";" (the match used to stop at "Lokhttp3/" and drop the type; pass-2 F-43)
 _OKHTTP_FIELD = re.compile(r"\.field [^\n]*?Lokhttp3/[^;\n]*;")
-_VALUE = re.compile(r'value = "([^"]+)"')
+_VALUE = re.compile(r'value = "([^"]*)"')
 
 # E-NPM-5: harvest every URL literal the dex compiler kept as a string
 # constant (``const-string`` and ``const-string/jumbo``). An escaped quote
@@ -188,9 +188,9 @@ class ApiExtractorHandler:
                     value = _VALUE.search(body)
                     if method == "HTTP":
                         # @HTTP names its verb and path instead of carrying them in the annotation type
-                        verb = re.search(r'method = "([^"]+)"', body)
+                        verb = re.search(r'method = "([^"]*)"', body)
                         method = verb.group(1) if verb else method
-                        value = re.search(r'path = "([^"]+)"', body) or value
+                        value = re.search(r'path = "([^"]*)"', body) or value
                     endpoint = value.group(1) if value else re.sub(r"\s+", " ", body)
                     annotations.append({"method": method, "endpoint": endpoint})
                 for match in _OKHTTP_FIELD.finditer(content):

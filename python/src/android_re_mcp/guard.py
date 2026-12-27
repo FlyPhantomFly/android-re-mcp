@@ -31,8 +31,42 @@ PATH_KEYS = {
 PATH_LIST_KEYS = {"dex_paths"}
 # Paths nested inside an array of operation objects (zip_update ops[].from_file).
 NESTED_PATH_KEYS = {"zip_update": {"ops": ("from_file",)}}
-# Where each of those is written rather than read.
-WRITE_KEYS = {"cache_dir", "local", "output_apk", "output_dir", "output_path", "record_file"}
+# Which path keys each tool writes (host-side), for the /etc write ban. Keyed by
+# (tool, key) rather than by key name alone because `local` is written by adb_pull
+# but READ by adb_push, and zip_update/dex_swap/dex_patch/native_patch_* write their
+# input path in place when no output path is given.
+TOOL_WRITE_KEYS: dict[str, frozenset[str]] = {
+    "dex_read_pseudocode": frozenset({"cache_dir"}),
+    "adb_pull": frozenset({"local"}),
+    "dex_swap": frozenset({"apk_path", "output_apk"}),
+    "zip_update": frozenset({"zip_path", "apk_path", "output_apk", "output_path"}),
+    "apk_merge_splits": frozenset({"output_apk"}),
+    "inject_gadget": frozenset({"output_apk"}),
+    "frida_memdump": frozenset({"output_dir"}),
+    "il2cpp_dump": frozenset({"output_dir"}),
+    "dex_extract": frozenset({"output_dir"}),
+    "dex_patch": frozenset({"dex_path", "output_dir", "output_path"}),
+    "dex_split": frozenset({"output_dir"}),
+    "zip_extract": frozenset({"output_dir"}),
+    "blutter_extract": frozenset({"output_dir"}),
+    "hermes_decode": frozenset({"output_dir"}),
+    "adb_app_pull": frozenset({"output_dir"}),
+    "adb_app_data": frozenset({"output_dir"}),
+    "native_patch_string": frozenset({"so_path", "output_path"}),
+    "native_patch_instructions": frozenset({"so_path", "output_path"}),
+    "dex_convert": frozenset({"output_path"}),
+    "dex_assemble": frozenset({"output_path"}),
+    "dex_merge": frozenset({"output_path"}),
+    "mitm_export_har": frozenset({"output_path"}),
+    "scrcpy_screenshot": frozenset({"output_path"}),
+    "findings_report": frozenset({"output_path"}),
+    "ui_screenshot_annotated": frozenset({"output_path"}),
+    "ui_node_screenshot": frozenset({"output_path"}),
+    "scrcpy_start": frozenset({"record_file"}),
+    "smali_patch": frozenset({"smali_dir"}),
+}
+# Union of keys that are write arguments for at least one tool (kept for callers/checklists).
+WRITE_KEYS = frozenset().union(*TOOL_WRITE_KEYS.values())
 # Output files must keep one of these suffixes (tool -> key -> suffixes).
 OUTPUT_SUFFIXES = {
     "mitm_export_har": {"output_path": {".har", ".json"}},
@@ -349,7 +383,7 @@ def check_path(value: Any, key: str, tool: str) -> None:
     label = _inside_protected(resolved, home)
     if label is not None:
         raise GuardError(f"'{key}' points into a protected location ({label})")
-    if _inside(resolved, _resolve_etc()) and key in WRITE_KEYS:
+    if _inside(resolved, _resolve_etc()) and key in TOOL_WRITE_KEYS.get(tool, ()):
         raise GuardError(f"'{key}' may not write into /etc")
     dirs = allowed_dirs()
     if dirs and not any(_inside(resolved, d) for d in dirs):
@@ -460,6 +494,23 @@ def ui_key_name(key: str) -> str:
     return key if key.startswith("KEYCODE_") else f"KEYCODE_{key}"
 
 
+def logcat_filter_tokens(value: Any, key: str = "filter",
+                         max_chars: int = 512, max_tokens: int = 32) -> list[str]:
+    """Logcat filter specs (``tag:level``, ``*:V``) split into argv tokens.
+
+    Refuses any token starting with ``-``: logcat parses options anywhere in
+    argv, so ``filter="*:V -c"`` runs ``logcat *:V -c`` and clears the device's
+    log buffers, and ``-f <path>`` redirects logcat into a device file.
+    """
+    bad = f"'{key}' must be logcat filter specs such as '*:V' or 'Tag:I *:S' (no logcat flags like -c/-f)"
+    if not isinstance(value, str) or not value.strip() or "\x00" in value or len(value) > max_chars:
+        raise GuardError(bad)
+    tokens = value.split()
+    if len(tokens) > max_tokens or any(t.startswith("-") for t in tokens):
+        raise GuardError(bad)
+    return tokens
+
+
 def check_address(value: Any) -> str:
     """adb_transport's `address`: host, host:port, or an mDNS service name.
 
@@ -491,7 +542,7 @@ def validate(tool: str, args: Any) -> dict:
     """Return the checked arguments or raise GuardError."""
     if tool in disabled_tools():
         group = tool_group(tool)
-        if tool == "install_tool":
+        if tool == "install_tool" and os.environ.get("ANDROID_RE_MCP_ALLOW_INSTALL") != "1":
             why = "install_tool is off by default; set ANDROID_RE_MCP_ALLOW_INSTALL=1 to enable it"
         elif tool in _csv("ANDROID_RE_MCP_DISABLE_TOOLS") or group is None:
             why = f"tool '{tool}' is disabled by ANDROID_RE_MCP_DISABLE_TOOLS"
@@ -597,6 +648,11 @@ def validate(tool: str, args: Any) -> dict:
                 isinstance(k, str) and k and "\x00" not in k for k in value
             ):
                 raise GuardError(f"'{key}' must be an object of non-empty string keys")
+            if key == "extras":
+                for v in value.values():
+                    items = v if isinstance(v, list) else [v]
+                    if any(isinstance(x, str) and "\x00" in x for x in items):
+                        raise GuardError("'extras' string values must not contain NUL bytes")
         if args.get("extras_types") is not None:
             for type_name in args["extras_types"].values():
                 if type_name not in _INTENT_EXTRA_TYPE_NAMES:
@@ -684,6 +740,8 @@ def validate(tool: str, args: Any) -> dict:
             raise GuardError("give 'bounds' or at least one of text, desc, resource_id, class_name")
         _bool_arg(args, "exact")
     if tool == "ui_scroll_to":
+        if args.get("direction") not in ("up", "down", "left", "right"):
+            raise GuardError("'direction' must be one of up, down, left, right")
         for key in ("text", "desc", "resource_id", "class_name"):
             _text_arg(args, key, single_line=True)
         if not any(key in args and args[key] is not None
@@ -698,7 +756,7 @@ def validate(tool: str, args: Any) -> dict:
     if tool in ("dex_read_class_outline", "dex_read_pseudocode", "smali_patch", "dex_disassemble", "dex_xrefs"):
         _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":
-        _match(args, "target", _SYMBOL, "a symbol name, an 0x offset, or a symbol with an @plt suffix", required=True)
+        _match(args, "target", _SYMBOL, "a symbol name, an 0x virtual address (VA), or a symbol with an @plt suffix", required=True)
     if tool == "frida_server_push":
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
     if tool in ("adb_pull", "adb_push"):
@@ -723,9 +781,15 @@ def validate(tool: str, args: Any) -> dict:
         _text_arg(args, "pattern")
     if tool == "findings_list":
         _int_arg(args, "limit", 1, 1000)
+    if tool == "adb_logcat_start" and args.get("filter") is not None:
+        logcat_filter_tokens(args["filter"], "filter")
+    if tool == "adb_logcat_read":
+        _int_arg(args, "lines", 1, 100000)
     if tool == "runtime_monitor":
         _number_arg(args, "duration_s", 0.1, 300)
         _text_arg(args, "logcat_filter", single_line=True)
+        if args.get("logcat_filter") is not None:
+            logcat_filter_tokens(args["logcat_filter"], "logcat_filter", max_chars=200, max_tokens=10)
         if "config" in args and args.get("config") is not None and not isinstance(args.get("config"), dict):
             raise GuardError("'config' must be an object")
     if tool == "jni_bindings":
@@ -847,6 +911,12 @@ def validate(tool: str, args: Any) -> dict:
         if tool == "adb_shell_output":
             _int_arg(args, "offset", 0, 2 ** 40)
             _number_arg(args, "wait_seconds", 0, 30)
+    if tool == "frida_find_bytes":
+        _int_arg(args, "max_results", 1, 100_000)
+    if tool == "native_strings":
+        _int_arg(args, "min_len", 1, 4096)
+    if tool == "native_patch_instructions":
+        _bool_arg(args, "thumb")
     if "port" in args and tool not in _ANY_PORT:
         try:
             port = int(args["port"])
@@ -903,6 +973,9 @@ def _batch_steps(args: dict) -> None:
     for index, step in enumerate(steps):
         if not isinstance(step, dict) or step.get("tool") not in UI_BATCH_TOOLS:
             raise GuardError(f"step {index}: 'tool' must be one of {', '.join(UI_BATCH_TOOLS)}")
+        extra_step_keys = set(step) - {"tool", "args"}
+        if extra_step_keys:
+            raise GuardError(f"step {index}: unknown step key(s) {', '.join(sorted(extra_step_keys))}")
         step_args = step.get("args", {})
         if step_args is None:
             step_args = {}
@@ -911,11 +984,21 @@ def _batch_steps(args: dict) -> None:
         try:
             if step["tool"] == "delay":
                 _int_arg(step_args, "milliseconds", 1, 10000, required=True)
+                extra_delay_keys = set(step_args) - {"milliseconds"}
+                if extra_delay_keys:
+                    raise GuardError(
+                        f"unknown argument(s) {', '.join(sorted(extra_delay_keys))}")
             else:
                 step_args = dict(step_args)
                 if args.get("serial") and "serial" not in step_args:
                     step_args["serial"] = args["serial"]
-                validate(step["tool"], step_args)
+                step_args = validate(step["tool"], step_args)
+                # Lazy import: server.py imports guard at module load.
+                from android_re_mcp.server import _schema_problem
+
+                problem = _schema_problem(step["tool"], step_args)
+                if problem is not None:
+                    raise GuardError(str(problem))
         except GuardError as exc:
             raise GuardError(f"step {index} ({step['tool']}): {exc}") from None
 

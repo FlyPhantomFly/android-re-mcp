@@ -171,27 +171,41 @@ def _extract_zip(zip_path: Path, dest_dir: Path) -> None:
         z.extractall(root)
 
 
-def _download_zip(key: str, dest_dir: Path) -> None:
-    """Download + extract into a staging dir, then swap it in.
+def _download_zip(key: str, dest_dir: Path, strip_single_root: bool = False) -> None:
+    """Download + extract into a private staging dir, then swap it in.
 
     Extracting straight into dest_dir left a partial tool tree after an
     interrupted run; the next --setup then re-downloaded into a mixed tree.
+    A unique work dir per call keeps concurrent installs from deleting each
+    other's staging. ``strip_single_root`` unwraps archives that wrap their
+    files in one top folder (e.g. scrcpy-win64-5.1/).
     """
     dest_dir.parent.mkdir(parents=True, exist_ok=True)
-    staging = dest_dir.with_name(dest_dir.name + ".staging")
-    zip_path = dest_dir.parent / f".{dest_dir.name}.archive.zip"
+    work = Path(tempfile.mkdtemp(prefix=f".{dest_dir.name}.dl-", dir=str(dest_dir.parent)))
+    zip_path = work / "archive.zip"
+    staging = work / "staging"
     try:
-        if staging.exists():
-            shutil.rmtree(staging)
         _download(key, zip_path)
         _extract_zip(zip_path, staging)
-        if dest_dir.exists():
-            shutil.rmtree(dest_dir)
-        staging.rename(dest_dir)
+        source = staging
+        if strip_single_root:
+            entries = list(staging.iterdir())
+            if len(entries) == 1 and entries[0].is_dir():
+                source = entries[0]
+        old = work / "previous"
+        had_old = dest_dir.exists()
+        if had_old:
+            dest_dir.rename(old)
+        try:
+            source.rename(dest_dir)
+        except BaseException:
+            if had_old and old.exists() and not dest_dir.exists():
+                old.rename(dest_dir)
+            raise
+        if old.exists():
+            shutil.rmtree(old, ignore_errors=True)
     finally:
-        zip_path.unlink(missing_ok=True)
-        if staging.exists():
-            shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _make_executable(path: Path) -> None:
@@ -288,7 +302,11 @@ def _install_scrcpy() -> dict:
         }
 
     def run() -> dict:
-        _download_zip("scrcpy-win.zip", tools_dir() / "scrcpy")
+        target = tools_dir() / "scrcpy"
+        _download_zip("scrcpy-win.zip", target, strip_single_root=True)
+        if not (target / "scrcpy.exe").is_file():
+            return {"status": "error",
+                    "error": f"scrcpy archive extracted without scrcpy.exe at the expected root ({target})"}
         return {"status": "ok", "message": f"scrcpy {_SCRCPY_VERSION} installed and verified"}
 
     return _result(run)
@@ -399,7 +417,7 @@ def install_tool(tool_name: str) -> dict:
     }
 
 
-def install_all_missing_tools() -> None:
+def install_all_missing_tools() -> list[str] | None:
     """Check all tools and install the missing ones.
 
     One code path for --setup and --setup --plan: build the plan, render it,
@@ -411,20 +429,26 @@ def install_all_missing_tools() -> None:
         print("[*] Plan only: nothing was installed, downloaded or changed.")
         return
 
+    failed: list[str] = []
     for step in plan["steps"]:
         t = step["tool"]
         if step["action"] == "none":
             print(f"[+] Found: {t} (ready)")
             continue
-        print(f"[-] Missing: {t}, installing...")
+        if step["action"] == "manual":
+            print(f"[*] Manual setup needed for {t} (no automated download)")
+        else:
+            print(f"[-] Missing: {t}, installing...")
         res = install_tool(t)
         if res.get("status") == "ok":
             print(f"  [+] {res.get('message', 'Installed')}")
         else:
+            failed.append(t)
             err = res.get("error", res.get("message", "Unknown error"))
             print(f"  [!] {t}: {err}")
             if res.get("instructions"):
                 print(f"      {res['instructions']}")
+    return failed
 
 
 # Set by --setup --plan (android_re_mcp.__main__): render the plan and stop.
@@ -450,7 +474,7 @@ def core_setup_tools() -> list[str]:
 # re-installed an already-present tool on every --setup.
 _SETUP_CHECK_KEYS = {
     "il2cppdumper": "Il2CppDumper",
-    "mitmproxy": "mitmdump",
+    "mitmproxy": "mitmproxy",
     "frida": "frida (python module)",
     "frida-tools": "frida (CLI)",
 }

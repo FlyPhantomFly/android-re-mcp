@@ -113,17 +113,17 @@ def load_group_extras(server: Path) -> dict[str, set[str]]:
     return {tool: set(spec.get("properties", {})) for tool, spec in extras.items()}
 
 
-def _handler_functions(handlers_dir: Path) -> list[ast.FunctionDef]:
-    functions: list[ast.FunctionDef] = []
+def _handler_functions(handlers_dir: Path) -> list[ast.FunctionDef | ast.AsyncFunctionDef]:
+    functions: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
     for path in sorted(handlers_dir.glob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.FunctionDef):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 functions.append(node)
     return functions
 
 
-def _direct_args_keys(fn: ast.FunctionDef) -> set[str]:
+def _direct_args_keys(fn: ast.AST) -> set[str]:
     """Literal ``args`` keys this function reads itself."""
     keys: set[str] = set()
     for node in ast.walk(fn):
@@ -149,13 +149,16 @@ def _direct_args_keys(fn: ast.FunctionDef) -> set[str]:
     return keys
 
 
-def _takes_args_param(fn: ast.FunctionDef) -> bool:
+def _takes_args_param(fn: ast.AST) -> bool:
     """True when the function's first (or self, then first) parameter is ``args``."""
-    names = [param.arg for param in fn.args.args]
+    args = getattr(fn, "args", None)
+    if args is None:
+        return False
+    names = [param.arg for param in args.args]
     return "args" in names[:2]
 
 
-def _helper_call_targets(fn: ast.FunctionDef, helpers: set[str]) -> set[str]:
+def _helper_call_targets(fn: ast.AST, helpers: set[str]) -> set[str]:
     """Names of args-consuming helpers this function calls with its ``args``."""
     targets: set[str] = set()
     for node in ast.walk(fn):
@@ -215,6 +218,71 @@ def handler_keys(handlers_dir: Path) -> dict[str, set[str]]:
         if not changed:
             break
     return keys
+
+
+def dispatch_reads(server: Path, handler_map: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Resolve schema tool name -> args keys via server.py's actual ``_dispatch``.
+
+    A schema name is not always the handler method name (``adb_shell_start`` ->
+    ``_shell_start``, ``ui_text`` -> ``ui_text_async``), and some tools are lambdas
+    or closures in ``create_server`` (``install_tool``, ``ui_batch``, ``tool_groups``).
+    """
+    tree = ast.parse(server.read_text(encoding="utf-8"))
+    out: dict[str, set[str]] = {}
+
+    local_fns: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "create_server":
+            for child in node.body:
+                if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    local_fns[child.name] = child
+
+    local_keys = {name: _direct_args_keys(fn) for name, fn in local_fns.items()}
+    local_helpers = {name for name, fn in local_fns.items() if _takes_args_param(fn)}
+    local_calls = {name: _helper_call_targets(fn, local_helpers) for name, fn in local_fns.items()}
+    for _ in range(10):
+        changed = False
+        for name, targets in local_calls.items():
+            gained: set[str] = set()
+            for target in targets:
+                gained |= local_keys.get(target, set())
+            if not gained <= local_keys[name]:
+                local_keys[name] |= gained
+                changed = True
+        if not changed:
+            break
+
+    def resolve_value(val: ast.AST) -> set[str] | None:
+        if isinstance(val, ast.Attribute):
+            return handler_map.get(val.attr)
+        if isinstance(val, ast.Lambda):
+            return _direct_args_keys(val)
+        if isinstance(val, ast.Name):
+            if val.id in local_keys:
+                return local_keys[val.id]
+            return handler_map.get(val.id)
+        return None
+
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Dict):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == "_dispatch" for t in targets):
+                for key_node, value_node in zip(node.value.keys, node.value.values):
+                    if (isinstance(key_node, ast.Constant) and isinstance(key_node.value, str)
+                            and value_node is not None):
+                        resolved = resolve_value(value_node)
+                        if resolved is not None:
+                            out[key_node.value] = resolved
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if (isinstance(target, ast.Subscript) and isinstance(target.value, ast.Name)
+                        and target.value.id == "_dispatch"
+                        and isinstance(target.slice, ast.Constant)
+                        and isinstance(target.slice.value, str)):
+                    resolved = resolve_value(node.value)
+                    if resolved is not None:
+                        out[target.slice.value] = resolved
+    return out
 
 
 def handler_flag_literals(handlers_dir: Path) -> dict[str, set[str]]:
@@ -310,11 +378,13 @@ def audit(repo: Path) -> dict[str, Any]:
     schemas = load_schemas(src / "server.py")
     group_extras = load_group_extras(src / "server.py")
     handlers = handler_keys(src / "handlers")
+    dispatched = dispatch_reads(src / "server.py", handlers)
     flags = handler_flag_literals(src / "handlers")
 
     structural: list[dict[str, str]] = []
     drift: list[dict[str, Any]] = []
     seen: set[str] = set()
+    drift_checked = 0
 
     for schema in schemas:
         name = schema.get("name", "<unnamed>")
@@ -358,8 +428,10 @@ def audit(repo: Path) -> dict[str, Any]:
         props = input_schema.get("properties", {})
         if not isinstance(props, dict):
             continue
-        read = handlers.get(name)
+        # Prefer the real _dispatch target; fall back to same-name handler for synthetic tests.
+        read = dispatched[name] if name in dispatched else handlers.get(name)
         if read is not None:
+            drift_checked += 1
             # A group's extra properties are listed only while it is on.
             listed = set(props) | group_extras.get(name, set())
             unread = sorted(listed - read)
@@ -377,6 +449,7 @@ def audit(repo: Path) -> dict[str, Any]:
         "schemas": len(schemas),
         "structural": structural,
         "drift": drift,
+        "drift_checked": drift_checked,
         "handler_flags": {k: sorted(v) for k, v in sorted(flags.items()) if v},
     }
 

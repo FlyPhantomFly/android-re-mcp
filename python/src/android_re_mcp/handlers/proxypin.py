@@ -74,11 +74,38 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 _opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
 
 
+_MAX_HTTP_BODY = 32 * 1024 * 1024  # 32 MiB response cap on the loopback bridge
+
+
+def _read_capped(resp, timeout: float) -> bytes:
+    """Bounded body read with a total wall-clock deadline (not just per socket op)."""
+    deadline = time.monotonic() + max(0.05, timeout)
+    chunks: list[bytes] = []
+    total = 0
+    read1 = getattr(resp, "read1", None)
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("ProxyPin response read exceeded the timeout")
+        want = min(65536, _MAX_HTTP_BODY + 1 - total)
+        if want <= 0:
+            raise OSError("ProxyPin response exceeded the 32 MiB size cap")
+        chunk = read1(want) if read1 is not None else resp.read(want)
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+        if total > _MAX_HTTP_BODY:
+            raise OSError("ProxyPin response exceeded the 32 MiB size cap")
+    return b"".join(chunks)
+
+
 def _request(port: int, token: str, payload: dict, timeout: float = 10.0,
              session_id: Optional[str] = None) -> tuple[int, str, Optional[str], bytes]:
     """One MCP streamable-HTTP POST. Returns (status, content_type,
     mcp-session-id, body). HTTP errors come back as data, never raised:
-    the callers turn 401/403/3xx/5xx into honest tool results."""
+    the callers turn 401/403/3xx/5xx into honest tool results. A read timeout
+    or over-cap body raises TimeoutError/OSError (subclasses callers catch)."""
     url = f"http://127.0.0.1:{port}{_PROXY_MCP_PATH}"
     headers = {
         "Content-Type": "application/json",
@@ -92,28 +119,65 @@ def _request(port: int, token: str, payload: dict, timeout: float = 10.0,
     try:
         with _opener.open(req, timeout=timeout) as resp:
             return (resp.status, resp.headers.get_content_type(),
-                    resp.headers.get("mcp-session-id"), resp.read())
+                    resp.headers.get("mcp-session-id"), _read_capped(resp, timeout))
     except urllib.error.HTTPError as exc:
         ctype = exc.headers.get_content_type() if exc.headers is not None else ""
         sid = exc.headers.get("mcp-session-id") if exc.headers is not None else None
-        return exc.code, ctype, sid, exc.read()
+        try:
+            data = _read_capped(exc, timeout)
+        except (OSError, ValueError):
+            data = b""
+        return exc.code, ctype, sid, data
 
 
-def _parse_body(ctype: str, body: bytes) -> Optional[dict]:
-    """JSON-RPC response body; tolerates an SSE envelope (one data: line)."""
+def _parse_messages(ctype: str, body: bytes) -> list[dict]:
+    """All JSON-RPC message dicts in a JSON or SSE body (multi-line data: supported)."""
     if not body:
-        return None
+        return []
     text = body.decode("utf-8", errors="replace")
-    if ctype == "text/event-stream":
-        for line in reversed(text.splitlines()):
-            if line.startswith("data:"):
-                text = line[5:].strip()
-                break
+    if "text/event-stream" in (ctype or ""):
+        out: list[dict] = []
+        for event in re.split(r"\r?\n\r?\n", text):
+            data_lines = [ln[5:].lstrip(" ") for ln in event.splitlines() if ln.startswith("data:")]
+            if not data_lines:
+                continue
+            try:
+                parsed = json.loads("\n".join(data_lines))
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                out.append(parsed)
+            elif isinstance(parsed, list):
+                out.extend(p for p in parsed if isinstance(p, dict))
+        return out
     try:
         parsed = json.loads(text)
     except ValueError:
-        return None
-    return parsed if isinstance(parsed, dict) else None
+        return []
+    if isinstance(parsed, dict):
+        return [parsed]
+    if isinstance(parsed, list):
+        return [p for p in parsed if isinstance(p, dict)]
+    return []
+
+
+def _response_for_id(ctype: str, body: bytes, expected_id: int) -> Optional[dict]:
+    """The JSON-RPC response matching *expected_id* (skips SSE progress/other messages)."""
+    messages = _parse_messages(ctype, body)
+    for msg in messages:
+        if msg.get("id") == expected_id:
+            return msg
+    if "text/event-stream" not in (ctype or ""):
+        for msg in messages:
+            if "id" not in msg and ("result" in msg or "error" in msg):
+                return msg
+    return None
+
+
+def _parse_body(ctype: str, body: bytes) -> Optional[dict]:
+    """Single JSON-RPC response body (kept for callers/tests that parse one body)."""
+    messages = _parse_messages(ctype, body)
+    return messages[0] if messages else None
 
 
 def _config() -> dict:
@@ -257,11 +321,13 @@ class ProxyPinHandler:
             return None, None, f"MCP endpoint unreachable on 127.0.0.1:{port} ({exc})"
         if status in (401, 403):
             return session_id, None, f"auth rejected (HTTP {status})"
-        parsed = _parse_body(ctype, body)
-        if status != 200 or parsed is None or "result" not in parsed:
-            return session_id, None, f"initialize failed (HTTP {status})"
+        parsed = _response_for_id(ctype, body, 1)
+        if (status != 200 or parsed is None or "result" not in parsed
+                or not isinstance(parsed["result"], dict)):
+            return session_id, None, f"initialize failed (HTTP {status} or malformed response)"
         self._notify(port, token, session_id)
-        return session_id, parsed["result"].get("serverInfo"), None
+        info = parsed["result"].get("serverInfo")
+        return session_id, info if isinstance(info, dict) else None, None
 
     def _notify(self, port: int, token: str, session_id: Optional[str]) -> None:
         payload = {"jsonrpc": "2.0", "method": "notifications/initialized"}
@@ -276,10 +342,15 @@ class ProxyPinHandler:
             status, ctype, _sid, body = _request(port, token, payload, session_id=session_id)
         except (urllib.error.URLError, OSError) as exc:
             return None, f"tools/list failed ({exc})"
-        parsed = _parse_body(ctype, body)
-        if status != 200 or parsed is None or "result" not in parsed:
-            return None, f"tools/list failed (HTTP {status})"
-        return parsed["result"].get("tools") or [], None
+        parsed = _response_for_id(ctype, body, 2)
+        if status != 200 or parsed is None or "result" not in parsed or not isinstance(parsed["result"], dict):
+            return None, f"tools/list failed (HTTP {status} or malformed result)"
+        tools = parsed["result"].get("tools")
+        if tools is None:
+            return [], None
+        if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
+            return None, "tools/list returned malformed tools list (expected objects)"
+        return tools, None
 
     def _resolve_token(self, serial: Optional[str], prefer_device: bool = False) -> tuple[Optional[str], str]:
         """config.toml [proxypin] token first, then the device (root)."""
@@ -392,12 +463,15 @@ class ProxyPinHandler:
                 conn["port"], conn["token"], payload, timeout=60.0, session_id=conn["session_id"])
         except (urllib.error.URLError, OSError) as exc:
             return None, f"{method} failed ({exc})"
-        parsed = _parse_body(ctype, body)
+        parsed = _response_for_id(ctype, body, request_id)
         if status != 200 or parsed is None:
-            return None, f"{method} failed (HTTP {status})"
+            return None, f"{method} failed (HTTP {status})" if status != 200 else f"{method}: no response for JSON-RPC id {request_id}"
         if "error" in parsed:
             return None, f"{method} error: {json.dumps(parsed['error'])[:200]}"
-        return parsed.get("result"), None
+        result = parsed.get("result")
+        if result is not None and not isinstance(result, dict):
+            return None, f"{method} returned a malformed non-object result"
+        return result, None
 
     # ── tools ──────────────────────────────────────────────────────────────
 

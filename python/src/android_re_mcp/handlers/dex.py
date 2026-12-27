@@ -71,7 +71,7 @@ _OLD_JVM_PATTERN = re.compile(
 
 _OP_REQUIREMENTS = {
     "replace-const-string": ("old", "new"),
-    "rename": ("target", "new_name"),
+    "rename": ("target", "new_name", "class"),
     "retarget-invoke": ("class", "name", "to_class"),
     "flip-flags": ("class",),
     "replace-method-body": ("class", "method", "smali"),
@@ -606,6 +606,17 @@ class DexHandler:
             for key in _OP_REQUIREMENTS[op_type]:
                 if key not in op or op[key] in ("", None):
                     return f"op '{op_type}' is missing required field '{key}'"
+            for key in ("old", "new", "class", "name", "to_class", "smali"):
+                if key in op and (not isinstance(op[key], str) or op[key] == ""):
+                    return f"op '{op_type}': '{key}' must be a non-empty string"
+            if op_type == "return-constant":
+                method = op.get("method")
+                if isinstance(method, str) and ")" in method:
+                    ret_desc = method.split(")", 1)[1].strip()
+                    if ret_desc == "V" and op.get("value") is not None:
+                        return "return-constant on a void method (V) returns no value"
+                    if ret_desc != "V" and ("value" not in op or op["value"] is None):
+                        return "return-constant on a non-void method needs 'value'"
             # C2 (wrapper half): mirror the CLI's per-op validation so a bad
             # op is refused with a wrapper-side message instead of a CLI
             # usage error after the temp file round-trip.
@@ -627,8 +638,7 @@ class DexHandler:
                     for flag in flags:
                         name = str(flag).upper()
                         if not (name in _VALID_FLAGS
-                                or (name.startswith("0X") and len(name) <= 10
-                                    and all(c in "0123456789ABCDEF" for c in name[2:]))):
+                                or re.fullmatch(r"0X[0-9A-F]{1,8}", name)):
                             return (f"unknown access flag '{flag}' — use standard dex flag "
                                     f"names or 0x… hex (supported: {', '.join(sorted(_VALID_FLAGS))})")
             if op_type == "replace-method-body" and not str(op.get("smali", "")).strip():
@@ -918,7 +928,19 @@ class DexHandler:
                     "error": "jadx not found on PATH.",
                     "hint": "Run android-re-mcp --setup"}
 
-        cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / artifact_key(apk_path)))
+        identity = artifact_key(apk_path)
+        cache_dir = Path(args.get("cache_dir") or (data_dir() / "jadx-cache" / identity))
+        marker = cache_dir / ".android-re-mcp-cache.json"
+        if args.get("cache_dir") and marker.is_file():
+            try:
+                owner = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                owner = None
+            if isinstance(owner, dict) and owner.get("apk_key") and owner["apk_key"] != identity:
+                # An explicit cache_dir already bound to another APK must not
+                # serve that APK's cached class source as this APK's code.
+                cache_dir = cache_dir / "by-apk" / identity
+                marker = cache_dir / ".android-re-mcp-cache.json"
         # jadx --single-class writes <out>/sources/<path>/<Class>.java
         # An INNER class (a$b) is the exception: jadx decompiles the outer class as a unit and
         # writes the OUTER file, sources/com/x/a.java (pass-2 F-55: the handler looked only for
@@ -951,6 +973,12 @@ class DexHandler:
             except subprocess.TimeoutExpired:
                 return {"status": "error", "tool": "dex_read_pseudocode",
                         "error": "jadx --single-class timed out after 600s"}
+            try:
+                marker.write_text(json.dumps({"apk_key": identity,
+                                              "apk_path": str(Path(apk_path).resolve())}),
+                                  encoding="utf-8")
+            except OSError:
+                pass  # a read-only cache still works for this call
             # jadx writes <out>/sources/<pkg path>/<Class>.java, so the exact path is the answer
             # (pass-2 F-30: the same-SimpleName rglob below found two files whenever another
             # package's `a.java` was already cached, discarded both, and reported "no source"
@@ -1111,12 +1139,15 @@ class DexHandler:
         if result.get("status") == "ok" and isinstance(result.get("result"), dict):
             out = result["result"]
             if isinstance(out.get("issues"), list) and out["issues"]:
-                shown, info = cap_items(out["issues"], "raise max_issues for more")
+                cli_capped = bool(out.get("truncated"))
+                shown, info = cap_items(out["issues"], "narrow or raise the server cap")
                 out["issues"] = shown
+                out["issues_shown"] = len(shown)
                 if info["truncated"]:
                     out["truncated"] = True
-                    out["hint"] = info["hint"]
-                elif out.get("truncated"):
+                    out["hint"] = (f"{info['total'] - len(shown)} more omitted by the server output cap "
+                                   "(ANDROID_RE_MCP_MAX_OUTPUT_LINES); raise that cap for more")
+                elif cli_capped or out.get("truncated"):
                     out["hint"] = "issue list capped by max_issues; raise max_issues for more"
         return result
 
@@ -1136,8 +1167,31 @@ class DexHandler:
             except guard.GuardError as exc:
                 return {"status": "error", "tool": "dex_merge", "error": str(exc)}
         cli_args = ["merge", *[str(p) for p in dex_paths]]
-        if args.get("output_path"):
-            cli_args += ["--out", args["output_path"]]
+        explicit_out = args.get("output_path")
+
+        def _same_file(a: Path, b: Path) -> bool:
+            try:
+                return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
+            except OSError:
+                return False
+
+        input_paths = [Path(str(p)) for p in dex_paths]
+        if explicit_out:
+            if any(_same_file(Path(str(explicit_out)), inp) for inp in input_paths):
+                return {"status": "error", "tool": "dex_merge",
+                        "error": f"output_path '{explicit_out}' is also an input dex; refusing to overwrite an input"}
+            cli_args += ["--out", str(explicit_out)]
+        else:
+            # The jar defaults to <first-stem>.merged.dex next to the first input — which
+            # is itself an input when a second input has that name. Never clobber an input.
+            default_out = input_paths[0].with_name(f"{input_paths[0].stem}.merged.dex")
+            if any(_same_file(default_out, inp) for inp in input_paths):
+                n = 1
+                candidate = default_out
+                while any(_same_file(candidate, inp) for inp in input_paths):
+                    candidate = default_out.with_name(f"{default_out.stem}-{n}{default_out.suffix}")
+                    n += 1
+                cli_args += ["--out", str(candidate)]
         if args.get("api"):
             cli_args += ["--api", str(args["api"])]
         if args.get("era"):
@@ -1228,8 +1282,15 @@ class DexHandler:
                 shutil.copy2(apk_path, bak)
                 bak_note = str(bak)
 
+        import stat as _stat
+
         dex_bytes = read_file_capped(dex_path)  # R7-12: capped, same rule as opening an archive
-        tmp = Path(str(out_path) + ".tmp")
+        out_file = Path(out_path)
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=str(out_file.parent),
+                                        prefix=f".{out_file.name}.", suffix=".tmp")
+        os.close(fd)
+        tmp = Path(tmp_name)
         replaced = False
         try:
             with open_apk(apk_path) as src, \
@@ -1250,13 +1311,15 @@ class DexHandler:
             if not replaced:
                 with zipfile.ZipFile(tmp, "a") as dst:
                     dst.writestr(entry, dex_bytes)
-            tmp.replace(out_path)
+            mode_from = out_file if out_file.exists() else Path(apk_path)
+            os.chmod(tmp, _stat.S_IMODE(mode_from.stat().st_mode))
+            tmp.replace(out_file)
         except zipfile.BadZipFile as exc:
-            tmp.unlink(missing_ok=True)
             return {"status": "error", "tool": "dex_swap", "error": f"bad zip: {exc}"}
         except Exception as exc:  # noqa: BLE001
-            tmp.unlink(missing_ok=True)
             return {"status": "error", "tool": "dex_swap", "error": str(exc)}
+        finally:
+            tmp.unlink(missing_ok=True)
 
         out: dict = {"status": "ok", "tool": "dex_swap", "output": {
             "apk": str(out_path), "entry": entry, "dex_bytes": len(dex_bytes),

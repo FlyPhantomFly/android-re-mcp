@@ -149,6 +149,10 @@ def _text(value: Any, name: str, *, required: bool = False, limit: int = _MAX_TE
         raise ValueError(f"'{name}' is too long (limit {limit} characters)")
     if "\x00" in value:
         raise ValueError(f"'{name}' contains a NUL byte")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ValueError(f"'{name}' contains unpaired surrogate characters (not valid UTF-8)") from exc
     return value
 
 
@@ -196,6 +200,10 @@ def _evidence(value: Any) -> list[dict]:
             else:
                 if len(item[key]) > 4000:
                     raise ValueError(f"evidence.{key} is too long")
+                try:
+                    item[key].encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError(f"evidence.{key} contains unpaired surrogate characters") from exc
                 entry[key] = item[key]
         if entry:
             out.append(entry)
@@ -730,7 +738,8 @@ class FindingsHandler:
                     raise ValueError("'output_path' must end with one of: " + ", ".join(_REPORT_SUFFIXES))
                 target.parent.mkdir(parents=True, exist_ok=True)
                 content = report if isinstance(report, str) else json.dumps(report, indent=2) + "\n"
-                target.write_text(content, encoding="utf-8")
+                # errors="replace" so a legacy store entry holding a lone surrogate cannot break export
+                target.write_text(content, encoding="utf-8", errors="replace")
                 written = str(target)
         except ValueError as exc:
             return _error("findings_report", str(exc))

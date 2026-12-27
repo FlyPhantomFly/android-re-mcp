@@ -119,7 +119,7 @@ def test_loopback_bind_keeps_exact_host_list():
     settings = _sse_transport_settings("127.0.0.1", loopback=True)
     assert settings.allowed_hosts == ["127.0.0.1:*", "localhost:*", "[::1]:*"]
     assert settings.enable_dns_rebinding_protection is True
-    assert settings.allowed_origins == ["http://127.0.0.1:*", "http://localhost:*"]
+    assert settings.allowed_origins == ["http://127.0.0.1:*", "http://localhost:*", "http://[::1]:*"]
 
 
 def test_specific_non_loopback_bind_pins_its_own_host():

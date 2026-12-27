@@ -156,7 +156,11 @@ class PatcherHandler:
         }
 
     def _find_smali(self, smali_dir: Path, class_name: str) -> Optional[Path]:
-        """Locate a smali file by Java class name."""
+        """Locate a smali file by Java class name, always inside *smali_dir*."""
+        try:
+            guard.check_class_name(class_name)
+        except guard.GuardError:
+            return None
         # Convert com.example.Foo → com/example/Foo.smali
         relative = class_name.replace(".", "/") + ".smali"
         # May be in smali/, smali_classes2/, smali_classes3/ — searched in
@@ -175,10 +179,18 @@ class PatcherHandler:
         for subdir in sorted(smali_dir.iterdir(), key=dex_order):
             if subdir.is_dir():
                 candidate = subdir / relative
+                try:
+                    guard.resolve_inside(smali_dir, candidate, "the smali file")
+                except guard.GuardError:
+                    continue
                 if candidate.exists():
                     return candidate
         # Direct match
         direct = smali_dir / relative
+        try:
+            guard.resolve_inside(smali_dir, direct, "the smali file")
+        except guard.GuardError:
+            return None
         return direct if direct.exists() else None
 
     _MAX_REGEX_LEN = 500
@@ -253,10 +265,10 @@ class PatcherHandler:
         Returns (patched_text, in-method occurrence count).
         """
         method_re = re.compile(
-            r"(\.method[^\n]*?\s" + re.escape(method_name) + r"\([^\n]*\n)"
+            r"(^[ \t]*\.method[^\n]*?\s" + re.escape(method_name) + r"\([^\n]*?\r?\n)"
             r"(.*?)"
-            r"(\.end method)",
-            re.DOTALL,
+            r"(^[ \t]*\.end method[ \t]*)(?=\r?$)",
+            re.DOTALL | re.MULTILINE,
         )
         count = 0
 
@@ -328,17 +340,22 @@ class PatcherHandler:
         warnings: list[str] = []
         if args.get("abi") is None:
             abi = next((a for a in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if a in app_abis), "arm64-v8a")
-            abi_source = "the APK's own native libraries" if app_abis else "default (the APK has no native libraries)"
+            if abi in app_abis:
+                abi_source = "the APK's own native libraries"
+            elif app_abis:
+                abi_source = f"default fallback (the APK has only non-gadget ABIs: {', '.join(sorted(app_abis))})"
+            else:
+                abi_source = "default (the APK has no native libraries)"
         else:
             abi = abi_dirs.get(str(args.get("abi")))
             if abi is None:
                 return {"status": "error", "tool": "inject_gadget",
                         "error": ("abi must be one of " + ", ".join(sorted(abi_dirs)))}
             abi_source = "the abi argument"
-            if app_abis and abi not in app_abis:
-                warnings.append(f"the APK's native libraries are for {', '.join(sorted(app_abis))}, not {abi}: "
-                                f"with the gadget in lib/{abi}/ Android runs the app as {abi} and its own "
-                                "libraries no longer load")
+        if app_abis and abi not in app_abis:
+            warnings.append(f"the APK's native libraries are for {', '.join(sorted(app_abis))}, not {abi}: "
+                            f"with the gadget in lib/{abi}/ Android runs the app as {abi} and its own "
+                            "libraries no longer load")
 
         # 1. Find or verify gadget .so
         if gadget_path_arg and not Path(gadget_path_arg).is_file():
@@ -589,49 +606,59 @@ class PatcherHandler:
 
     @staticmethod
     def _inject_into_clinit(content: str) -> str:
-        """The load code goes into <clinit> at its top (R7-9b).
+        """The load code goes into <clinit> at its top (R7-9b), keeping the original body.
 
         A const-string at the top is a dead store for any existing v0 —
         registers are always written before read in verifiable smali, so
-        nothing live is clobbered. <clinit> is created when the class
-        has none. 1.10.0 injected after 'onCreate(Landroid/os/Bundle;)V'
-        (Application's signature is onCreate()V — never matched) or,
-        failing that, before the first .method — OUTSIDE any method,
-        where apktool's build fails.
+        nothing live is clobbered. <clinit> is created when the class has
+        none. The header matches any flags before <clinit>()V and CRLF, and
+        .locals/.registers is found past comments and blank lines, so an
+        existing <clinit> is never duplicated (apktool keeps only one when
+        rebuilding, which silently dropped the original static init).
         """
-        load_smali = PatcherHandler._LOAD_SMALI
-        clinit = re.search(
-            r"\.method static constructor <clinit>\(\)V\n", content)
+        load_block = PatcherHandler._LOAD_SMALI
+        nl = "\r\n" if "\r\n" in content else "\n"
+        load_block = load_block.replace("\n", nl)
+        clinit = re.search(r"^[ \t]*\.method\b[^\n]*?\s<clinit>\(\)V[ \t]*\r?$", content, re.MULTILINE)
         if clinit is None:
             new_method = (
-                ".method static constructor <clinit>()V\n"
-                "    .locals 1\n"
-                + load_smali +
-                "    return-void\n"
-                ".end method\n\n"
+                ".method static constructor <clinit>()V" + nl
+                + "    .locals 1" + nl
+                + load_block +
+                "    return-void" + nl
+                + ".end method" + nl + nl
             )
-            first_method = re.search(r"^(\.method )", content, re.MULTILINE)
+            first_method = re.search(r"^[ \t]*\.method\b", content, re.MULTILINE)
             if first_method:
                 return content[:first_method.start()] + new_method + content[first_method.start():]
-            # no methods at all: before .end method (the class close)
-            return content.replace("\n.end method", "\n" + new_method + ".end method", 1) \
-                if "\n.end method" in content else content + "\n" + new_method
+            # no methods at all: append the new <clinit> at the end of the class file
+            sep = "" if content.endswith(("\n", "\r")) else nl
+            return content + sep + new_method
 
-        tail_start = clinit.end()
-        locals_m = re.match(r"(    \.locals )(\d+)\n", content[tail_start:])
-        if locals_m:
-            need = max(1, int(locals_m.group(2)))
-            replaced = locals_m.group(1) + str(need) + "\n"
-            insert_at = tail_start + locals_m.end()
-            return content[:tail_start] + replaced + load_smali + content[insert_at:]
-        registers_m = re.match(r"(    \.registers )(\d+)\n", content[tail_start:])
-        if registers_m:
-            need = max(1, int(registers_m.group(2)))
-            replaced = registers_m.group(1) + str(need) + "\n"
-            insert_at = tail_start + registers_m.end()
-            return content[:tail_start] + replaced + load_smali + content[insert_at:]
-        # no locals/registers directive: the code needs one register — add it
-        return content[:tail_start] + "    .locals 1\n" + load_smali + content[tail_start:]
+        end_m = re.search(r"^[ \t]*\.end method[ \t]*\r?$", content[clinit.end():], re.MULTILINE)
+        method_stop = clinit.end() + end_m.start() if end_m else len(content)
+        pos = clinit.end()
+        while pos < method_stop:
+            nl_idx = content.find("\n", pos, method_stop)
+            line_end = method_stop if nl_idx == -1 else nl_idx + 1
+            line = content[pos:line_end]
+            stripped = line.strip()
+            m = re.match(r"^\.(?:locals|registers)\s+(\d+)\b", stripped)
+            if m:
+                need = max(1, int(m.group(1)))
+                new_line = re.sub(r"(\.(?:locals|registers)\s+)\d+",
+                                  rf"\g<1>{need}", line, count=1)
+                if new_line.endswith(("\n", "\r")):
+                    return content[:pos] + new_line + load_block + content[line_end:]
+                return content[:pos] + new_line + nl + load_block + content[line_end:]
+            if stripped and not stripped.startswith("#") and not stripped.startswith("."):
+                # First instruction with no .locals/.registers directive: add one.
+                return content[:pos] + "    .locals 1" + nl + load_block + content[pos:]
+            pos = line_end
+        # Only blank/comment lines before .end method
+        insert_at = method_stop
+        prefix = "" if insert_at > 0 and content[insert_at - 1] == "\n" else nl
+        return content[:insert_at] + prefix + "    .locals 1" + nl + load_block + content[insert_at:]
 
     @staticmethod
     def _apk_abis(apk_path: Path) -> set[str]:

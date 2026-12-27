@@ -11,7 +11,11 @@ import pytest
 
 from android_re_mcp.handlers.static import StaticHandler
 
-pytestmark = pytest.mark.skipif(shutil.which("rg") is None, reason="needs ripgrep (rg) on PATH")
+@pytest.fixture(autouse=True)
+def _require_rg():
+    if shutil.which("rg") is None:
+        pytest.skip("needs ripgrep (rg) on PATH")
+
 
 HEADER = b"\x7fELF\x02\x01\x01" + b"\x00" * 57
 

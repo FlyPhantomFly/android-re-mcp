@@ -92,7 +92,10 @@ def main() -> None:
     if args.setup:
         print("[*] Starting zero-touch automated setup...")
         from android_re_mcp.setup.install_tool import install_all_missing_tools
-        install_all_missing_tools()
+        failed = install_all_missing_tools() or []
+        if failed:
+            print(f"[!] Setup did not finish cleanly; unresolved tool(s): {', '.join(failed)}")
+            sys.exit(1)
         print("[*] Setup complete! You can now start the MCP server.")
         sys.exit(0)
 

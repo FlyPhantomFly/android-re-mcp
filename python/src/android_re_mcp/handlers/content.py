@@ -51,15 +51,17 @@ def _split_row(body: str, columns: Optional[list[str]]) -> dict[str, Optional[st
 def parse_content_query(text: str, columns: Optional[list[str]] = None) -> dict:
     """Parse `content query` output into rows, or an error with its exception line."""
     lines = text.splitlines()
-    if lines and lines[0].startswith("Error while accessing provider:"):
-        authority = lines[0].split(":", 1)[1].strip()
+    err_idx = next((i for i, line in enumerate(lines)
+                    if line.startswith("Error while accessing provider:")), None)
+    if err_idx is not None:
+        authority = lines[err_idx].split(":", 1)[1].strip()
         message: list[str] = []
-        for line in lines[1:]:  # the exception, up to its stack trace
+        for line in lines[err_idx + 1:]:  # the exception, up to its stack trace
             if line.startswith("\tat ") or line.lstrip().startswith("at "):
                 break
             if line.strip():
                 message.append(line.strip())
-        return {"error": "\n".join(message) or lines[0], "authority": authority}
+        return {"error": "\n".join(message) or lines[err_idx], "authority": authority}
     rows: list[dict[str, Optional[str]]] = []
     current: Optional[str] = None
 
@@ -102,8 +104,9 @@ class ContentHandler:
         if failure:
             return failure
         text, err = proc.stdout or "", proc.stderr or ""
-        if err.startswith("Error while accessing provider:"):
-            text = err
+        marker = err.find("Error while accessing provider:")
+        if marker != -1:
+            text = err[marker:]
         elif proc.returncode != 0 and not text.strip():
             return _ui_error(tool, err.strip()[:300] or f"adb exited {proc.returncode}",
                              reason="adb_failed")

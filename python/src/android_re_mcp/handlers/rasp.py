@@ -120,15 +120,20 @@ Java.perform(function() {
 });
 """,
         "frida_detection": """\
-// Generic Frida detection bypass (port scan + string checks)
+// Generic Frida detection bypass: hide Frida-named paths by failing fopen (NULL)
 Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
-        var path = args[0].readUtf8String();
-        if (path && (path.indexOf("frida") !== -1 || path.indexOf("gum-js") !== -1)) {
-            // keep the allocation on the invocation context: a bare temporary may be collected
-            // while the native call still reads it
-            this.replacementPath = Memory.allocUtf8String("/proc/self/cmdline");
-            args[0] = this.replacementPath;
+        this.blockFrida = false;
+        try {
+            var path = args[0].isNull() ? null : args[0].readUtf8String();
+            this.blockFrida = !!(path && (path.indexOf("frida") !== -1 || path.indexOf("gum-js") !== -1));
+        } catch (e) {}
+    },
+    onLeave: function(retval) {
+        // Redirecting to /dev/null or /proc/self/cmdline returns a non-NULL FILE*,
+        // which turns an app's `fopen(probe) != NULL` check into a true positive.
+        if (this.blockFrida && retval && !retval.isNull()) {
+            retval.replace(ptr(0));
         }
     }
 });
@@ -175,17 +180,20 @@ if (libz) {
 """,
         "frida_detection": """\
 // Zimperium anti-Frida bypass — use hluda (StrongR-Frida) server for best results
-// This script patches the port scanner and /proc checks
+// Fails fopen on frida/probe paths with NULL (like a missing file)
 var fopen = Process.getModuleByName("libc.so").getExportByName("fopen");
 Interceptor.attach(fopen, {
     onEnter: function(args) {
-        var p = args[0].readUtf8String();
-        if (p && (p.indexOf("frida") !== -1 || p.indexOf("27042") !== -1)) {
-            // keep the allocation on the invocation context: a bare temporary may be collected
-            // while the native call still reads it
-            this.replacementPath = Memory.allocUtf8String("/dev/null");
-            args[0] = this.replacementPath;
-            console.log("[BYPASS] fopen frida path -> /dev/null");
+        this.blockFrida = false;
+        try {
+            var p = args[0].isNull() ? null : args[0].readUtf8String();
+            this.blockFrida = !!(p && (p.indexOf("frida") !== -1 || p.indexOf("27042") !== -1));
+        } catch (e) {}
+    },
+    onLeave: function(retval) {
+        if (this.blockFrida && retval && !retval.isNull()) {
+            retval.replace(ptr(0));
+            console.log("[BYPASS] fopen frida path -> NULL");
         }
     }
 });
@@ -274,15 +282,18 @@ Java.perform(function() {
 });
 """,
         "frida_detection": """\
-// Generic Frida detection bypass
+// Generic Frida detection bypass: fopen on Frida paths returns NULL
 Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
-        var p = args[0].readUtf8String();
-        if (p && p.indexOf("frida") !== -1) {
-            // keep the allocation on the invocation context: a bare temporary may be collected
-            // while the native call still reads it
-            this.replacementPath = Memory.allocUtf8String("/dev/null");
-            args[0] = this.replacementPath;
+        this.blockFrida = false;
+        try {
+            var p = args[0].isNull() ? null : args[0].readUtf8String();
+            this.blockFrida = !!(p && p.indexOf("frida") !== -1);
+        } catch (e) {}
+    },
+    onLeave: function(retval) {
+        if (this.blockFrida && retval && !retval.isNull()) {
+            retval.replace(ptr(0));
         }
     }
 });

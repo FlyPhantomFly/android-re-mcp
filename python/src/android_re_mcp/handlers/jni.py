@@ -158,6 +158,10 @@ def _split_class(descriptor: str) -> str:
 
 # ── declarations ──────────────────────────────────────────────────────────
 
+# ART loads classes.dex, classes2.dex, ... (never classes1.dex, classes0.dex, classes-old.dex).
+_ROOT_DEX_NAME = re.compile(r"classes(?:[2-9]|[1-9]\d+)?\.dex")
+
+
 def collect_declarations(apk_path: str) -> dict[str, Any]:
     """ACC_NATIVE methods from the APK's root classes*.dex members."""
     from android_re_mcp.handlers.dex import DexHandler  # noqa: PLC0415
@@ -194,7 +198,7 @@ def collect_declarations(apk_path: str) -> dict[str, Any]:
     with open_apk(apk_path) as z:
         infos = z.infolist()
         dex_names = [(idx, info) for idx, info in enumerate(infos)
-                     if info.filename.startswith("classes") and info.filename.endswith(".dex")]
+                     if _ROOT_DEX_NAME.fullmatch(info.filename)]
         dex_entries = [info.filename for _idx, info in dex_names]
         from android_re_mcp.handlers.apkscan import _read_entry, entry_over_cap
         for dex_ordinal, (_zip_index, info) in enumerate(dex_names):
@@ -245,7 +249,7 @@ def _declarations_from_scan(apk_path: str, scan: dict[str, Any]) -> dict[str, An
     """The same result from dexfile-cli's list of native methods."""
     with open_apk(apk_path) as z:
         entries = [i.filename for i in z.infolist()
-                   if i.filename.startswith("classes") and i.filename.endswith(".dex")]
+                   if _ROOT_DEX_NAME.fullmatch(i.filename)]
     order = {name: index for index, name in enumerate(entries)}
     declarations = []
     for m in scan["methods"]:

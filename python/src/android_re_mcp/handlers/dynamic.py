@@ -372,6 +372,7 @@ class DynamicHandler:
             return {"status": "error", "tool": "frida", "error": str(exc)}
 
         self._detach_existing()
+        session = None
         try:
             session = device.attach(pid)
             self._frida_device = device
@@ -395,14 +396,29 @@ class DynamicHandler:
         except Exception as exc:  # noqa: BLE001
             # We created this process; a frozen one (never resumed, hooks
             # half-loaded) is worse than a dead one. Kill it and report.
+            resumed = False
             try:
                 device.kill(pid)
                 killed = True
             except Exception:  # noqa: BLE001 — best effort
                 killed = False
+            if not killed:
+                # Kill failed: never abandon a spawned process frozen mid-start.
+                # Resume it and detach our session so the app can run normally.
+                try:
+                    device.resume(pid)
+                    resumed = True
+                except Exception:  # noqa: BLE001
+                    pass
+                if session is not None:
+                    try:
+                        session.detach()
+                    except Exception:  # noqa: BLE001
+                        pass
             self._reset_frida_state()
             return {"status": "error", "tool": "frida", "error": str(exc),
-                    "output": {"package": package, "pid": pid, "killed": killed}}
+                    "output": {"package": package, "pid": pid, "killed": killed,
+                               **({"resumed_after_kill_failed": True} if resumed else {})}}
 
     def frida_attach(self, args: dict) -> dict:
         """Attach to a running process."""
@@ -612,12 +628,32 @@ class DynamicHandler:
             cmd += ["-S", str(args["serial"])]
         cmd += ["-n", package, "run", command]
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 cmd,
-                capture_output=True, text=True, errors="replace", timeout=_TIMEOUT,
-                       stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, errors="replace",
+                stdin=subprocess.DEVNULL, start_new_session=(os.name != "nt"),
             )
-            text = f"{proc.stdout or ''}\n{proc.stderr or ''}"
+            try:
+                out_text, err_text = proc.communicate(timeout=_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                import signal as _signal
+
+                if os.name != "nt":
+                    try:
+                        os.killpg(proc.pid, _signal.SIGKILL)
+                    except OSError:
+                        pass
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+                try:
+                    proc.communicate(timeout=5)
+                except Exception:  # noqa: BLE001
+                    pass
+                return {"status": "error", "tool": "objection", "error": f"Timeout after {_TIMEOUT}s"}
+            text = f"{out_text or ''}\n{err_text or ''}"
             if proc.returncode != 0 and "need Gadget to attach on jailed Android" in text:
                 return {
                     "status": "error",
@@ -625,17 +661,15 @@ class DynamicHandler:
                     "error": "objection could not reach a root frida-server (jailed device)",
                     "hint": ("Set ANDROID_RE_MCP_FRIDA_ENDPOINT=127.0.0.1:31337 for the stealth "
                              "server, or run a stock server on 27042; then retry objection_run."),
-                    "output": {"stdout": proc.stdout, "stderr": proc.stderr},
-                    "raw": proc.stdout,
+                    "output": {"stdout": out_text, "stderr": err_text},
+                    "raw": out_text,
                 }
             return {
                 "status": "ok" if proc.returncode == 0 else "error",
                 "tool": "objection",
-                "output": {"stdout": proc.stdout, "stderr": proc.stderr},
-                "raw": proc.stdout,
+                "output": {"stdout": out_text, "stderr": err_text},
+                "raw": out_text,
             }
-        except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": "objection", "error": "Timeout after 120s"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "objection", "error": str(exc)}
 
@@ -865,19 +899,26 @@ class DynamicHandler:
         # Determine frida version
         frida_version: Optional[str] = None
         frida_cli = find_cli("frida")
+        version_error = "Could not determine frida version. Is frida-tools installed?"
         if frida_cli:
             try:
                 r = subprocess.run([frida_cli, "--version"], capture_output=True, text=True, errors="replace", timeout=5, stdin=subprocess.DEVNULL)
-                frida_version = r.stdout.strip()
-            except Exception:  # noqa: BLE001
-                pass
+                lines = [ln.strip() for ln in (r.stdout or "").splitlines()
+                         if ln.strip() and not ln.lower().startswith("picked up ")]
+                if r.returncode == 0 and lines and re.fullmatch(r"\d+\.\d+\.\d+", lines[-1]):
+                    frida_version = lines[-1]
+                else:
+                    version_error = (f"frida --version failed or gave no semver (rc {r.returncode}): "
+                                     f"{(r.stderr or r.stdout or '').strip()[:200]}")
+            except Exception as exc:  # noqa: BLE001
+                version_error = f"frida --version could not run: {exc}"
 
         if frida_version is None:
             return {
                 "status": "error",
                 "tool": "frida_server_push",
-                "error": "Could not determine frida version. Is frida-tools installed?",
-                "hint": "pip install frida-tools",
+                "error": version_error,
+                "hint": "pip install frida-tools (matching the frida Python module version)",
             }
 
         # R7-10: the guard allows the Android ABI spellings; map them all
@@ -1155,7 +1196,10 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
 
         search_str = args.get("search_string", "")
         search_hex = args.get("search_hex", "")
-        max_results = max(1, int(args.get("max_results") or 20))
+        try:
+            max_results = min(100_000, max(1, int(args.get("max_results") or 20)))
+        except (TypeError, ValueError):
+            max_results = 20
 
         if not search_str and not search_hex:
             return {"status": "error", "tool": "frida_find_bytes",
@@ -1269,7 +1313,16 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
 
         script.on("message", on_message)
         script.load()
-        if config:
-            script.post({"type": "config", **config})
+        try:
+            if config:
+                script.post({**config, "type": "config"})
+        except Exception:
+            # A loaded script whose config never arrived keeps running hooks in
+            # the target; unload it so 'script_loaded: False' is true.
+            try:
+                script.unload()
+            except Exception:  # noqa: BLE001
+                pass
+            raise
         self._frida_script = script
         return {"script_loaded": True}
