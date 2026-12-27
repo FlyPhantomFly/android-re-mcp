@@ -1,6 +1,6 @@
 // root_detection_bypass.js
 // Comprehensive root detection bypass at the Java level: File.exists,
-// Runtime.exec, PackageManager.getPackageInfo, Build properties, RootBeer,
+// Runtime.exec/ProcessBuilder su probes, PackageManager.getPackageInfo, Build properties, RootBeer,
 // common su/busybox/magisk paths.
 // Usage: frida -U -f <package> -l root_detection_bypass.js
 // Config: {type:'config', VERBOSE:'true'}  (Verbose logging of every suppression)
@@ -46,23 +46,27 @@ Java.perform(function () {
         };
     } catch (e) {}
 
-    // 2. Runtime.exec for su/which/df probes
+    // 2. su/which/busybox probes started through Runtime.exec or ProcessBuilder.
+    // Every Runtime.exec ends in ProcessBuilder.start, so the block sits there: a hook on
+    // Runtime.exec itself (any form, even a no-op) made the app SIGSEGV at its first exec on
+    // f982678d (Android 16, frida-java-bridge 7.1.0).
     try {
-        var Runtime = Java.use("java.lang.Runtime");
-        var ExecHook = function (args) {
-            var command = "";
-            if (typeof args === "string") command = args;
-            else if (args && args.length) command = Array.prototype.join.call(args, " ");
-            var lowered = ("" + command).toLowerCase();
+        var ProcessBuilder = Java.use("java.lang.ProcessBuilder");
+        var commandOf = function (builder) {
+            var parts = [];
+            var cmd = builder.command();
+            // "" + x, not String(x): this function later declares var String = Java.use("java.lang.String")
+            for (var i = 0; i < cmd.size(); i++) parts.push("" + cmd.get(i));
+            return parts.join(" ");
+        };
+        ProcessBuilder.start.overload().implementation = function () {
+            var lowered = commandOf(this).toLowerCase();
             if (lowered === "su" || lowered.indexOf("which su") >= 0 || lowered.indexOf("busybox") >= 0) {
-                _note("Runtime.exec(" + lowered + ")");
+                _note("ProcessBuilder.start(" + lowered + ")");
                 throw Java.use("java.io.IOException").$new("blocked by android-re-mcp root bypass");
             }
+            return this.start();
         };
-        Runtime.exec.overload("java.lang.String").implementation = function (c) { ExecHook(c); return this.exec(c); };
-        Runtime.exec.overload("[Ljava.lang.String;").implementation = function (a) { ExecHook(a); return this.exec(a); };
-        Runtime.exec.overload("[Ljava.lang.String;", "[Ljava.lang.String;", "java.io.File").implementation =
-            function (a, env, dir) { ExecHook(a); return this.exec(a, env, dir); };
     } catch (e) {}
 
     // 3. RootBeer 0.0.x checks

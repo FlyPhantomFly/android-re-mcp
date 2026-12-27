@@ -330,22 +330,27 @@ def test_webview_debug_keeps_debugging_on_when_the_app_turns_it_off():
 
 
 def test_root_bypass_exec_hook_blocks_su_probes():
-    # ExecHook did Array.prototype.join.call(command, " ") on the already-extracted scalar, so
-    # exec("su") became "s u" and matched nothing; the harness keeps one impl per method (the
-    # 3-arg overload wins), but all three overloads route through the same ExecHook.
+    # Runtime.exec ends in ProcessBuilder.start, which tokenizes "which su" into ["which", "su"]. A hook on
+    # Runtime.exec itself made the app SIGSEGV at its first exec on f982678d (Android 16, bridge 7.1.0),
+    # so the block lives on ProcessBuilder.start and Runtime.exec must stay unhooked.
     result = _run("root_detection_bypass.js", r"""
-        Java._method("java.lang.Runtime", "exec").orig = function () { return {ran: true}; };
+        let cmd = [];
+        Java._method("java.lang.ProcessBuilder", "start").orig = function () { return {ran: true}; };
+        Java._method("java.lang.ProcessBuilder", "command").orig = function () { return {size: () => cmd.length, get: (i) => cmd[i]}; };
         Java._method("java.io.IOException", "$new").orig = function (msg) { return {__ioexception: msg}; };
-        const Runtime = Java.use("java.lang.Runtime");
-        function run(arg) {
-            try { Runtime.exec(arg); return "ran"; }
+        const Builder = Java.use("java.lang.ProcessBuilder");
+        function run(parts) {
+            cmd = parts;
+            try { Builder.start(); return "ran"; }
             catch (e) { return (e && e.__ioexception) ? "blocked" : ("other:" + e); }
         }
-        return {su: run("su"), which_su: run(["which", "su"]), busybox: run("/system/bin/busybox"),
-                benign: run("ls"), benign_arr: run(["id", "-u"])};
+        return {su: run(["su"]), which_su: run(["which", "su"]), busybox: run(["/system/bin/busybox", "id"]),
+                benign: run(["ls"]), benign_arr: run(["id", "-u"]),
+                runtime_hooked: !!(h.classes["java.lang.Runtime"] && h.classes["java.lang.Runtime"].methods.exec
+                                   && h.classes["java.lang.Runtime"].methods.exec.impl)};
     """)
     assert result == {"su": "blocked", "which_su": "blocked", "busybox": "blocked",
-                      "benign": "ran", "benign_arr": "ran"}
+                      "benign": "ran", "benign_arr": "ran", "runtime_hooked": False}
 
 
 def test_root_bypass_fopen_returns_null_not_minus_one():

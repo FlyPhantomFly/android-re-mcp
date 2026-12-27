@@ -13813,28 +13813,20 @@ std_string_c_str (StdString * self)
         } catch (e) {
         }
         try {
-          var Runtime2 = frida_java_bridge_default.use("java.lang.Runtime");
-          var ExecHook = function(args) {
-            var command = "";
-            if (typeof args === "string") command = args;
-            else if (args && args.length) command = Array.prototype.join.call(args, " ");
-            var lowered = ("" + command).toLowerCase();
+          var ProcessBuilder = frida_java_bridge_default.use("java.lang.ProcessBuilder");
+          var commandOf = function(builder) {
+            var parts = [];
+            var cmd = builder.command();
+            for (var i = 0; i < cmd.size(); i++) parts.push("" + cmd.get(i));
+            return parts.join(" ");
+          };
+          ProcessBuilder.start.overload().implementation = function() {
+            var lowered = commandOf(this).toLowerCase();
             if (lowered === "su" || lowered.indexOf("which su") >= 0 || lowered.indexOf("busybox") >= 0) {
-              _note("Runtime.exec(" + lowered + ")");
+              _note("ProcessBuilder.start(" + lowered + ")");
               throw frida_java_bridge_default.use("java.io.IOException").$new("blocked by android-re-mcp root bypass");
             }
-          };
-          Runtime2.exec.overload("java.lang.String").implementation = function(c) {
-            ExecHook(c);
-            return this.exec(c);
-          };
-          Runtime2.exec.overload("[Ljava.lang.String;").implementation = function(a) {
-            ExecHook(a);
-            return this.exec(a);
-          };
-          Runtime2.exec.overload("[Ljava.lang.String;", "[Ljava.lang.String;", "java.io.File").implementation = function(a, env, dir) {
-            ExecHook(a);
-            return this.exec(a, env, dir);
+            return this.start();
           };
         } catch (e) {
         }

@@ -14,6 +14,9 @@
 ### Changed
 - `so_xrefs` on arm64 follows an `adrp` through the next `scan_ahead` instructions (default 4, interleaved instructions allowed) instead of only an adjacent `add`: it reports `add lsl #12` (`adrp+add-lsl12`), adds chained from the page register, and loads and stores from the page (`adrp+ldr`/`adrp+str` with `width` and `value`); exact by default, `window` also reports loads/stores up to that many bytes past the address with `near: true`; an adrp of the target's page whose register nothing in reach uses is listed in `page_loads` rather than counted in `total`. The decoders follow AndroidDecryptHub's `elf_xref.ts` (MIT). On 150 targets in 25 real arm64 libraries every reference the old scan reported is still reported unchanged, and 1180 load/store references and 623 interleaved `add` references are new.
 
+### Fixed
+- `root_detection_bypass` blocks su, `which su` and busybox probes in `ProcessBuilder.start` instead of hooking `Runtime.exec`: on `f982678d` (Android 16, frida-java-bridge 7.1.0) any `Runtime.exec` hook made the app SIGSEGV at its first exec, so the script killed every app that runs a command (DevCheck 6.68 died within a second). With the fix DevCheck stays up and its own `which su` and `which busybox` probes are blocked; `Runtime.exec` still reaches the block because it ends in `ProcessBuilder.start`.
+
 ## [1.21.1] - 2026-12-26
 
 ### Added
