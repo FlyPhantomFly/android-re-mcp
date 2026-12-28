@@ -1,10 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [1.24.0] - 2026-12-27
 
 ### Added
 - `module_dump` (group `runtime-extra`) dumps every mapping of one native library (`module`, with `package`, `max_mb`, `serial`) in a running app with a manifest that describes each region; its default `method` `proc` reads `/proc/<pid>/mem` as root without Frida, for apps that kill themselves under Frida, and it reads no-access regions too (a root read of `/proc/<pid>/mem` returned an ELF header set to PROT_NONE on f982678d); `frida` reads through the attached session. Each dump records the ELF machine, the APK lib folder and the device ABI, and notes when they disagree. `anonymous_elf` lists executable anonymous mappings that start with an ELF header, and `address` dumps one: on `f982678d`, NIO 3.9.0's arm64 `libDexHelper.so` is a 44 KB loader whose real code sits decrypted in anonymous memory beside it (none of its 262 code pages are in the APK), and `module_dump` by `address` plus `so_reconstruct` rebuilt it as a 1.26 MB arm64 ELF with no gaps while the app, which kills itself under Frida, kept running.
 - `so_reconstruct` (group `runtime-extra`) rebuilds a loadable ELF from the `module_dump` manifest at `manifest_path` (to `output_path`, else beside it) after AndroidDecryptHub's `reconstructSo` (ELF32 too): segment bytes as they were in memory at file offset equal to virtual address, the original section headers replaced by a minimal table rebuilt from PT_DYNAMIC (`section_headers`) so readelf and nm list the dynamic symbols (39 exported functions on f982678d's `libjnigraphics.so`, as on disk), `gaps` for bytes the dump lacked.
+
+### Verification
+- 2026-12-27: suite 3024 passed + 5 skipped on Python 3.13 with every extra and the pinned dexfile-cli 0.10.0 jar; CI-style runs 2965 passed + 64 skipped (Python 3.11, `.[dev]` only) and 2996 passed + 33 skipped (jar, all 28 required jar-gated nodes); each new rule turns a test red when reverted (24 checks); ruff, schema (163, 0 drift), docs-sync three modes and the release check clean.
+- `module_dump` and `so_reconstruct` verified live on f982678d: NIO 3.9.0's arm64 `libDexHelper.so` dumped and rebuilt through the hidden anonymous image while the app kept running; `libjnigraphics.so` from Settings rebuilt with the same 39 exported functions readelf shows on disk; a PROT_NONE page read back through a root `/proc/<pid>/mem` dd. The full `unpack_runtime` + `dex_coverage` + `dex_recover` chain on a dpt-shell v2.23.1 extraction-packed app recovered 1085 of 1089 stripped methods (the 4 left are packer junk).
 
 ## [1.23.0] - 2026-12-27
 
