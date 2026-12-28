@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.22.0] - 2026-12-27
 
 ### Added
 - `native_crypto_constants` takes `variants: true` to add a structural scan that says whether MD5, SHA-1, SHA-256 and AES are standard or perturbed (the anchor table found and the standard companion missing, with an `N/16 bytes` detail for a rewritten IV or round constants), reports CRC-32/CRC-32C and TEA, finds base64-shaped alphabets with their substitution count, and lists what a static scan cannot see; ported from AndroidDecryptHub's `crypto_variants.ts` (MIT) and checked against it on 159 real libraries with no difference. Without the flag the output is unchanged.
@@ -18,6 +18,10 @@
 
 ### Fixed
 - `root_detection_bypass` blocks su, `which su` and busybox probes in `ProcessBuilder.start` instead of hooking `Runtime.exec`: on `f982678d` (Android 16, frida-java-bridge 7.1.0) any `Runtime.exec` hook made the app SIGSEGV at its first exec, so the script killed every app that runs a command (DevCheck 6.68 died within a second); the stock-kernel Android 16 emulator does not crash, so the cause is that phone's root setup, and the `ProcessBuilder.start` hook works on both. With the fix DevCheck stays up and its own `which su` and `which busybox` probes are blocked; `Runtime.exec` still reaches the block because it ends in `ProcessBuilder.start`.
+
+### Verification
+- 2026-12-27: suite 2955 passed + 5 skipped on Python 3.13 with every extra and the pinned dexfile-cli 0.8.4 jar; CI-style runs 2899 passed + 61 skipped (Python 3.11, `.[dev]` only) and 2927 passed + 33 skipped (jar, all 25 required jar-gated nodes); ruff, schema (158, 0 drift), docs-sync three modes and the release check clean.
+- Live on f982678d and a stock Android 16 x86_64 emulator: `oracle`, `java_inspect` and `unpack_runtime` through guard and handler, and the new Frida scripts; `unpack_runtime` also on NIO 3.9.0 (SecNeo) on the emulator.
 
 ## [1.21.1] - 2026-12-26
 
