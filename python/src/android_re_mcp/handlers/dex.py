@@ -55,6 +55,8 @@ _VALID_OPS = ("replace-const-string", "rename", "retarget-invoke", "flip-flags",
 # Ops and commands the jar gained in 0.8.0. The version is read from the jar, not assumed from the pin.
 _OPS_SINCE_0_8 = {"return-constant", "add-method", "add-class", "delete-class"}
 WHOLE_APK = (0, 8, 0)
+# repair, coverage, recover and xrefs --reflections came with dexfile-cli 0.9.0
+RECOVERY = (0, 9, 0)
 _RENAME_FIXES = (0, 6, 3)
 _VERSION_FILE = "io/github/flyphantomfly/dexfilecli/build.properties"
 _VALID_FLAGS = {"PUBLIC", "PRIVATE", "PROTECTED", "STATIC", "FINAL", "SYNCHRONIZED",
@@ -137,17 +139,19 @@ class DexHandler:
             }
         return str(jar), java
 
-    def _require_whole_apk(self, tool: str, what: str | None = None) -> dict | None:
+    def _require_whole_apk(self, tool: str, what: str | None = None,
+                           minimum: tuple[int, ...] = WHOLE_APK) -> dict | None:
         """The error for a call the installed jar is too old for, else None."""
         required = self._require(tool)
         if isinstance(required, dict):
             return required
         version = jar_version(required[0])
-        if version >= WHOLE_APK:
+        if version >= minimum:
             return None
         have = ".".join(map(str, version)) if len(version) == 3 else "0.6.2 or older"
+        need = ".".join(map(str, minimum))
         return {"status": "missing_tool", "tool": tool,
-                "error": f"{what or tool} needs dexfile-cli 0.8.0 or newer; the installed jar is {have}.",
+                "error": f"{what or tool} needs dexfile-cli {need} or newer; the installed jar is {have}.",
                 "hint": "Run install_tool dexfile-cli, or android-re-mcp --setup, to get the pinned version."}
 
     @staticmethod
@@ -835,6 +839,19 @@ class DexHandler:
         tool = "dex_xrefs"
         class_name, string = args.get("class_name"), args.get("string")
         method, field, descriptor = args.get("method"), args.get("field"), args.get("descriptor")
+        if args.get("reflections"):
+            if class_name or string or method or field or descriptor:
+                return {"status": "error", "tool": tool,
+                        "error": "reflections does not go with class_name, string, method, field or descriptor"}
+            flags = [*self._pins(args.get("api"), args.get("era")), "--limit", self._limit(args.get("limit")),
+                     "--reflections"]
+            source = self._input(tool, args.get("dex_path"), args.get("apk_path"))
+            if isinstance(source, dict):
+                return source
+            too_old = self._require_whole_apk(tool, "reflections", RECOVERY)
+            if too_old:
+                return too_old
+            return self._capped(self._run(tool, ["xrefs", source, *flags]), "calls", "raise limit")
         error = None
         if bool(class_name) == bool(string):
             error = "provide class_name (with method or field for one member) or string, one of them"
@@ -865,6 +882,81 @@ class DexHandler:
         source = self._input("dex_strings", args.get("dex_path"), args.get("apk_path"))
         return self._capped(self._read("dex_strings", "strings", source, flags), "strings",
                             "narrow with pattern, or raise limit")
+
+    # ── method-body recovery (dexfile-cli 0.9.0+) ─────────────────────────
+
+    @staticmethod
+    def _same_file(a: Path, b: Path) -> bool:
+        try:
+            return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
+        except OSError:
+            return False
+
+    def _written(self, tool: str, inputs: list[str], output: str | None, suffix: str) -> str | dict:
+        """Where the jar will write: output_path, else <stem><suffix> beside the first input; never an input."""
+        out = Path(output) if output else Path(inputs[0]).with_name(Path(inputs[0]).stem + suffix)
+        if any(self._same_file(out, Path(p)) for p in inputs):
+            return {"status": "error", "tool": tool,
+                    "error": f"output_path '{out}' is an input; refusing to overwrite it"}
+        return str(out)
+
+    def dex_repair(self, args: dict) -> dict:
+        """[TOOL] Make a flat dex's header describe its bytes again (size, checksum, signature)."""
+        tool = "dex_repair"
+        source = args.get("dex_path") or ""
+        too_old = self._require_whole_apk(tool, minimum=RECOVERY)
+        if too_old:
+            return too_old
+        out = self._written(tool, [source], args.get("output_path"), ".repaired.dex")
+        if isinstance(out, dict):
+            return out
+        result = self._run(tool, ["repair", source, "--out", out])
+        res = result.get("result")
+        if result.get("status") == "ok" and isinstance(res, dict) and res.get("reads_back") is False:
+            res["next_step"] = ("the header is fixed but the dex still does not read; if read_error says a "
+                                "method has no code, dex_coverage lists them and dex_recover fills them "
+                                "from a later dump")
+        return result
+
+    def dex_coverage(self, args: dict) -> dict:
+        """[TOOL] Which concrete methods still have their code (extracted-method packers)."""
+        tool = "dex_coverage"
+        flags = [*self._pins(args.get("api"), args.get("era")), "--limit", self._limit(args.get("limit"))]
+        source = self._input(tool, args.get("dex_path"), args.get("apk_path"))
+        if isinstance(source, dict):
+            return source
+        too_old = self._require_whole_apk(tool, minimum=RECOVERY)
+        if too_old:
+            return too_old
+        result = self._run(tool, ["coverage", source, *flags])
+        out = result.get("result")
+        if result.get("status") == "ok" and isinstance(out, dict) and out.get("truncated"):
+            shown = len(out.get("without_code") or [])
+            out["hint"] = f"{out.get('without_code_total', shown) - shown} more omitted. raise limit"
+        return result
+
+    def dex_recover(self, args: dict) -> dict:
+        """[TOOL] Copy missing method bodies into a stripped dex from a later, restored dump."""
+        tool = "dex_recover"
+        base, restored = args.get("dex_path") or "", args.get("restored_path") or ""
+        if not base or not restored:
+            return {"status": "error", "tool": tool, "error": "dex_path and restored_path are both required"}
+        if self._same_file(Path(base), Path(restored)):
+            return {"status": "error", "tool": tool, "error": "dex_path and restored_path are the same file"}
+        too_old = self._require_whole_apk(tool, minimum=RECOVERY)
+        if too_old:
+            return too_old
+        out = self._written(tool, [base, restored], args.get("output_path"), ".recovered.dex")
+        if isinstance(out, dict):
+            return out
+        flags = [*self._pins(args.get("api"), None), "--limit", self._limit(args.get("limit"))]
+        result = self._run(tool, ["recover", base, restored, "--out", out, *flags])
+        res = result.get("result")
+        if result.get("status") == "ok" and isinstance(res, dict) and res.get("truncated"):
+            # the jar caps both lists at limit; recovered and still_without_code count them all
+            res["hint"] = (f"lists capped at limit: {res.get('recovered')} recovered, "
+                           f"{res.get('still_without_code')} still without code. raise limit")
+        return result
 
     # ── whole-APK scans other handlers build on ───────────────────────────
 

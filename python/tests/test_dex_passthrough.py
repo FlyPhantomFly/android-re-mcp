@@ -31,6 +31,9 @@ BASE = {
     "dex_disassemble": {"dex_path": "/x/a.dex", "class_name": "a.B"},
     "dex_xrefs": {"dex_path": "/x/a.dex", "class_name": "a.B"},
     "dex_strings": {"dex_path": "/x/a.dex"},
+    "dex_repair": {"dex_path": "/x/a.dex", "output_path": "/x/out.dex"},
+    "dex_coverage": {"dex_path": "/x/a.dex"},
+    "dex_recover": {"dex_path": "/x/a.dex", "restored_path": "/x/b.dex", "output_path": "/x/out.dex"},
 }
 
 # (tool, argument, value, argv fragment that must appear)
@@ -63,6 +66,9 @@ CASES = [
     ("dex_strings", "usage", True, ["--usage"]),
     *((tool, "api", 14, ["--api", "14"]) for tool in ("dex_disassemble", "dex_xrefs", "dex_strings")),
     *((tool, "era", "art", ["--era", "art"]) for tool in ("dex_disassemble", "dex_xrefs", "dex_strings")),
+    ("dex_coverage", "api", 14, ["--api", "14"]),
+    ("dex_coverage", "era", "art", ["--era", "art"]),
+    ("dex_recover", "api", 14, ["--api", "14"]),
 ]
 
 # Properties that are paths/content/positional/non-flag switches, covered by
@@ -86,6 +92,8 @@ EXEMPT = {
     "class_name",
     "descriptor",
     "string",
+    "reflections",
+    "restored_path",
     "offset_lines",
     "max_lines",
 }
@@ -103,7 +111,7 @@ OUT_OF_SCOPE = {
 @pytest.fixture(autouse=True)
 def _new_enough_jar(monkeypatch):
     """The version gate has its own tests in test_dex_reads.py."""
-    monkeypatch.setattr(DexHandler, "_require_whole_apk", lambda self, tool, what=None: None)
+    monkeypatch.setattr(DexHandler, "_require_whole_apk", lambda self, tool, what=None, minimum=None: None)
 
 
 def _call(tool: str, args: dict) -> dict:

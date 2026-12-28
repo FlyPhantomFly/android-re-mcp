@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `dex_repair` rewrites the header of a flat `dex_path` (file size, checksum, signature, header size, endian tag) to match its bytes and says whether the result reads; `dex_coverage` counts which concrete methods in `dex_path` or every dex of `apk_path` still have code (present, missing, zeroed, malformed, recovery rate; `limit`, `api`, `era`); `dex_recover` fills the methods a stripped `dex_path` lacks from `restored_path`, a later dump of the same dex, matched by class, name and descriptor (`limit`, `api`). All three need dexfile-cli 0.9.0; the two that write go next to the input unless `output_path` is given, never over an input.
+- `dex_xrefs` takes `reflections: true` to list the classes loaded by name (`Class.forName`, `ClassLoader.loadClass`) from a constant string in the same method.
+
+### Changed
+- Pins dexfile-cli 0.10.0 (sha256 `42dc657e…`, the published asset, reproduced by a clean JDK 17 rebuild of the tag). `dex_info` answers carry `shape` (a dex with no classes or over 1 MiB per class is a packer's carrier); `dex_validate` answers carry `header` (size, checksum and signature against the bytes, informational) and `map` (the section map against Android 16's checks): a dex whose map Android would refuse is now `ok: false`.
+
 ## [1.22.0] - 2026-12-27
 
 ### Added

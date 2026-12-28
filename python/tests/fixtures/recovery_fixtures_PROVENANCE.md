@@ -1,0 +1,7 @@
+# Provenance — fixtures for dex_repair, dex_coverage, dex_recover and dex_xrefs reflections
+
+Built 2026-12-27 on this host by `build_recovery_fixtures.sh` with the pinned dexfile-cli 0.10.0 jar; the script rebuilds each one byte for byte. The sources are in `recovery_src/`; no fixture was written by hand as bytes.
+
+- `recovery_full.dex` `abf64ad14105fccaa3da497166b45eb44db9c4d655fc47c18faabec0f3719140` — `recovery_src/Reflect.smali` assembled by dexfile-cli: class `fixture.Reflect` with `<init>`, `load()` (`Class.forName("fixture.Hidden")`), `sum(II)I` and `twice(I)I`.
+- `recovery_stripped.dex` `8e1f5209a8289e4173ba5e511d078e2f60ce83b8a1e5ef76c60fc9fd4b42a64d` — `recovery_full.dex` with the code of `sum` and `twice` taken out the way a method-extracting packer's dump looks (each `code_off` uleb zeroed in place, `class_data` keeps its length; `recovery_src/strip_dex.py`, a port of the MISSING mode of dexfile-cli's `RecoverCommandTest.strip`), then `dexfile-cli repair` so the header matches. The jar's `coverage` reports 2 present and 2 missing; its `recover` from `recovery_full.dex` gives back `recovery_full.dex` byte for byte.
+- `recovery_badsum.dex` `ace39c73c5c6be401014458da2e8faeb5c958e8994f1d627f6c7ce5f9065fc38` — `recovery_full.dex` with byte 8 (the first checksum byte) flipped. The jar's `validate` reports `ok: true` with `header.ok: false` (checksum mismatch); its `repair` changes only the checksum and gives back `recovery_full.dex` byte for byte.

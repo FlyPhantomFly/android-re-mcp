@@ -66,6 +66,9 @@ _DEXFILE_CLI_TOOLS = [
     "dex_disassemble",
     "dex_xrefs",
     "dex_strings",
+    "dex_repair",
+    "dex_coverage",
+    "dex_recover",
     # androguard answers when the jar is older than 0.8.0
     "analyze_code",
     "find_crypto_usage",
@@ -87,6 +90,7 @@ _JAVA_TOOLS = [
     "dex_convert", "dex_patch", "dex_assemble", "dex_split", "dex_read_class_outline",
     "dex_validate", "dex_disassemble", "dex_xrefs", "dex_strings", "analyze_code",
     "find_crypto_usage", "jni_bindings", "vuln_sweep", "dex_merge",
+    "dex_repair", "dex_coverage", "dex_recover",
 ]
 
 

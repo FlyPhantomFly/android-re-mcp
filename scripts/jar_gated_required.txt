@@ -3,11 +3,11 @@
 # for the jar-gated suite: a reworded skip reason cannot defeat it, because
 # the match is on the test node, not the reason text.
 # Update this list deliberately when the gated tests change.
-# 25 tests: 11 in test_dex_tools.py, 2 in test_dex_flag_contract.py, 2 in
+# 28 tests: 11 in test_dex_tools.py, 2 in test_dex_flag_contract.py, 2 in
 # test_dex_extract_collisions.py, 2 in test_audit_2026_12_26_surgery.py and one each in
 # test_mt_adopt.py, test_inject_gadget.py, test_apkeditor.py,
 # test_dex_extract_not_a_dex.py and test_dex_patch_milestone.py (parametrized over
-# dex009 and dex013), plus test_dex_reads (3).
+# dex009 and dex013), plus test_dex_reads (3) and test_dex_recovery (3).
 test_dex_tools::test_roundtrip_assemble_info_patch_convert
 test_dex_tools::test_roundtrip_swap_into_apk
 test_dex_tools::test_dex_validate_clean_dex
@@ -33,3 +33,6 @@ test_dex_reads::test_real_apk_patch_then_swap
 test_dex_reads::test_the_jar_and_androguard_give_the_same_answers
 test_audit_2026_12_26_surgery::test_inject_into_clinit_with_synthetic_flag_assembles_and_keeps_body
 test_audit_2026_12_26_surgery::test_dex_merge_default_output_collision_does_not_clobber_input
+test_dex_recovery::test_repair_mends_a_stale_checksum_and_nothing_else
+test_dex_recovery::test_coverage_and_recover_on_a_stripped_dump
+test_dex_recovery::test_reflections_names_the_class_loaded_by_name

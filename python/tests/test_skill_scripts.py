@@ -100,7 +100,7 @@ def test_scripts_still_work_from_the_repository_root(tmp_path):
         capture_output=True, text=True, timeout=300,
     )
     assert proc.returncode == 0, proc.stderr[-400:]
-    assert "jar-gated: 25" in proc.stdout  # 12 + the R7-9b assemble gate + 2 M4 contract tests + the apkeditor merge gate + the pass-6 F-95 not-a-dex extract + the milestone dex_patch + 2 extract collision tests + 3 whole-APK read tests + 2 2026-12-26 surgery tests
+    assert "jar-gated: 28" in proc.stdout  # 12 + the R7-9b assemble gate + 2 M4 contract tests + the apkeditor merge gate + the pass-6 F-95 not-a-dex extract + the milestone dex_patch + 2 extract collision tests + 3 whole-APK read tests + 2 2026-12-26 surgery tests + 3 dexfile-cli 0.9.0 recovery tests
 
     artifact = tmp_path / "artifact.json"
     proc = subprocess.run(

@@ -1172,9 +1172,10 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "dex_info",
         "description": (
             "Read-only dex metadata: version, target API, class/method/string "
-            "counts, map items. Reads flat dex, dex 041 containers, and "
-            "magic-scans wrapped cdex/dex inside vdex or packer-shuffled "
-            "blobs. Needs dexfile-cli.jar (android-re-mcp --setup)."
+            "counts, map items, and shape (over 1 MiB per class, or no "
+            "classes, is a packer's carrier, not code). Reads flat dex, dex 041 "
+            "containers, and magic-scans wrapped cdex/dex inside vdex or "
+            "packer-shuffled blobs. Needs dexfile-cli.jar (android-re-mcp --setup)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1462,8 +1463,11 @@ TOOL_SCHEMAS: list[dict] = [
             "Find the instructions that refer to a class, a method, a field or "
             "an exact string, across every dex of an APK: caller class and "
             "method, opcode, code offset. Matches the class the instruction "
-            "names, so a call through a subclass needs the subclass; "
-            "reflection is not seen. Needs dexfile-cli 0.8.0 or newer."
+            "names, so a call through a subclass needs the subclass. "
+            "reflections=true instead lists the classes loaded by name "
+            "(Class.forName, loadClass) from a constant string in the same "
+            "method; computed names count as unresolved. Needs dexfile-cli 0.8.0 "
+            "or newer (reflections 0.9.0)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1476,6 +1480,7 @@ TOOL_SCHEMAS: list[dict] = [
                 "field": {"type": "string", "description": "Or: a field of class_name"},
                 "descriptor": {"type": "string", "description": "One overload, e.g. (I)V, or the field's type"},
                 "string": {"type": "string", "description": "Instead of class_name: the exact string"},
+                "reflections": {"type": "boolean", "description": "Instead: classes loaded by name"},
                 "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 5000},
                 "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},
@@ -1551,6 +1556,82 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "dex_repair",
+        "description": (
+            "Rewrite a flat dex's header so file_size, checksum, signature, "
+            "header_size and the endian tag match its bytes; nothing else "
+            "changes. For dumps whose header went stale. reads_back says whether "
+            "the result reads; a dex missing method code still will not. Writes "
+            "<name>.repaired.dex beside the input unless output_path is given."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dex_path": {"type": "string"},
+                "output_path": {"type": "string"},
+            },
+            "required": ["dex_path"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "dex_coverage",
+        "description": (
+            "Count which concrete methods still have code, for dumps from "
+            "packers that strip method bodies: present, missing, zeroed, "
+            "malformed, recovery_rate, and the methods without code. A body "
+            "encrypted in place counts as present."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dex_path": {"type": "string"},
+                "apk_path": {"type": "string", "description": "Or: an APK"},
+                "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 5000},
+                "api": {"type": "integer", "minimum": 1},
+                "era": {"type": "string", "enum": ["dalvik", "art"]},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "dex_recover",
+        "description": (
+            "Fill methods a stripped dex lacks with their bodies from a later "
+            "dump of the same dex, matched by class, name and descriptor. Flat "
+            "DEX035-040 only. Reports recovered and unrecovered methods; ART "
+            "refuses the result while any method still lacks code. Writes "
+            "<name>.recovered.dex beside dex_path unless output_path is given."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "dex_path": {"type": "string", "description": "The stripped dex"},
+                "restored_path": {"type": "string", "description": "A later dump with the bodies"},
+                "output_path": {"type": "string"},
+                "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 5000},
+                "api": {"type": "integer", "minimum": 1},
+            },
+            "required": ["dex_path", "restored_path"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "dex_validate",
         "description": (
             "Dex-level diagnostics — the analog of smali_diagnostics, from "
@@ -1561,7 +1642,9 @@ TOOL_SCHEMAS: list[dict] = [
             "member-reference resolution errors (NO_SUCH_METHOD/FIELD, "
             "ILLEGAL_ACCESS, INCOMPATIBLE_CLASS_CHANGE) and per-method "
             "analysis failures. max_issues caps the shown list; issues_total "
-            "and truncated keep the count honest."
+            "and truncated keep the count honest. header says whether size, "
+            "checksum and signature match the bytes and map whether the section "
+            "map passes Android's checks; a bad map makes ok false."
         ),
         "inputSchema": {
             "type": "object",
@@ -5158,6 +5241,9 @@ def create_server() -> Server:
         "jni_bindings": jni.jni_bindings,
         "dex_read_pseudocode": dex.dex_read_pseudocode,
         "dex_validate": dex.dex_validate,
+        "dex_repair": dex.dex_repair,
+        "dex_coverage": dex.dex_coverage,
+        "dex_recover": dex.dex_recover,
         "dex_disassemble": dex.dex_disassemble,
         "dex_xrefs": dex.dex_xrefs,
         "dex_strings": dex.dex_strings,

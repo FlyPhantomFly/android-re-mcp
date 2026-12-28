@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (158). `install_tool` is
+Every tool in `TOOL_SCHEMAS` at the time of writing (161). `install_tool` is
 hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
 `device-extra` tools are hidden until the group is on: run the matrix with
 `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
@@ -133,9 +133,12 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `dex_patch` | `{"dex_path":...,"ops":[{"op":"rename",...}],"output_path":...}` | `ok`; in-place writes a `.bak` |
 | `dex_patch` (APK) | `{"apk_path":...,"ops":[{"op":"return-constant","class":...,"method":...,"value":true}],"output_dir":...}` | `ok`; `changed` lists the dexes to `dex_swap`; try `dry_run` first |
 | `dex_disassemble` | `{"apk_path":...,"class_name":"com.example.notes.Notes"}` | `ok`; paged smali |
-| `dex_xrefs` | `{"apk_path":...,"class_name":"java.lang.Object","method":"<init>"}` | `ok`; caller, opcode, offset |
+| `dex_xrefs` | `{"apk_path":...,"class_name":"java.lang.Object","method":"<init>"}`; `{"apk_path":...,"reflections":true}` | `ok`; caller, opcode, offset; reflection `targets` and `calls` |
 | `dex_strings` | `{"apk_path":...,"pattern":"http","usage":true}` | `ok` |
-| `dex_validate` | `{"dex_path":...}` or `{"apk_path":...}` | `ok`; unknown refs/truncation reported |
+| `dex_validate` | `{"dex_path":...}` or `{"apk_path":...}` | `ok`; unknown refs/truncation reported; `header` and `map` objects |
+| `dex_repair` | `{"dex_path":...}` (a copy with a wrong checksum) | `ok`; `changed` names checksum, `reads_back` true |
+| `dex_coverage` | `{"dex_path":...}` or `{"apk_path":...}` | `ok`; present/missing counts, `without_code` rows |
+| `dex_recover` | `{"dex_path":stripped,"restored_path":full}` | `ok`; `recovered_methods`, coverage 1.0 when all filled |
 | `dex_merge` | `{"dex_paths":[...],"output_path":...}` | `ok`; duplicate classes refused |
 | `dex_swap` | `{"apk_path":...,"dex_path":...,"output_apk":...}` | `ok`; pure Python, no jar |
 | `dex_read_class_outline` | `{"dex_path":...,"class_name":"com.example.notes.JniBridge"}` | `ok` |

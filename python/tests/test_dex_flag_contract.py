@@ -57,6 +57,8 @@ WRAPPER_FLAGS = {
     # 0.8.0 and newer; an older jar is refused before it runs
     "calls", "class-filter", "descriptor", "dry-run", "field", "flag", "method", "method-filter",
     "regex", "string", "usage",
+    # 0.9.0 and newer
+    "reflections",
 }
 
 
@@ -137,6 +139,11 @@ def test_every_tool_path_accepts_its_optional_flags(real_tools, tmp_path):
         ("dex_xrefs", {"dex_path": str(a), "class_name": "com.t.A", "field": "f"}),
         ("dex_xrefs", {"dex_path": str(a), "string": "hi"}),
         ("dex_strings", {"dex_path": str(a), "pattern": "h", "usage": True, "limit": 5}),
+        ("dex_xrefs", {"dex_path": str(a), "reflections": True, "limit": 5, "api": 21, "era": "art"}),
+        ("dex_coverage", {"dex_path": str(a), "limit": 5, "api": 21, "era": "art"}),
+        ("dex_repair", {"dex_path": str(a), "output_path": str(tmp_path / "r.dex")}),
+        ("dex_recover", {"dex_path": str(a), "restored_path": str(b), "limit": 5, "api": 21,
+                         "output_path": str(tmp_path / "rc.dex")}),
         # allow_cdex is exercised at its own legal api range (28..35); the
         # flag itself must be accepted, which is what this contract checks
         ("dex_merge", {"dex_paths": [str(a), str(b)], "api": 28, "era": "art",

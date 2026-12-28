@@ -24,7 +24,7 @@ PATH_KEYS = {
     "apk_path", "bundle_path", "cache_dir", "capture_path", "decoded_dir", "dex_path", "from_file",
     "gadget_path", "in_path", "input_path", "local", "mapping_path", "new_path", "old_path",
     "output_apk", "output_dir", "output_path", "path",
-    "record_file", "rules_dir", "sbom_path", "smali_dir", "so_path", "zip_path",
+    "record_file", "restored_path", "rules_dir", "sbom_path", "smali_dir", "so_path", "zip_path",
 }
 # Array-valued path arguments: every element is a host path (dex_merge's
 # dex_paths). The handler also checks per element; this is the server-side
@@ -58,6 +58,8 @@ TOOL_WRITE_KEYS: dict[str, frozenset[str]] = {
     "dex_convert": frozenset({"output_path"}),
     "dex_assemble": frozenset({"output_path"}),
     "dex_merge": frozenset({"output_path"}),
+    "dex_repair": frozenset({"output_path"}),
+    "dex_recover": frozenset({"output_path"}),
     "mitm_export_har": frozenset({"output_path"}),
     "scrcpy_screenshot": frozenset({"output_path"}),
     "findings_report": frozenset({"output_path"}),
@@ -79,6 +81,8 @@ OUTPUT_SUFFIXES = {
     "dex_patch": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
     "dex_assemble": {"output_path": {".dex", ".jar"}},
     "dex_merge": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
+    "dex_repair": {"output_path": {".dex"}},
+    "dex_recover": {"output_path": {".dex"}},
     "dex_swap": {"output_apk": {".apk"}},
     "apk_merge_splits": {"output_apk": {".apk"}},
     "findings_report": {"output_path": {".json", ".sarif", ".md"}},

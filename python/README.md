@@ -8,7 +8,7 @@ pip install "android-re-mcp[all]"
 android-re-mcp --setup
 ```
 It needs Python 3.11 or newer. The base install is just the MCP server. The `[all]` extra adds Frida, androguard, apkid, apkleaks, mitmproxy, quark-engine, capstone, keystone and Pillow, and you can pick parts instead: `frida`, `static`, `network`, `analysis`, `native`, `ui` (Pillow, for the `device-extra` screenshot tools). If Frida is already pinned in your environment, install without extras and the server will not touch it.
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper v108.0, dexfile-cli 0.8.4 and APKEditor 1.4.9 into `~/tools`; on Windows it also downloads scrcpy 5.1. adb comes from your package manager (`sudo apt install adb`), and on Linux and macOS so do scrcpy and radare2.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper v108.0, dexfile-cli 0.10.0 and APKEditor 1.4.9 into `~/tools`; on Windows it also downloads scrcpy 5.1. adb comes from your package manager (`sudo apt install adb`), and on Linux and macOS so do scrcpy and radare2.
 
 ## Connect it
 Claude Code:
@@ -42,7 +42,7 @@ The server also carries short playbooks as MCP prompts, and it keeps per-app not
 HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md#network-7).
 
 ## What is in it
-The server exposes **158 tools** (118 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 9 `vuln`, 21 `device-extra` and 3 `runtime-extra` group tools until you turn those groups on, for example by asking the assistant to). The full table with every name is in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md).
+The server exposes **161 tools** (121 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 9 `vuln`, 21 `device-extra` and 3 `runtime-extra` group tools until you turn those groups on, for example by asking the assistant to). The full table with every name is in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md).
 Turn the opt-in groups on by asking the assistant (it calls `tool_groups`), or for good with `ANDROID_RE_MCP_TOOL_GROUPS` or `[tools] groups` in config.toml.
 
 The main areas:
