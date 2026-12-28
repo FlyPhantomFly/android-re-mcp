@@ -1508,7 +1508,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
             if not rows:
                 return self._runtime_error(tool, "maps_unreadable", f"could not read /proc/{pid}/maps: "
                                            f"{(maps.stderr or maps.stdout or '')[:200]}")
-        def read(start: int, size: int) -> "bytes | None":
+        def read_mem(start: int, size: int) -> "bytes | None":
             dd = f"dd if=/proc/{pid}/mem bs=4096 skip={start // 4096} count={size // 4096} 2>/dev/null"
             cmd = _adb_cmd("exec-out", f"{prefix} '{dd}'" if prefix else dd, serial=serial)
             try:
@@ -1519,14 +1519,14 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
         anonymous_elf = []
         if method == "proc":  # loaders decrypt code into anonymous memory: point at any ELF there
             for r in [r for r in rows if module_core.is_anonymous_exec(r)][:64]:
-                if (read(r["start"], 4096) or b"")[:4] == b"\x7fELF":
+                if (read_mem(r["start"], 4096) or b"")[:4] == b"\x7fELF":
                     anonymous_elf.append({"start": f"{r['start']:#x}", "end": f"{r['end']:#x}", "perms": r["perms"],
                                           "path": r["path"]})
         if address is not None:
             head_row = next((r for r in rows if r["start"] <= address < r["end"]), None)
             if head_row is None or head_row["perms"][0] != "r":
                 return self._runtime_error(tool, "module_not_found", f"no readable mapping holds {address:#x}")
-            size = module_core.elf_image_size(read(head_row["start"], 4096) or b"")
+            size = module_core.elf_image_size(read_mem(head_row["start"], 4096) or b"")
             picked, paths = module_core.select_anonymous(rows, address, size), [head_row["path"]]
             module = f"anon-{head_row['start']:x}"
         else:
@@ -1537,7 +1537,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
                      else f"{module} is mapped from {len(paths)} paths: {paths[:5]}" if paths
                      else f"no mapping of {module} in process {pid}")
             return self._runtime_error(tool, reason, error)
-        total = sum(r["end"] - r["start"] for r in picked if r["perms"][0] == "r")
+        total = sum(r["end"] - r["start"] for r in picked if r["perms"][0] == "r" or method == "proc")
         if total > min(limit, self._MODULE_DUMP_MAX):
             return self._runtime_error(tool, "too_large", f"{module} maps {total} readable bytes; raise max_mb")
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -1548,11 +1548,11 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
             if r.get("outside"):
                 row["outside"] = True
             size = r["end"] - r["start"]
-            if r["perms"][0] != "r":
+            if r["perms"][0] != "r" and method == "frida":  # /proc/<pid>/mem reads PROT_NONE pages, Frida cannot
                 unreadable.append({"start": row["start"], "reason": "not readable (" + r["perms"] + ")"})
                 regions.append(row)
                 continue
-            data = r.get("data") if method == "frida" else read(r["start"], size)
+            data = r.get("data") if method == "frida" else read_mem(r["start"], size)
             if not data or len(data) != size:
                 unreadable.append({"start": row["start"], "reason": f"read {len(data or b'')} of {size} bytes"})
             if data:
@@ -1645,8 +1645,9 @@ if (m === null) { send({type: 'none'}); } else {
                    ".reconstructed.so")
         out.write_bytes(image)
         report.update({"output_path": str(out), "module": manifest.get("module"), "base": manifest.get("base"),
-                       "note": "section headers dropped (they are not loaded); file offsets equal virtual "
-                               "addresses, so the file opens in disassemblers at the module's own offsets"})
+                       "note": "original section headers dropped (they are not loaded); section_headers lists "
+                               "the minimal table rebuilt from PT_DYNAMIC; file offsets equal virtual addresses, "
+                               "so the file opens in disassemblers at the module's own offsets"})
         try:
             import io
             from elftools.elf.dynamic import DynamicSegment

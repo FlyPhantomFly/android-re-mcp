@@ -2,8 +2,10 @@
 
 The reconstruction follows AndroidDecryptHub's ``reconstructSo`` (MIT, Copyright (c) 2026 taisuii):
 lay the image out so file offset equals virtual address, copy each PT_LOAD's file bytes from memory,
-leave the BSS tail zero, drop the section headers (they are not loaded) and rewrite the program
-headers to match. This port also takes ELF32, and reports missing bytes instead of a short read.
+leave the BSS tail zero, drop the original section headers (they are not loaded) and rewrite the
+program headers to match. This port also takes ELF32, reports missing bytes instead of a short read,
+and appends a minimal section table found through PT_DYNAMIC so readelf and nm see the dynamic
+symbols (the gap ADH's China Mobile case notes).
 """
 
 from __future__ import annotations
@@ -120,6 +122,9 @@ def describe_region(row: dict, module_path: str) -> str:
         return "anonymous writable memory: the image's data and .bss" if "w" in perms else "anonymous read-only data"
     if row.get("outside"):
         return "another mapping of the library file, outside its loaded image (the code mapping its own file)"
+    if perms.startswith("---") and path and path == module_path:
+        return ("file-backed but no access (PROT_NONE): a part of the library the code hid at runtime, "
+                "such as its ELF header; /proc/<pid>/mem reads it anyway")
     if perms.startswith("---"):
         return "reserved gap (no access): alignment padding or a guard between segments"
     if path == module_path:
@@ -189,6 +194,104 @@ def _reader(regions: list[dict], directory: Path):
     return read
 
 
+_DT = {"STRTAB": 5, "SYMTAB": 6, "STRSZ": 10, "SYMENT": 11, "HASH": 4, "GNU_HASH": 0x6ffffef5}
+
+
+def _symbol_count(image: bytes, is64: bool, hash_off: int | None, gnu_off: int | None) -> int | None:
+    """dynsym entries, from DT_HASH's nchain or by walking DT_GNU_HASH to its last chain."""
+    if hash_off is not None and hash_off + 8 <= len(image):
+        return struct.unpack_from("<I", image, hash_off + 4)[0]
+    if gnu_off is None or gnu_off + 16 > len(image):
+        return None
+    nbuckets, symoffset, bloom_size, _ = struct.unpack_from("<IIII", image, gnu_off)
+    buckets = gnu_off + 16 + bloom_size * (8 if is64 else 4)
+    chains = buckets + nbuckets * 4
+    if chains > len(image) or nbuckets > 1 << 20:
+        return None
+    last = max(struct.unpack_from(f"<{nbuckets}I", image, buckets), default=0)
+    if last < symoffset:
+        return symoffset
+    while chains + (last - symoffset) * 4 + 4 <= len(image):
+        if struct.unpack_from("<I", image, chains + (last - symoffset) * 4)[0] & 1:
+            return last + 1
+        last += 1
+    return None
+
+
+def add_section_headers(image: bytearray, is64: bool, phoff: int, phentsize: int, phnum: int,
+                        base: int) -> list[str]:
+    """Append a minimal section table (.dynsym, .dynstr, .hash/.gnu.hash, .dynamic, .shstrtab) found
+    through PT_DYNAMIC, so readelf, nm and disassemblers list the dynamic symbols. Returns the names
+    added (empty when the image has no usable PT_DYNAMIC)."""
+    ph_fmt = "<IIQQQQQQ" if is64 else "<IIIIIIII"
+    dyn = None
+    for i in range(phnum):
+        f = struct.unpack_from(ph_fmt, image, phoff + i * phentsize)
+        if f[0] == 2:  # PT_DYNAMIC
+            dyn = (f[3], f[5]) if is64 else (f[2], f[4])
+    if dyn is None or dyn[0] + dyn[1] > len(image):
+        return []
+    size = len(image)
+
+    def file_off(ptr: int) -> int:  # unrelocated vaddr, or a runtime address a packer wrote back
+        return ptr - base if base <= ptr < base + size else ptr
+
+    ent, tags = (16, "<qQ") if is64 else (8, "<iI"), {}
+    for o in range(dyn[0], dyn[0] + dyn[1] - ent[0] + 1, ent[0]):
+        tag, val = struct.unpack_from(ent[1], image, o)
+        if tag == 0:
+            break
+        tags.setdefault(tag, val)
+    if _DT["SYMTAB"] not in tags or _DT["STRTAB"] not in tags:
+        return []
+    symtab, strtab = file_off(tags[_DT["SYMTAB"]]), file_off(tags[_DT["STRTAB"]])
+    strsz = tags.get(_DT["STRSZ"], 0)
+    syment = tags.get(_DT["SYMENT"], 24 if is64 else 16)
+    hash_off = file_off(tags[_DT["HASH"]]) if _DT["HASH"] in tags else None
+    gnu_off = file_off(tags[_DT["GNU_HASH"]]) if _DT["GNU_HASH"] in tags else None
+    nsyms = _symbol_count(bytes(image), is64, hash_off, gnu_off)
+    if nsyms is None and strtab > symtab:
+        nsyms = (strtab - symtab) // syment
+    if not nsyms or symtab + nsyms * syment > size or strtab + strsz > size:
+        return []
+    info_at = 4 if is64 else 12  # st_info; sh_info of .dynsym is the first non-local symbol
+    first_global = next((i for i in range(1, nsyms) if image[symtab + i * syment + info_at] >> 4), nsyms)
+    gnu_size = 0
+    if gnu_off is not None:
+        nbuckets, symoffset, bloom_size, _ = struct.unpack_from("<IIII", image, gnu_off)
+        gnu_size = 16 + bloom_size * (8 if is64 else 4) + nbuckets * 4 + max(0, nsyms - symoffset) * 4
+    # (name, type, flags, offset, size, link, info, align, entsize); link indexes into this list
+    sections = [("", 0, 0, 0, 0, 0, 0, 0, 0),
+                (".dynsym", 11, 2, symtab, nsyms * syment, 2, first_global, 8 if is64 else 4, syment),
+                (".dynstr", 3, 2, strtab, strsz, 0, 0, 1, 0),
+                (".dynamic", 6, 3, dyn[0], dyn[1], 2, 0, 8 if is64 else 4, ent[0])]
+    if hash_off is not None:
+        sections.append((".hash", 5, 2, hash_off, (2 + 2 * nsyms) * 4, 1, 0, 4, 4))
+    if gnu_off is not None:
+        sections.append((".gnu.hash", 0x6ffffff6, 2, gnu_off, gnu_size, 1, 0, 8 if is64 else 4, 0))
+    names = b"\0" + b"".join(n.encode() + b"\0" for n, *_ in sections[1:]) + b".shstrtab\0"
+    sections.append((".shstrtab", 3, 0, size, len(names), 0, 0, 1, 0))
+    image += names
+    while len(image) % 8:
+        image += b"\0"
+    shoff, out = len(image), bytearray()
+    for name, typ, flags, off, sz, link, info, align, entsize in sections:
+        name_off = 0 if not name else names.index(name.encode() + b"\0")
+        addr = off if flags & 2 else 0
+        if is64:
+            out += struct.pack("<IIQQQQIIQQ", name_off, typ, flags, addr, off, sz, link, info, align, entsize)
+        else:
+            out += struct.pack("<IIIIIIIIII", name_off, typ, flags, addr, off, sz, link, info, align, entsize)
+    image += out
+    if is64:
+        struct.pack_into("<Q", image, 40, shoff)
+        struct.pack_into("<HHH", image, 58, 64, len(sections), len(sections) - 1)
+    else:
+        struct.pack_into("<I", image, 32, shoff)
+        struct.pack_into("<HHH", image, 46, 40, len(sections), len(sections) - 1)
+    return [n for n, *_ in sections[1:]]
+
+
 def reconstruct(manifest: dict, directory: Path) -> tuple[bytes, dict]:
     """The rebuilt ELF and a report, from a module_dump manifest and the folder holding its files."""
     regions = manifest.get("regions") or []
@@ -254,7 +357,8 @@ def reconstruct(manifest: dict, directory: Path) -> tuple[bytes, dict]:
         else:
             struct.pack_into("<I", image, off + 4, p["vaddr"])
             struct.pack_into("<I", image, off + 16, p["memsz"])
-    report = {"elf_class": "ELF64" if is64 else "ELF32", "machine": struct.unpack_from("<H", ehdr, 18)[0],
+    sections = add_section_headers(image, is64, phoff, phentsize, phnum, base)
+    report = {"elf_class": "ELF64" if is64 else "ELF32", "section_headers": sections, "machine": struct.unpack_from("<H", ehdr, 18)[0],
               "size": len(image), "sha256": hashlib.sha256(image).hexdigest(), "segments": segments,
               "gaps": gaps, "gap_bytes": sum(g["size"] for g in gaps)}
     return bytes(image), report

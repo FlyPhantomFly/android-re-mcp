@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import io
 import json
+import struct
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -116,7 +117,7 @@ def test_the_rebuild_holds_memory_bytes_at_file_offset_equal_to_vaddr(tmp_path, 
     image, report = core.reconstruct(manifest, tmp_path)
     assert report["elf_class"] == elf_class and report["gaps"] == []
     out = ELFFile(io.BytesIO(image))
-    assert out.num_sections() == 0 and out["e_shoff"] == 0
+    assert out["e_shoff"] >= len(image) - out["e_shnum"] * out["e_shentsize"]  # the rebuilt table is appended
     for p, q in zip(_loads(elf), (s.header for s in out.iter_segments() if s["p_type"] == "PT_LOAD"), strict=True):
         assert q.p_offset == q.p_vaddr == p.p_vaddr and q.p_filesz == p.p_memsz
         # the ELF header and program headers are rewritten; everything after them is memory as dumped
@@ -200,7 +201,9 @@ def test_adbd_root_reads_proc_mem_directly(device):
     out = DynamicHandler().module_dump({"package": "com.nio.nioapp", "module": "libDexHelper-x86.so"})["output"]
     assert out["base"] == "0x70ee95478000" and out["regions"] == 7
     assert f"dd if=/proc/4242/mem bs=4096 skip={0x70ee95478000 // 4096} count={0x138000 // 4096} 2>/dev/null" in device["exec"]
-    assert [u["reason"] for u in out["unreadable"]] == ["not readable (---p)"]
+    assert out["unreadable"] == []  # /proc/<pid>/mem reads the ---p gap too (verified on f982678d)
+    regions = json.loads(Path(out["manifest_path"]).read_text())["regions"]
+    assert all(r["file"] for r in regions)
     manifest = json.loads(Path(out["manifest_path"]).read_text())
     assert manifest["path"].endswith("libDexHelper-x86.so") and len(manifest["regions"]) == 7
 
@@ -340,3 +343,78 @@ def test_guard_wants_one_of_module_and_address(monkeypatch, args):
     monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "runtime-extra")
     with pytest.raises(guard.GuardError):
         guard.validate("module_dump", args)
+
+
+
+def _dynsym_names(elf: bytes) -> list[str]:
+    return [sym.name for sym in ELFFile(io.BytesIO(elf)).get_section_by_name(".dynsym").iter_symbols()]
+
+
+@pytest.mark.parametrize("lib", ["libdetect_arm64.so", "libdetect_armv7.so"])
+def test_the_rebuilt_section_table_lists_the_original_dynamic_symbols(tmp_path, lib):
+    elf = (FIX / "detect" / lib).read_bytes()
+    manifest = _map_like_the_linker(elf, 0x7000_0000_0000 if "arm64" in lib else 0xE000_0000, tmp_path, decrypt=False)
+    image, report = core.reconstruct(manifest, tmp_path)
+    assert {".dynsym", ".dynstr", ".dynamic", ".shstrtab"} <= set(report["section_headers"])
+    assert _dynsym_names(image) == _dynsym_names(elf)
+    first_global = ELFFile(io.BytesIO(image)).get_section_by_name(".dynsym")["sh_info"]
+    assert first_global == ELFFile(io.BytesIO(elf)).get_section_by_name(".dynsym")["sh_info"]
+
+
+def test_dynamic_pointers_a_packer_relocated_still_resolve(tmp_path):
+    """Some loaders write runtime addresses back into .dynamic; they are mapped back to file offsets."""
+    elf = bytearray((FIX / "detect" / "libdetect_arm64.so").read_bytes())
+    base = 0x7000_0000_0000
+    dyn = next(s for s in ELFFile(io.BytesIO(bytes(elf))).iter_segments() if s["p_type"] == "PT_DYNAMIC")
+    for o in range(dyn["p_offset"], dyn["p_offset"] + dyn["p_filesz"], 16):
+        tag, val = struct.unpack_from("<qQ", elf, o)
+        if tag in (5, 6):  # DT_STRTAB, DT_SYMTAB
+            struct.pack_into("<Q", elf, o + 8, base + val)
+    manifest = _map_like_the_linker(bytes(elf), base, tmp_path, decrypt=False)
+    image, report = core.reconstruct(manifest, tmp_path)
+    assert _dynsym_names(image) == _dynsym_names((FIX / "detect" / "libdetect_arm64.so").read_bytes())
+
+
+def test_an_image_without_pt_dynamic_gets_no_section_table(tmp_path):
+    elf = bytearray((FIX / "detect" / "libdetect_arm64.so").read_bytes())
+    e = ELFFile(io.BytesIO(bytes(elf)))
+    for i in range(e["e_phnum"]):
+        off = e["e_phoff"] + i * e["e_phentsize"]
+        if struct.unpack_from("<I", elf, off)[0] == 2:
+            struct.pack_into("<I", elf, off, 0x6474e551)  # PT_GNU_STACK in its place
+    manifest = _map_like_the_linker(bytes(elf), 0x7000_0000_0000, tmp_path, decrypt=False)
+    image, report = core.reconstruct(manifest, tmp_path)
+    out = ELFFile(io.BytesIO(image))
+    assert report["section_headers"] == [] and out["e_shnum"] == 0 and out["e_shoff"] == 0
+
+
+
+def test_dynsym_sh_info_points_past_the_local_symbols(tmp_path):
+    """NIO's libDexHelper has local entries after index 0; sh_info must name the first non-local one."""
+    elf = bytearray((FIX / "detect" / "libdetect_arm64.so").read_bytes())
+    dynsym = ELFFile(io.BytesIO(bytes(elf))).get_section_by_name(".dynsym")
+    elf[dynsym["sh_offset"] + 24 + 4] &= 0x0F  # symbol 1: STB_LOCAL
+    manifest = _map_like_the_linker(bytes(elf), 0x7000_0000_0000, tmp_path, decrypt=False)
+    image, _ = core.reconstruct(manifest, tmp_path)
+    rebuilt = ELFFile(io.BytesIO(image)).get_section_by_name(".dynsym")
+    binds = [sym["st_info"]["bind"] for sym in rebuilt.iter_symbols()]
+    assert binds[1] == "STB_LOCAL" and rebuilt["sh_info"] == next(i for i, b in enumerate(binds) if i and b != "STB_LOCAL")
+
+
+
+def test_a_file_backed_no_access_page_is_described_as_hidden():
+    """f982678d: a probe mapped libc.so's first page and made it PROT_NONE; maps printed this line, and a
+    root dd of /proc/<pid>/mem still returned the ELF magic."""
+    line = "78bbc7d000-78bbc7e000 ---p 00000000 07:88 126231                         /apex/com.android.runtime/lib64/bionic/libc.so"
+    row = core.parse_maps(line)[0]
+    assert core.describe_region(row, row["path"]).startswith("file-backed but no access (PROT_NONE)")
+    assert core.describe_region(dict(row, path=""), row["path"]).startswith("reserved gap")
+
+
+def test_method_frida_still_skips_no_access_regions(device, monkeypatch):
+    rows = [dict(r, data=b"\x90" * (r["end"] - r["start"])) for r in core.parse_maps(NIO_MAPS)]
+    handler = DynamicHandler()
+    handler._frida_session = SimpleNamespace(is_detached=False)
+    monkeypatch.setattr(handler, "_module_ranges_frida", lambda module: (rows, 4242, None))
+    out = handler.module_dump({"package": "com.nio.nioapp", "module": "libDexHelper-x86.so", "method": "frida"})["output"]
+    assert [u["reason"] for u in out["unreadable"]] == ["not readable (---p)"]
