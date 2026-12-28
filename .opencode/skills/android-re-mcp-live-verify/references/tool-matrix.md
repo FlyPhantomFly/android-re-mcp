@@ -192,7 +192,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `oracle` | `{"action":"record","class_name":"android.util.Base64","method":"encodeToString","params":"byte[],int","args":[{"$bytesHex":"68656c6c6f"},2]}` after `frida_attach` (group `runtime-extra`) | `ok`; baseline `aGVsbG8=`; replay with a patched `[0].$bytesHex` says `changed: true` |
 | `java_inspect` | `{"action":"get","class_name":"java.lang.Integer","target_field":"MAX_VALUE"}` after `frida_attach` (group `runtime-extra`) | `ok`; value 2147483647; `set` on it is refused as final |
 | `unpack_runtime` | `{"package":...,"wait_seconds":12}` (group `runtime-extra`) | `ok`; an unpacked app's dexes match its APK's `classes*.dex` by sha256, `carrier_count` 0 |
-| `module_dump` | `{"package":...,"module":"libfoo.so"}` with the app running (group `runtime-extra`, root) | `ok`; `regions` with a `description` each, `elf_machine` matching `device_abi` for a native library, nothing in `unreadable` but `---p` gaps |
+| `module_dump` | `{"package":...,"module":"libfoo.so"}` with the app running (group `runtime-extra`, root) | `ok`; `regions` with a `description` each, `elf_machine` matching `device_abi` for a native library; method `proc` reads `---p` regions too so `unreadable` is empty; `anonymous_elf` lists decrypted-code images |
 | `so_reconstruct` | `{"manifest_path":...}` from `module_dump` | `ok`; `gaps` empty, `dynamic_symbols` equal to the on-disk library's count |
 | `ssl_kill_switch` | `{"package":...}` | `ok` with the TrustManager message on a Java process (the server supplies the bridge); `error` `no_hook_installed` when nothing hooked |
 | `objection_run` | `{"package":...,"command":"env"}` with the stealth endpoint set | `ok`; a jailed-device failure carries the endpoint remedy |
