@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.23.0] - 2026-12-27
 
 ### Added
 - `dex_repair` rewrites the header of a flat `dex_path` (file size, checksum, signature, header size, endian tag) to match its bytes and says whether the result reads; `dex_coverage` counts which concrete methods in `dex_path` or every dex of `apk_path` still have code (present, missing, zeroed, malformed, recovery rate; `limit`, `api`, `era`); `dex_recover` fills the methods a stripped `dex_path` lacks from `restored_path`, a later dump of the same dex, matched by class, name and descriptor (`limit`, `api`). All three need dexfile-cli 0.9.0; the two that write go next to the input unless `output_path` is given, never over an input.
@@ -8,6 +8,10 @@
 
 ### Changed
 - Pins dexfile-cli 0.10.0 (sha256 `42dc657e…`, the published asset, reproduced by a clean JDK 17 rebuild of the tag). `dex_info` answers carry `shape` (a dex with no classes or over 1 MiB per class is a packer's carrier); `dex_validate` answers carry `header` (size, checksum and signature against the bytes, informational) and `map` (the section map against Android 16's checks): a dex whose map Android would refuse is now `ok: false`.
+
+### Verification
+- 2026-12-27: suite 2982 passed + 5 skipped on Python 3.13 with every extra and the pinned dexfile-cli 0.10.0 jar; CI-style runs 2923 passed + 64 skipped (Python 3.11, `.[dev]` only) and 2954 passed + 33 skipped (jar, all 28 required jar-gated nodes); each new rule turns a test red when reverted; ruff, schema (161, 0 drift), docs-sync three modes and the release check clean.
+- `dex_validate` on 12 apps from a local corpus with the 0.10.0 jar: every section map passed; the one `ok: false` was the same under 0.8.4.
 
 ## [1.22.0] - 2026-12-27
 
