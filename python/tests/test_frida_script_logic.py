@@ -826,6 +826,30 @@ def test_jni_watch_folds_slots_that_share_an_address():
     assert out == [["0xa", ["GetBooleanField", "GetByteField"]]]
 
 
+def test_jni_watch_finds_a_library_loaded_since_the_last_module_refresh():
+    # firefly 2.9.0 on f982678d: liblgchamber.so loaded under 500 ms after a refresh, and its calls came out
+    # as code in no module (reports/adh4b-jni-watch-2026-12-27/ff_app_*.json)
+    out = _native("jni_watch.js", r"""
+        const known = [], loaded = [];
+        const inside = (a, m) => a >= m.base && a < m.base + m.size;
+        ctx.modules = {find: (a) => known.find((m) => inside(a, m)) || null,
+                       update: () => { refreshes++; known.splice(0, known.length, ...loaded); }};
+        let refreshes = 0;
+        const ranges = [{base: 0x50000000, size: 0x1000, file: {path: "/data/app/x/lib/arm64/liblgchamber.so"}},
+                        {base: 0x60000000, size: 0x1000}];
+        ctx.Process = {findRangeByAddress: (a) => ranges.find((r) => inside(a, r)) || null};
+        ctx.lastUpdate = Date.now();
+        loaded.push({name: "liblgchamber.so", base: 0x50000000, size: 0x1000});
+        const lib = ctx.moduleAt(0x50000100);
+        const anon = [ctx.moduleAt(0x60000100), ctx.moduleAt(0x60000200)];
+        ctx.lastUpdate = Date.now();
+        known.length = 0;                          // the library again, gone from the map: no second forced refresh
+        const again = ctx.moduleAt(0x50000200);
+        return {lib: lib && lib.name, anon, again, refreshes};
+    """)
+    assert out == {"lib": "liblgchamber.so", "anon": [None, None], "again": None, "refreshes": 1}
+
+
 # A fake process for install(): a JNIEnv whose table points at JS functions, two classes whose fields
 # share the ID 0x62 (as instance field IDs do on Android 16), an app library, the framework's libhwui,
 # the boot image under /data/misc, and code in no module.

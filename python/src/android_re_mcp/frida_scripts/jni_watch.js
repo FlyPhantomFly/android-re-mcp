@@ -225,6 +225,7 @@ var toName = [];                   // [{meta, ref, fid, isStatic}] fields to nam
 var events = [];                   // [{event, ref}] field_id and register events waiting for a class name
 var modules = null;
 var lastUpdate = 0;
+var forcedRanges = Object.create(null);
 var fnCache = Object.create(null);
 var mids = Object.create(null);    // keyed by method name: "toString" must not find Object.prototype's
 var flushTimer = null;
@@ -256,12 +257,23 @@ function kernelGetpid() {
     return function () { return Number(syscall(nr)); };
 }
 
+// The module map is refreshed on a miss at most every 500 ms, except for a miss in a file-backed range:
+// a library loaded since the last refresh (during startup that is most of them) would otherwise count as
+// code in no module until the next one. Each such range forces one refresh at most.
 function moduleAt(address) {
     var m = modules.find(address);
-    if (m === null) {
-        var now = Date.now();
-        if (now - lastUpdate > 500) { lastUpdate = now; modules.update(); m = modules.find(address); }
+    if (m !== null) return m;
+    var now = Date.now();
+    var refresh = now - lastUpdate > 500;
+    if (!refresh) {
+        var range = null;
+        try { range = Process.findRangeByAddress(address); } catch (e) {}
+        if (range !== null && range.file && !(String(range.base) in forcedRanges)) {
+            forcedRanges[String(range.base)] = true;
+            refresh = true;
+        }
     }
+    if (refresh) { lastUpdate = now; modules.update(); m = modules.find(address); }
     return m;
 }
 
