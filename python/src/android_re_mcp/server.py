@@ -512,6 +512,54 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "module_dump",
+        "description": (
+            "Dump every mapping of one native library loaded in a running app, with a manifest "
+            "(addresses, permissions, file offsets), for so_reconstruct. method proc reads "
+            "/proc/<pid>/mem as root without Frida, which apps that kill themselves under Frida "
+            "do not see; method frida reads it through the attached session."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "module": {"type": "string", "description": "Library file name, e.g. libfoo.so"},
+                "method": {"type": "string", "enum": ["proc", "frida"], "default": "proc"},
+                "max_mb": {"type": "integer", "minimum": 1, "maximum": 512, "default": 256},
+                "serial": {"type": "string"},
+            },
+            "required": ["package", "module"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "so_reconstruct",
+        "description": (
+            "Rebuild a loadable ELF from a module_dump manifest: each segment's bytes as they are in "
+            "memory, so a library decrypted at runtime can be disassembled. File offsets equal virtual "
+            "addresses and section headers are dropped; gaps lists bytes the dump lacked."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "manifest_path": {"type": "string"},
+                "output_path": {"type": "string"},
+            },
+            "required": ["manifest_path"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "unpack_runtime",
         "description": (
             "Dump the dex files a packed app decrypts at runtime, in one call: spawns package with the "
@@ -5109,6 +5157,8 @@ def create_server() -> Server:
         "oracle": dynamic.oracle,
         "java_inspect": dynamic.java_inspect,
         "unpack_runtime": dynamic.unpack_runtime,
+        "module_dump": dynamic.module_dump,
+        "so_reconstruct": dynamic.so_reconstruct,
         "frida_read_output": dynamic.frida_read_output,
         "frida_detach": dynamic.frida_detach,
         "frida_status": dynamic.frida_status,

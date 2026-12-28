@@ -1,0 +1,8 @@
+70ef0252c000-70ef0252d000 r--p 00008000 fe:05 2018                       /system/lib64/libOpenMAXAL.so
+70ef02567000-70ef0256a000 r--p 00000000 fe:05 2260                       /system/lib64/libjnigraphics.so
+70ef0256a000-70ef0256b000 ---p 00000000 00:00 0                          [page size compat]
+70ef0256b000-70ef0256d000 r-xp 00004000 fe:05 2260                       /system/lib64/libjnigraphics.so
+70ef0256d000-70ef0256f000 ---p 00000000 00:00 0                          [page size compat]
+70ef0256f000-70ef02570000 r--p 00008000 fe:05 2260                       /system/lib64/libjnigraphics.so
+70ef02584000-70ef02596000 r--p 00000000 fe:05 2134                       /system/lib64/libcamera2ndk.so
+70ef02596000-70ef02598000 ---p 00000000 00:00 0                          [page size compat]

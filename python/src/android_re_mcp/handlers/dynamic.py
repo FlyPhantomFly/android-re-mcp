@@ -42,6 +42,7 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 from android_re_mcp.handlers import oracle as oracle_core
+from android_re_mcp.handlers import module_dump as module_core
 from android_re_mcp.handlers import runtime_dex
 from android_re_mcp.paths import data_dir, tools_dir
 
@@ -1444,6 +1445,196 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
     # =========================================================================
     # unpack_runtime (opt-in group runtime-extra)
     # =========================================================================
+
+    # ── module_dump / so_reconstruct ──────────────────────────────────────
+
+    _MODULE_DUMP_MAX = 512 * 1024 * 1024
+
+    @staticmethod
+    def _root_prefix(serial: Optional[str]) -> "tuple[str, None] | tuple[None, dict]":
+        """How to run a command as root: '' when adbd is root (an emulator after adb root),
+        'su -c' with Magisk/KernelSU, else the error."""
+        from android_re_mcp.handlers.device import _adb, _adb_device_failure
+
+        plain = _adb("shell", "id", serial=serial, timeout=15)
+        failure = _adb_device_failure("module_dump", plain, serial)
+        if failure:
+            return None, failure
+        if "uid=0" in (plain.stdout or ""):
+            return "", None
+        su = _adb("shell", "su -c id", serial=serial, timeout=15)
+        if "uid=0" in (su.stdout or ""):
+            return "su -c", None
+        return None, DynamicHandler._runtime_error(
+            "module_dump", "no_root", "reading /proc/<pid>/mem needs root (adbd root or su -c); "
+            "with a Frida session attached, method frida reads the module instead")
+
+    def module_dump(self, args: dict) -> dict:
+        """Dump every mapping of one loaded module with a manifest, for so_reconstruct (ADH-13)."""
+        from android_re_mcp.handlers.device import _adb, _adb_cmd
+
+        tool = "module_dump"
+        package, module = args.get("package", ""), args.get("module", "")
+        method = args.get("method") or "proc"
+        serial = args.get("serial")
+        limit = int(args.get("max_mb") or 256) * 1024 * 1024
+        out_dir = data_dir() / "moduledump" / package / time.strftime("%Y%m%d-%H%M%S")
+        regions: list[dict] = []
+        unreadable: list[dict] = []
+        if method == "frida":
+            if self._frida_session is None or self._frida_session.is_detached:
+                return self._runtime_error(tool, "no_session", "method frida needs an attached session (frida_attach)")
+            rows, pid, failure = self._module_ranges_frida(module)
+            if failure:
+                return failure
+        else:
+            prefix, failure = self._root_prefix(serial)
+            if failure:
+                return failure
+            pids = (_adb("shell", f"pidof {package}", serial=serial, timeout=15).stdout or "").split()
+            if not pids:
+                return self._runtime_error(tool, "not_running", f"{package} is not running; start it first")
+            pid = int(pids[0])
+            maps_cmd = f"cat /proc/{pid}/maps"
+            maps = _adb("shell", f"{prefix} '{maps_cmd}'" if prefix else maps_cmd, serial=serial, timeout=30)
+            rows = module_core.parse_maps(maps.stdout or "")
+            if not rows:
+                return self._runtime_error(tool, "maps_unreadable", f"could not read /proc/{pid}/maps: "
+                                           f"{(maps.stderr or maps.stdout or '')[:200]}")
+        picked, paths = module_core.select_module(rows, module)
+        if not picked:
+            reason = "ambiguous_module" if paths else "module_not_found"
+            error = (f"{module} is mapped from {len(paths)} paths: {paths[:5]}" if paths
+                     else f"no mapping of {module} in process {pid}")
+            return self._runtime_error(tool, reason, error)
+        total = sum(r["end"] - r["start"] for r in picked if r["perms"][0] == "r")
+        if total > min(limit, self._MODULE_DUMP_MAX):
+            return self._runtime_error(tool, "too_large", f"{module} maps {total} readable bytes; raise max_mb")
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for r in picked:
+            row = {"start": f"{r['start']:#x}", "end": f"{r['end']:#x}", "perms": r["perms"],
+                   "file_offset": f"{r['file_offset']:#x}", "path": r["path"],
+                   "description": module_core.describe_region(r, paths[0]), "file": None}
+            size = r["end"] - r["start"]
+            if r["perms"][0] != "r":
+                unreadable.append({"start": row["start"], "reason": "not readable (" + r["perms"] + ")"})
+                regions.append(row)
+                continue
+            if method == "frida":
+                data = r.get("data")
+            else:
+                dd = (f"dd if=/proc/{pid}/mem bs=4096 skip={r['start'] // 4096} "
+                      f"count={size // 4096} 2>/dev/null")
+                cmd = _adb_cmd("exec-out", f"{prefix} '{dd}'" if prefix else dd, serial=serial)
+                try:
+                    data = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL).stdout
+                except subprocess.TimeoutExpired:
+                    data = None
+            if not data or len(data) != size:
+                unreadable.append({"start": row["start"], "reason": f"read {len(data or b'')} of {size} bytes"})
+            if data:
+                row["file"] = f"{r['start']:x}.bin"
+                (out_dir / row["file"]).write_bytes(data)
+                row["sha256"] = hashlib.sha256(data).hexdigest()
+                row["size"] = len(data)
+            regions.append(row)
+        base = next((r for r in picked if r["path"] == paths[0] and r["file_offset"] == 0), picked[0])["start"]
+        head = next((r for r in regions if r["start"] == f"{base:#x}" and r["file"]), None)
+        device_abi = (_adb("shell", "getprop ro.product.cpu.abi", serial=serial, timeout=15).stdout or "").strip()
+        arch = module_core.arch_of((out_dir / head["file"]).read_bytes()[:64] if head else b"", paths[0], device_abi)
+        manifest = {"package": package, "pid": pid, "module": module, "path": paths[0], "method": method,
+                    "base": f"{base:#x}", **arch, "created": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "regions": regions}
+        manifest_path = out_dir / "manifest.json"
+        manifest_path.write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+        output = {"package": package, "pid": pid, "module": module, "path": paths[0], "method": method,
+                  "base": manifest["base"], **arch,
+                  "region_map": [{k: r[k] for k in ("start", "end", "perms", "description")} for r in regions],
+                  "output_dir": str(out_dir), "manifest_path": str(manifest_path),
+                  "regions": len(regions), "bytes": sum(r.get("size", 0) for r in regions),
+                  "unreadable": unreadable,
+                  "next_step": f"so_reconstruct manifest_path={manifest_path}"}
+        return {"status": "ok", "tool": tool, "output": output}
+
+    def _module_ranges_frida(self, module: str) -> "tuple[list[dict], int | None, dict | None]":
+        """The module's ranges with their bytes, read in the attached process."""
+        js = """
+var m = Process.findModuleByName(%s);
+if (m === null) { send({type: 'none'}); } else {
+  var end = m.base.add(m.size);
+  Process.enumerateRanges({protection: '---', coalesce: false}).forEach(function (r) {
+    if (r.base.compare(m.base) < 0 || r.base.compare(end) >= 0) return;
+    var info = {type: 'range', start: r.base.toString(), size: r.size, perms: r.protection,
+                path: r.file ? r.file.path : '', offset: r.file ? r.file.offset : 0};
+    var data = null;
+    if (r.protection[0] === 'r') { try { data = r.base.readByteArray(r.size); } catch (e) { info.error = '' + e; } }
+    send(info, data);
+  });
+  send({type: 'done', pid: Process.id});
+}
+""" % json.dumps(module)
+        rows: list[dict] = []
+        state: dict = {}
+        done = threading.Event()
+
+        def on_message(message: dict, data: Any) -> None:
+            payload = message.get("payload") if message.get("type") == "send" else None
+            if not isinstance(payload, dict):
+                if message.get("type") == "error":
+                    state["error"] = str(message.get("description"))
+                    done.set()
+                return
+            if payload.get("type") == "range":
+                start = int(payload["start"], 16)
+                rows.append({"start": start, "end": start + int(payload["size"]),
+                             "perms": (payload["perms"] + "p")[:4], "file_offset": int(payload.get("offset") or 0),
+                             "path": payload.get("path") or "", "data": bytes(data) if data else None})
+            elif payload.get("type") in ("done", "none"):
+                state.update(payload)
+                done.set()
+        try:
+            script = attach_log_handler(self._frida_session.create_script(js))
+            script.on("message", on_message)
+            script.load()
+            done.wait(timeout=120)
+            script.unload()
+        except Exception as exc:  # noqa: BLE001
+            return [], None, self._runtime_error("module_dump", "agent_failed", str(exc))
+        if state.get("error"):
+            return [], None, self._runtime_error("module_dump", "agent_failed", state["error"])
+        if state.get("type") == "none":
+            return [], None, self._runtime_error("module_dump", "module_not_found", f"{module} is not loaded")
+        return rows, state.get("pid"), None
+
+    @staticmethod
+    def so_reconstruct(args: dict) -> dict:
+        """Rebuild a loadable ELF from a module_dump manifest (after AndroidDecryptHub's reconstructSo)."""
+        tool = "so_reconstruct"
+        try:
+            manifest, folder = module_core.load_manifest(args.get("manifest_path", ""))
+            image, report = module_core.reconstruct(manifest, folder)
+        except (OSError, ValueError, KeyError) as exc:
+            return {"status": "error", "tool": tool, "reason": "bad_dump", "error": str(exc)}
+        out = Path(args.get("output_path") or folder / f"{Path(str(manifest.get('module') or 'module')).stem}"
+                   ".reconstructed.so")
+        out.write_bytes(image)
+        report.update({"output_path": str(out), "module": manifest.get("module"), "base": manifest.get("base"),
+                       "note": "section headers dropped (they are not loaded); file offsets equal virtual "
+                               "addresses, so the file opens in disassemblers at the module's own offsets"})
+        try:
+            import io
+            from elftools.elf.dynamic import DynamicSegment
+            from elftools.elf.elffile import ELFFile
+
+            elf = ELFFile(io.BytesIO(image))
+            dyn = next((seg for seg in elf.iter_segments() if isinstance(seg, DynamicSegment)), None)
+            report["dynamic_symbols"] = sum(1 for _ in dyn.iter_symbols()) if dyn is not None else 0
+        except Exception as exc:  # noqa: BLE001 — a damaged image still gets written and reported
+            report["dynamic_symbols_error"] = str(exc)[:200]
+        if report["gap_bytes"]:
+            report["warning"] = (f"{report['gap_bytes']} bytes of segment data were not in the dump and are "
+                                 "zero in the output")
+        return {"status": "ok", "tool": tool, "output": report}
 
     def unpack_runtime(self, args: dict) -> dict:
         """Spawn the app with dex_dump sending every dex ART opens, then dedupe the dumps by sha256,

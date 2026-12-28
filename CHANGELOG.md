@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- `module_dump` (group `runtime-extra`) dumps every mapping of one native library (`module`, with `package`, `max_mb`, `serial`) in a running app with a manifest that describes each region; its default `method` `proc` reads `/proc/<pid>/mem` as root without Frida, for apps that kill themselves under Frida, and `frida` reads through the attached session. Each dump records the ELF machine, the APK lib folder and the device ABI, and notes when they disagree.
+- `so_reconstruct` (group `runtime-extra`) rebuilds a loadable ELF from the `module_dump` manifest at `manifest_path` (to `output_path`, else beside it) after AndroidDecryptHub's `reconstructSo` (ELF32 too): segment bytes as they were in memory at file offset equal to virtual address, section headers dropped, `gaps` for bytes the dump lacked.
+
 ## [1.23.0] - 2026-12-27
 
 ### Added

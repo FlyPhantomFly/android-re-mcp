@@ -22,7 +22,7 @@ from android_re_mcp.keycodes import KEYCODE_NAMES
 # Host-side file arguments, by tool argument name.
 PATH_KEYS = {
     "apk_path", "bundle_path", "cache_dir", "capture_path", "decoded_dir", "dex_path", "from_file",
-    "gadget_path", "in_path", "input_path", "local", "mapping_path", "new_path", "old_path",
+    "gadget_path", "in_path", "input_path", "local", "manifest_path", "mapping_path", "new_path", "old_path",
     "output_apk", "output_dir", "output_path", "path",
     "record_file", "restored_path", "rules_dir", "sbom_path", "smali_dir", "so_path", "zip_path",
 }
@@ -60,6 +60,7 @@ TOOL_WRITE_KEYS: dict[str, frozenset[str]] = {
     "dex_merge": frozenset({"output_path"}),
     "dex_repair": frozenset({"output_path"}),
     "dex_recover": frozenset({"output_path"}),
+    "so_reconstruct": frozenset({"output_path"}),
     "mitm_export_har": frozenset({"output_path"}),
     "scrcpy_screenshot": frozenset({"output_path"}),
     "findings_report": frozenset({"output_path"}),
@@ -83,6 +84,7 @@ OUTPUT_SUFFIXES = {
     "dex_merge": {"output_path": {".dex", ".cdex", ".vdex", ".container", ".jar"}},
     "dex_repair": {"output_path": {".dex"}},
     "dex_recover": {"output_path": {".dex"}},
+    "so_reconstruct": {"output_path": {".so"}},
     "dex_swap": {"output_apk": {".apk"}},
     "apk_merge_splits": {"output_apk": {".apk"}},
     "findings_report": {"output_path": {".json", ".sarif", ".md"}},
@@ -93,6 +95,7 @@ OUTPUT_SUFFIXES = {
 # Android symbol names have no versioned '@@' forms (bionic does not symbol-version).
 SYMBOL_PATTERN = r"(0x[0-9a-fA-F]{1,16}|[A-Za-z0-9_.]{1,196}(?:@plt)?)"
 _SYMBOL = re.compile(SYMBOL_PATTERN)
+_MODULE_FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}")
 _CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
 # WP5.1: mDNS serials carry internal single spaces
@@ -217,7 +220,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
              "findings_update", "findings_report", "runtime_monitor", "supply_chain_audit",
              "content_query"),
     # Frida runtime extras: call and diff the app's own Java methods, inspect and set Java state.
-    "runtime-extra": ("oracle", "java_inspect", "unpack_runtime"),
+    "runtime-extra": ("oracle", "java_inspect", "unpack_runtime", "module_dump", "so_reconstruct"),
 }
 
 _WARNED_GROUPS: set[str] = set()
@@ -238,7 +241,8 @@ GROUP_DESCRIPTIONS = {
              "audit, content provider queries"),
     "runtime-extra": ("call the attached app's own Java methods and diff their output by input field "
                       "(oracle), inspect and set Java state (java_inspect), dump the dex a packed app "
-                      "decrypts at runtime and flag carriers (unpack_runtime)"),
+                      "decrypts at runtime and flag carriers (unpack_runtime), dump a loaded "
+                      "library and rebuild it as an ELF (module_dump, so_reconstruct)"),
     "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
                      "collapsed dumps, annotated and element screenshots, node actions, ui_find, "
                      "separate transport tools, scrcpy mirroring, the hluda Frida spawn (brings ui along)"),
@@ -628,6 +632,12 @@ def validate(tool: str, args: Any) -> dict:
             raise GuardError("'sources' must be a non-empty list of logcat, dropbox, tombstones")
     if tool in ("oracle", "java_inspect"):
         _runtime_call_args(tool, args)
+    if tool == "module_dump":
+        _match(args, "package", _PACKAGE, "an Android package name", required=True)
+        _match(args, "module", _MODULE_FILE, "a library file name", required=True)
+        _int_arg(args, "max_mb", 1, 512)
+        if args.get("method") not in (None, "proc", "frida"):
+            raise GuardError("'method' must be proc or frida")
     if tool == "unpack_runtime":
         _match(args, "package", _PACKAGE, "an Android package name", required=True)
         _int_arg(args, "wait_seconds", 3, 180)
