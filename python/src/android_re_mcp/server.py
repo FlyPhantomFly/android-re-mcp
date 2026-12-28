@@ -445,37 +445,32 @@ TOOL_SCHEMAS: list[dict] = [
     {
         "name": "oracle",
         "description": (
-            "Call one of the attached app's own Java methods and find which inputs move its output. "
-            "record calls class_name.method with args and keeps them as a template, watching the value "
-            "at extract (default 'result', the return value); replay re-calls it with patches; diff runs "
-            "one replay per variant and names the sensitive and insensitive input paths (only "
-            "single-patch variants count); stability replays the same arguments repeat times (1-8, "
-            "default 3) to show hidden state; list and drop manage templates. Calls run detached on "
-            "their own thread, so a blocking method times out (timeout_ms) without stalling the session. "
-            "Arguments are JSON: byte[] as {'$bytesHex':'..'}, Object elements typed with {'$long':n} "
-            "and friends; other class parameters take null. Templates die with the Frida session. "
-            "After AndroidDecryptHub's oracle."
+            "Find which inputs move an attached app's Java method output. record calls class_name.method "
+            "with args and keeps a template watching extract; replay re-calls it with patches; diff runs "
+            "one replay per variant and names sensitive and insensitive input paths; stability repeats it "
+            "to expose hidden state; list and drop manage templates. Calls run on their own thread and "
+            "time out without stalling the session. byte[] is {'$bytesHex':'..'}, typed Object elements "
+            "{'$long':n} and friends, other objects null. Templates end with the Frida session."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "action": {"type": "string", "enum": ["record", "replay", "diff", "stability", "list", "drop"]},
-                "class_name": {"type": "string", "description": "record: the class (any loaded loader)."},
-                "method": {"type": "string", "description": "record: the method name."},
-                "params": {"type": "string", "description": "record: the overload, e.g. 'int,byte[]' ('' = no arguments); needed when there are several."},
-                "field": {"type": "string", "description": "record: a static field of class_name holding the receiver of an instance method."},
-                "args": {"type": "array", "items": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"]},
-                         "description": "record: the arguments, one JSON value each."},
-                "extract": {"type": "string", "description": "record: path of the value to watch in the reply (default 'result'; e.g. 'result[0].b5')."},
-                "id": {"type": "integer", "description": "replay, diff, stability, drop: the template (drop without id drops all)."},
+                "class_name": {"type": "string", "description": "record: the class."},
+                "method": {"type": "string", "description": "record: the method."},
+                "params": {"type": "string", "description": "record: overload, e.g. 'int,byte[]' ('' = none)."},
+                "field": {"type": "string", "description": "record: static field holding an instance method's receiver."},
+                "args": {"type": "array", "items": {"type": ["string", "number", "boolean", "object", "array", "null"]},
+                         "description": "record: arguments as JSON."},
+                "extract": {"type": "string", "description": "record: value to watch (default 'result', e.g. 'result[0].b5')."},
+                "id": {"type": "integer", "description": "The template (drop without id drops all)."},
                 "patches": {"type": "array", "maxItems": 64, "items": {"type": "object", "properties": {
-                    "path": {"type": "string", "description": "Dot/bracket path into args: '[1][0].$bytesHex', '[2]', '[0].key'."},
-                    "value": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"], "description": "The new value (any JSON)."}}, "required": ["path"]}},
+                    "path": {"type": "string", "description": "Path into args, e.g. '[1][0].$bytesHex'."},
+                    "value": {"type": ["string", "number", "boolean", "object", "array", "null"]}}, "required": ["path"]}},
                 "variants": {"type": "array", "maxItems": 32, "items": {"type": "object", "properties": {
-                    "label": {"type": "string"}, "patches": {"type": "array", "maxItems": 64, "items": {"type": "object", "properties": {
-                    "path": {"type": "string", "description": "Dot/bracket path into args: '[1][0].$bytesHex', '[2]', '[0].key'."},
-                    "value": {"type": ["string", "number", "integer", "boolean", "object", "array", "null"], "description": "The new value (any JSON)."}}, "required": ["path"]}}}}},
-                "repeat": {"type": "integer", "description": "stability: runs, clamped to 1-8 (default 3)."},
+                    "label": {"type": "string"},
+                    "patches": {"type": "array", "maxItems": 64, "items": {"type": "object"}, "description": "Like patches; one patch per variant counts."}}}},
+                "repeat": {"type": "integer", "description": "stability: runs, 1-8 (default 3)."},
                 "timeout_ms": {"type": "integer", "minimum": 100, "maximum": 120000, "description": "Per call (default 20000)."},
             },
             "required": ["action"],
