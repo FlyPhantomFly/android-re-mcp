@@ -1,6 +1,7 @@
 """module_dump and so_reconstruct (ADH-13): maps parsing, module selection, the ELF rebuild, and
 the device side with adb faked. The maps text is what the Android 16 emulator printed for NIO 3.9.0
-(SecNeo libDexHelper-x86.so) and Settings (libjnigraphics.so); the ELFs are the detect fixtures."""
+(SecNeo libDexHelper-x86.so) and Settings (libjnigraphics.so), and what f982678d printed for NIO's arm64
+libDexHelper.so; the ELFs are the detect fixtures."""
 
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ from android_re_mcp.handlers.dynamic import DynamicHandler
 FIX = Path(__file__).parent / "fixtures"
 NIO_MAPS = (FIX / "module_dump" / "nio_maps.txt").read_text()
 SETTINGS_MAPS = (FIX / "module_dump" / "settings_maps.txt").read_text()
+PHONE_MAPS = (FIX / "module_dump" / "nio_phone_maps.txt").read_text()
+HIDDEN_HEADERS = (FIX / "module_dump" / "nio_hidden_elf_headers.bin").read_bytes()  # ELF + program headers only
 PAGE = 0x1000
 
 
@@ -46,9 +49,27 @@ def test_bss_after_the_last_file_mapping_is_taken():
     picked, _ = core.select_module(rows, "libDexHelper-x86.so")
     assert hex(picked[-1]["end"]) == "0x70ee955dc000" and len(picked) == 6
 
-def test_page_size_compat_padding_is_left_out():
-    picked, _ = core.select_module(core.parse_maps(SETTINGS_MAPS), "libjnigraphics.so")
-    assert [r["perms"] for r in picked] == ["r--p", "r-xp", "r--p"]
+def test_page_size_compat_padding_is_kept_as_a_gap():
+    picked, paths = core.select_module(core.parse_maps(SETTINGS_MAPS), "libjnigraphics.so")
+    assert [r["perms"] for r in picked] == ["r--p", "---p", "r-xp", "---p", "r--p"]
+    assert core.describe_region(picked[1], paths[0]).startswith("reserved gap")
+
+
+def test_on_the_phone_the_image_stops_at_the_first_foreign_mapping():
+    """f982678d, NIO 3.9.0, arm64 libDexHelper.so: the PT_LOADs end at 0x7637499000 + 0x1186d0; the page
+    at 0x779ae7a000 (file offset 0x18000) is SecNeo mapping its own file again, 95 GB further on."""
+    picked, paths = core.select_module(core.parse_maps(PHONE_MAPS), "libDexHelper.so")
+    inside = [r for r in picked if not r.get("outside")]
+    assert hex(inside[0]["start"]) == "0x7637465000" and hex(inside[-1]["end"]) == "0x76375b2000"
+    assert [hex(r["start"]) for r in picked if r.get("outside")] == ["0x779ae7a000"]
+    assert core.describe_region(picked[-1], paths[0]).startswith("another mapping of the library file")
+
+
+def test_a_library_loaded_twice_is_ambiguous():
+    rows = core.parse_maps(PHONE_MAPS)
+    head = next(r for r in rows if r["path"].endswith("libDexHelper.so"))
+    again = dict(head, start=0x10000, end=0x1b000)
+    assert core.select_module(rows + [again], "libDexHelper.so") == ([], [head["path"]])
 
 
 def test_a_name_mapped_from_two_paths_is_ambiguous_and_an_absent_one_is_empty():
@@ -178,7 +199,7 @@ def device(monkeypatch, tmp_path):
 def test_adbd_root_reads_proc_mem_directly(device):
     out = DynamicHandler().module_dump({"package": "com.nio.nioapp", "module": "libDexHelper-x86.so"})["output"]
     assert out["base"] == "0x70ee95478000" and out["regions"] == 7
-    assert device["exec"][0] == f"dd if=/proc/4242/mem bs=4096 skip={0x70ee95478000 // 4096} count={0x138000 // 4096} 2>/dev/null"
+    assert f"dd if=/proc/4242/mem bs=4096 skip={0x70ee95478000 // 4096} count={0x138000 // 4096} 2>/dev/null" in device["exec"]
     assert [u["reason"] for u in out["unreadable"]] == ["not readable (---p)"]
     manifest = json.loads(Path(out["manifest_path"]).read_text())
     assert manifest["path"].endswith("libDexHelper-x86.so") and len(manifest["regions"]) == 7
@@ -188,7 +209,7 @@ def test_su_wraps_each_command(device):
     device["root"] = "su"
     DynamicHandler().module_dump({"package": "com.nio.nioapp", "module": "libDexHelper-x86.so"})
     assert "su -c 'cat /proc/4242/maps'" in device["shell"]
-    assert device["exec"][0].startswith("su -c 'dd if=/proc/4242/mem")
+    assert device["exec"] and all(c.startswith("su -c 'dd if=/proc/4242/mem") for c in device["exec"])
 
 
 @pytest.mark.parametrize("change, reason", [
@@ -253,3 +274,69 @@ def test_arch_flags_an_x86_library_shipped_in_the_arm64_folder():
     assert "not native to it" in on_phone["arch_note"]
     arm64 = (FIX / "detect" / "libdetect_arm64.so").read_bytes()[:64]
     assert "arch_note" not in core.arch_of(arm64, "/data/app/x/lib/arm64/libfoo.so", "arm64-v8a")
+
+
+def test_the_hidden_image_is_sized_by_its_own_program_headers():
+    """f982678d, NIO 3.9.0: SecNeo's arm64 loader decrypts the real DexHelper into anonymous rwxp memory
+    at 0x7637331000; its PT_LOADs end at 0x10b938 + 0x28428, just below libDexHelper.so's base."""
+    assert core.elf_image_size(HIDDEN_HEADERS) == 0x133d60
+    assert core.elf_image_size(HIDDEN_HEADERS[:100]) is None and core.elf_image_size(b"\0" * 512) is None
+    picked = core.select_anonymous(core.parse_maps(PHONE_MAPS), 0x7637331000, 0x133d60)
+    assert [(hex(r["start"]), r["perms"]) for r in picked] == [
+        ("0x7637331000", "rwxp"), ("0x7637438000", "rw-p"), ("0x763744d000", "rwxp"), ("0x7637451000", "rw-p")]
+    assert core.describe_region(picked[0], "").startswith("anonymous executable memory: the image's code")
+    assert core.describe_region(picked[1], "") == "anonymous writable memory: the image's data and .bss"
+    alone = core.select_anonymous(core.parse_maps(PHONE_MAPS), 0x7637400000, None)
+    assert [hex(r["start"]) for r in alone] == ["0x7637331000"]
+    assert core.select_anonymous(core.parse_maps(PHONE_MAPS), 0x10, None) == []
+
+
+def test_anonymous_executable_mappings_are_the_scan_candidates():
+    rows = core.parse_maps(PHONE_MAPS)
+    assert [hex(r["start"]) for r in rows if core.is_anonymous_exec(r)] == [
+        "0x7637331000", "0x763744d000", "0x7795204000", "0x7796aaf000"]
+
+
+def _elf_pages(device):
+    """dd of a page at the hidden image's start answers its real headers; everything else is 0x90."""
+    def run(cmd, **kwargs):
+        device["exec"].append(cmd[-1])
+        skip, count = (int(cmd[-1].split(k)[1].split()[0]) for k in ("skip=", "count="))
+        data = bytearray(b"\x90" * count * 4096)
+        if skip == 0x7637331000 // 4096:
+            data[:len(HIDDEN_HEADERS)] = HIDDEN_HEADERS
+        return SimpleNamespace(stdout=bytes(data), returncode=0)
+    return run
+
+
+def test_a_by_name_dump_points_at_the_hidden_elf_and_address_dumps_it(device, monkeypatch):
+    device["maps"] = PHONE_MAPS
+    monkeypatch.setattr(subprocess, "run", _elf_pages(device))
+    out = DynamicHandler().module_dump({"package": "com.nio.nioapp", "module": "libDexHelper.so"})["output"]
+    assert out["anonymous_elf"] == [{"start": "0x7637331000", "end": "0x7637438000", "perms": "rwxp", "path": ""}]
+    out = DynamicHandler().module_dump({"package": "com.nio.nioapp", "address": "0x7637331000"})["output"]
+    assert out["module"] == "anon-7637331000" and out["base"] == "0x7637331000" and out["regions"] == 4
+    assert out["elf_machine"] == "arm64" and out["unreadable"] == []
+
+
+@pytest.mark.parametrize("args, reason", [
+    ({"module": "libDexHelper.so", "address": "0x7637331000"}, "bad_arguments"),
+    ({}, "bad_arguments"),
+    ({"address": "0x7637331000", "method": "frida"}, "bad_arguments"),
+    ({"address": "0x10"}, "module_not_found"),
+])
+def test_address_refusals(device, args, reason):
+    device["maps"] = PHONE_MAPS
+    result = DynamicHandler().module_dump({"package": "com.nio.nioapp", **args})
+    assert result["status"] == "error" and result["reason"] == reason
+
+
+@pytest.mark.parametrize("args", [
+    {"package": "com.nio.nioapp"},
+    {"package": "com.nio.nioapp", "module": "libx.so", "address": "0x1000"},
+    {"package": "com.nio.nioapp", "address": "7637331000"},
+])
+def test_guard_wants_one_of_module_and_address(monkeypatch, args):
+    monkeypatch.setenv("ANDROID_RE_MCP_TOOL_GROUPS", "runtime-extra")
+    with pytest.raises(guard.GuardError):
+        guard.validate("module_dump", args)

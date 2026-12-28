@@ -515,7 +515,7 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "module_dump",
         "description": (
             "Dump every mapping of one native library loaded in a running app, with a manifest "
-            "(addresses, permissions, file offsets), for so_reconstruct. method proc reads "
+            "(addresses, permissions, file offsets, what each region is), for so_reconstruct; anonymous_elf lists code a loader decrypted into anonymous memory, which address then dumps. method proc reads "
             "/proc/<pid>/mem as root without Frida, which apps that kill themselves under Frida "
             "do not see; method frida reads it through the attached session."
         ),
@@ -524,11 +524,13 @@ TOOL_SCHEMAS: list[dict] = [
             "properties": {
                 "package": {"type": "string"},
                 "module": {"type": "string", "description": "Library file name, e.g. libfoo.so"},
+                "address": {"type": "string", "description": "Instead of module: hex address in an image "
+                            "loaded without a file (see anonymous_elf); method proc"},
                 "method": {"type": "string", "enum": ["proc", "frida"], "default": "proc"},
                 "max_mb": {"type": "integer", "minimum": 1, "maximum": 512, "default": 256},
                 "serial": {"type": "string"},
             },
-            "required": ["package", "module"],
+            "required": ["package"],
         },
         "annotations": {
             "readOnlyHint": True,

@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Added
-- `module_dump` (group `runtime-extra`) dumps every mapping of one native library (`module`, with `package`, `max_mb`, `serial`) in a running app with a manifest that describes each region; its default `method` `proc` reads `/proc/<pid>/mem` as root without Frida, for apps that kill themselves under Frida, and `frida` reads through the attached session. Each dump records the ELF machine, the APK lib folder and the device ABI, and notes when they disagree.
+- `module_dump` (group `runtime-extra`) dumps every mapping of one native library (`module`, with `package`, `max_mb`, `serial`) in a running app with a manifest that describes each region; its default `method` `proc` reads `/proc/<pid>/mem` as root without Frida, for apps that kill themselves under Frida, and `frida` reads through the attached session. Each dump records the ELF machine, the APK lib folder and the device ABI, and notes when they disagree. `anonymous_elf` lists executable anonymous mappings that start with an ELF header, and `address` dumps one: on `f982678d`, NIO 3.9.0's arm64 `libDexHelper.so` is a 44 KB loader whose real code sits decrypted in anonymous memory beside it (none of its 262 code pages are in the APK), and `module_dump` by `address` plus `so_reconstruct` rebuilt it as a 1.26 MB arm64 ELF with no gaps while the app, which kills itself under Frida, kept running.
 - `so_reconstruct` (group `runtime-extra`) rebuilds a loadable ELF from the `module_dump` manifest at `manifest_path` (to `output_path`, else beside it) after AndroidDecryptHub's `reconstructSo` (ELF32 too): segment bytes as they were in memory at file offset equal to virtual address, section headers dropped, `gaps` for bytes the dump lacked.
 
 ## [1.23.0] - 2026-12-27

@@ -1,0 +1,27 @@
+7636331000-7637150000 ---p 00000000 00:00 0 
+7637150000-7637154000 rw-p 00000000 00:00 0 
+7637154000-7637331000 ---p 00000000 00:00 0 
+7637331000-7637438000 rwxp 00000000 00:00 0 
+7637438000-763744d000 rw-p 00000000 00:00 0 
+763744d000-7637451000 rwxp 00000000 00:00 0 
+7637451000-7637465000 rw-p 00000000 00:00 0 
+7637465000-7637470000 r-xp 00000000 fe:4a 477238                         /data/app/~~t3ncw-7-F43yTrqkVfp4oA==/com.nio.nioapp-MopkwcsfcnaROoIe0PPZpg==/lib/arm64/libDexHelper.so
+7637470000-7637474000 ---p 00000000 00:00 0 
+7637474000-7637475000 r--p 0000b000 fe:4a 477238                         /data/app/~~t3ncw-7-F43yTrqkVfp4oA==/com.nio.nioapp-MopkwcsfcnaROoIe0PPZpg==/lib/arm64/libDexHelper.so
+7637475000-7637476000 rw-p 0000c000 fe:4a 477238                         /data/app/~~t3ncw-7-F43yTrqkVfp4oA==/com.nio.nioapp-MopkwcsfcnaROoIe0PPZpg==/lib/arm64/libDexHelper.so
+7637476000-7637485000 ---p 00000000 00:00 0 
+7637485000-7637489000 rw-p 00010000 fe:4a 477238                         /data/app/~~t3ncw-7-F43yTrqkVfp4oA==/com.nio.nioapp-MopkwcsfcnaROoIe0PPZpg==/lib/arm64/libDexHelper.so
+7637489000-7637499000 ---p 00000000 00:00 0 
+7637499000-76375b2000 rw-p 00014000 fe:4a 477238                         /data/app/~~t3ncw-7-F43yTrqkVfp4oA==/com.nio.nioapp-MopkwcsfcnaROoIe0PPZpg==/lib/arm64/libDexHelper.so
+76375db000-76375dc000 ---p 00000000 00:00 0 
+76375dc000-76375dd000 ---p 00000000 00:00 0                              [anon:stack_and_tls:27656]
+76375dd000-76376d8000 rw-p 00000000 00:00 0                              [anon:stack_and_tls:27656]
+76376d8000-76376d9000 ---p 00000000 00:00 0 
+7795204000-7795205000 r-xp 00000000 00:00 0 
+7796aaf000-7796ab0000 r-xp 00000000 00:00 0 
+779ae5b000-779ae78000 r-xp 0000f000 fe:17 26704011                       /system/lib64/libincfs.so
+779ae78000-779ae79000 r--p 0002c000 fe:17 26704011                       /system/lib64/libincfs.so
+779ae79000-779ae7a000 rw-p 0002d000 fe:17 26704011                       /system/lib64/libincfs.so
+779ae7a000-779ae7b000 rw-p 00018000 fe:4a 477238                         /data/app/~~t3ncw-7-F43yTrqkVfp4oA==/com.nio.nioapp-MopkwcsfcnaROoIe0PPZpg==/lib/arm64/libDexHelper.so
+779ae7b000-779ae7e000 r--s 00000000 00:01 1120                           /dev/ashmem/ApplicationSharedMemory (deleted)
+779ae7e000-779ae80000 rw-p 00000000 00:00 0                              [anon:bionic_alloc_lob]

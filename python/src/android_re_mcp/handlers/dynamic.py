@@ -1474,13 +1474,20 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
         from android_re_mcp.handlers.device import _adb, _adb_cmd
 
         tool = "module_dump"
-        package, module = args.get("package", ""), args.get("module", "")
+        package, module = args.get("package", ""), args.get("module") or ""
+        address = int(args["address"], 16) if args.get("address") else None
         method = args.get("method") or "proc"
+        if (address is None) == (not module):
+            return self._runtime_error(tool, "bad_arguments", "give module (a library file name) or address "
+                                       "(an anonymous image), not both")
+        if address is not None and method != "proc":
+            return self._runtime_error(tool, "bad_arguments", "address works with method proc only")
         serial = args.get("serial")
         limit = int(args.get("max_mb") or 256) * 1024 * 1024
         out_dir = data_dir() / "moduledump" / package / time.strftime("%Y%m%d-%H%M%S")
         regions: list[dict] = []
         unreadable: list[dict] = []
+        prefix = ""
         if method == "frida":
             if self._frida_session is None or self._frida_session.is_detached:
                 return self._runtime_error(tool, "no_session", "method frida needs an attached session (frida_attach)")
@@ -1501,10 +1508,33 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
             if not rows:
                 return self._runtime_error(tool, "maps_unreadable", f"could not read /proc/{pid}/maps: "
                                            f"{(maps.stderr or maps.stdout or '')[:200]}")
-        picked, paths = module_core.select_module(rows, module)
+        def read(start: int, size: int) -> "bytes | None":
+            dd = f"dd if=/proc/{pid}/mem bs=4096 skip={start // 4096} count={size // 4096} 2>/dev/null"
+            cmd = _adb_cmd("exec-out", f"{prefix} '{dd}'" if prefix else dd, serial=serial)
+            try:
+                return subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL).stdout
+            except subprocess.TimeoutExpired:
+                return None
+
+        anonymous_elf = []
+        if method == "proc":  # loaders decrypt code into anonymous memory: point at any ELF there
+            for r in [r for r in rows if module_core.is_anonymous_exec(r)][:64]:
+                if (read(r["start"], 4096) or b"")[:4] == b"\x7fELF":
+                    anonymous_elf.append({"start": f"{r['start']:#x}", "end": f"{r['end']:#x}", "perms": r["perms"],
+                                          "path": r["path"]})
+        if address is not None:
+            head_row = next((r for r in rows if r["start"] <= address < r["end"]), None)
+            if head_row is None or head_row["perms"][0] != "r":
+                return self._runtime_error(tool, "module_not_found", f"no readable mapping holds {address:#x}")
+            size = module_core.elf_image_size(read(head_row["start"], 4096) or b"")
+            picked, paths = module_core.select_anonymous(rows, address, size), [head_row["path"]]
+            module = f"anon-{head_row['start']:x}"
+        else:
+            picked, paths = module_core.select_module(rows, module)
         if not picked:
             reason = "ambiguous_module" if paths else "module_not_found"
-            error = (f"{module} is mapped from {len(paths)} paths: {paths[:5]}" if paths
+            error = (f"{module} is loaded more than once from {paths[0]}" if len(paths) == 1
+                     else f"{module} is mapped from {len(paths)} paths: {paths[:5]}" if paths
                      else f"no mapping of {module} in process {pid}")
             return self._runtime_error(tool, reason, error)
         total = sum(r["end"] - r["start"] for r in picked if r["perms"][0] == "r")
@@ -1515,21 +1545,14 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
             row = {"start": f"{r['start']:#x}", "end": f"{r['end']:#x}", "perms": r["perms"],
                    "file_offset": f"{r['file_offset']:#x}", "path": r["path"],
                    "description": module_core.describe_region(r, paths[0]), "file": None}
+            if r.get("outside"):
+                row["outside"] = True
             size = r["end"] - r["start"]
             if r["perms"][0] != "r":
                 unreadable.append({"start": row["start"], "reason": "not readable (" + r["perms"] + ")"})
                 regions.append(row)
                 continue
-            if method == "frida":
-                data = r.get("data")
-            else:
-                dd = (f"dd if=/proc/{pid}/mem bs=4096 skip={r['start'] // 4096} "
-                      f"count={size // 4096} 2>/dev/null")
-                cmd = _adb_cmd("exec-out", f"{prefix} '{dd}'" if prefix else dd, serial=serial)
-                try:
-                    data = subprocess.run(cmd, capture_output=True, timeout=120, stdin=subprocess.DEVNULL).stdout
-                except subprocess.TimeoutExpired:
-                    data = None
+            data = r.get("data") if method == "frida" else read(r["start"], size)
             if not data or len(data) != size:
                 unreadable.append({"start": row["start"], "reason": f"read {len(data or b'')} of {size} bytes"})
             if data:
@@ -1538,7 +1561,9 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
                 row["sha256"] = hashlib.sha256(data).hexdigest()
                 row["size"] = len(data)
             regions.append(row)
-        base = next((r for r in picked if r["path"] == paths[0] and r["file_offset"] == 0), picked[0])["start"]
+        base = picked[0]["start"] if address is not None else next(
+            (r for r in picked if r["path"] == paths[0] and r["file_offset"] == 0 and not r.get("outside")),
+            picked[0])["start"]
         head = next((r for r in regions if r["start"] == f"{base:#x}" and r["file"]), None)
         device_abi = (_adb("shell", "getprop ro.product.cpu.abi", serial=serial, timeout=15).stdout or "").strip()
         arch = module_core.arch_of((out_dir / head["file"]).read_bytes()[:64] if head else b"", paths[0], device_abi)
@@ -1552,6 +1577,7 @@ send({{type: 'done', total_ranges: ranges.length, skipped_large: skipped,
                   "region_map": [{k: r[k] for k in ("start", "end", "perms", "description")} for r in regions],
                   "output_dir": str(out_dir), "manifest_path": str(manifest_path),
                   "regions": len(regions), "bytes": sum(r.get("size", 0) for r in regions),
+                  "anonymous_elf": anonymous_elf,
                   "unreadable": unreadable,
                   "next_step": f"so_reconstruct manifest_path={manifest_path}"}
         return {"status": "ok", "tool": tool, "output": output}

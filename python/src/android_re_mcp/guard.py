@@ -95,6 +95,7 @@ OUTPUT_SUFFIXES = {
 # Android symbol names have no versioned '@@' forms (bionic does not symbol-version).
 SYMBOL_PATTERN = r"(0x[0-9a-fA-F]{1,16}|[A-Za-z0-9_.]{1,196}(?:@plt)?)"
 _SYMBOL = re.compile(SYMBOL_PATTERN)
+_HEX_ADDRESS = re.compile(r"0x[0-9a-fA-F]{1,16}")
 _MODULE_FILE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.+-]{0,127}")
 _CLASS_NAME = re.compile(r"[\w$]+(?:\.[\w$]+)*")
 _PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(:[A-Za-z0-9_.]{1,64})?")
@@ -634,7 +635,10 @@ def validate(tool: str, args: Any) -> dict:
         _runtime_call_args(tool, args)
     if tool == "module_dump":
         _match(args, "package", _PACKAGE, "an Android package name", required=True)
-        _match(args, "module", _MODULE_FILE, "a library file name", required=True)
+        _match(args, "module", _MODULE_FILE, "a library file name")
+        _match(args, "address", _HEX_ADDRESS, "a hex address such as 0x7637331000")
+        if bool(args.get("module")) == bool(args.get("address")):
+            raise GuardError("give 'module' or 'address', not both")
         _int_arg(args, "max_mb", 1, 512)
         if args.get("method") not in (None, "proc", "frida"):
             raise GuardError("'method' must be proc or frida")

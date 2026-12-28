@@ -30,21 +30,80 @@ def parse_maps(text: str) -> list[dict]:
     return rows
 
 
+def _between(row: dict) -> bool:
+    """A mapping that may sit between a library's own: anonymous, .bss, or a no-access gap."""
+    return row["perms"].startswith("---") or row["path"] in ("", "[anon:.bss]")
+
+
 def select_module(rows: list[dict], module: str) -> tuple[list[dict], list[str]]:
-    """The mappings of *module* (a basename): its file-backed ones, anything between them, and
-    the .bss mappings right after. The second value lists the distinct paths that matched."""
-    named = [r for r in rows if r["path"] and PurePosixPath(r["path"]).name == module]
-    paths = sorted({r["path"] for r in named})
+    """The mappings of *module* (a basename) as loaded: from its file-offset-0 mapping forward while
+    mappings are its own, anonymous, .bss or no-access gaps, up to the first foreign one, plus a .bss
+    right after. Other mappings of the same file (a packer mapping itself again) come too, with
+    ``outside`` set. Empty when the name matches several paths or the file is loaded twice; the
+    second value lists the distinct paths that matched."""
+    rows = sorted(rows, key=lambda r: r["start"])
+    paths = sorted({r["path"] for r in rows if r["path"] and PurePosixPath(r["path"]).name == module})
     if len(paths) != 1:
         return [], paths
-    lo, hi = min(r["start"] for r in named), max(r["end"] for r in named)
-    picked = [r for r in rows if r["start"] >= lo and r["end"] <= hi
-              and (r["path"] in ("", paths[0]) or r["path"].startswith("[anon:"))]
-    for r in rows:  # .bss directly after the last file-backed mapping
-        if r["start"] == hi and r["path"] in ("[anon:.bss]", ""):
-            picked.append(r)
-            hi = r["end"]
+    own = [i for i, r in enumerate(rows) if r["path"] == paths[0]]
+    heads = [i for i in own if rows[i]["file_offset"] == 0]
+    if len(heads) > 1:
+        return [], paths
+    head = heads[0] if heads else own[0]
+    picked, pending = [rows[head]], []
+    for r in rows[head + 1:]:
+        if r["path"] == paths[0]:
+            picked += pending + [r]
+            pending = []
+        elif _between(r):
+            pending.append(r)
+        else:
+            break
+    for r in pending:  # a trailing .bss only when it follows directly
+        if r["start"] != picked[-1]["end"] or r["perms"].startswith("---"):
+            break
+        picked.append(r)
+    inside = {id(r) for r in picked}
+    picked += [dict(rows[i], outside=True) for i in own if id(rows[i]) not in inside]
     return sorted(picked, key=lambda r: r["start"]), paths
+
+
+def is_anonymous_exec(row: dict) -> bool:
+    """A private executable mapping with no file behind it: where a loader puts code it decrypted."""
+    path = row["path"]
+    return ("x" in row["perms"] and row["perms"].endswith("p")
+            and (path == "" or path.startswith("[anon:") or path.startswith("/memfd:") or path.endswith("(deleted)")))
+
+
+def elf_image_size(header: bytes) -> int | None:
+    """The span the PT_LOADs of the ELF at the start of *header* cover, when its program headers lie in
+    *header* (they sit right after the ELF header in every linker's output); None if not an ELF."""
+    if len(header) < 64 or header[:4] != b"\x7fELF" or header[4] not in (1, 2) or header[5] != 1:
+        return None
+    is64 = header[4] == 2
+    phoff = struct.unpack_from("<Q" if is64 else "<I", header, 32 if is64 else 28)[0]
+    phentsize, phnum = struct.unpack_from("<HH", header, 54 if is64 else 42)
+    if not 0 < phnum <= 128 or phentsize < (56 if is64 else 32) or phoff + phnum * phentsize > len(header):
+        return None
+    ends = []
+    for i in range(phnum):
+        o = phoff + i * phentsize
+        if struct.unpack_from("<I", header, o)[0] == 1:
+            vaddr, memsz = (struct.unpack_from("<Q", header, o + 16)[0], struct.unpack_from("<Q", header, o + 40)[0]) \
+                if is64 else (struct.unpack_from("<I", header, o + 8)[0], struct.unpack_from("<I", header, o + 20)[0])
+            ends.append(vaddr + memsz)
+    return max(ends) if ends and max(ends) <= MAX_IMAGE else None
+
+
+def select_anonymous(rows: list[dict], address: int, size: int | None) -> list[dict]:
+    """The mappings of an image loaded without a file: from the mapping that holds *address*, the
+    mappings overlapping *size* bytes from its start (that mapping alone when size is unknown)."""
+    rows = sorted(rows, key=lambda r: r["start"])
+    head = next((r for r in rows if r["start"] <= address < r["end"]), None)
+    if head is None:
+        return []
+    end = head["start"] + size if size else head["end"]
+    return [dict(r, anonymous_image=True) for r in rows if r["start"] < end and r["end"] > head["start"]]
 
 
 _MACHINES = {3: "x86", 40: "arm", 62: "x86_64", 183: "arm64"}
@@ -55,6 +114,12 @@ _ABI_DIRS = {"arm64": "arm64", "arm64-v8a": "arm64", "arm": "arm", "armeabi-v7a"
 def describe_region(row: dict, module_path: str) -> str:
     """What a mapping of the module most likely is, from its permissions and backing."""
     perms, path = row["perms"], row["path"]
+    if row.get("anonymous_image") and not perms.startswith("---"):
+        if "x" in perms:
+            return "anonymous executable memory: the image's code, loaded without a file (decrypted by a loader)"
+        return "anonymous writable memory: the image's data and .bss" if "w" in perms else "anonymous read-only data"
+    if row.get("outside"):
+        return "another mapping of the library file, outside its loaded image (the code mapping its own file)"
     if perms.startswith("---"):
         return "reserved gap (no access): alignment padding or a guard between segments"
     if path == module_path:
