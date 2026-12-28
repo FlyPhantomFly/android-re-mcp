@@ -160,6 +160,14 @@ SCRIPT_CATALOGUE: list[dict] = [
         "tags": ["pointer", "chain", "memory", "aslr", "mte", "tbi"],
         "usage": "inject, then send one config per walk: {type:'config', MODULE:'libfoo.so', OFFSET:'0x1234', OFFSETS:['0x10','0x8'], SIZE:64}",
     },
+    {
+        "name": "jni_watch",
+        "file": "jni_watch.js",
+        "category": "hooks",
+        "description": "Native code's JNI field traffic and registrations: GetFieldID/GetStaticFieldID lookups, Get/Set[Static]<Type>Field digests per field and caller with values, and RegisterNatives with each method's module and offset; callers in app libraries or anonymous (decrypted) code only by default",
+        "tags": ["jni", "field", "registernatives", "native", "packer", "getfieldid"],
+        "usage": "inject early via frida_spawn or frida_run_script; config: {type:'config', CALLERS:'app', MODULE:'', CLASS:'', REGISTER:'true', VALUES:'true', FLUSH_MS:'1000'}; lower FLUSH_MS for an app that kills itself",
+    },
 ]
 
 _CATALOGUE_BY_NAME: dict[str, dict] = {s["name"]: s for s in SCRIPT_CATALOGUE}

@@ -147,14 +147,14 @@ def test_every_pin_has_a_real_sha256():
 
 
 def test_frida_script_library_ships_every_catalogue_script(isolated_env):
-    """F-PY-3: the package ships its 16 scripts — the library must not be empty."""
+    """F-PY-3: the package ships its 17 scripts — the library must not be empty."""
     from android_re_mcp.frida_scripts import index
 
     expected = {
         "ssl_pinning_universal", "root_detection_bypass", "frida_detection_bypass",
         "crypto_monitor", "memory_scan", "method_tracer", "storage_monitor",
         "network_monitor", "ssl_multiple_unpinning", "trace_class", "dex_dump",
-        "intent_monitor", "webview_debug", "module_watch", "detect_probe", "ptr_walk",
+        "intent_monitor", "webview_debug", "module_watch", "detect_probe", "ptr_walk", "jni_watch",
     }
     assert {s["name"] for s in index.SCRIPT_CATALOGUE} == expected
     on_disk = {m["name"] for m in index.list_scripts()}

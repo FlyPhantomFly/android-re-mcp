@@ -62,7 +62,7 @@ The main areas:
 | Sweep, findings and runtime (`vuln` group) | `vuln_sweep`, `framework_strings`, `findings_add`/`findings_list`/`findings_update`/`findings_report`, `runtime_monitor`, `supply_chain_audit`, `content_query` | androguard/apkid/apkleaks/quark/apksigner/openssl for full sweep; frida and adb for `runtime_monitor`; adb for `content_query` |
 | Protections and workflow | `rasp_identify`, `rasp_bypass`, `memory_read`, `memory_write`, `check_tools` | none |
 
-Sixteen hook scripts ship with the package (SSL pinning, multi-method unpinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner, a method tracer, a class tracer, a dex dumper, an intent monitor, a WebView debugging switch, a library-load watcher, an observe-only detection probe and a pointer-chain walker); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.
+Seventeen hook scripts ship with the package (SSL pinning, multi-method unpinning, root detection, Frida detection, crypto, storage and network monitors, a memory scanner, a method tracer, a class tracer, a dex dumper, an intent monitor, a WebView debugging switch, a library-load watcher, an observe-only detection probe, a pointer-chain walker and a JNI field and registration watcher); `frida_list_scripts` lists them plus anything you drop into `~/.local/share/android-re-mcp/frida_scripts`, where your file wins on a name clash. The bypass scripts in `rasp_bypass` are built in.
 
 ## Staying safe
 This server can run commands on your phone and your computer, so treat its tools with care.

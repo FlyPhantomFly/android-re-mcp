@@ -705,3 +705,252 @@ def test_detect_probe_reads_stacks_as_one_string_not_an_element_array():
     """)
     assert result["fatal"] == []
     assert result["hit"]["stack"] == ["android.os.Debug.isDebuggerConnected(Native Method)", "com.x.Guard.check(Guard.java:12)"]
+
+
+# ── jni_watch (pure-native, ships as-is) ──────────────────────────────────────
+
+# Read on f982678d (Android 16) on 2026-12-27: each JNIEnv function-table slot the script uses, matched
+# to the libart symbol at its address (reports/adh4b-jni-watch-2026-12-27/slot_names.json).
+_PHONE_SLOTS = {
+    6: "FindClass", 12: "ToReflectedField", 17: "ExceptionClear", 21: "NewGlobalRef", 22: "DeleteGlobalRef",
+    23: "DeleteLocalRef", 24: "IsSameObject", 31: "GetObjectClass", 32: "IsInstanceOf", 33: "GetMethodID",
+    36: "CallObjectMethodA", 94: "GetFieldID", 95: "GetObjectField", 96: "GetBooleanField", 97: "GetByteField",
+    98: "GetCharField", 99: "GetShortField", 100: "GetIntField", 101: "GetLongField", 102: "GetFloatField",
+    103: "GetDoubleField", 104: "SetObjectField", 105: "SetBooleanField", 106: "SetByteField", 107: "SetCharField",
+    108: "SetShortField", 109: "SetIntField", 110: "SetLongField", 111: "SetFloatField", 112: "SetDoubleField",
+    144: "GetStaticFieldID", 145: "GetStaticObjectField", 146: "GetStaticBooleanField", 147: "GetStaticByteField",
+    148: "GetStaticCharField", 149: "GetStaticShortField", 150: "GetStaticIntField", 151: "GetStaticLongField",
+    152: "GetStaticFloatField", 153: "GetStaticDoubleField", 154: "SetStaticObjectField", 155: "SetStaticBooleanField",
+    156: "SetStaticByteField", 157: "SetStaticCharField", 158: "SetStaticShortField", 159: "SetStaticIntField",
+    160: "SetStaticLongField", 161: "SetStaticFloatField", 162: "SetStaticDoubleField", 169: "GetStringUTFChars",
+    170: "ReleaseStringUTFChars", 215: "RegisterNatives", 228: "ExceptionCheck",
+}
+
+
+def test_jni_watch_slots_are_the_ones_on_the_phone():
+    out = _native("jni_watch.js", r"""
+        const slots = {};
+        ctx.accessorSlots().forEach((s) => { slots[s.slot] = s.name; });
+        Object.keys(ctx.SLOT).forEach((name) => { slots[ctx.SLOT[name]] = name; });
+        return slots;
+    """)
+    assert {int(k): v for k, v in out.items()} == _PHONE_SLOTS
+
+
+def test_jni_watch_keeps_app_callers_only():
+    out = _native("jni_watch.js", r"""
+        const lib = (name, path) => ({name, path});
+        const r = {
+            app: ctx.wantedCaller(lib("libapp.so", "/data/app/~~x==/com.x-y/lib/arm64/libapp.so")),
+            adopted: ctx.wantedCaller(lib("libapp.so", "/mnt/expand/u/app/com.x/lib/arm64/libapp.so")),
+            anon: ctx.wantedCaller(null),
+            hwui: ctx.wantedCaller(lib("libhwui.so", "/system/lib64/libhwui.so")),
+            boot: ctx.wantedCaller(lib("boot.oat", "/data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat")),
+        };
+        onConfig({payload: {CALLERS: "all"}});
+        r.all = ctx.wantedCaller(lib("libhwui.so", "/system/lib64/libhwui.so"));
+        onConfig({payload: {MODULE: "anon"}});
+        r.onlyAnon = [ctx.wantedCaller(null), ctx.wantedCaller(lib("libapp.so", "/data/app/x/libapp.so"))];
+        onConfig({payload: {MODULE: "libapp"}});
+        r.onlyApp = [ctx.wantedCaller(null), ctx.wantedCaller(lib("libapp.so", "/data/app/x/libapp.so"))];
+        return r;
+    """)
+    # boot.oat lives under /data on Android 16 and called SetStaticObjectField in every app
+    assert out == {"app": True, "adopted": True, "anon": True, "hwui": False, "boot": False, "all": True,
+                   "onlyAnon": [True, False], "onlyApp": [False, True]}
+
+
+def test_jni_watch_parses_field_strings_and_values():
+    out = _native("jni_watch.js", r"""
+        return {
+            fields: ["private final java.lang.String java.io.File.path",
+                     "public static final int android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE",
+                     "public android.content.pm.Signature[] android.content.pm.PackageInfo.signatures",
+                     "public long android.view.DisplayEventReceiver$VsyncEventData$FrameTimeline.deadline",
+                     "nonsense", null].map(ctx.parseField),
+            values: [ctx.primitive("Int", "0xffffffff80000001"), ctx.primitive("Byte", "0x1ff"),
+                     ctx.primitive("Short", "0x18000"), ctx.primitive("Char", "0x12340041"),
+                     ctx.primitive("Boolean", "0x100"), ctx.primitive("Boolean", "0x101"),
+                     ctx.primitive("Long", "0xb400007ff0001000"), ctx.primitive("Int", null), ctx.primitive("Float", "0x1")],
+        };
+    """)
+    assert out["fields"] == [
+        {"class": "java.io.File", "name": "path", "type": "java.lang.String"},
+        {"class": "android.content.pm.ApplicationInfo", "name": "FLAG_DEBUGGABLE", "type": "int"},
+        {"class": "android.content.pm.PackageInfo", "name": "signatures", "type": "android.content.pm.Signature[]"},
+        {"class": "android.view.DisplayEventReceiver$VsyncEventData$FrameTimeline", "name": "deadline", "type": "long"},
+        {"class": None, "name": None, "type": None},
+        {"class": None, "name": None, "type": None},
+    ]
+    # expected values from ctypes: c_int32(0xffffffff80000001), c_int8(0x1ff), c_int16(0x18000), c_int64(0xb400007ff0001000)
+    assert out["values"] == [-2147483647, -1, -32768, 0x41, False, True, "-5476376597395140608", None, None]
+
+
+def test_jni_watch_digest_counts_and_holds_unnamed_fields():
+    out = _native("jni_watch.js", r"""
+        const d = ctx.newDigest();
+        const named = ctx.nameField({id: "1"}, "private int a.B.n", null);
+        const waiting = {id: "2", named: false, skip: false};
+        const info = (meta, fid) => ({accessor: "GetIntField", op: "get", static: false, fid, caller: {module: "libapp.so", offset: "0x10"}, meta});
+        ctx.record(d, "k1", info(named, "0x62"), 1);
+        ctx.record(d, "k1", info(named, "0x62"), 1);
+        ctx.record(d, "k1", info(named, "0x62"), 2);
+        ctx.record(d, "k2", info(waiting, "0x82"), 5);
+        const first = ctx.flushDigest(d);
+        const empty = ctx.flushDigest(d);
+        ctx.nameField(waiting, null, "ToReflectedField gave no field");
+        const second = ctx.flushDigest(d);
+        onConfig({payload: {CLASS: "Other"}});
+        ctx.nameField(named, "private int a.B.n", null);       // named again under the new filter
+        ctx.record(d, "k1", info(named, "0x62"), 3);
+        const filtered = ctx.flushDigest(d);
+        ctx.MAX_ENTRIES = 2;
+        ctx.record(d, "k3", info(named, "0x99"), 0);
+        return {first, empty, second, filtered, dropped: d.dropped};
+    """)
+    assert out["first"] == {"type": "jni_watch", "event": "fields", "dropped": 0, "entries": [
+        {"accessor": "GetIntField", "op": "get", "static": False, "fid": "0x62", "caller": {"module": "libapp.so", "offset": "0x10"},
+         "field": "private int a.B.n", "class": "a.B", "name": "n", "type": "int", "count": 3, "first": 1, "last": 2, "changes": 1}]}
+    assert out["empty"] is None
+    assert out["second"]["entries"][0]["fid"] == "0x82" and out["second"]["entries"][0]["field"] is None
+    assert out["second"]["entries"][0]["error"] == "ToReflectedField gave no field" and out["second"]["entries"][0]["count"] == 1
+    assert out["filtered"] is None and out["dropped"] == 1
+
+
+def test_jni_watch_folds_slots_that_share_an_address():
+    out = _native("jni_watch.js", r"""
+        const addr = {96: "0xa", 97: "0xa"};
+        return ctx.groupByAddress(ctx.accessorSlots(), (slot) => addr[slot] || "0x" + slot.toString(16))
+            .filter((g) => g.slots.length > 1).map((g) => [g.address, g.slots.map((s) => s.name)]);
+    """)
+    assert out == [["0xa", ["GetBooleanField", "GetByteField"]]]
+
+
+# A fake process for install(): a JNIEnv whose table points at JS functions, two classes whose fields
+# share the ID 0x62 (as instance field IDs do on Android 16), an app library, the framework's libhwui,
+# the boot image under /data/misc, and code in no module.
+_JNI_WATCH_INSTALL = r"""
+const vm = require("vm"), fs = require("fs");
+const sent = [], attached = {}, timers = [], nfOptions = [];
+const mem = new Map();
+class P {
+    constructor(v) { this.v = BigInt(v); }
+    add(n) { return new P(this.v + BigInt(n)); }
+    sub(o) { return new P(this.v - (o instanceof P ? o.v : BigInt(o))); }
+    isNull() { return this.v === 0n; }
+    readPointer() { const x = mem.get(this.v); return x instanceof P ? x : new P(x || 0); }
+    writePointer(p) { mem.set(this.v, p); return this; }
+    readS32() { return Number(mem.get(this.v) || 0); }
+    readCString() { return mem.get(this.v); }
+    readUtf8String() { return mem.get(this.v); }
+    toInt32() { return Number(BigInt.asIntN(32, this.v)); }
+    toString(r) { return r === 16 ? this.v.toString(16) : "0x" + this.v.toString(16); }
+}
+let next = 0x900000n;
+const alloc = (n) => { const p = new P(next); next += BigInt(n || 8) + 16n; return p; };
+const cstring = (s) => { const p = alloc(s.length + 1); mem.set(p.v, s); return p; };
+const fns = new Map();
+const handles = new Map();
+const handle = (target) => { const p = alloc(8); handles.set(p.v, target); return p; };
+const target = (p) => handles.get(p.v);
+const FIELDS = {"a.b.Holder|0x62": "private int a.b.Holder.count", "a.b.Other|0x62": "public java.lang.String a.b.Other.label"};
+const classOf = (t) => t.type === "obj" ? t.cls : t.type === "string" ? "java.lang.String" : t.type === "field" ? "java.lang.reflect.Field" : "java.lang.Class";
+const JNI = {
+    6: (env, name) => handle({type: "class", name: name.readCString().replace(/\//g, ".")}),
+    12: (env, cls, fid) => { const text = FIELDS[target(cls).name + "|" + fid.toString()]; return text ? handle({type: "field", text}) : new P(0); },
+    17: () => {}, 21: (env, o) => handle(target(o)), 22: () => {}, 23: () => {},
+    24: (env, a, b) => target(a).name === target(b).name ? 1 : 0,
+    31: (env, o) => handle({type: "class", name: classOf(target(o))}),
+    32: (env, o, cls) => classOf(target(o)) === target(cls).name ? 1 : 0,
+    33: (env, cls, name) => new P(name.readCString() === "toString" ? 0x77 : 0x78),
+    36: (env, o, mid) => { if (!(mid instanceof P) || (mid.v !== 0x77n && mid.v !== 0x78n)) throw new Error("bad method ID " + mid); const t = target(o); return handle({type: "string", text: t.type === "field" ? t.text : t.name}); },
+    169: (env, s) => cstring(target(s).text), 170: () => {}, 228: () => 0,
+};
+const table = alloc(229 * 8);
+for (let slot = 0; slot < 229; slot++) { table.add(slot * 8).writePointer(new P(0x10000 + slot)); if (JNI[slot]) fns.set(BigInt(0x10000 + slot), JNI[slot]); }
+const env = alloc(8); env.writePointer(table);
+const javaVm = alloc(8), invoke = alloc(8 * 8); javaVm.writePointer(invoke);
+invoke.add(6 * 8).writePointer(new P(0x20006));
+fns.set(0x20006n, (vmp, envp) => { envp.writePointer(env); return 0; });
+fns.set(0x30000n, (vms, n, count) => { vms.writePointer(javaVm); mem.set(count.v, 1); return 0; });
+let pid = 4100;
+fns.set(0x40000n, (nr) => nr === 172 ? pid : -1);
+const MODULES = [
+    {name: "libapp.so", path: "/data/app/~~x==/com.x-y/lib/arm64/libapp.so", base: new P(0x50000000), size: 0x100000},
+    {name: "libhwui.so", path: "/system/lib64/libhwui.so", base: new P(0x60000000), size: 0x100000},
+    {name: "boot.oat", path: "/data/misc/apexdata/com.android.art/dalvik-cache/arm64/boot.oat", base: new P(0x71000000), size: 0x100000},
+];
+const findModule = (a) => MODULES.find((m) => a.v >= m.base.v && a.v < m.base.v + BigInt(m.size)) || null;
+const ctx = {
+    send: (m) => sent.push(JSON.parse(JSON.stringify(m))), recv: () => {}, String, JSON, BigInt, Number, Array, Error, Object, Math, Date,
+    NULL: new P(0), ptr: (s) => new P(BigInt(s)),
+    NativeFunction: function (addr, ret, args, options) {
+        nfOptions.push(options || null);
+        const f = fns.get(addr.v);
+        if (!f) throw new Error("no function at " + addr);
+        return (...a) => f(...a);
+    },
+    Memory: {alloc, allocUtf8String: cstring},
+    Process: {pointerSize: 8, arch: "arm64",
+              getModuleByName: (n) => ({findExportByName: (e) => e === "JNI_GetCreatedJavaVMs" ? new P(0x30000) : null}),
+              findRangeByAddress: (a) => ({base: new P(0x0abc0000)}), findModuleByAddress: findModule},
+    Module: {getGlobalExportByName: (n) => n === "syscall" ? new P(0x40000) : null},
+    ModuleMap: class { find(a) { return findModule(a); } update() {} },
+    Interceptor: {attach: (a, cb) => { attached[a.toString()] = cb; }},
+    setInterval: (f) => { timers.push(f); return timers.length; }, clearInterval: () => {},
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[process.argv.length - 1], "utf8"), ctx);
+const obj = (cls) => handle({type: "obj", cls});
+const klass = (name) => handle({type: "class", name});
+function call(slot, ra, args, ret) {
+    const self = {returnAddress: new P(ra), context: {s0: 1.5, d0: 2.25}};
+    const cb = attached["0x" + (0x10000 + slot).toString(16)];
+    if (cb.onEnter) cb.onEnter.call(self, args);
+    if (cb.onLeave) cb.onLeave.call(self, ret === undefined ? new P(0) : ret);
+}
+const holder = obj("a.b.Holder"), other = obj("a.b.Other");
+const fid = new P(0x62);
+call(100, 0x50001000, [env, holder, fid], new P(0xffffffff00000007n));         // GetIntField, app
+call(100, 0x50001000, [env, holder, fid], new P(8));
+call(95, 0x50001100, [env, other, fid], handle({type: "string", text: "hello"})); // same fid, other class
+call(100, 0x60001000, [env, holder, fid], new P(9));                             // libhwui: dropped
+call(100, 0x71000100, [env, holder, fid], new P(9));                             // boot.oat: dropped
+call(109, 0x0abc0040, [env, holder, fid, new P(0xffffffffffffffffn)]);           // SetIntField, no module
+pid = 4242;                                                                      // a forked child
+call(100, 0x50001000, [env, holder, fid], new P(99));
+pid = 4100;
+call(94, 0x50002000, [env, klass("a.b.Holder"), cstring("count"), cstring("I")], fid);
+const methods = alloc(24);
+methods.writePointer(cstring("nativeInit")); methods.add(8).writePointer(cstring("()V")); methods.add(16).writePointer(new P(0x50004000));
+call(215, 0x50003000, [env, klass("a.b.Holder"), methods, new P(1)]);
+const beforeFlush = sent.length;
+timers[0]();
+process.stdout.write(JSON.stringify({sent, beforeFlush, hooks: Object.keys(attached).length,
+                                     propagate: nfOptions.every((o) => o && o.exceptions === "propagate")}));
+"""
+
+
+def test_jni_watch_names_fields_by_class_and_keeps_java_off_the_hooks():
+    out = subprocess.run([NODE, "-e", _JNI_WATCH_INSTALL, "--", str(SRC.parent / "jni_watch.js")],
+                         capture_output=True, text=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    result = json.loads(out.stdout)
+    sent = result["sent"]
+    assert result["hooks"] == 39 and result["propagate"] is True
+    assert sent[0]["event"] == "installed" and len(sent[0]["hooked"]) == 39 and sent[0]["failed"] == []
+    # nothing but the installed message before the flush: names are worked out there, not in the hooks
+    assert result["beforeFlush"] == 1
+    assert [s["event"] for s in sent[1:]] == ["field_id", "register", "fields"]
+    assert sent[1] == {"type": "jni_watch", "event": "field_id", "static": False, "class": "a.b.Holder", "name": "count",
+                       "sig": "I", "caller": {"module": "libapp.so", "offset": "0x2000"}, "ok": True, "fid": "0x62"}
+    assert sent[2]["class"] == "a.b.Holder" and sent[2]["methods"] == [
+        {"name": "nativeInit", "sig": "()V", "fn": "0x50004000", "module": "libapp.so", "offset": "0x4000"}]
+    rows = sent[3]["entries"]
+    assert [(r["accessor"], r["field"], r["count"], r["first"], r["last"]) for r in rows] == [
+        ("GetIntField", "private int a.b.Holder.count", 2, 7, 8),
+        ("GetObjectField", "public java.lang.String a.b.Other.label", 1, "hello", "hello"),
+        ("SetIntField", "private int a.b.Holder.count", 1, -1, -1),
+    ]
+    assert rows[0]["caller"] == {"module": "libapp.so", "offset": "0x1000"} and rows[0]["changes"] == 1
+    assert rows[2]["caller"] == {"module": None, "address": "0xabc0040", "range": "0xabc0000"}
