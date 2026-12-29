@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.25.0] - 2026-12-28
 
 ### Added
 - Frida script `jni_watch` (17 scripts), after AndroidDecryptHub's JNIEnv hooks and `jni_field_digest`: native code's `GetFieldID`/`GetStaticFieldID` lookups, every `Get/Set[Static]<Type>Field` as a digest per field, accessor and caller (count, first and last value, changes) and `RegisterNatives` with each method's module and offset; by default only callers in an app library or in code no module holds. It hooks what the live JNIEnv function table points to (slot numbers from jni.h, CheckJNI included), so it needs no libart symbol. Fields are named by ID and class, because on Android 16 an instance field's ID is shared by fields of other classes (`0x62` was `File.path` in a File, `FileDescriptor.descriptor` in a FileDescriptor and `Rect.left` in a Rect). Inside a hook it makes only JNI calls that run no Java; names are worked out on the script's own thread before each flush (`FLUSH_MS`), with ART's signals propagated, because Frida's default ended a Java call at ART's implicit suspend check ("access violation accessing 0x0"). A caller in a file-backed mapping the module map does not hold yet refreshes the map at once (once per mapping), so a library loaded during startup is not reported as code in no module.
