@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.25.1] - 2026-12-29
 
 ### Fixed
 - A hand-written Frida script that names frida-java-bridge in a comment gets the Java bridge again: `frida_inject`, `frida_spawn`, `frida_attach` and the other script paths took any mention of the name as the mark of a compiled bundle and loaded the script bare, so it failed with `'Java' is not defined`. A bundle is now recognised by the bridge's `node_modules/frida-java-bridge/` module paths (or frida-compile's package header); all 19 shipped scripts still load as they are. Seen on `f982678d` with a hook whose first-line comment named the bridge.
