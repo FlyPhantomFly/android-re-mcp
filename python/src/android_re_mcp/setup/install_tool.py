@@ -36,7 +36,7 @@ _APKTOOL = "2.12.1"
 
 # One shared pin constant for dexfile-cli: the release URL and the installer
 # message must agree, so bump both together.
-_DEXFILE_CLI_VERSION = "0.10.0"
+_DEXFILE_CLI_VERSION = "0.10.1"
 
 # Release versions for the other pinned tools, shared by the pin URLs and the
 # check_tools rows so a bump cannot leave a stale version in one place.
@@ -45,7 +45,7 @@ _APKEDITOR_VERSION = "1.4.9"
 _SCRCPY_VERSION = "5.1"
 _IL2CPP_DUMPER_VERSION = "108.0"
 
-# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.10.0 hash on 2026-12-27 — built from the tagged commit, reproducible with JDK 17 on Linux; the scrcpy 5.1 hash on 2026-12-11; the Il2CppDumper v108.0 c01ns-fork hash on 2026-12-18; the rest on 2026-11-02).
+# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.10.1 hash on 2026-12-28 — built from the tagged commit, reproducible with JDK 17 on Linux; the scrcpy 5.1 hash on 2026-12-11; the Il2CppDumper v108.0 c01ns-fork hash on 2026-12-18; the rest on 2026-11-02).
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
         f"https://github.com/iBotPeaches/Apktool/releases/download/v{_APKTOOL}/apktool_{_APKTOOL}.jar",
@@ -81,7 +81,7 @@ _PINNED: dict[str, tuple[str, str]] = {
     "dexfile-cli.jar": (
         f"https://github.com/FlyPhantomFly/dexfile-cli/releases/download/"
         f"v{_DEXFILE_CLI_VERSION}/dexfile-cli.jar",
-        "42dc657e2cbefab921d913173d26a57a00eebe876fa7b00186a24d3bd7026de8",
+        "6e27b676b3e960716a0f357522e9ccd2749ed5ade1b3a1644a0f627dc11b8cb8",
     ),
     # APKEditor 1.4.9 (REAndroid, Apache-2.0): the released fat jar bundles
     # ARSCLib 1.3.9 while the repo HEAD ships ARSCLib 1.4.1 — the pin is the
