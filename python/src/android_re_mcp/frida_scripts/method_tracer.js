@@ -11928,7 +11928,9 @@ std_string_c_str (StdString * self)
           const h = classWrapper.$borrowClassHandle(env);
           try {
             const classHandle = h.value;
-            ensureClassInitialized3(env, classHandle);
+            if (name[0] !== "[") {
+              ensureClassInitialized3(env, classHandle);
+            }
             proto.$l = Model.build(classHandle, env);
           } finally {
             h.unref(env);

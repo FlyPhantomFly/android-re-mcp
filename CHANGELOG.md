@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Scripts using `Java` through the bundled bridge (`java_bridge.js`, loaded by `frida_spawn`, `frida_attach`, `frida_inject`, `rasp_bypass` and `ssl_kill_switch`) no longer crash the target with `SIGSEGV` (fault address `0x10`) on object-array returns (`Throwable.getStackTrace()`, `String.split`, `Class.getInterfaces`) or array creation (`Java.array`, `Java.registerClass`, `Object[]`/`String[]` hook arguments). Root cause: `frida-java-bridge` 7.1.0 initializes classes via JNI `GetFieldID(env, jclass, "x", "Z")`, which dereferences a null pointer on an **array** `jclass` on Android 16 ART (seen on `f982678d` OnePlus CPH2487, independent of Zygisk modules); array classes have no `<clinit>` or fields to force, so `build_bundles.sh` now applies `patch_java_bridge.py` to pinned `frida-java-bridge@7.1.0` before compiling, skipping that dummy `GetFieldID` only for array descriptors (`name[0] !== '['`). All 15 bridge-containing bundles were rebuilt reproducibly (two clean rebuilds byte-identical); verified live on `f982678d`.
+
 ## [1.25.1] - 2026-12-29
 
 ### Fixed

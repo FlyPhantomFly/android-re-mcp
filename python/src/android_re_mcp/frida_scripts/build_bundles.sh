@@ -34,6 +34,9 @@ if [ ! -d node_modules/frida-java-bridge ]; then
     npm install frida-java-bridge@7.1.0 >/dev/null 2>&1
 fi
 
+# Guard JNI GetFieldID on array classes (SIGSEGV at 0x10 on Android 16 ART); runs for cached node_modules too.
+python3 "$HERE/patch_java_bridge.py" "$WORK/node_modules/frida-java-bridge/lib/class-factory.js"
+
 for f in "$HERE"/src/*.js; do
     name="$(basename "$f" .js)"
     if [ "$name" = "memory_scan" ]; then
@@ -49,7 +52,7 @@ for f in "$HERE"/src/*.js; do
 done
 
 # The bridge on its own, for caller-supplied and rasp_bypass scripts that use
-# Java (handlers/fridautil.create_agent loads it and evaluates the script).
+# Java (handlers/dynamic.py create_agent loads it and evaluates the script).
 cat > java_bridge.entry.js <<'ENTRY'
 import bridge from "frida-java-bridge";
 rpc.exports = {
