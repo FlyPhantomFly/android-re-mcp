@@ -263,8 +263,14 @@ _UNPACK_ACK_SECONDS = 10
 _JAVA_ORACLE_PATH = Path(__file__).resolve().parent.parent / "frida_scripts" / "java_oracle.js"
 
 
+# A compiled agent (frida-compile's package or an esbuild bundle) carries the
+# bridge's module paths; a hand-written script that only names the bridge in
+# a comment does not, and still needs it.
+_BUNDLED_BRIDGE_MARK = "node_modules/frida-java-bridge/"
+
+
 def _needs_java_bridge(source: str) -> bool:
-    if source.startswith("\U0001F4E6") or "frida-java-bridge" in source:
+    if source.startswith("\U0001F4E6") or _BUNDLED_BRIDGE_MARK in source:
         return False
     return bool(_JAVA_USE_RE.search(source))
 

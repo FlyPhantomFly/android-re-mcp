@@ -329,13 +329,23 @@ def test_rasp_bypass_scripts_that_use_java_get_the_bridge():
 @pytest.mark.parametrize("source", [
     "Interceptor.attach(ptr(0), {});",
     "send('MyJava.thing');",
-    "// frida-java-bridge bundle\nJava.perform(f);",
+    "// node_modules/frida-java-bridge/index.js\nJava.perform(f);",
     "\U0001F4E6\n123 /agent.js\nJava.perform(f);",
 ])
 def test_scripts_that_need_no_bridge_load_as_written(source):
     out, made = _inject(source)
     assert out["status"] == "ok", out
     assert made[0].source == source and made[0].calls == [("load",)]
+
+
+def test_a_script_that_names_the_bridge_in_a_comment_still_gets_it():
+    # Seen on f982678d: a hand-written hook whose first-line comment said
+    # "converted by frida-java-bridge" loaded bare and failed with
+    # "'Java' is not defined".
+    source = "// An Object[] argument converted by frida-java-bridge\nJava.perform(f);"
+    out, made = _inject(source)
+    assert out["status"] == "ok", out
+    assert made[0].calls == [("load",), ("run", source)]
 
 
 def test_a_bridged_script_error_fails_the_call_and_unloads():
