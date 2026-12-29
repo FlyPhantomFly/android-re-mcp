@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+### Added
+- `adb_crash_log` native tombstone results (both `/data/tombstones` and dropbox native tombstone tags) now add `frames_detail`, one entry per returned frame aligned with `frames`: `index`, hex `pc`, and `pc_candidates` (raw first, then the ARM64 56/48/40/39-bit PAC/TBI-stripped masks from AndroidDecryptHub's `stripArm64PacCandidates` at `b5235e86`, deduplicated and dropping zero; empty for `pc` 0). `frames` strings, `frames_total`, and the 20-frame cap are unchanged, and logcat-only native lines (no frames) are unchanged. This helps symbolize PAC-signed native PCs on Android 15+ without misreading tagged return addresses as offsets.
 ### Fixed
 - Scripts using `Java` through the bundled bridge (`java_bridge.js`, loaded by `frida_spawn`, `frida_attach`, `frida_inject`, `rasp_bypass` and `ssl_kill_switch`) no longer crash the target with `SIGSEGV` (fault address `0x10`) on object-array returns (`Throwable.getStackTrace()`, `String.split`, `Class.getInterfaces`) or array creation (`Java.array`, `Java.registerClass`, `Object[]`/`String[]` hook arguments). Root cause: `frida-java-bridge` 7.1.0 initializes classes via JNI `GetFieldID(env, jclass, "x", "Z")`, which dereferences a null pointer on an **array** `jclass` on Android 16 ART (seen on `f982678d` OnePlus CPH2487, independent of Zygisk modules); array classes have no `<clinit>` or fields to force, so `build_bundles.sh` now applies `patch_java_bridge.py` to pinned `frida-java-bridge@7.1.0` before compiling, skipping that dummy `GetFieldID` only for array descriptors (`name[0] !== '['`). All 15 bridge-containing bundles were rebuilt reproducibly (two clean rebuilds byte-identical); verified live on `f982678d`.
 

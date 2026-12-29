@@ -131,16 +131,54 @@ def parse_logcat_crashes(text: str, year: str, today: Optional[str] = None) -> l
     return crashes
 
 
+def strip_arm64_pac_candidates(pc: int) -> list[int]:
+    """Candidate untagged ARM64 user-space PCs, raw first, then 56/48/40/39-bit masks.
+
+    Ported from AndroidDecryptHub (MIT, Copyright (c) 2026 taisuii),
+    ``daemon/src/native_hook_args.ts`` ``stripArm64PacCandidates`` at commit ``b5235e86``.
+    Zero PCs have no code mapping and return ``[]``.
+    """
+    if pc <= 0:
+        return []
+    if pc <= 0x0000_007F_FFFF_FFFF:
+        return [pc]
+    masks = (
+        0xFFFF_FFFF_FFFF_FFFF,
+        0x00FF_FFFF_FFFF_FFFF,
+        0x0000_FFFF_FFFF_FFFF,
+        0x0000_00FF_FFFF_FFFF,
+        0x0000_007F_FFFF_FFFF,
+    )
+    out: list[int] = []
+    for mask in masks:
+        candidate = pc & mask
+        if candidate > 0 and candidate not in out:
+            out.append(candidate)
+    return out
+
+
 def parse_tombstone(text: str) -> dict:
-    """The crashing thread of a tombstone: process, signal, cause, abort message, backtrace."""
+    """The crashing thread of a tombstone: process, signal, cause, abort message, backtrace.
+
+    ``frames`` keeps the original strings; ``frames_detail`` aligns one row per returned
+    frame with hex ``pc`` and PAC/TBI-stripped ``pc_candidates`` to try for symbolization.
+    """
     out: dict = {"kind": "native"}
     frames: list[str] = []
+    frames_detail: list[dict] = []
     in_backtrace = False
     for line in text.splitlines():
         if in_backtrace:
             frame = _NATIVE_FRAME.match(line)
             if frame:
-                frames.append(f"#{frame.group(1)} pc {frame.group(2)} {frame.group(3).strip()}")
+                raw_hex = frame.group(2)
+                frames.append(f"#{frame.group(1)} pc {raw_hex} {frame.group(3).strip()}")
+                pc_value = int(raw_hex, 16)
+                frames_detail.append({
+                    "index": len(frames_detail),
+                    "pc": hex(pc_value),
+                    "pc_candidates": [hex(c) for c in strip_arm64_pac_candidates(pc_value)],
+                })
                 continue
             if not line.strip():  # NOTE lines and other text are not frames
                 break
@@ -163,6 +201,8 @@ def parse_tombstone(text: str) -> dict:
             out["abort_message"] = line[len("Abort message: "):].strip().strip("'").strip()[:500]
     out["frames"] = frames[:_MAX_FRAMES]
     out["frames_total"] = len(frames)
+    if frames_detail:
+        out["frames_detail"] = frames_detail[:_MAX_FRAMES]
     return out
 
 

@@ -49,6 +49,75 @@ def test_tombstone_keeps_the_crashing_thread():
     assert not any("NOTE" in f for f in crash["frames"])
 
 
+# PAC mask order ported from AndroidDecryptHub (MIT, Copyright (c) 2026 taisuii),
+# daemon/src/native_hook_args.ts stripArm64PacCandidates at commit b5235e86 (tests in
+# daemon/test/arch_vmp_threadpool_20261229.test.ts).
+def test_arm64_pac_candidates_mask_order_and_bounds():
+    strip = crashlog.strip_arm64_pac_candidates
+    assert strip(0) == []
+    assert strip(-1) == []
+    assert strip(0x518) == [0x518]
+    assert strip(0x0000_007F_FFFF_FFFF) == [0x0000_007F_FFFF_FFFF]
+    assert strip(0xB400_0000_0000_0518) == [0xB400000000000518, 0x518]
+    assert strip(0x005A_8375_1234_5678) == [0x5A837512345678, 0x837512345678, 0x7512345678]
+    assert strip(0x003C_7FFF_1234_0100) == [0x3C7FFF12340100, 0x7FFF12340100, 0xFF12340100, 0x7F12340100]
+    # a mask that would yield 0 is dropped; only raw stays
+    assert strip(0x0100_0000_0000_0000) == [0x0100000000000000]
+
+
+def _tagged_tombstone() -> str:
+    return (TOMBSTONE
+            .replace("#00 pc 0000000000000518", "#00 pc b400000000000518", 1)
+            .replace("#07 pc 0000000000277e60", "#07 pc 005a837512345678", 1))
+
+
+def test_tombstone_pac_candidates_do_not_change_frame_strings():
+    crash = crashlog.parse_tombstone(_tagged_tombstone())
+    assert crash["frames"][0] == "#00 pc b400000000000518 <unknown>"
+    assert crash["frames"][7].startswith("#07 pc 005a837512345678 /system/lib64/libandroid_runtime.so")
+    assert crash["frames_total"] == 21 and len(crash["frames"]) == 20
+    detail = crash["frames_detail"]
+    assert len(detail) == len(crash["frames"]) == 20
+    assert detail[0] == {"index": 0, "pc": "0xb400000000000518",
+                         "pc_candidates": ["0xb400000000000518", "0x518"]}
+    assert detail[1] == {"index": 1, "pc": "0x90dd4", "pc_candidates": ["0x90dd4"]}
+    assert detail[7] == {"index": 7, "pc": "0x5a837512345678",
+                         "pc_candidates": ["0x5a837512345678", "0x837512345678", "0x7512345678"]}
+    for i, row in enumerate(detail):
+        raw_pc = int(crash["frames"][i].split()[2], 16)
+        assert row["index"] == i and row["pc"] == hex(raw_pc)
+        if raw_pc == 0:
+            assert row["pc_candidates"] == []
+        else:
+            assert row["pc_candidates"][0] == row["pc"]
+
+
+def test_zero_tombstone_pc_has_no_symbolization_candidates():
+    crash = crashlog.parse_tombstone(TOMBSTONE.replace("#00 pc 0000000000000518", "#00 pc 0000000000000000", 1))
+    assert crash["frames_detail"][0] == {"index": 0, "pc": "0x0", "pc_candidates": []}
+
+
+@pytest.mark.parametrize("tag", ["data_app_native_crash", "SYSTEM_TOMBSTONE"])
+def test_dropbox_native_tombstones_carry_pac_candidates(tag):
+    text = f"2026-12-10 20:29:39 {tag} (text, 4096 bytes)\n{_tagged_tombstone()}"
+    [crash] = crashlog.parse_dropbox(text)
+    assert crash["source"] == f"dropbox:{tag}" and crash["kind"] == "native"
+    assert crash["frames_detail"][0]["pc_candidates"] == ["0xb400000000000518", "0x518"]
+
+
+def test_crash_log_tool_returns_native_pac_candidates(fake_adb, tmp_path):
+    tagged_file = tmp_path / "tagged_tombstone.txt"
+    tagged_file.write_text(_tagged_tombstone())
+    answers = _device()
+    answers["head -n 160 /data/tombstones/tombstone_07"] = "@" + str(tagged_file)
+    fake_adb(answers)
+    out = crashlog.CrashLogHandler().adb_crash_log({"sources": ["tombstones"], "package": "zygote64"})["output"]
+    [crash] = out["crashes"]
+    assert crash["frames"][0] == "#00 pc b400000000000518 <unknown>"
+    assert crash["frames_detail"][0]["pc_candidates"] == ["0xb400000000000518", "0x518"]
+    assert crash["frames_detail"][7]["pc_candidates"] == ["0x5a837512345678", "0x837512345678", "0x7512345678"]
+
+
 def test_dropbox_java_crash_carries_its_header_fields():
     [crash] = crashlog.parse_dropbox(DROPBOX)
     assert crash["source"] == "dropbox:data_app_crash" and crash["kind"] == "java"
