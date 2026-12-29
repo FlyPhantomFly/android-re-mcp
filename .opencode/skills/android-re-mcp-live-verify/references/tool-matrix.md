@@ -179,7 +179,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | --- | --- | --- |
 | `frida_status` | `{}` | `ok`; `frida_server_responsive` true |
 | `frida_server_push` | `{"abi":"arm64-v8a"}` | `ok` when a matching server exists; otherwise `missing_tool` with the release URL |
-| `frida_spawn` | `{"package":"<pkg>","script":"console.log('x')","serial":"<serial>"}` | `ok` only on an attachable server; a jailed server honestly fails |
+| `frida_spawn` | `{"package":"<pkg>","script":"console.log('x')","serial":"<serial>"}` | `ok` only on an attachable server; a jailed server honestly fails; a Java-array script (e.g. `Throwable.getStackTrace()` or `Java.array`) must leave the target alive |
 | `frida_attach` | same, app already running | `ok` |
 | `frida_inject` | `{"script":"send('x');"}` | `ok` after attach |
 | `frida_read_output` | `{}` | `ok`; drains/queues |

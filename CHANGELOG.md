@@ -1,11 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [1.25.2] - 2026-12-29
 
 ### Added
 - `adb_crash_log` native tombstone results (both `/data/tombstones` and dropbox native tombstone tags) now add `frames_detail`, one entry per returned frame aligned with `frames`: `index`, hex `pc`, and `pc_candidates` (raw first, then the ARM64 56/48/40/39-bit PAC/TBI-stripped masks from AndroidDecryptHub's `stripArm64PacCandidates` at `b5235e86`, deduplicated and dropping zero; empty for `pc` 0). `frames` strings, `frames_total`, and the 20-frame cap are unchanged, and logcat-only native lines (no frames) are unchanged. This helps symbolize PAC-signed native PCs on Android 15+ without misreading tagged return addresses as offsets.
+
 ### Fixed
 - Scripts using `Java` through the bundled bridge (`java_bridge.js`, loaded by `frida_spawn`, `frida_attach`, `frida_inject`, `rasp_bypass` and `ssl_kill_switch`) no longer crash the target with `SIGSEGV` (fault address `0x10`) on object-array returns (`Throwable.getStackTrace()`, `String.split`, `Class.getInterfaces`) or array creation (`Java.array`, `Java.registerClass`, `Object[]`/`String[]` hook arguments). Root cause: `frida-java-bridge` 7.1.0 initializes classes via JNI `GetFieldID(env, jclass, "x", "Z")`, which dereferences a null pointer on an **array** `jclass` on Android 16 ART (seen on `f982678d` OnePlus CPH2487, independent of Zygisk modules); array classes have no `<clinit>` or fields to force, so `build_bundles.sh` now applies `patch_java_bridge.py` to pinned `frida-java-bridge@7.1.0` before compiling, skipping that dummy `GetFieldID` only for array descriptors (`name[0] !== '['`). All 15 bridge-containing bundles were rebuilt reproducibly (two clean rebuilds byte-identical); verified live on `f982678d`.
+
+### Verification
+- 2026-12-29: suite 3042 passed + 5 skipped on Python 3.13 with every extra and the pinned dexfile-cli 0.10.1 jar (6 new `adb_crash_log` tests and 4 bridge-patch tests); CI-style runs 2983 passed + 64 skipped (Python 3.11, `[dev]` only) and 3014 passed + 33 skipped (jar shape, all 28 required jar-gated nodes); ruff, schema (163, 0 drift), docs-sync three modes, tool registry, test hygiene and release check clean. Live on `f982678d` (Android 16 API 36, SELinux Enforcing, KernelSU root): `adb_crash_log` returned aligned `frames_detail` for 173 tombstone frames with 8 overlapping crashes byte-identical in `frames`, 4/4 distinct libc PCs matched the tombstone symbols with `llvm-symbolizer`, and PAC-tagged PCs passed through MCP stdio; the four Dec-28 Frida scripts survived `frida_spawn` and detach 4/4 with expected events, and real MCP stdio `frida_spawn`/`frida_read_output`/`frida_status`/`frida_detach` plus `oracle` and `java_inspect` checks passed.
 
 ## [1.25.1] - 2026-12-29
 

@@ -114,13 +114,18 @@ when asked; otherwise report the gap.
 ### 6. Frida scripts
 
 A new catalogue script is a raw source in `frida_scripts/src/`, a bundle built
-by `frida_scripts/build_bundles.sh` (check that the other bundles rebuild byte
-for byte), an entry in `frida_scripts/index.py`, the names in TOOLS.md's
+by `frida_scripts/build_bundles.sh` (which applies `patch_java_bridge.py` to
+pinned `frida-java-bridge@7.1.0` before compiling; keep that patch step and
+rebuild all bridge bundles together, checking that the other bundles rebuild
+byte for byte), an entry in `frida_scripts/index.py`, the names in TOOLS.md's
 scripts paragraph and python/README.md's count (`check_docs_sync.py` fails
 otherwise), and a node-harness test in `test_frida_script_logic.py`. Every
-script answers `recv("config")`, or the build refuses it. Run it on the device
+script answers `recv("config")`, or the build refuses it; `test_java_bridge_array_patch.py`
+guards the patcher and all 15 bridge-containing bundles. Run it on the device
 before claiming it works: `Set.toArray()` through frida-java-bridge 7.1.0 hung
-the app's main thread on f982678d, which no harness shows.
+the app's main thread on f982678d, which no harness shows; array-object returns,
+`Java.array`, `registerClass`, and array hook arguments must not crash (the
+array-class GetFieldID guard exists for that).
 
 ### 7. Report
 

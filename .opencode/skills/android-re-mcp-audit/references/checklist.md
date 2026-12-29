@@ -74,6 +74,8 @@ Work top to bottom. Record evidence next to each item: a path with lines, a comm
 - [ ] Tests isolate host-only binaries and optional extras (`r2`, `objection`, `gcc`, `node`, `mitmproxy`, `PIL`, `keystone`, `capstone`) with mocks or explicit skips; run a fresh `[dev]`-only venv and the jar-job shape.
 - [ ] `.github/workflows/`: CI Python versions, ruff/pytest commands, publish version match, artifact/action versions.
 - [ ] Tests do not depend on `~/tools`, a device, or a tool that happens to be on this host's PATH (adb, mitmdump, jadx): run the suite with those hidden, as GitHub's runners lack some of them.
+- [ ] Frida bundles: all bridge-containing bundles were rebuilt from pinned `frida-java-bridge@7.1.0` via `patch_java_bridge.py`; `test_java_bridge_array_patch.py` passes and `node --check` is clean.
+- [ ] `adb_crash_log` native tombstone results carry aligned `frames_detail` (`index`, hex `pc`, PAC/TBI `pc_candidates`) while `frames` strings stay unchanged.
 
 ## 8. Packaging and code quality
 
