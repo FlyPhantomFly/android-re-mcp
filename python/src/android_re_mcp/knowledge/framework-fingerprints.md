@@ -8,9 +8,9 @@ How to identify the mobile application framework from APK artefacts.
 
 ### Indicators
 - `libflutter.so` in `lib/<abi>/`
-- `libapp.so` in `lib/<abi>/` (compiled Dart kernel)
+- `libapp.so` in `lib/<abi>/` (the Dart AOT snapshot)
 - `assets/flutter_assets/` directory
-- `assets/flutter_assets/kernel_blob.bin`
+- `assets/flutter_assets/kernel_blob.bin` (debug builds only)
 - APKiD reports: `flutter`
 
 ### Notes
@@ -24,7 +24,7 @@ How to identify the mobile application framework from APK artefacts.
 ## React Native
 
 ### Indicators
-- `lib/<abi>/libreactnativejni.so`
+- `lib/<abi>/libreactnativejni.so`, or `libreactnative.so` in recent React Native versions
 - `assets/index.android.bundle` (JS bundle)
 - `com.facebook.react` in smali / dex
 - APKiD reports: `react native`
@@ -88,6 +88,6 @@ How to identify the mobile application framework from APK artefacts.
 - DexGuard: encrypted strings, obfuscated control flow
 
 ### Notes
-- jadx gives best results; enable type inference
+- jadx gives the most readable Java; compare with the smali (`dex_disassemble`) where it disagrees
 - Start with exported Activities and BroadcastReceivers
 - Search for `OkHttpClient`, `Retrofit`, `HttpURLConnection` for network code

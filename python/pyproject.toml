@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "android-re-mcp"
 version = "1.25.2"
-description = "Android dynamic analysis MCP server: adb, Frida, mitmproxy, apktool, jadx"
+description = "MCP server for Android reverse engineering: decompile, hook, trace traffic, patch and sign apps with adb, Frida, mitmproxy, apktool, jadx and dexfile-cli"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"

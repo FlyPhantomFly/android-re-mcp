@@ -1,9 +1,9 @@
 # Frida Detection Bypass Protocol
 
 ## L1: Use hluda (StrongR-Frida) instead of standard frida-server
-Push hluda frida-server to device and start it, then spawn through it with `frida_spawn_hluda` (turn on the `device-extra` group). Most RASP port scans and module name checks will fail to find it.
+Push a hluda frida-server to the device and start it, then spawn through it with `frida_spawn_hluda` (turn on the `device-extra` group). Most RASP port scans and module name checks will fail to find it. StrongR-Frida publishes binaries only up to 16.1.11, so a Frida 17 client needs a locally built server; the stealth server from `frida_server_push` is the usual first step.
 
-## L2: Hook /proc/maps reads
+## L2: Hide Frida files from fopen
 ```js
 Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
@@ -13,6 +13,7 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), 
     }
 });
 ```
+This hides files whose path names Frida. It does not hide Frida's lines in `/proc/self/maps`: that needs the read side filtered, which the shipped `frida_detection_bypass` script does.
 
 ## L3: Block port 27042 connections
 ```js

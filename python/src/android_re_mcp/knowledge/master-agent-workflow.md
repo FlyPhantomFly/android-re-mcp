@@ -1,6 +1,6 @@
 # Master AI Agent Workflow: Android Security Reconnaissance
 
-**CRITICAL INSTRUCTION FOR AI AGENTS**: Before executing *any* tools on a target APK, you MUST follow this reasoning framework. Do not randomly execute tools without formulating a plan based on the immediate context.
+Before running tools on a target APK, work through these phases. Plan from what you already know about the target rather than running tools at random.
 
 ## Phase 1: Context & Reconnaissance (Static)
 1. **Identify the Framework**:
@@ -8,7 +8,7 @@
    - Your choice of tools depends entirely on this framework (e.g., do not run `il2cpp_dump` on a Flutter app).
    - Framework tools: Flutter → `flutter_version` and `blutter_extract`; React Native → `hermes_decode`; Unity IL2CPP → `il2cpp_dump`.
 2. **Check for RASP / Protections**:
-   - Run `rasp_identify` early. If Zimperium, Guardsquare, or Promon is detected, standard Frida hooks *will fail*. You must plan for bypasses (e.g., `frida_spawn_hluda` from the device-extra group, or custom scripts).
+   - Run `rasp_identify` early. If Zimperium, Guardsquare or Promon is detected, standard Frida hooks are likely to be caught. You must plan for bypasses (e.g., `frida_spawn_hluda` from the device-extra group, or custom scripts).
 3. **Map the Attack Surface**:
    - Use `find_urls` to locate backend APIs.
    - Use `find_crypto_usage` to identify where encryption happens.
@@ -29,4 +29,4 @@
 1. Read the outputs carefully. If a tool fails (e.g., "timeout" or "frida server not found"), do not blindly retry the same tool. Diagnose the error using `adb_shell` or `adb_logcat_read`.
 2. Adapt your plan based on dynamic findings.
 
-**Remember**: You are a senior Android security researcher. Reason step-by-step.
+Work as a senior Android security researcher would: one step at a time, with evidence for each claim.

@@ -51,7 +51,7 @@ Once protections are bypassed:
 mitm_start(8080)
 ssl_kill_switch(package)
 ```
-Configure device proxy to host:8080.
+Run `adb reverse tcp:8080 tcp:8080` and set the device proxy to `127.0.0.1:8080` (mitmproxy listens on the host's loopback only).
 
 ## Step 7 — Document
 

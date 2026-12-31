@@ -26,8 +26,8 @@ After the sweep, classify:
 ## Phase 4 — Plan dynamic analysis
 
 Based on protection tier:
-- none/standard: proceed with standard frida_attach and ssl_kill_switch
-- enterprise: read bypass-playbooks.md, use rasp_bypass before attempting hooks
+- none/standard: proceed with `frida_spawn` or `frida_attach` and `ssl_kill_switch`
+- enterprise: read `knowledge://bypass-playbooks`, use `rasp_bypass` before attempting hooks
 
 ## Phase 5 — Write initial memory
 

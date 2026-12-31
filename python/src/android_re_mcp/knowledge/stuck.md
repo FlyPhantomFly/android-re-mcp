@@ -12,7 +12,7 @@ Update memory using `memory_write`:
 ## Step 2 — Gather more information
 
 - `adb_logcat_read(200)` — look for security SDK log messages
-- `adb_shell("logcat -d | grep -i zimper\|guard\|promon\|detect")` — filter security events
+- `adb_shell("logcat -d | grep -iE 'zimper|guard|promon|detect'")` — filter security events
 - `adb_crash_log(package)` — if the app died, the exception (the root cause is the last entry of `causes`) or the signal and abort message, and the native backtrace from a tombstone (a RASP kill often shows as SIGABRT or SIGSEGV with SI_TKILL; `frames_detail.pc_candidates` lists raw and ARM64 PAC/TBI-stripped PCs for symbol lookup); add `mapping_path` to retrace Java frames
 - Check if app continues running or kills itself (different implications)
 
@@ -24,10 +24,11 @@ Update memory using `memory_write`:
 ## Step 4 — Alternative approach
 
 Choose one:
-A. Switch to static-only analysis — extract as much as possible from decompiled code
-B. Use a non-rooted device with frida gadget embedded in APK
-C. Binary patch the native library protection routine (advanced)
-D. Use a different version of the app (older versions may have fewer protections)
+
+1. Switch to static-only analysis — extract as much as possible from decompiled code.
+2. Use a non-rooted device with a Frida gadget embedded in the APK.
+3. Binary-patch the native library's protection routine (advanced).
+4. Use a different version of the app (older versions may have fewer protections).
 
 ## Step 5 — Update hypothesis
 

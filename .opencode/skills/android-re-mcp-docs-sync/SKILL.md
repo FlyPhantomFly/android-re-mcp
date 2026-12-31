@@ -42,9 +42,9 @@ The checker is tracked at `scripts/check_docs_sync.py` so CI can run it; there i
 
 The script cannot tell whether the code or the docs are wrong. For each finding, open the file and state both.
 
-## Current status (2026-12-26)
+## Current status (2026-12-31)
 
-All four modes are clean at 1.21.1 (152 schemas); the ratchet allowlist is empty. The tool rows moved from README.md to TOOLS.md in 1.18.1. Not covered by the script: the skills and knowledge packs (scan them by hand for tool names that no longer exist) and the live-verify tool matrix (`test_skill_scripts.py` pins that one to `TOOL_SCHEMAS`). Known non-issues: `dex_info`'s description mentions `--setup` (an install command, filtered), and `dex_read_pseudocode` mentions jadx's `--single-class` (not a handler flag).
+All four modes are clean at 1.25.2 (163 schemas); the ratchet allowlist is empty. The tool rows moved from README.md to TOOLS.md in 1.18.1. Not covered by the script: the skills and knowledge packs (scan them by hand for tool names that no longer exist) and the live-verify tool matrix (`test_skill_scripts.py` pins that one to `TOOL_SCHEMAS`). Known non-issues: `dex_info`'s description mentions `--setup` (an install command, filtered), and `dex_read_pseudocode` mentions jadx's `--single-class` (not a handler flag).
 
 ## Changelog comparison
 

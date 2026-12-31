@@ -21,8 +21,7 @@ When the MCP client times out without a result, do not assume the server stopped
 Follow the returned remediation. Change an environment setting only when the output explicitly recommends it; do not invent settings. Host memory does not raise any server limit; the size caps are the `ANDROID_RE_MCP_MAX_*` settings.
 
 - A call failed before any effect (refusals, missing input, missing tool): correct the request and retry — nothing happened.
-- A call may have had an effect (writes, device mutation, traffic): do not blind-retry. Verify the effect first (`zip_test` on the output, `adb_devices`
-  + `frida_status`, the capture path), then continue from the observed state.
+- A call may have had an effect (writes, device mutation, traffic): do not blind-retry. Verify the effect first (`zip_test` on the output, `adb_devices` and `frida_status`, the capture path), then continue from the observed state.
 - The MCP connection dropped mid-call: tell the user the connection failed and ask them to restart the client; do not run `check_tools` for the drop itself. Device-side effects (a spawn, an install, a reboot) survive the client.
 - The server cannot start at all: run `android-re-mcp --setup` once, then `check_tools`; if the same failure repeats, report it with the stderr tail instead of cycling setup.
 

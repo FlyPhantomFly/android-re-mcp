@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Docs
+- Knowledge packs: the `crypto-patterns` ripgrep recipes and the `stuck` logcat filter used `\|`, which ripgrep and the phone's toybox `grep` read as a literal pipe, so they matched nothing; they now use `|` (with `grep -E`).
+- Knowledge packs: the `/proc/maps` Frida bypass advice in `detection-patterns`, `bypass-playbooks` and `bypass-frida` redirected `fopen` by path, which never touches the maps file; it now says to filter the read side and points at the shipped `frida_detection_bypass` script.
+- Knowledge packs: hluda advice says StrongR-Frida has no 17.x binaries; MagiskHide (removed in Magisk v24) is replaced by DenyList, Shamiko and KernelSU/SUSFS hiding; SafetyNet (shut down in 2025) by Play Integrity with its server-side verdict; apktool does decode every `classesN.dex`; mitmproxy records gRPC; spawn versus late attach is explained both ways; `rasp-assess` sets the device proxy to `127.0.0.1:8080` with `adb reverse`; Flutter's `libapp.so` is the AOT snapshot and `kernel_blob.bin` a debug-build file; React Native's `libreactnative.so` is listed.
+- Knowledge packs: `**Pattern**`/`**Bypass**`/`**Risk**` and `**Mistake**`/`**What happened**`/`**Do instead**` lines render as separate bullets instead of running together, and `stuck`'s four options as a numbered list.
+- USAGE: the default list costs about 20,300 tiktoken tokens (it said 18,300), and the `ANDROID_RE_MCP_TOOL_GROUPS` entry names the `runtime-extra` group.
+- TOOLS: the Native ELF security link reaches its section again, all four pure-native Frida scripts are named, `knowledge://common-mistakes` has its description, and the `adh` focused profile is described without a tool count that changes upstream.
+- AGENTS.md names the dexfile-cli 0.10.1 pin; python/NOTICE.md's AndroidDecryptHub list has its commas; the `.agents` skill lists `scrcpy_start` under `device-extra` and no longer renders a stray bullet in its recovery ladder; the package summary describes the whole tool set; hard-wrapped lines in the skills and knowledge packs are joined.
+
 ## [1.25.2] - 2026-12-29
 
 ### Added

@@ -45,8 +45,8 @@ Hook `android.os.Build` fields: TAGS, FINGERPRINT, TYPE.
 ### Level 4 — Native check bypass
 Hook libc `stat`, `access`, `fopen` for su-related paths.
 
-### Level 5 — Use MagiskHide / Zygisk DenyList
-Enable DenyList for target package in Magisk settings.
+### Level 5 — Root hiding
+Add the target to Magisk's DenyList (with Shamiko) or the KernelSU/SUSFS hiding setup.
 
 ### Level 6 — Analysis without root
 Use non-rooted device with Frida gadget embedded in APK (patch + reinstall).
@@ -56,9 +56,9 @@ Use non-rooted device with Frida gadget embedded in APK (patch + reinstall).
 ## Frida Detection Bypass
 
 ### Level 1 — Use hluda (StrongR-Frida)
-Replace standard frida-server with hluda build. Renames internals. Download: https://github.com/hzzheyang/strongR-frida-android/releases
+Replace standard frida-server with a hluda build, which renames its internals. Releases: https://github.com/hzzheyang/strongR-frida-android/releases (binaries stop at 16.1.11; a Frida 17 client needs a locally built server).
 
-### Level 2 — Hook /proc/maps reads
+### Level 2 — Hide Frida files and maps lines
 ```javascript
 Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), {
     onEnter: function(args) {
@@ -67,6 +67,7 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("fopen"), 
     }
 });
 ```
+This only hides files whose path names Frida. Filtering Frida's lines out of `/proc/self/maps` reads is what the shipped `frida_detection_bypass` script adds.
 
 ### Level 3 — Hook port scans
 ```javascript

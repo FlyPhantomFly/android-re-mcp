@@ -34,9 +34,9 @@ The checker needs neither `dexfile-cli.jar` nor the `mcp` SDK; it parses `server
 
 Drift is review-only by default so the checker can report a catalog that is still being repaired. The current catalog is clean; `--strict-drift` turns a non-empty drift list into exit 1, and CI runs it that way.
 
-## Known review items (2026-12-22)
+## Known review items
 
-None. The drift list is real findings only:
+None. The drift findings below were fixed on 2026-12-22 and are kept as examples of what the checker catches:
 
 - `dex_convert`'s `dex_path` fallback was removed (the schema always required `in_path`).
 - `frida_spawn_hluda` `config` and `frida_memdump` `max_range_mb` gained schema properties.

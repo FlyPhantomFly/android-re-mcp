@@ -30,7 +30,7 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("access"),
 });
 ```
 
-## L5: MagiskHide / Zygisk DenyList
-Enable DenyList for target package in Magisk → let Magisk handle it.
+## L5: Root hiding
+Add the target to Magisk's DenyList (with Shamiko) or the KernelSU/SUSFS hiding setup, and let the root manager hide it.
 
 [STUCK] If all levels fail, check for native-only RASP check → use rasp-assess prompt.
