@@ -250,7 +250,7 @@ Flutter, React Native and Unity apps keep their logic outside the DEX; run `apk_
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
-| `rasp_identify` | vendor fingerprinting (Guardsquare, Arxan, Promon, Zimperium, custom) from native library names and apkid, plus a full native-library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime identification, stripped/packed section-table signals | optional apkid |
+| `rasp_identify` | vendor fingerprinting (Guardsquare, Arxan, Promon, Zimperium, custom) from native library names and apkid, packer/RASP loader stub classes in the primary DEX (Tencent Legu, NetEase Yidun, Alibaba Mobisec, KiwiSec, AppSealing — an apkid-independent signal that survives a renamed or stripped .so), plus a full native-library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime identification, stripped/packed section-table signals | optional apkid |
 | `rasp_bypass` | returns a ready Frida script for a vendor (`rasp_type`: guardsquare/arxan/promon/zimperium/custom) and a protection (`protection`: root_detection, ssl_pinning, frida_detection, integrity, emulator) | nothing |
 
 ### Per-target notes (2)

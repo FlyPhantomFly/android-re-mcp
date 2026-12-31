@@ -7,7 +7,7 @@ Tools: rasp_identify, rasp_bypass
 from __future__ import annotations
 
 from android_re_mcp.clitools import find_cli
-from android_re_mcp.handlers.apkscan import open_apk
+from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex
 
 import logging
 import re
@@ -46,6 +46,30 @@ _RASP_SIGNATURES: dict[str, list[str]] = {
 # Vendor keys whose signatures are RASP products (not packers); drives the
 # protection tier.
 _RASP_VENDOR_KEYS = frozenset(_RASP_SIGNATURES)
+
+# Top-level DEX files, the way ART loads them (classes.dex, classes2.dex, …);
+# a nested path is resources, not a loaded dex.
+_DEX_TOP_RE = re.compile(r"^classes\d*\.dex$")
+
+# Packer/RASP loader "stub" classes left in the primary DEX. Unlike the .so
+# basenames above, a stub class survives a renamed or stripped native library
+# and needs no apkid, so it is a second, apkid-independent signal. Each
+# descriptor is a literal class string from APKiD 3.2.0's packer rules
+# (apkid/rules/{dex,apk}/packers.yara, shipped compiled in rules.yarc) and is
+# matched the way APKiD matches it — a substring search over the raw DEX bytes.
+# Labels match handlers/native.py so a DEX hit merges with a .so hit for the
+# same product. Only products APKiD attributes to a specific class descriptor
+# are here; 360 Jiagu and SecNeo are keyed off their .so/asset names, not a
+# class, so they stay in the native inventory. Never add a descriptor from
+# memory: copy it from APKiD's rules (or a confirmed real sample) and keep this
+# provenance true. value = (kind, (descriptor, …)).
+_PACKER_DEX_CLASSES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "Tencent Legu (乐固)": ("packer", ("Lcom/tencent/StubShell/TxAppEntry;",)),
+    "NetEase Yidun (易盾)": ("packer", ("Lcom/netease/nis/wrapper/Entry", "Lcom/netease/nis/wrapper/MyJni")),
+    "Alibaba Mobisec": ("packer", ("Lcom/ali/mobisecenhance/Init;",)),
+    "KiwiSec (几维安全)": ("packer", ("Lcom/kiwivm/security/StubApplication;",)),
+    "AppSealing (INKA Entworks)": ("rasp", ("Lcom/inka/appsealing/AppSealingApplication;",)),
+}
 
 
 def _normalized_stem(entry_name: str) -> str:
@@ -320,7 +344,10 @@ class RaspHandler:
 
         try:
             with open_apk(apk_path) as zf:
+                dex_entries: list[str] = []
                 for name in zf.namelist():
+                    if _DEX_TOP_RE.match(name):
+                        dex_entries.append(name)
                     if not name.endswith(".so"):
                         continue  # res/drawable/ic_guard.png is not libguard
                     for vendor, patterns in _RASP_SIGNATURES.items():
@@ -333,6 +360,26 @@ class RaspHandler:
                             else:
                                 detected.append({"vendor": vendor, "kind": "rasp",
                                                  "confidence": "high", "signals": [signal]})
+
+                # Strategy 1b: packer/RASP loader stub classes in the primary DEX
+                # (apkid-independent; survives a renamed/stripped .so).
+                cap = entry_cap_mb()
+                for name in dex_entries:
+                    data = read_entry_ex(zf, zf.getinfo(name), cap)[0]
+                    if not data:
+                        continue  # over the per-entry cap, encrypted or corrupt
+                    for label, (kind, descriptors) in _PACKER_DEX_CLASSES.items():
+                        hit = next((d for d in descriptors if d.encode("ascii") in data), None)
+                        if hit is None:
+                            continue
+                        existing = next((d for d in detected if d["vendor"] == label), None)
+                        signal = f"dex:{hit}"
+                        if existing:
+                            if signal not in existing["signals"]:
+                                existing["signals"].append(signal)
+                        else:
+                            detected.append({"vendor": label, "kind": kind,
+                                             "confidence": "high", "signals": [signal]})
         except (zipfile.BadZipFile, NotImplementedError, OSError) as exc:
             return {"status": "error", "tool": "rasp_identify",
                     "error": f"apk_path '{apk_path}' is not readable as a zip: {exc}"}

@@ -243,7 +243,7 @@ Record the device state with every dynamic capture: root state, SELinux mode, Fr
 
 ## RASP and anti-tampering
 
-If the target may use a commercial protection product, run `rasp_identify` before attaching anything. It fingerprints Guardsquare, Arxan, Promon, Zimperium, and custom protections from APK entries, apkid, and the native library inventory.
+If the target may use a commercial protection product, run `rasp_identify` before attaching anything. It fingerprints Guardsquare, Arxan, Promon, Zimperium, and custom protections from APK entries, apkid, and the native library inventory, and reads packer and RASP loader stub classes (Tencent Legu, NetEase Yidun, Alibaba Mobisec, KiwiSec, AppSealing) from the primary DEX, which catches a packer whose native library has been renamed or stripped and needs no apkid.
 
 When a target blocks a hook or refuses to start under instrumentation, use `rasp_bypass` to get a script recipe for the detected vendor and protection category, and follow the escalation ladders in the `knowledge://bypass-playbooks` resource. The `bypass-ssl`, `bypass-root`, and `bypass-frida` prompts walk through the standard escalation steps. The `stuck` prompt covers what to try when a bypass attempt fails. The `knowledge://detection-patterns` resource lists common checks and counters.
 
