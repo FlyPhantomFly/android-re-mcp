@@ -1,11 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (163). `install_tool` is
-hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and
-`device-extra` tools are hidden until the group is on: run the matrix with
-`ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe
-input, not the only valid one. Work by family: later calls reuse earlier
-artifacts.
+Every tool in `TOOL_SCHEMAS` at the time of writing (163). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
 
 Fixtures used below:
 

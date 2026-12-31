@@ -1,8 +1,7 @@
 # Frida Detection Bypass Protocol
 
 ## L1: Use hluda (StrongR-Frida) instead of standard frida-server
-Push hluda frida-server to device and start it, then spawn through it with `frida_spawn_hluda` (turn on the `device-extra` group). Most RASP port scans and
-module name checks will fail to find it.
+Push hluda frida-server to device and start it, then spawn through it with `frida_spawn_hluda` (turn on the `device-extra` group). Most RASP port scans and module name checks will fail to find it.
 
 ## L2: Hook /proc/maps reads
 ```js
@@ -27,9 +26,7 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("connect")
 ```
 
 ## L4: Embedded gadget (no frida-server needed)
-Patch APK: inject `System.loadLibrary("gadget")` into Application.onCreate(),
-place signed `libgadget.so` in `lib/<abi>/`. Use frida-gadget config JSON.
-Rebuild, sign, reinstall.
+Patch APK: inject `System.loadLibrary("gadget")` into Application.onCreate(), place signed `libgadget.so` in `lib/<abi>/`. Use frida-gadget config JSON. Rebuild, sign, reinstall.
 
 ## L5: Rename gadget
 Use a benign name like `librenderer.so`. Load via patched smali.

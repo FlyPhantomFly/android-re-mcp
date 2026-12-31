@@ -1,6 +1,5 @@
 # Notice
-The Python server in this package is derived from `mobile-security-mcp` 0.1.4 on PyPI (MIT, by "mobile-security-mcp contributors"). Its public repository could not be found, so the source used here is the published 0.1.4 package. The original declares the MIT license but ships no license file or named copyright holder. The MIT notice is kept in `LICENSE`.
-This project is not affiliated with or endorsed by the original authors.
+The Python server in this package is derived from `mobile-security-mcp` 0.1.4 on PyPI (MIT, by "mobile-security-mcp contributors"). Its public repository could not be found, so the source used here is the published 0.1.4 package. The original declares the MIT license but ships no license file or named copyright holder. The MIT notice is kept in `LICENSE`. This project is not affiliated with or endorsed by the original authors.
 
 The JavaScript bundles under `android_re_mcp/frida_scripts/` include [frida-java-bridge](https://github.com/frida/frida-java-bridge) 7.1.0 (LGPL-2.0 WITH WxWindows-exception-3.1), modified by `android_re_mcp/frida_scripts/patch_java_bridge.py` (applied by `build_bundles.sh` to skip a dummy JNI `GetFieldID` on array classes that faults on some Android 16 ART builds). The patch source is `android_re_mcp/frida_scripts/patch_java_bridge.py` (shipped beside the bundles).
 

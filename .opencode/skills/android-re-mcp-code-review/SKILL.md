@@ -22,10 +22,7 @@ Keep the JSON. It records the branch, HEAD, working-tree status, staged/unstaged
 
 Run these with the project venv interpreter that has the declared extras (for example `/path/to/venv/bin/python`). A bare `python` may be the system interpreter without androguard/capstone/keystone, which turns a healthy tree into false skips and `mcp`-version failures.
 
-Use the other skills rather than inventing new probes: run the
-`android-re-mcp-audit` skill for preflight, registry, test-hygiene and the full
-audit, the `android-re-mcp-schema-check` skill for schema shape/drift, and the
-`android-re-mcp-release-check` skill for release metadata.
+Use the other skills rather than inventing new probes: run the `android-re-mcp-audit` skill for preflight, registry, test-hygiene and the full audit, the `android-re-mcp-schema-check` skill for schema shape/drift, and the `android-re-mcp-release-check` skill for release metadata.
 
 ```bash
 repo=$(git rev-parse --show-toplevel)
@@ -93,8 +90,6 @@ If the user asks you to make the changes:
 - `references/review-checklist.md` — what to inspect in this repo.
 - `references/report-template.md` — dated report skeleton.
 - `scripts/review_context.py` — git/diff context collector.
-- `scripts/ensure_reports_ignored.py` — adds `reports/` to `.gitignore` without duplication.
-  This repo already ignores it, so the script normally changes nothing; if it does edit the
-  tracked `.gitignore`, say so in the report.
+- `scripts/ensure_reports_ignored.py` — adds `reports/` to `.gitignore` without duplication. This repo already ignores it, so the script normally changes nothing; if it does edit the tracked `.gitignore`, say so in the report.
 - `android-re-mcp-audit` skill — deep audit, dexfile-cli protocol, registry/test-hygiene checks.
 - `android-re-mcp-release-check` skill — version/pin/count consistency.

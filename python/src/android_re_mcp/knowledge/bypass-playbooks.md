@@ -1,7 +1,6 @@
 # Bypass Playbooks
 
-Escalation ladders for common Android security bypass scenarios.
-Always start at Level 1 and escalate only when the previous level fails.
+Escalation ladders for common Android security bypass scenarios. Always start at Level 1 and escalate only when the previous level fails.
 
 ---
 
@@ -13,8 +12,7 @@ Use the `ssl_kill_switch` tool, or `frida_run_script` with `ssl_pinning_universa
 - Fails when: network security config NSC pinning, native SSL
 
 ### Level 2 — Network Security Config
-Decompile APK, edit `res/xml/network_security_config.xml`, remove `<pin-set>`.
-Rebuild and sign. Good when Java-level hooks fail.
+Decompile APK, edit `res/xml/network_security_config.xml`, remove `<pin-set>`. Rebuild and sign. Good when Java-level hooks fail.
 
 ### Level 3 — Native SSL hook
 Hook `SSL_CTX_set_verify` in libssl.so / libboringssl.so.
@@ -26,14 +24,10 @@ Process.enumerateModules().forEach(function(m) {
 ```
 
 ### Level 4 — Certificate replacement
-Install the mitmproxy (or Burp) CA as a system CA (requires root).
-Android 14 and later read the APEX store (`/apex/com.android.conscrypt/cacerts`), and `/system` is read-only, so copying a file into `/system/etc/security/cacerts` does not work.
-Use `mitm_install_ca`: it stages the PEM into the KernelSU system-CA module, and `reboot: true` reboots and verifies the merged store.
-`traffic_diagnose` then confirms the CA, proxy and reverse.
+Install the mitmproxy (or Burp) CA as a system CA (requires root). Android 14 and later read the APEX store (`/apex/com.android.conscrypt/cacerts`), and `/system` is read-only, so copying a file into `/system/etc/security/cacerts` does not work. Use `mitm_install_ca`: it stages the PEM into the KernelSU system-CA module, and `reboot: true` reboots and verifies the merged store. `traffic_diagnose` then confirms the CA, proxy and reverse.
 
 ### Level 5 — Flutter / Dart SSL bypass
-Flutter ignores system CAs. Use Frida to hook `dart::bin::SSLFilter::Connect`
-or use `--dart-vm` version-specific Frida scripts from flutter-ssl-pinning-bypass.
+Flutter ignores system CAs. Use Frida to hook `dart::bin::SSLFilter::Connect` or use `--dart-vm` version-specific Frida scripts from flutter-ssl-pinning-bypass.
 
 ---
 
@@ -62,8 +56,7 @@ Use non-rooted device with Frida gadget embedded in APK (patch + reinstall).
 ## Frida Detection Bypass
 
 ### Level 1 — Use hluda (StrongR-Frida)
-Replace standard frida-server with hluda build. Renames internals.
-Download: https://github.com/hzzheyang/strongR-frida-android/releases
+Replace standard frida-server with hluda build. Renames internals. Download: https://github.com/hzzheyang/strongR-frida-android/releases
 
 ### Level 2 — Hook /proc/maps reads
 ```javascript
@@ -89,8 +82,7 @@ Interceptor.attach(Process.getModuleByName("libc.so").getExportByName("connect")
 ```
 
 ### Level 4 — Frida gadget embedded (no server needed)
-Patch APK to load libgadget.so; configure gadget with script path.
-Uses: apktool + smali injection into Application.onCreate().
+Patch APK to load libgadget.so; configure gadget with script path. Uses: apktool + smali injection into Application.onCreate().
 
 ### Level 5 — Rename gadget library
 Rename gadget to something benign (e.g. `librenderer.so`) and load via patched smali.

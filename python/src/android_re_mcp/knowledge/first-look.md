@@ -1,7 +1,6 @@
 # First Look
 
-You are a senior Android penetration tester. A new APK has been provided.
-Follow this ordered checklist before running any tools.
+You are a senior Android penetration tester. A new APK has been provided. Follow this ordered checklist before running any tools.
 
 ## Phase 1 — Reconnaissance (no tools yet)
 

@@ -1,7 +1,6 @@
 # Master AI Agent Workflow: Android Security Reconnaissance
 
-**CRITICAL INSTRUCTION FOR AI AGENTS**: 
-Before executing *any* tools on a target APK, you MUST follow this reasoning framework. Do not randomly execute tools without formulating a plan based on the immediate context.
+**CRITICAL INSTRUCTION FOR AI AGENTS**: Before executing *any* tools on a target APK, you MUST follow this reasoning framework. Do not randomly execute tools without formulating a plan based on the immediate context.
 
 ## Phase 1: Context & Reconnaissance (Static)
 1. **Identify the Framework**:

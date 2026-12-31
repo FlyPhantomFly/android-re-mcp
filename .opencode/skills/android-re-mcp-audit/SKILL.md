@@ -55,9 +55,7 @@ python "$repo/scripts/check_schema_structure.py" --repo "$repo"
 PYTHONPATH="$repo/python/src" python -m pytest "$repo/python/tests/test_schema_structure.py" "$repo/python/tests/test_dex_passthrough.py" -q
 ```
 
-This catches schema entries with no dispatch target, plus structural schema
-strays and handler/argv drift (see `android-re-mcp-schema-check`
-and `android-re-mcp-passthrough-tests`), dispatch targets with no schema, duplicate names, dex-handler methods that do not exist, `used_by` references to unknown tools, and guard suffix rules naming unknown tools. Treat any nonzero exit as a finding, not a nuisance.
+This catches schema entries with no dispatch target, plus structural schema strays and handler/argv drift (see `android-re-mcp-schema-check` and `android-re-mcp-passthrough-tests`), dispatch targets with no schema, duplicate names, dex-handler methods that do not exist, `used_by` references to unknown tools, and guard suffix rules naming unknown tools. Treat any nonzero exit as a finding, not a nuisance.
 
 Also check test hygiene:
 
