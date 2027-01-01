@@ -193,9 +193,17 @@ class FakeSupply:
         }}
 
 
+# The code_checks stage (GAP-1) as a dexfile-cli jar without hierarchy and xrefs --args answers it.
+OLD_JAR_CODE_CHECKS = {"status": "ok", "tool": "code_checks", "output": {
+    "capabilities": {"hierarchy": False, "args": False}, "refs_total": 0, "refs_truncated": False,
+    "by_target": {}, "by_method": {}, "hierarchy": {}, "args": {}, "runs": [], "scope": "intra-method"}}
+
+
 def _handler(tmp_path, monkeypatch, *, extras=None, **overrides):
     monkeypatch.setattr(sweep_mod, "_manifest_extras",
                         lambda path: extras if extras is not None else _extras())
+    from android_re_mcp.handlers import codechecks
+    monkeypatch.setattr(codechecks, "collect", lambda path: OLD_JAR_CODE_CHECKS)
     kwargs = {
         "static": FakeStatic(manifest=overrides.get("manifest")),
         "apkops": FakeApkOps(signature=overrides.get("signature")),
@@ -227,7 +235,8 @@ def test_fast_sweep_fuses_findings_and_reports_coverage(tmp_path, monkeypatch):
     assert states["MASVS-STORAGE-2"] == "checked"
     assert states["MASVS-CRYPTO-1"] == "partial"  # deep crypto inventory not run in fast tier
     assert states["MASVS-CRYPTO-2"] == "not_assessed"
-    assert states["MASVS-NETWORK-1"] == "checked"
+    assert states["MASVS-NETWORK-1"] == "partial"  # trust_all_tls and webview_config are deep checks (GAP-1)
+    assert states["MASVS-PLATFORM-1"] == "partial"  # pending_intent and intent_redirection are deep checks
     assert states["MASVS-NETWORK-2"] == "checked"
     assert states["MASVS-CODE-3"] == "partial"
     assert states["MASVS-CODE-4"] == "partial"
@@ -304,9 +313,15 @@ def test_deep_tier_runs_crypto_and_quark_checks(tmp_path, monkeypatch):
     assert data["checks"]["crypto_api_usage"]["details"]["total_usages"] == 2
     assert data["checks"]["quark_behaviour_scan"]["state"] == "checked"
     assert data["checks"]["quark_behaviour_scan"]["details"]["matches_total"] == 1
-    assert data["coverage"]["MASVS-CRYPTO-2"]["state"] == "checked"
+    # crypto_misuse (GAP-1) is not assessed on a jar without xrefs --args, so CRYPTO-2 is partial
+    assert data["coverage"]["MASVS-CRYPTO-2"]["state"] == "partial"
     assert data["stages"]["find_crypto_usage"]["status"] == "ok"
     assert data["stages"]["quark_scan"]["status"] == "ok"
+    assert data["stages"]["code_checks"]["status"] == "ok"
+    for check in ("webview_config", "trust_all_tls", "crypto_misuse", "pending_intent"):
+        assert data["checks"][check]["state"] == "not_assessed", check
+        assert "no hierarchy" in data["checks"][check]["reason"] or "no xrefs --args" in data["checks"][check]["reason"]
+    assert data["checks"]["intent_redirection"]["state"] == "checked"  # reads bodies, needs neither
 
 
 def test_record_merges_findings_into_store(tmp_path, monkeypatch):

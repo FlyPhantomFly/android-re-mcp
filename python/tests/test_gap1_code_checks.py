@@ -297,3 +297,28 @@ def test_launches_are_read_from_invoke_lines_only():
              '    invoke-virtual {p0, v0}, Lt/A;->startActivity(Landroid/content/Intent;)V\n'
              '    invoke-virtual {p0}, Lt/A;->setResultCode()V\n')
     assert codechecks._launches_in(smali) == ["startActivity"]
+
+
+def _fast_check(check: str, apk: str, tier: str = "fast") -> dict:
+    """A manifest-level check: real manifest_parse and manifest stage output, no jar."""
+    path = str(FIXTURES / apk)
+    manifest = StaticHandler().manifest_parse({"apk_path": path, "include_surface": True})
+    extras = _manifest_extras(path)
+    assert manifest["status"] == "ok" and extras["status"] == "ok", (manifest, extras)
+    ctx = {"tier": tier, "stages": {"manifest": {"status": "ok"}, "manifest_extras": {"status": "ok"}},
+           "outputs": {"manifest": manifest["output"], "manifest_extras": extras["output"]},
+           "package": "t.fixture", "apk_path": path, "sha256": "0" * 64}
+    result = getattr(_sweep(), "_eval_" + check)(ctx)
+    assert result["state"] == "checked", result
+    return result
+
+
+def test_file_provider_paths_flags_root_path_and_dot_not_narrow_paths():
+    result = _fast_check("file_provider_paths", "file_provider_paths.apk")
+    finding = next(f for f in result["findings"] if "FileProvider shares" in f["title"])
+    assert finding["severity"] == "high"
+    assert sorted(e["snippet"] for e in finding["evidence"]) == [
+        "<files-path name='all_files' path='.'>: files-path with path '.' shares all of it",
+        "<root-path name='root' path=''>: root-path shares the whole file system the app can read"]
+    assert {e["location"] for e in finding["evidence"]} == {"androidx.core.content.FileProvider (res/xml/wide.xml)"}
+    assert result["details"] == {"file_providers": 2, "notes": []}

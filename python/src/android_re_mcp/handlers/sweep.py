@@ -343,6 +343,14 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "file_provider_paths",
+        "title": "FileProvider paths that share the device root or a whole storage area",
+        "masvs": ["MASVS-PLATFORM-1", "MASVS-STORAGE-2"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -501,6 +509,34 @@ def _nsc_element(zf: zipfile.ZipFile, name: str, cap: int):
     if element is None or _local(element.tag) != "network-security-config":
         return None
     return element
+
+
+_FILE_PROVIDER_META = "android.support.FILE_PROVIDER_PATHS"  # androidx keeps the support-library name
+_PROVIDER_PATH_TAGS = ("root-path", "files-path", "cache-path", "external-path", "external-files-path",
+                       "external-cache-path", "external-media-path")
+
+
+def _provider_paths(apk, apk_path: str, element) -> dict | None:
+    """The <paths> a FileProvider's FILE_PROVIDER_PATHS meta-data names, or None when it names none."""
+    for meta in element.findall("meta-data"):
+        if meta.get(_ANDROID_NS + "name") != _FILE_PROVIDER_META:
+            continue
+        raw = meta.get(_ANDROID_NS + "resource")
+        entry = _resolved_xml_entry(apk, raw)
+        if entry is None:
+            return {"entry": None, "paths": [], "note": f"meta-data resource {raw!r} did not resolve"}
+        try:
+            with open_apk(apk_path) as zf:
+                data, why = read_entry_ex(zf, zf.getinfo(entry), entry_cap_mb())
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            return {"entry": entry, "paths": [], "note": f"could not read {entry}: {exc}"}
+        root = _parse_xml_bytes(data) if data is not None else None
+        if root is None or _local(root.tag) != "paths":
+            return {"entry": entry, "paths": [], "note": f"{entry} did not read as <paths>" + (f" ({why})" if why else "")}
+        paths = [{"tag": _local(child.tag), "name": _attr(child, "name"), "path": _attr(child, "path")}
+                 for child in root if _local(child.tag) in _PROVIDER_PATH_TAGS]
+        return {"entry": entry, "paths": paths}
+    return None
 
 
 def _res_xml_infos(zf: zipfile.ZipFile) -> list:
@@ -673,6 +709,8 @@ def _manifest_extras(apk_path: str) -> dict:
                     "grant_uri_permissions": manifest_flag(
                         apk, element.get(_ANDROID_NS + "grantUriPermissions")
                     ) is True,
+                    **({"file_provider_paths": paths}
+                       if tag == "provider" and (paths := _provider_paths(apk, apk_path, element)) is not None else {}),
                 })
 
     raw_nsc = attrs.get("networkSecurityConfig")
@@ -1811,6 +1849,38 @@ class SweepHandler:
         if not self._stage_ok(ctx, "manifest_extras"):
             return {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest_extras"), "findings": []}
         return self._code_check(ctx, "intent_redirection", ())
+
+    def _eval_file_provider_paths(self, ctx: dict) -> dict:
+        if not self._stage_ok(ctx, "manifest_extras"):
+            return {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest_extras"), "findings": []}
+        providers = [c for c in (ctx["outputs"].get("manifest_extras", {}) or {}).get("components") or []
+                     if c.get("file_provider_paths") is not None]
+        broad: list[tuple[dict, dict, str]] = []
+        for provider in providers:
+            for path in provider["file_provider_paths"].get("paths", []):
+                value = (path.get("path") or "").strip()
+                if path["tag"] == "root-path":
+                    broad.append((provider, path, "root-path shares the whole file system the app can read"))
+                elif value in ("", ".", "/", "./"):
+                    broad.append((provider, path, f"{path['tag']} with path {value or '(empty)'!r} shares all of it"))
+        findings = []
+        if broad:
+            high = any(p["tag"] == "root-path" for _, p, _ in broad)
+            findings.append(self._finding(
+                ctx, title="FileProvider shares a whole storage area (root-path or path \".\")",
+                severity="high" if high else "medium", confidence="high",
+                description="A FileProvider path entry covers a whole directory tree; any URI the app grants "
+                            "under it can reach every file there, and a path-traversal bug in the sharing code "
+                            "reaches all of them.",
+                recommendation="Share narrow subdirectories (path=\"shared/\") and never use root-path.",
+                masvs=["MASVS-PLATFORM-1", "MASVS-STORAGE-2"], maswe=[],
+                evidence=[self._evidence(ctx, "androguard", f"{prov['name']} ({prov['file_provider_paths']['entry']})",
+                                         f"<{p['tag']} name={p.get('name')!r} path={p.get('path')!r}>: {why}")
+                          for prov, p, why in broad[:25]]))
+        return {"state": "checked", "findings": findings,
+                "details": {"file_providers": len(providers),
+                            "notes": [p["file_provider_paths"]["note"] for p in providers
+                                      if p["file_provider_paths"].get("note")]}}
 
     # ── public tool --------------------------------------------------------
 
