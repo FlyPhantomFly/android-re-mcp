@@ -20,15 +20,17 @@ Update memory using `memory_write`:
 
 - `knowledge://detection-patterns` — did you miss a detection vector?
 - `knowledge://bypass-playbooks` — is there a higher escalation level?
+- The `bypass-frida` prompt's anti-debug section — a ptrace, TracerPid or debugger check can look like Frida detection.
 
 ## Step 4 — Alternative approach
 
 Choose one:
 
 1. Switch to static-only analysis — extract as much as possible from decompiled code.
-2. Use a non-rooted device with a Frida gadget embedded in the APK.
-3. Binary-patch the native library's protection routine (advanced).
+2. Use a non-rooted device with a Frida gadget embedded in the APK (`inject_gadget`; `knowledge://repackaging` covers the signature checks a re-signed app runs).
+3. Binary-patch the native library's protection routine (advanced; `knowledge://native-re` finds it through `native_detect_imports` and `native_svc_scan`).
 4. Use a different version of the app (older versions may have fewer protections).
+5. If the app kills Frida before its code is decrypted, read memory without Frida: `module_dump` with `method: "proc"` (root) and `so_reconstruct`, as in `knowledge://unpacking`.
 
 ## Step 5 — Update hypothesis
 
