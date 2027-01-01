@@ -37,6 +37,13 @@ python .opencode/skills/android-re-mcp-release-check/scripts/release_check.py --
 
 `pytest` from `python/` needs `PYTHONPATH=src`; the skill helpers set it for you. A bare `python` without the extras turns a healthy tree into skips.
 
+Verifiers in `scripts/` (tracked, one copy each):
+
+- `scripts/ci_like_run.sh REPO [PYTHON] [jar]` runs the suite the way CI does: a fresh `.[dev]`-only venv, a fresh HOME and a bare PATH; `jar` adds the jar-gated job's checks. Its exit status is pytest's.
+- `scripts/bad_input_sweep.py` calls every tool over MCP stdio with hostile arguments (adb cut off, all groups on); it must end with 0 escaped and 0 flagged. It refuses to start while frida sees a USB device. CI runs it.
+- `scripts/revert_check.py --profile py --repo . --base BASE --prefix "fix("` reverts each matching commit's source change in a scratch worktree and requires its tests to go red.
+- `scripts/check_frida_bundles.py` rebuilds the 15 Frida bridge bundles into a scratch directory and compares bytes (needs node, npm and frida-compile; CI runs it with frida pinned).
+
 ## Device work
 
 - adb serial `f982678d` (Android 16, API 36, arm64-v8a, KernelSU root, SELinux Enforcing). Always pass `-s f982678d` or the tool's `serial`.

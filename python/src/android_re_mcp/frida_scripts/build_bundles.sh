@@ -12,9 +12,13 @@
 # it); the script installs frida-java-bridge 7.1.0 itself.
 #
 # Usage:  cd python/src/android_re_mcp/frida_scripts && bash build_bundles.sh
+# BUNDLE_OUT=/some/dir writes the bundles there instead of over the shipped ones
+# (scripts/check_frida_bundles.py uses it to compare a rebuild byte for byte).
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
+OUT="${BUNDLE_OUT:-$HERE}"
+mkdir -p "$OUT"
 COMPILE="${FRIDA_COMPILE:-$(command -v frida-compile || true)}"
 if [ -z "$COMPILE" ]; then
     echo "error: frida-compile not found on PATH. Install it with: npm install -g frida-compile" \
@@ -46,9 +50,9 @@ for f in "$HERE"/src/*.js; do
         echo 'import Java from "frida-java-bridge";'
         cat "$f"
     } > "$name.entry.js"
-    "$COMPILE" -S -B iife "$name.entry.js" -o "$HERE/$name.js"
-    node --check "$HERE/$name.js"
-    echo "[+] bundled $name ($(wc -c < "$HERE/$name.js") bytes)"
+    "$COMPILE" -S -B iife "$name.entry.js" -o "$OUT/$name.js"
+    node --check "$OUT/$name.js"
+    echo "[+] bundled $name ($(wc -c < "$OUT/$name.js") bytes)"
 done
 
 # The bridge on its own, for caller-supplied and rasp_bypass scripts that use
@@ -62,15 +66,15 @@ rpc.exports = {
     },
 };
 ENTRY
-"$COMPILE" -S -B iife java_bridge.entry.js -o "$HERE/java_bridge.js"
-node --check "$HERE/java_bridge.js"
-echo "[+] bundled java_bridge ($(wc -c < "$HERE/java_bridge.js") bytes)"
+"$COMPILE" -S -B iife java_bridge.entry.js -o "$OUT/java_bridge.js"
+node --check "$OUT/java_bridge.js"
+echo "[+] bundled java_bridge ($(wc -c < "$OUT/java_bridge.js") bytes)"
 
 echo "[*] Verifying config-protocol and bridge markers..."
 for src in "$HERE"/src/*.js; do
     name="$(basename "$src" .js)"
     [ "$name" = "memory_scan" ] && continue
-    out="$HERE/$name.js"
+    out="$OUT/$name.js"
     # java_oracle is the oracle/java_inspect tools' RPC agent, not a catalogue script: no config protocol
     if [ "$name" = "java_oracle" ]; then
         grep -q "frida-java-bridge" "$out" || { echo "[!] $name: no bridge — refusing" >&2; exit 1; }

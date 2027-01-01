@@ -5,6 +5,9 @@
 ### Added
 - `rasp_identify` now scans the primary `classes*.dex` for packer and RASP loader stub classes (Tencent Legu, NetEase Yidun, Alibaba Mobisec, KiwiSec, AppSealing), a second signal that does not need apkid and still fires when the packer's native library is renamed or stripped. The descriptors are APKiD 3.2.0's own packer-rule class strings; labels match the native-library inventory so a DEX hit and a .so hit for one product merge. (reverse-skill evaluation RSK-1; see `reports/reverse-skill-eval-2026-12-31.md`.)
 
+### Changed
+- CI and test infrastructure (GAP-37): the verifiers `ci_like_run.sh`, `bad_input_sweep.py` and `revert_check.py` are tracked in `scripts/` (one copy, repo and interpreter as arguments; the sweep now drives the server over MCP stdio for mcp 2.x, cuts off adb, refuses while frida sees a USB device and exits 1 on an escaped exception or an `ok` for unreadable input); CI runs the sweep, adds Python 3.14, a macOS/Windows unit job (informational until triaged) and a job that rebuilds the 15 Frida bridge bundles and compares bytes (`scripts/check_frida_bundles.py`, also `test_frida_bundles_rebuild.py` where node, npm and frida-compile exist).
+
 ### Docs
 - Knowledge packs: the `crypto-patterns` ripgrep recipes and the `stuck` logcat filter used `\|`, which ripgrep and the phone's toybox `grep` read as a literal pipe, so they matched nothing; they now use `|` (with `grep -E`).
 - Knowledge packs: the `/proc/maps` Frida bypass advice in `detection-patterns`, `bypass-playbooks` and `bypass-frida` redirected `fopen` by path, which never touches the maps file; it now says to filter the read side and points at the shipped `frida_detection_bypass` script.
