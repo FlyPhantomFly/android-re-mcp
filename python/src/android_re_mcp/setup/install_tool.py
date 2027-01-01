@@ -42,10 +42,11 @@ _DEXFILE_CLI_VERSION = "0.10.1"
 # check_tools rows so a bump cannot leave a stale version in one place.
 _UBER_APK_SIGNER_VERSION = "1.3.0"
 _APKEDITOR_VERSION = "1.4.9"
-_SCRCPY_VERSION = "5.1"
+_SCRCPY_VERSION = "5.2"
+_JADX_VERSION = "1.5.7"
 _IL2CPP_DUMPER_VERSION = "108.0"
 
-# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.10.1 hash on 2026-12-28 — built from the tagged commit, reproducible with JDK 17 on Linux; the scrcpy 5.1 hash on 2026-12-11; the Il2CppDumper v108.0 c01ns-fork hash on 2026-12-18; the rest on 2026-11-02).
+# name -> (url, sha256). Hashes come from the upstream release files (the dexfile-cli 0.10.1 hash on 2026-12-28 — built from the tagged commit, reproducible with JDK 17 on Linux; the jadx 1.5.7 and scrcpy 5.2 hashes on 2026-12-31, each matching the GitHub asset digest and, for scrcpy, upstream SHA256SUMS.txt; the Il2CppDumper v108.0 c01ns-fork hash on 2026-12-18; the rest on 2026-11-02).
 _PINNED: dict[str, tuple[str, str]] = {
     "apktool.jar": (
         f"https://github.com/iBotPeaches/Apktool/releases/download/v{_APKTOOL}/apktool_{_APKTOOL}.jar",
@@ -60,8 +61,8 @@ _PINNED: dict[str, tuple[str, str]] = {
         "b27150908edde47533463e4a3cc518541b253b2a7bf16f21d0df33646afce8d3",
     ),
     "jadx.zip": (
-        "https://github.com/skylot/jadx/releases/download/v1.5.6/jadx-1.5.6.zip",
-        "545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974",
+        f"https://github.com/skylot/jadx/releases/download/v{_JADX_VERSION}/jadx-{_JADX_VERSION}.zip",
+        "1755e4242ade71a077438723689f404079592ec7764a3a0572f98fef94ebcbf3",
     ),
     "uber-apk-signer.jar": (
         f"https://github.com/patrickfav/uber-apk-signer/releases/download/"
@@ -76,7 +77,7 @@ _PINNED: dict[str, tuple[str, str]] = {
     "scrcpy-win.zip": (
         f"https://github.com/Genymobile/scrcpy/releases/download/"
         f"v{_SCRCPY_VERSION}/scrcpy-win64-v{_SCRCPY_VERSION}.zip",
-        "c605b06a5875f54dcceecc499dcee0eca0e3102ecfacf738660c12dbcbdc78d4",
+        "f5f70ed1f7fa09577f1b6d79743623bfd52f325c5e4d3c37eec6771d8234e0fa",
     ),
     "dexfile-cli.jar": (
         f"https://github.com/FlyPhantomFly/dexfile-cli/releases/download/"
@@ -178,7 +179,7 @@ def _download_zip(key: str, dest_dir: Path, strip_single_root: bool = False) -> 
     interrupted run; the next --setup then re-downloaded into a mixed tree.
     A unique work dir per call keeps concurrent installs from deleting each
     other's staging. ``strip_single_root`` unwraps archives that wrap their
-    files in one top folder (e.g. scrcpy-win64-5.1/).
+    files in one top folder (e.g. scrcpy-win64-v5.2/).
     """
     dest_dir.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=f".{dest_dir.name}.dl-", dir=str(dest_dir.parent)))
@@ -252,7 +253,7 @@ def _install_jadx() -> dict:
         if target.exists():
             shutil.rmtree(target)
         staging.rename(target)
-        return {"status": "ok", "message": "jadx 1.5.6 installed and verified"}
+        return {"status": "ok", "message": f"jadx {_JADX_VERSION} installed and verified"}
 
     return _result(run)
 
