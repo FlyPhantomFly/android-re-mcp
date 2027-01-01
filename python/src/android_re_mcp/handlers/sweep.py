@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from android_re_mcp.handlers.apkscan import (
+    native_lib_alignment,
     entry_cap_mb,
     open_apk,
     read_entry_ex,
@@ -1778,6 +1779,7 @@ class SweepHandler:
                         "hardened": output.get("hardened"),
                         "pie": bool((features.get("pie") or {}).get("value")),
                         "canary": bool((features.get("canary") or {}).get("value")),
+                        "page_size_16k": (output.get("page_size") or {}).get("page_size_16k"),
                     })
                     if not (features.get("pie") or {}).get("value") and len(findings) < _MAX_NATIVE_FINDINGS:
                         findings.append(self._finding(
@@ -1815,14 +1817,35 @@ class SweepHandler:
                                 evidence=[self._evidence(ctx, "elf_checksec", entry,
                                                          "canary=false (no __stack_chk_* symbols)")],
                             ))
+                alignment = native_lib_alignment(zf)
         except (OSError, zipfile.BadZipFile) as exc:
             return {"state": "not_assessed", "reason": f"native scan failed: {type(exc).__name__}: {exc}",
                     "findings": []}
+        elf_4k = [d["entry"] for d in lib_details if d.get("page_size_16k") is False]
+        if elf_4k or alignment["misaligned_16k"]:
+            evidence = [self._evidence(ctx, "elf_checksec", e, "PT_LOAD p_align below 16 KB") for e in elf_4k[:15]]
+            evidence += [self._evidence(ctx, "zip", e, "stored; data offset not a multiple of 16384")
+                         for e in alignment["misaligned_16k"][:15]]
+            findings.append(self._finding(
+                ctx,
+                title="64-bit native libraries will not load on 16 KB-page devices",
+                masvs=["MASVS-CODE-1"],
+                maswe=[],
+                severity="low",
+                confidence="high",
+                description=("Android 15+ devices with 16 KB pages refuse a 64-bit library whose PT_LOAD segments are "
+                             "aligned below 16 KB, or a stored (uncompressed) one whose data does not start on a 16 KB "
+                             "boundary in the APK. Google Play requires 16 KB support for apps targeting Android 15+."),
+                impact="The app crashes or fails to install on 16 KB-page devices.",
+                recommendation="Relink with -Wl,-z,max-page-size=16384 and align the APK with zipalign -P 16.",
+                evidence=evidence,
+            ))
         details = {
             "abi_checked": abi,
             "libraries_assessed": assessed,
             "libraries": lib_details[:100],
             "skipped": skipped[:50],
+            "zip_alignment_16k": alignment,
         }
         if other_abis:
             details["other_abis_not_checked"] = other_abis

@@ -12,6 +12,8 @@ import logging
 import re
 import shutil
 import subprocess
+import tempfile
+import zipfile
 from pathlib import Path
 from typing import Optional
 
@@ -51,6 +53,7 @@ def gadget_storage(apk: Path, abi: str) -> Optional[dict]:
 from android_re_mcp.clitools import find_cli
 from android_re_mcp.config import load_config, signer_jar
 from android_re_mcp.handlers.signing import (
+    align_apk,
     is_fresh,
     signer_output_candidates,
     sign_command,
@@ -478,7 +481,16 @@ class PatcherHandler:
         idsig: str | None = None
         if Path(jar_path).exists() and _check("java"):
             # the same keystore-aware command apk_sign uses (R7-9a)
-            sign_cmd = sign_command(str(out_apk_unsigned), out_dir=str(apk_path.parent))
+            # pre-align for 16 KB pages, then sign without the signer's zipalign -p (GAP-23)
+            aligned_dir = Path(tempfile.mkdtemp(prefix="gadget-align-", dir=str(apk_path.parent)))
+            to_sign = aligned_dir / out_apk_unsigned.name
+            try:
+                aligned_by = align_apk(out_apk_unsigned, to_sign)
+                skip_zipalign = True
+            except (OSError, zipfile.BadZipFile, ValueError, RuntimeError) as exc:
+                to_sign, skip_zipalign = out_apk_unsigned, False
+                aligned_by = f"not pre-aligned ({exc}); the signer's zipalign -p ran"
+            sign_cmd = sign_command(str(to_sign), out_dir=str(apk_path.parent), skip_zipalign=skip_zipalign)
             # snapshot the output dir (name, mtime_ns, size) so only a NEW
             # or CHANGED file can count as the signed output (R8-4: a stale
             # file from an earlier failed run was accepted verbatim)
@@ -491,7 +503,7 @@ class PatcherHandler:
                     # which the 1.10.0 lowercase glob never matched; find it
                     # case-insensitively and require exactly one match that
                     # exists before claiming the APK is signed
-                    candidates = signer_output_candidates(apk_path.parent, out_apk_unsigned)
+                    candidates = signer_output_candidates(apk_path.parent, to_sign)
                     matches = [c for c in candidates if is_fresh(c, before)]
                     if len(matches) == 1 and matches[0].exists():
                         # L3: the signer may also write apksigner's v4 sidecar
@@ -521,18 +533,25 @@ class PatcherHandler:
                         if not line.startswith("Picked up "))
             except Exception as exc:  # noqa: BLE001
                 sign_error = str(exc)
+            finally:
+                shutil.rmtree(aligned_dir, ignore_errors=True)
         else:
             sign_error = "uber-apk-signer not configured. Sign manually."
+            aligned_by = None
 
         storage = gadget_storage(final_apk, abi) if signed_ok else None
         if storage and stored_libs and not storage.get("page_aligned"):
             warnings.append("extractNativeLibs is false but the signed gadget is not stored on a 4 KB boundary: "
                             "the install fails; check the signer's zipalign")
+        elif storage and stored_libs and not storage.get("aligned_16k"):
+            warnings.append("the signed gadget is stored on a 4 KB but not a 16 KB boundary: it will not load on "
+                            "a 16 KB-page device")
         return {
             "status": "ok",
             "tool": "inject_gadget",
             "output": {
                 "gadget_so": str(gadget_so),
+                "aligned_by": aligned_by,
                 "abi": abi,
                 "abi_source": abi_source,
                 **({"warnings": warnings} if warnings else {}),
@@ -793,6 +812,9 @@ class PatcherHandler:
         if stores_libs and storage and not storage.get("page_aligned"):
             warnings.append("extractNativeLibs is false but the signed gadget is not stored on a 4 KB boundary: "
                             "the install fails; check the signer's zipalign")
+        elif stores_libs and storage and not storage.get("aligned_16k"):
+            warnings.append("the signed gadget is stored on a 4 KB but not a 16 KB boundary: it will not load on "
+                            "a 16 KB-page device")
         return {
             "status": "ok",
             "tool": "inject_gadget",

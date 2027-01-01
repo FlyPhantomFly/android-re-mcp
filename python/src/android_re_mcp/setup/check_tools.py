@@ -299,6 +299,26 @@ def _check_aapt2() -> ToolStatus:
     )
 
 
+def _check_zipalign() -> ToolStatus:
+    """A zipalign with -P (build-tools 35.0.0+): PATH first, then an SDK's build-tools, newest first.
+
+    Optional: without it apk_sign and inject_gadget align stored libraries to 16 KB in Python.
+    """
+    from android_re_mcp.handlers.signing import zipalign_16k
+
+    used_by = ["apk_sign", "inject_gadget", "apk_rebuild_sign"]
+    found = zipalign_16k()
+    if found:
+        return ToolStatus(name="zipalign", kind="binary", available=True, path=found, used_by=used_by,
+                          optional=True)
+    return ToolStatus(
+        name="zipalign", kind="binary", available=False, used_by=used_by, optional=True,
+        error="no zipalign with -P (build-tools 35.0.0 or newer) on PATH or under the SDK's build-tools",
+        install_hint="Install Android build-tools 35.0.0 or newer (optional: without it signing aligns stored "
+                     "native libraries to 16 KB in Python)",
+    )
+
+
 def _check_hermes_decoder() -> ToolStatus:
     """hermes_decode tries hermes-decomp first, then hbc-decompiler (hermes-dec), then hbctool."""
     used_by = ["hermes_decode"]
@@ -721,6 +741,7 @@ def _check_all_tools(read_only: bool) -> dict:
                              hint="pip install keystone-engine (the android-re-mcp[native] extra)",
                              used_by=["native_patch_instructions"]),
         _check_aapt2(),
+        _check_zipalign(),
         _check_binary("apksigner", "--version",
                       hint="Install Android build-tools and put apksigner on PATH (optional: without it the "
                            "signature read has no scheme matrix and cannot verify v2+ signatures)",

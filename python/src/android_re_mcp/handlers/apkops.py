@@ -16,6 +16,7 @@ Conventions carried over from that plan:
 from __future__ import annotations
 
 import base64
+import copy
 import glob
 import hashlib
 import json
@@ -37,7 +38,11 @@ from pathlib import Path
 from android_re_mcp.handlers.caps import cap_items
 from android_re_mcp.clitools import find_cli, jvm_text
 from android_re_mcp.handlers import zipstruct
+from android_re_mcp.handlers.sosec import checksec_data
 from android_re_mcp.handlers.apkscan import (
+    is_native_lib,
+    native_lib_alignment,
+    so_alignment_extra,
     open_apk,
     ENTRY_CAP_ENV,
     entry_cap_mb,
@@ -732,22 +737,38 @@ class ApkOpsHandler:
                 os.close(fd)
                 tmp = Path(tmp_name)
                 with zipfile.ZipFile(tmp, "w") as dst:
+
+                    def aligned(info: zipfile.ZipInfo) -> zipfile.ZipInfo:
+                        """A stored lib/<abi>/*.so gets its data on a 16 KB boundary (GAP-23); the old
+                        padding is replaced. Every other entry is written as it was."""
+                        if info.compress_type != zipfile.ZIP_STORED or not is_native_lib(info.filename):
+                            return info
+                        info = copy.copy(info)
+                        info.extra = so_alignment_extra(dst.fp.tell(), info.filename)
+                        return info
+
                     for name in order:
                         if name in final and final[name] is not None:
                             data = final[name]
                             info = infos.get(name)
                             if (info is not None and source_of.get(name) == name
                                     and zlib.crc32(data) & 0xFFFFFFFF == info.CRC):
-                                dst.writestr(info, data)  # unchanged: original ZipInfo (compression kept)
+                                dst.writestr(aligned(info), data)  # unchanged: original ZipInfo (compression kept)
                             else:
                                 # changed/new: `writestr(name, …)` — fresh ZipInfo stamped
                                 # now, the destination archive's own default compression
-                                dst.writestr(name, data)
+                                if is_native_lib(name) and dst.compression == zipfile.ZIP_STORED:
+                                    fresh = zipfile.ZipInfo(name, date_time=time.localtime()[:6])
+                                    fresh.compress_type = dst.compression
+                                    fresh.external_attr = 0o600 << 16  # what writestr(name, …) sets
+                                    dst.writestr(aligned(fresh), data)
+                                else:
+                                    dst.writestr(name, data)
                         else:
                             src_name = source_of[name]
                             if src_name == name:
                                 # untouched: stream source → destination, ZipInfo preserved
-                                with src.open(infos[name]) as fsrc, dst.open(infos[name], "w") as fdst:
+                                with src.open(infos[name]) as fsrc, dst.open(aligned(infos[name]), "w") as fdst:
                                     shutil.copyfileobj(fsrc, fdst)
                             else:
                                 # renamed: written as `writestr(name, …)` did — a fresh
@@ -975,6 +996,41 @@ class ApkOpsHandler:
                     warnings.append({"code": anomaly["code"],
                                      "message": anomaly["evidence"],
                                      "files": anomaly["entries"][:6]})
+
+        # 2c. 16 KB page size (GAP-23): a 64-bit library loads on a 16 KB-page device only when every PT_LOAD
+        # is 16 KB-aligned and, if it is stored uncompressed, its data starts on a 16 KB boundary in the zip
+        if apk_path and Path(apk_path).is_file():
+            try:
+                with open_apk(apk_path) as z:
+                    alignment = native_lib_alignment(z)
+                    elf_4k = []
+                    for row in alignment["libraries"]:
+                        if row.get("exempt"):
+                            continue
+                        data = _read_entry(z, z.getinfo(row["entry"]), entry_cap_mb())
+                        try:
+                            facts = checksec_data(row["entry"], data)["page_size"] if data else None
+                        except ValueError:
+                            facts = None
+                        row["page_size_16k"] = facts.get("page_size_16k") if facts else None
+                        if facts and facts.get("page_size_16k") is False:
+                            elf_4k.append(row["entry"])
+            except (OSError, zipfile.BadZipFile) as exc:
+                alignment, elf_4k = {"note": f"native libraries not read: {exc}"}, []
+            stats["native_16k"] = alignment
+            if alignment.get("misaligned_16k"):
+                warnings.append({"code": "SO_ZIP_OFFSET_NOT_16K",
+                                 "message": f"{len(alignment['misaligned_16k'])} stored 64-bit native libraries do "
+                                            "not start on a 16 KB boundary in the zip; a 16 KB-page device cannot "
+                                            "map them from the APK",
+                                 "files": alignment["misaligned_16k"][:6],
+                                 "fix_hint": "zipalign -P 16 -f 4 (build-tools 35.0.0 or newer), then re-sign"})
+            if elf_4k:
+                warnings.append({"code": "SO_ELF_NOT_16K",
+                                 "message": f"{len(elf_4k)} 64-bit native libraries have PT_LOAD segments aligned "
+                                            "below 16 KB and will not load on a 16 KB-page device",
+                                 "files": elf_4k[:6],
+                                 "fix_hint": "relink with -Wl,-z,max-page-size=16384 (NDK r28+ does this by default)"})
 
         # 3. resources: aapt2 compile check when a res/ dir exists and aapt2 is available
         res_dir = base / "res"
