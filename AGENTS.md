@@ -37,6 +37,13 @@ python .opencode/skills/android-re-mcp-release-check/scripts/release_check.py --
 
 `pytest` from `python/` needs `PYTHONPATH=src`; the skill helpers set it for you. A bare `python` without the extras turns a healthy tree into skips.
 
+Verifiers in `scripts/` (tracked, one copy each):
+
+- `scripts/ci_like_run.sh REPO [PYTHON] [jar]` runs the suite the way CI does: a fresh `.[dev]`-only venv, a fresh HOME and a bare PATH; `jar` adds the jar-gated job's checks. Its exit status is pytest's.
+- `scripts/bad_input_sweep.py` calls every tool over MCP stdio with hostile arguments (adb cut off, all groups on); it must end with 0 escaped and 0 flagged. It refuses to start while frida sees a USB device. CI runs it.
+- `scripts/revert_check.py --profile py --repo . --base BASE --prefix "fix("` reverts each matching commit's source change in a scratch worktree and requires its tests to go red.
+- `scripts/check_frida_bundles.py` rebuilds the 15 Frida bridge bundles into a scratch directory and compares bytes (needs node, npm and frida-compile; CI runs it with frida pinned).
+
 ## Device work
 
 - adb serial `f982678d` (Android 16, API 36, arm64-v8a, KernelSU root, SELinux Enforcing). Always pass `-s f982678d` or the tool's `serial`.
@@ -67,7 +74,7 @@ The `android-re-mcp-catalog-edit` skill carries the detailed procedure.
 
 ## Pins and releases
 
-- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.10.1, APKEditor 1.4.9, uber-apk-signer 1.3.0, jadx 1.5.6, Il2CppDumper v108.0 (c01ns fork, net8), scrcpy 5.1 (Windows). Version constants and SHA-256s live in `setup/install_tool.py`; the installer message, `README.md`, `python/README.md`, `python/NOTICE.md` and `CHANGELOG.md` must name the same version.
+- Pinned artifacts: apktool 2.12.1, dexfile-cli 0.10.1, APKEditor 1.4.9, uber-apk-signer 1.3.0, jadx 1.5.7, Il2CppDumper v108.0 (c01ns fork, net8), scrcpy 5.2 (Windows). Version constants and SHA-256s live in `setup/install_tool.py`; the installer message, `README.md`, `python/README.md`, `python/NOTICE.md` and `CHANGELOG.md` must name the same version.
 - `python/src/android_re_mcp/assets/ui_service.jar` (the resident UI service) is built from `assets/UiDumpService.java` by `scripts/build_ui_service.py` with JDK 17, build-tools 37.0.0 and the android-36 platform; the build is reproducible. Rebuild it whenever the Java changes, and run `python scripts/build_ui_service.py --check` before a release (`test_ui_service_jar.py` does the same where that toolchain exists).
 - Handlers run the pinned apktool jar with `java -jar`; a system `apktool` on PATH does not change what runs. `[apktool] jar_path` in the user config is the only override.
 - Release checklist: bump `python/pyproject.toml`, move the CHANGELOG top entry (`[Unreleased]` to the release version with a `### Verification` suite count from a real run), update both supported rows in `SECURITY.md` and the version placeholder in `.github/ISSUE_TEMPLATE/bug_report.yml`, keep pinned-version mentions in `README.md`, `python/README.md` and `python/NOTICE.md` in step with `setup/install_tool.py`, run the release-check skill, then tag. Do not push, tag or publish unless the user explicitly asks.

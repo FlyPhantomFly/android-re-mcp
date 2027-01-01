@@ -505,7 +505,7 @@ def test_patch_string_from_an_apk_requires_output_path(tmp_path, monkeypatch):
 def test_patch_instructions_in_place_writes_beside_the_source(tmp_path, monkeypatch):
     src_dir = tmp_path / "src"
     src_dir.mkdir()
-    import keystone as ks
+    ks = pytest.importorskip("keystone", reason="keystone does not import here (0.9.2 needs distutils, gone in Python 3.12+ on macOS)")
     ks_ = ks.Ks(ks.KS_ARCH_ARM64, ks.KS_MODE_LITTLE_ENDIAN)
     assembled, _ = ks_.asm("mov x0, x1")
     expected = bytes(bytearray(assembled)) + NOP
@@ -531,7 +531,7 @@ def test_patch_instructions_rejects_the_zero_fill_region(tmp_path):
     to patch there."""
     so = tmp_path / "libbss.so"
     so.write_bytes(_elf64_phdr_bss([(1, 5, RET + NOP)], bss_pad=0x100))
-    import keystone as ks
+    ks = pytest.importorskip("keystone", reason="keystone does not import here (0.9.2 needs distutils, gone in Python 3.12+ on macOS)")
     ks_ = ks.Ks(ks.KS_ARCH_ARM64, ks.KS_MODE_LITTLE_ENDIAN)
     assembled, _ = ks_.asm("mov x0, x1")
     expected = bytes(bytearray(assembled)) + NOP
@@ -547,6 +547,7 @@ def test_arm_instructions_assemble_in_thumb_at_odd_addresses(tmp_path):
     """ARM (machine 40) was always assembled in ARM mode with 4-byte NOPs;
     Thumb code needs KS_MODE_THUMB and 2-byte NOPs (an odd address is the
     standard interworking marker)."""
+    pytest.importorskip("keystone", reason="keystone does not import here (0.9.2 needs distutils, gone in Python 3.12+ on macOS)")
     so = tmp_path / "libthumb.so"
     thumb_nop = b"\x00\xbf"  # Thumb NOP
     thumb_mov = b"\x08\x46"  # Thumb: mov r0, r1

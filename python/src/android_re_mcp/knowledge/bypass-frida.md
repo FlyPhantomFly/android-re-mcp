@@ -32,4 +32,19 @@ Patch APK: inject `System.loadLibrary("gadget")` into Application.onCreate(), pl
 ## L5: Rename gadget
 Use a benign name like `librenderer.so`. Load via patched smali.
 
+## Anti-debug checks
+
+Apps also look for a debugger or tracer, and Frida's own ptrace use can trip them. Find the check before you bypass it:
+
+- **Java:** `Debug.isDebuggerConnected()`, `Debug.waitingForDebugger()` and the `FLAG_DEBUGGABLE` bit of `ApplicationInfo`. `frida_run_script` with `detect_probe` (`FAMILIES: 'debug'`) logs the calls without changing their results; `dex_strings` or `search_strings` for `isDebuggerConnected` finds the callers.
+- **TracerPid:** native code reads `/proc/self/status` and checks `TracerPid:` is 0. Look for `TracerPid` and `/status` in `native_strings`.
+- **ptrace:** a process that calls `ptrace(PTRACE_TRACEME)` or attaches a child to itself blocks any other tracer, and a failed call tells it one is attached. `native_detect_imports` lists the libraries that import `ptrace`; `native_svc_scan` finds direct `svc #0` calls with syscall 117 (arm64 `ptrace`), which no libc hook sees.
+- **Timing:** `clock_gettime` or `System.nanoTime` around a code block; a hook or breakpoint makes it slow.
+
+Bypass:
+
+- `frida_detection_bypass` clears `FLAG_DEBUGGABLE` on the `ApplicationInfo` the app reads and makes every libc `ptrace` call return -1. That stops an app attaching a tracer to itself, but an app that reads a failing `PTRACE_TRACEME` as "already traced" will still fire: hook that call yourself and return 0.
+- `TracerPid`: filter the read side of `/proc/self/status` the way the script filters `/proc/self/maps`.
+- Direct syscalls: patch the `svc` site (`native_patch_instructions`) or hook the calling function; see `knowledge://native-re`.
+
 [STUCK] If detection still fires: binary-patch the detection routine in the native library using Ghidra + hex editor.

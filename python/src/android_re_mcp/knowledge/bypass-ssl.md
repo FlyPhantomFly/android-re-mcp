@@ -18,6 +18,8 @@ Look for:
 
 **Level 3**: Native SSL bypass — hook `SSL_CTX_set_verify`
 
+**Level 3b**: Run the proxy on the phone instead: the ProxyPin bridge (`proxypin_connect`, `proxypin_tools`, `proxypin_call`) reads and rewrites traffic through ProxyPin's own MCP server over an adb forward; pinned apps still need Level 1.
+
 **Level 4**: Install the mitmproxy CA as a system CA (requires root): `mitm_install_ca` with `reboot: true`, then `traffic_diagnose`; Android 14+ reads the APEX store, so copying into `/system/etc/security/cacerts` does not work
 
 **Level 5 (Flutter)**: Use dart-specific Frida script targeting `dart::bin::SSLFilter`

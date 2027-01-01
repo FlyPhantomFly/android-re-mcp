@@ -45,11 +45,19 @@ def test_read_entry_ex_reasons(tmp_path):
         assert apkscan.read_entry_ex(z, z.getinfo("big.bin"), 0)[1] is None  # cap disabled
 
         odd = z.getinfo("ok.bin")
-        odd.compress_type = 99  # AES/unknown: CPython cannot decode it
-        assert apkscan.read_entry_ex(z, odd, 1) == (None, "unsupported")
-        odd.compress_type = zipfile.ZIP_STORED
         odd.flag_bits |= 0x1  # encrypted
         assert apkscan.read_entry_ex(z, odd, 1) == (None, "encrypted")
+
+    # An unknown method (AES and the like) in both headers, as a hostile APK carries it: CPython cannot decode it.
+    # Changing only the in-memory ZipInfo no longer works: CPython 3.14.11 compares the local header with the
+    # central directory and reports a mismatch (BadZipFile), which is "corrupt", not "unsupported".
+    raw = bytearray(_zip(tmp_path / "m.apk", {"ok.bin": PAYLOAD}).read_bytes())
+    local, central = raw.find(b"PK\x03\x04"), raw.find(b"PK\x01\x02")
+    raw[local + 8:local + 10] = (99).to_bytes(2, "little")
+    raw[central + 10:central + 12] = (99).to_bytes(2, "little")
+    (tmp_path / "m.apk").write_bytes(bytes(raw))
+    with zipfile.ZipFile(tmp_path / "m.apk") as z:
+        assert apkscan.read_entry_ex(z, z.getinfo("ok.bin"), 1) == (None, "unsupported")
 
 
 def test_skip_reason_text_never_blames_the_cap_for_a_corrupt_entry():
