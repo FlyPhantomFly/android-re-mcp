@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (167). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
+Every tool in `TOOL_SCHEMAS` at the time of writing (168). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
 
 Fixtures used below:
 
@@ -200,10 +200,11 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 
 | Tool | Representative call | Notes / expected gaps |
 | --- | --- | --- |
-| `mitm_start` | `{"port":18080}` | `ok` with `listening` true; `port_in_use` when something holds the port |
+| `mitm_start` | `{"port":18080}`; `{"mode":"wireguard"}`; `{"mode":"transparent","package":...}` (device-extra, root); `{"port":18081,"ignore_hosts":[...],"modify_headers":["/~q/X-Test/1"]}` | `ok` with `listening` true; `port_in_use` when something holds the port; wireguard returns `wireguard.config`; transparent lists `transparent.rules`; an ignored host leaves no flow and a rewritten header shows in the flow |
 | `mitm_read_flows` | `{}` after real traffic through the proxy | `ok`; empty before the first flow; `total_flows`/`filtered_flows`/`truncated` report when `max_flows` caps it |
 | `mitm_export_har` | `{"output_path":".../flows.har"}` | `ok` after flows; binary bodies are base64 with `content.encoding: "base64"` |
-| `mitm_stop` | `{}` | `ok` |
+| `mitm_replay` | `{"index":0,"edits":{"headers":{"X-Test":"2"},"query":{"id":"2"}}}` after a capture | `ok`; `replayed` shows the edited request and its response; `flow_not_found` for an index past the end |
+| `mitm_stop` | `{}` | `ok`; after transparent mode `transparent_undone.removed` lists every rule and the reverse, and `iptables -S` on the device shows none left |
 | `traffic_diagnose` | `{"serial":"<serial>"}` | `ok`; read-only, `next_steps` lists the fixes |
 | `mitm_install_ca` | `{"module_dir":"/data/adb/modules/mitm-ca-system"}` | `ok` when the module exists; cert-only PEM |
 | `proxypin_status` | `{"serial":"<serial>"}` | `ok`; `mcp_up:false` is honest when the app's MCP toggle is off |

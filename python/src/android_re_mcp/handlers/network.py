@@ -197,6 +197,92 @@ def _host_port_open(host: str, port: int, timeout: float = 1.5) -> tuple[bool, s
         return False, str(exc) or type(exc).__name__
 
 
+_REPLAY_EDIT_KEYS = ("method", "url", "headers", "query", "body")
+
+
+def _check_replay_edits(edits) -> Optional[str]:
+    """None when mitm_replay's edits are usable."""
+    if not isinstance(edits, dict):
+        return "'edits' must be an object"
+    unknown = sorted(set(edits) - set(_REPLAY_EDIT_KEYS))
+    if unknown:
+        return f"'edits' takes {', '.join(_REPLAY_EDIT_KEYS)}; not {', '.join(unknown)}"
+    method = edits.get("method")
+    if method is not None and (not isinstance(method, str) or not re.fullmatch(r"[A-Za-z]{1,16}", method)):
+        return "'edits.method' must be an HTTP method name"
+    url = edits.get("url")
+    if url is not None and (not isinstance(url, str) or not re.match(r"^https?://[^\s]+$", url)):
+        return "'edits.url' must be an http(s) URL"
+    for key in ("headers", "query"):
+        value = edits.get(key)
+        if value is None:
+            continue
+        if not isinstance(value, dict) or not all(
+                isinstance(k, str) and k and (v is None or isinstance(v, str)) for k, v in value.items()):
+            return f"'edits.{key}' must map names to a string (set) or null (remove)"
+        if any(c in k + (v or "") for k, v in value.items() for c in "\r\n\x00"):
+            return f"'edits.{key}' names and values must be on one line"
+    body = edits.get("body")
+    if body is not None and not isinstance(body, str):
+        return "'edits.body' must be a string"
+    return None
+
+
+# Picks one HTTP flow (index among HTTP flows, or id), applies the edits and writes it alone to a scratch file.
+_REPLAY_PREPARE = """
+import json, sys
+from mitmproxy import io as mio, http
+src, dst, spec = sys.argv[1], sys.argv[2], json.loads(sys.argv[3])
+picked, n = None, -1
+with open(src, 'rb') as fh:
+    for f in mio.FlowReader(fh).stream():
+        if not isinstance(f, http.HTTPFlow):
+            continue
+        n += 1
+        if (spec['index'] is not None and n == spec['index']) or (spec['flow_id'] is not None and f.id == spec['flow_id']):
+            picked = f
+            break
+if picked is None:
+    print(json.dumps({'error': 'no HTTP flow with that ' + ('index' if spec['index'] is not None else 'id')
+                      + f' (the capture has {n + 1} HTTP flows)', 'reason': 'flow_not_found'}))
+    sys.exit(0)
+req, e = picked.request, spec['edits']
+original = {'index': n, 'flow_id': picked.id, 'method': req.method, 'url': req.pretty_url}
+if e.get('method'):
+    req.method = e['method'].upper()
+if e.get('url'):
+    req.url = e['url']
+for name, value in (e.get('headers') or {}).items():
+    if value is None:
+        req.headers.pop(name, None)
+    else:
+        req.headers[name] = value
+for name, value in (e.get('query') or {}).items():
+    if value is None:
+        req.query.pop(name, None)
+    else:
+        req.query[name] = value
+if e.get('body') is not None:
+    req.text = e['body']
+picked.response = None
+with open(dst, 'wb') as out:
+    mio.FlowWriter(out).add(picked)
+print(json.dumps(original))
+"""
+
+
+def _udp_port_taken(port: int) -> bool:
+    """True when something on this host holds UDP ``port`` (the bind fails)."""
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            s.bind(("0.0.0.0", port))
+        except OSError:
+            return True
+    return False
+
+
 def _is_host_address(host: str) -> Optional[bool]:
     """True when ``host`` is an address of this machine, False when it is
     another address, None when it is not an IP literal."""
@@ -315,6 +401,9 @@ class NetworkHandler:
         self._mitm_proc: Optional[subprocess.Popen] = None
         self._mitm_capture_path: Optional[str] = None
         self._mitm_port: Optional[int] = None
+        self._mitm_mode: Optional[str] = None
+        # transparent mode: what mitm_start changed on the device, so mitm_stop undoes exactly that
+        self._mitm_redirect: Optional[dict] = None
         self._frida_session = None
         self._ssl_kill_script = None
 
@@ -331,13 +420,26 @@ class NetworkHandler:
                 "output": {
                     "message": "mitmproxy already running",
                     "pid": self._mitm_proc.pid,
+                    "mode": self._mitm_mode,
                     "port": self._mitm_port,
                     "capture_path": self._mitm_capture_path,
                 },
             }
 
+        from android_re_mcp.handlers import mitmmodes
+
+        problem = mitmmodes.check_args(args)
+        if problem:
+            return {"status": "error", "tool": "mitmproxy", "reason": "bad_argument", "error": problem}
+        mode = args.get("mode") or "regular"
         port = int(args.get("port") or 8080)
-        if _host_port_open("127.0.0.1", port, timeout=0.5)[0]:
+        wg_port = int(args.get("wireguard_port") or mitmmodes.WIREGUARD_PORT)
+        if mode == "wireguard":
+            if _udp_port_taken(wg_port):
+                return {"status": "error", "tool": "mitmproxy", "reason": "port_in_use",
+                        "error": f"UDP port {wg_port} is already in use on this host (reason=port_in_use); "
+                                 "stop that program or pass another wireguard_port"}
+        elif _host_port_open("127.0.0.1", port, timeout=0.5)[0]:
             return {"status": "error", "tool": "mitmproxy", "reason": "port_in_use",
                     "error": f"port {port} is already in use on this host (reason=port_in_use); "
                              "stop that program or pass another port"}
@@ -345,6 +447,13 @@ class NetworkHandler:
         # ns: stop+start in the same second would otherwise truncate the
         # previous capture file
         capture_path = str(capture_dir / f"capture_{time.time_ns()}.mitm")
+        # kept between runs so a WireGuard client configured once keeps working
+        key_file = capture_dir / "wireguard_keys.json"
+        redirect: Optional[dict] = None
+        if mode == "transparent":
+            redirect = self._redirect_prepare(args, port)
+            if "error" in redirect:
+                return {"status": "error", "tool": "mitmproxy", **redirect}
 
         try:
             err_file = capture_dir / "mitm.err"
@@ -356,7 +465,7 @@ class NetworkHandler:
             # closes here instead of lingering for the life of the server.
             with open(err_file, "ab") as err_fh:
                 self._mitm_proc = subprocess.Popen(
-                    [find_cli("mitmdump") or "mitmdump", "--listen-host", "127.0.0.1", "-p", str(port), "-w", capture_path],
+                    mitmmodes.mitmdump_argv(find_cli("mitmdump") or "mitmdump", args, port, capture_path, key_file),
                     stdout=subprocess.DEVNULL,
                     stderr=err_fh,
                     stdin=subprocess.DEVNULL,
@@ -366,7 +475,11 @@ class NetworkHandler:
             deadline = time.monotonic() + _MITM_STARTUP_S
             while self._mitm_proc.poll() is None and not listening and time.monotonic() < deadline:
                 time.sleep(0.2)
-                listening = _host_port_open("127.0.0.1", port, timeout=0.5)[0]
+                if mode == "wireguard":
+                    # mitmproxy writes the key file before it binds, so the bind is the signal
+                    listening = _udp_port_taken(wg_port)
+                else:
+                    listening = _host_port_open("127.0.0.1", port, timeout=0.5)[0]
             if self._mitm_proc.poll() is not None:
                 # 1.10.0 reported started: true after the fixed sleep without
                 # checking; a proxy that died on startup now answers honestly
@@ -381,10 +494,46 @@ class NetworkHandler:
                         "error": f"mitmdump exited during startup (rc {code}): {tail}"}
             self._mitm_capture_path = capture_path
             self._mitm_port = port
+            self._mitm_mode = mode
+            extra: dict = {"mode": mode}
+            if args.get("ignore_hosts") or args.get("allow_hosts"):
+                extra["host_filter"] = ({"ignore_hosts": args["ignore_hosts"]} if args.get("ignore_hosts")
+                                        else {"allow_hosts": args["allow_hosts"]})
+            if args.get("modify_headers"):
+                extra["modify_headers"] = args["modify_headers"]
+            if args.get("modify_body"):
+                extra["modify_body"] = args["modify_body"]
+            if mode == "wireguard":
+                try:
+                    wg = mitmmodes.wireguard_client_config(key_file, mitmmodes.host_address(), wg_port)
+                except Exception as exc:  # noqa: BLE001 — the proxy runs; only the config text is missing
+                    wg = {"error": f"could not build the client config from {key_file}: {exc}"}
+                extra["wireguard"] = {
+                    **wg, "key_file": str(key_file), "listen": f"0.0.0.0:{wg_port}/udp",
+                    "setup": ("Import the config into the WireGuard app on the phone (not installed by this tool). "
+                              "The phone must reach this host's address over UDP (same Wi-Fi/LAN or USB tethering); "
+                              "adb reverse carries TCP only, so it cannot carry WireGuard. Every app's traffic then "
+                              "goes through mitmproxy, proxy-unaware Flutter and Cronet apps included; the mitmproxy "
+                              "CA must be trusted (mitm_install_ca) for HTTPS to decrypt."),
+                }
+            if redirect is not None:
+                applied = self._redirect_apply(redirect)
+                if "error" in applied:
+                    self.mitm_stop({})
+                    return {"status": "error", "tool": "mitmproxy", **applied}
+                self._mitm_redirect = applied
+                extra["transparent"] = {k: applied[k] for k in ("serial", "package", "uid", "rules", "adb_reverse")}
+            hint = (f"WireGuard on UDP {wg_port}: import output.wireguard.config into the WireGuard app."
+                    if mode == "wireguard" else
+                    f"{redirect['package'] if redirect else ''} TCP 80/443 is redirected to the proxy; nothing to "
+                    "set on the phone." if mode == "transparent" else
+                    f"Listening on 127.0.0.1:{port} only. Run `adb reverse tcp:{port} tcp:{port}` "
+                    f"and set the device proxy to 127.0.0.1:{port}.")
             return {
                 "status": "ok",
                 "tool": "mitmproxy",
                 "output": {
+                    **extra,
                     "started": True,
                     "pid_alive": True,
                     "listening": listening,
@@ -394,10 +543,7 @@ class NetworkHandler:
                     "port": port,
                     "capture_path": capture_path,
                     "pid": self._mitm_proc.pid,
-                    "proxy_hint": (
-                        f"Listening on 127.0.0.1:{port} only. Run `adb reverse tcp:{port} tcp:{port}` "
-                        f"and set the device proxy to 127.0.0.1:{port}."
-                    ),
+                    "proxy_hint": hint,
                 },
             }
         except Exception as exc:  # noqa: BLE001
@@ -427,6 +573,8 @@ class NetworkHandler:
         if self._mitm_proc is None:
             return {"status": "ok", "tool": "mitmproxy", "output": {"message": "not running"}}
 
+        # undo the device redirect first, so the app is not left pointing at a closed port
+        undo = self._redirect_undo() if self._mitm_redirect is not None else None
         proc = self._mitm_proc
         exited = False
         try:
@@ -450,12 +598,157 @@ class NetworkHandler:
         self._mitm_proc = None
         self._mitm_capture_path = None
         self._mitm_port = None
+        self._mitm_mode = None
 
-        return {
-            "status": "ok",
-            "tool": "mitmproxy",
-            "output": {"stopped": True, "capture_path": capture_path},
-        }
+        output: dict = {"stopped": True, "capture_path": capture_path}
+        if undo is not None:
+            output["transparent_undone"] = undo
+            if undo.get("failed"):
+                return {"status": "error", "tool": "mitmproxy", "reason": "redirect_not_removed",
+                        "error": "mitmdump stopped, but some device rules could not be removed: "
+                                 + "; ".join(undo["failed"]), "output": output}
+        return {"status": "ok", "tool": "mitmproxy", "output": output}
+
+    # ── mitm_replay ────────────────────────────────────────────────────────
+
+    def mitm_replay(self, args: dict) -> dict:
+        """Resend one captured HTTP flow, optionally edited, with mitmdump's client replay; the result is a new
+        capture. Nothing on the device is touched: the request leaves from this host."""
+        if not _check_tool("mitmdump"):
+            return _missing("mitmproxy")
+        capture_path = args.get("capture_path") or self._mitm_capture_path
+        if not capture_path or not Path(capture_path).is_file():
+            return {"status": "error", "tool": "mitm_replay",
+                    "error": "No capture file found. Run mitm_start first or supply capture_path."}
+        index, flow_id = args.get("index"), args.get("flow_id")
+        if (index is None) == (flow_id is None):
+            return {"status": "error", "tool": "mitm_replay", "reason": "bad_argument",
+                    "error": "give exactly one of 'index' (from mitm_read_flows) or 'flow_id'"}
+        if index is not None and (not isinstance(index, int) or isinstance(index, bool) or index < 0):
+            return {"status": "error", "tool": "mitm_replay", "reason": "bad_argument",
+                    "error": "'index' must be a non-negative integer"}
+        edits = args.get("edits") or {}
+        problem = _check_replay_edits(edits)
+        if problem:
+            return {"status": "error", "tool": "mitm_replay", "reason": "bad_argument", "error": problem}
+        timeout = _coerce_int(args.get("timeout"), 60, lo=5, hi=600)
+        stamp = time.time_ns()
+        scratch = captures_dir() / f"replay_in_{stamp}.mitm"
+        out_path = captures_dir() / f"replay_{stamp}.mitm"
+        try:
+            prep = subprocess.run(
+                [sys.executable, "-c", _REPLAY_PREPARE, capture_path, str(scratch),
+                 json.dumps({"index": index, "flow_id": flow_id, "edits": edits})],
+                capture_output=True, text=True, errors="replace", timeout=60, stdin=subprocess.DEVNULL)
+            if prep.returncode != 0:
+                return {"status": "error", "tool": "mitm_replay",
+                        "error": (prep.stderr or prep.stdout or "").strip()[-600:]}
+            selected = json.loads(prep.stdout)
+            if "error" in selected:
+                return {"status": "error", "tool": "mitm_replay", "reason": selected.get("reason", "error"),
+                        "error": selected["error"]}
+            try:
+                run = subprocess.run(
+                    [find_cli("mitmdump") or "mitmdump", "-n", "-C", str(scratch), "-w", str(out_path)],
+                    capture_output=True, text=True, errors="replace", timeout=timeout, stdin=subprocess.DEVNULL)
+            except subprocess.TimeoutExpired:
+                return {"status": "error", "tool": "mitm_replay", "reason": "timeout",
+                        "error": f"the replay did not finish within {timeout} s", "capture_path": str(out_path)}
+            result = self.mitm_read_flows({"capture_path": str(out_path), "max_flows": 1}) \
+                if out_path.exists() else {"status": "error", "error": "mitmdump wrote no capture"}
+        finally:
+            scratch.unlink(missing_ok=True)
+        flows = ((result.get("output") or {}).get("flows") or []) if result.get("status") == "ok" else []
+        replayed = flows[0] if flows else None
+        output = {"source": {"capture_path": capture_path, **selected}, "edits": edits,
+                  "capture_path": str(out_path) if out_path.exists() else None, "replayed": replayed,
+                  "mitmdump_rc": run.returncode}
+        if replayed is None or replayed.get("response_code") is None:
+            log = (run.stdout + run.stderr).strip().splitlines()
+            return {"status": "error", "tool": "mitm_replay", "reason": "no_response",
+                    "error": "the replayed request got no response: " + " | ".join(log[-3:])[:500],
+                    "output": output}
+        return {"status": "ok", "tool": "mitm_replay", "output": output}
+
+    # ── transparent redirect (device-extra) ────────────────────────────────
+
+    def _redirect_prepare(self, args: dict, port: int) -> dict:
+        """Resolve the app's uid and check root before anything changes."""
+        from android_re_mcp.handlers import mitmmodes
+        from android_re_mcp.handlers.device import _adb, _check_adb
+
+        if not _check_adb():
+            return {"reason": "missing_tool", "error": "adb not found (transparent mode runs iptables on the device)"}
+        serial = args.get("serial") or None
+        package = args["package"]
+        try:
+            listed = _adb("shell", f"cmd package list packages -U {package}", serial=serial, timeout=30)
+            uid = mitmmodes.parse_package_uid(listed.stdout, package)
+            if uid is None:
+                return {"reason": "package_not_found", "error": f"{package} is not installed on the device"}
+            root = _adb("shell", "su -c id", serial=serial, timeout=30)
+        except subprocess.TimeoutExpired:
+            return {"reason": "timeout", "error": "adb did not answer"}
+        if "uid=0" not in (root.stdout or ""):
+            return {"reason": "needs_root", "error": "transparent mode needs su on the device: "
+                    + ((root.stdout or "") + (root.stderr or "")).strip()[:200]}
+        return {"serial": serial, "package": package, "uid": uid, "port": port,
+                "rules": mitmmodes.redirect_rules(uid, port)}
+
+    def _redirect_apply(self, plan: dict) -> dict:
+        """adb reverse (unless it is already there) then each rule; on a failure undo what was added."""
+        from android_re_mcp.handlers.device import _adb
+
+        serial, port = plan["serial"], plan["port"]
+        applied = {**plan, "rules": [], "adb_reverse": None}
+        reverses = _parse_reverse_list(_adb("reverse", "--list", serial=serial, timeout=30).stdout)
+        if reverses.get(port) != f"tcp:{port}":
+            if port in reverses:
+                return {"reason": "port_in_use", "error": f"device tcp:{port} is already reversed to {reverses[port]}"}
+            done = _adb("reverse", f"tcp:{port}", f"tcp:{port}", serial=serial, timeout=30)
+            if done.returncode != 0:
+                return {"reason": "adb_reverse_failed", "error": (done.stderr or done.stdout).strip()[:300]}
+            applied["adb_reverse"] = f"tcp:{port}"
+        for rule in plan["rules"]:
+            done = _adb("shell", "su -c " + shlex.quote(shlex.join(rule)), serial=serial, timeout=30)
+            if done.returncode != 0 or (done.stdout + done.stderr).strip():
+                self._mitm_redirect = applied
+                undo = self._redirect_undo()
+                return {"reason": "iptables_failed",
+                        "error": f"'{shlex.join(rule)}' failed: {(done.stdout + done.stderr).strip()[:300]}; "
+                                 f"the {len(applied['rules'])} rules added before it were removed",
+                        "undone": undo}
+            applied["rules"].append(rule)
+        return applied
+
+    def _redirect_undo(self) -> dict:
+        """Remove exactly the rules and the reverse mitm_start added, newest first."""
+        from android_re_mcp.handlers import mitmmodes
+        from android_re_mcp.handlers.device import _adb
+
+        plan = self._mitm_redirect or {}
+        serial = plan.get("serial")
+        removed, failed = [], []
+        for rule in reversed(plan.get("rules") or []):
+            spec = mitmmodes.delete_spec(rule)
+            try:
+                done = _adb("shell", "su -c " + shlex.quote(shlex.join(spec)), serial=serial, timeout=30)
+                ok = done.returncode == 0 and not (done.stdout + done.stderr).strip()
+                detail = (done.stdout + done.stderr).strip()[:200]
+            except subprocess.TimeoutExpired:
+                ok, detail = False, "timeout"
+            (removed if ok else failed).append(shlex.join(spec) if ok else f"{shlex.join(spec)}: {detail}")
+        if plan.get("adb_reverse"):
+            try:
+                done = _adb("reverse", "--remove", plan["adb_reverse"], serial=serial, timeout=30)
+                ok = done.returncode == 0
+                detail = (done.stderr or done.stdout).strip()[:200]
+            except subprocess.TimeoutExpired:
+                ok, detail = False, "timeout"
+            (removed if ok else failed).append(f"adb reverse --remove {plan['adb_reverse']}"
+                                               + ("" if ok else f": {detail}"))
+        self._mitm_redirect = None
+        return {"removed": removed, "failed": failed}
 
     # ── mitm_install_ca ────────────────────────────────────────────────────
 
@@ -714,12 +1007,18 @@ class NetworkHandler:
             host_expected = expected_port or mitm_port
             want = host_expected or 8080
             route = None
-            if proxy is None:
+            running_mode = self._mitm_mode if self._mitm_proc is not None else None
+            if proxy is None and running_mode in ("wireguard", "transparent"):
+                add("proxy", "skip",
+                    f"no global HTTP proxy, and none is needed: mitmdump runs in {running_mode} mode "
+                    f"({'the WireGuard app carries the traffic' if running_mode == 'wireguard' else 'iptables redirect the app'})")
+            elif proxy is None:
                 add("proxy", "fail",
                     f"no global HTTP proxy (http_proxy is {raw_proxy or 'empty'!r}); apps connect "
                     "directly. A proxy set per Wi-Fi network in Settings is not read here",
                     f"adb reverse tcp:{want} tcp:{want}, then "
-                    f"adb shell settings put global http_proxy 127.0.0.1:{want}")
+                    f"adb shell settings put global http_proxy 127.0.0.1:{want}; apps that ignore the "
+                    "proxy (Flutter, Cronet) need mitm_start mode wireguard or transparent instead")
             else:
                 host, port = proxy
                 add("proxy", "pass", f"global proxy is {host}:{port}")
@@ -865,7 +1164,7 @@ class NetworkHandler:
                 add("vpn", "warn",
                     f"{len(vpn_lines)} VPN network(s) up: apps routed through a VPN may skip "
                     "the HTTP proxy (unless the VPN is the capture app itself)",
-                    "turn the VPN off, or capture with the VPN app")
+                    "turn the VPN off, or capture with the VPN app (mitm_start mode wireguard is one)")
             else:
                 add("vpn", "pass", "no VPN network is up")
         except subprocess.TimeoutExpired as exc:
@@ -1079,6 +1378,8 @@ class NetworkHandler:
             "        matched_total += 1\n"
             "        if len(flows) < max_flows:\n"
             "            flows.append({\n"
+            "                'index': total - 1,\n"
+            "                'id': f.id,\n"
             "                'method': f.request.method,\n"
             "                'url': f.request.pretty_url,\n"
             "                'request_headers': dict(f.request.headers),\n"

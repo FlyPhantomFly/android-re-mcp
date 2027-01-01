@@ -36,10 +36,10 @@ Ask in plain language and the assistant picks the tools. Some prompts and what t
 
 The server also carries short playbooks as MCP prompts, and it keeps per-app notes (`memory_read`, `memory_write`) so a later session can pick up where the last one stopped.
 
-HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md#network-7).
+HTTPS interception through the mitm tools needs the mitmproxy CA installed as a system CA on the device (one-time root setup; plain HTTP works without it) — see the HTTPS interception paragraph in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md#network-8).
 
 ## What is in it
-The server exposes **167 tools** (124 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 9 `vuln`, 22 `device-extra` and 5 `runtime-extra` group tools until you turn those groups on, for example by asking the assistant to). The full table with every name is in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md). Turn the opt-in groups on by asking the assistant (it calls `tool_groups`), or for good with `ANDROID_RE_MCP_TOOL_GROUPS` or `[tools] groups` in config.toml.
+The server exposes **168 tools** (125 on a default install: `install_tool` is off until you set `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the 6 `ui`, 9 `vuln`, 22 `device-extra` and 5 `runtime-extra` group tools until you turn those groups on, for example by asking the assistant to). The full table with every name is in the [tool reference](https://github.com/FlyPhantomFly/android-re-mcp/blob/master/TOOLS.md). Turn the opt-in groups on by asking the assistant (it calls `tool_groups`), or for good with `ANDROID_RE_MCP_TOOL_GROUPS` or `[tools] groups` in config.toml.
 
 The main areas:
 

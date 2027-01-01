@@ -1,0 +1,38 @@
+### adb shell su -c 'iptables -t nat -C OUTPUT -p tcp --dport 443 -j REDIRECT --to-ports 8080'
+iptables: No chain/target/match by that name.
+rc=0
+### adb shell su -c 'iptables -C OUTPUT -p udp --dport 443 -j DROP'
+iptables: Bad rule (does a matching rule exist in that chain?).
+rc=0
+### adb shell su -c 'iptables -C OUTPUT -p tcp --dport 443 -j REJECT --reject-with tcp-reset'
+iptables: No chain/target/match by that name.
+rc=0
+### adb shell su -c 'iptables -t nat -C OUTPUT -p tcp -m owner --uid-owner 10999 --dport 443 -j REDIRECT --to-ports 8080'
+iptables: No chain/target/match by that name.
+rc=0
+### adb shell su -c 'ip6tables -C OUTPUT -p udp --dport 443 -j DROP'
+ip6tables: Bad rule (does a matching rule exist in that chain?).
+rc=0
+### adb shell su -c 'ip6tables -t nat -C OUTPUT -p tcp --dport 443 -j REDIRECT --to-ports 8080'
+ip6tables: No chain/target/match by that name.
+rc=0
+### adb shell su -c 'which iptables; ls -la $(which iptables)'
+/system/bin/iptables
+-rwxr-xr-x 1 root shell 503424 2026-02-26 00:02 /system/bin/iptables
+rc=0
+### adb shell su -c 'iptables -j REJECT --help'
+iptables v1.8.11 (legacy)
+
+Usage: iptables -[ACD] chain rule-specification [options]
+       iptables -I chain [rulenum] rule-specification [options]
+       iptables -R chain rulenum rule-specification [options]
+       iptables -D chain rulenum [options]
+rc=0
+### adb shell su -c 'iptables -j DNAT --help'
+iptables v1.8.11 (legacy)
+
+Usage: iptables -[ACD] chain rule-specification [options]
+       iptables -I chain [rulenum] rule-specification [options]
+       iptables -R chain rulenum rule-specification [options]
+       iptables -D chain rulenum [options]
+rc=0

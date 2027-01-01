@@ -81,6 +81,8 @@ OPEN_WORLD = {
     "adb_transport", "adb_connect", "adb_disconnect", "adb_mdns_connect", "adb_switch_transport",
     # install_tool downloads from GitHub/Maven over HTTPS and runs pip/npm.
     "install_tool",
+    # mitm_replay resends a captured request from the host to its server.
+    "mitm_replay",
 }
 
 

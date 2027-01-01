@@ -189,7 +189,8 @@ def test_no_global_proxy_fails_and_suggests_reverse_plus_proxy(env, device, raw)
     proxy = by_check(out)["proxy"]
     assert proxy["result"] == "fail"
     assert proxy["fix"] == ("adb reverse tcp:8080 tcp:8080, then "
-                            "adb shell settings put global http_proxy 127.0.0.1:8080")
+                            "adb shell settings put global http_proxy 127.0.0.1:8080; apps that ignore the "
+                            "proxy (Flutter, Cronet) need mitm_start mode wireguard or transparent instead")
     assert "route" not in by_check(out)
     assert not any(a[0] == "reverse" for a, _ in dev.calls)
 
@@ -403,3 +404,23 @@ def test_guard_checks_port_and_pem_path():
 def test_cli_passthrough_names_this_file():
     import test_cli_passthrough
     assert "test_traffic_diagnose.py" in test_cli_passthrough.EXEMPT_ARGV["traffic_diagnose"]
+
+
+@pytest.mark.parametrize("mode", ["wireguard", "transparent"])
+def test_no_proxy_is_fine_when_the_running_proxy_needs_none(env, device, mode):
+    """GAP-30: in wireguard or transparent mode the device proxy stays unset on purpose."""
+    device(http_proxy=":0")
+    handler = NetworkHandler()
+    from android_re_mcp.handlers import mitmmodes
+    argv = mitmmodes.mitmdump_argv("mitmdump", {"mode": mode, "package": "com.termux"}, 8080, "/c.mitm",
+                                   Path("/k.json"))
+    handler._mitm_proc = SimpleNamespace(poll=lambda: None, pid=1, args=argv)
+    handler._mitm_mode, handler._mitm_port = mode, 8080
+    checks = by_check(handler.traffic_diagnose({}))
+    assert checks["proxy"]["result"] == "skip" and mode in checks["proxy"]["detail"]
+    handler._mitm_proc = None  # nothing to stop
+
+
+def test_the_proxy_fix_names_the_modes_for_proxy_unaware_apps(env, device):
+    device(http_proxy=":0")
+    assert "mode wireguard or transparent" in by_check(run())["proxy"]["fix"]

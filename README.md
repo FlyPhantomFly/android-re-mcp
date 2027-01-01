@@ -7,7 +7,7 @@
 
 android-re-mcp is an MCP server for Android reverse engineering. Point it at a device and a target app, then ask in plain language: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from **167 tools** (124 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
+The assistant picks from **168 tools** (125 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
 
 [Install](#install) · [Connect it](#connect-it) · [A first session](#a-first-session) · [The tool set](#the-tool-set) · [Tool groups](#tool-groups) · [Settings](#settings) · [Staying safe](#staying-safe) · [Companion servers](#companion-servers)
 
@@ -101,7 +101,7 @@ These are on by default. [TOOLS.md](TOOLS.md#default-tools) lists every tool wit
 | Network | capture and export traffic with mitmproxy or ProxyPin | `mitm_start`, `mitm_read_flows`, `proxypin_connect` |
 | Workflow | check the toolchain, keep notes per target, switch tool groups | `check_tools`, `memory_write`, `tool_groups` |
 
-Capturing HTTPS needs the mitmproxy CA in the device's system store, a one-time setup that needs root; see [Network](TOOLS.md#network-7).
+Capturing HTTPS needs the mitmproxy CA in the device's system store, a one-time setup that needs root; see [Network](TOOLS.md#network-8).
 
 ## Tool groups
 
