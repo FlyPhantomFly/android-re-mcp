@@ -17,6 +17,7 @@ import pytest
 
 from android_re_mcp.handlers import codechecks
 from android_re_mcp.handlers.dex import DexHandler, jar_capabilities
+from android_re_mcp.handlers.static import StaticHandler
 from android_re_mcp.handlers.sweep import SweepHandler
 from android_re_mcp.paths import tools_dir as _tools_dir_fn
 
@@ -131,7 +132,10 @@ def _check(check: str, apk: str, **ctx_extra) -> dict:
     path = str(FIXTURES / apk)
     stage = codechecks.collect(path)
     assert stage["status"] == "ok", stage
-    ctx = {"tier": "deep", "stages": {"code_checks": {"status": "ok"}}, "outputs": {"code_checks": stage["output"]},
+    manifest = StaticHandler().manifest_parse({"apk_path": path, "include_surface": True})
+    assert manifest["status"] == "ok", manifest
+    ctx = {"tier": "deep", "stages": {"code_checks": {"status": "ok"}, "manifest": {"status": "ok"}},
+           "outputs": {"code_checks": stage["output"], "manifest": manifest["output"]},
            "package": "t.fixture", "apk_path": path, "sha256": "0" * 64, **ctx_extra}
     result = getattr(_sweep(), "_eval_" + check)(ctx)
     assert result["state"] == "checked", result
@@ -250,3 +254,25 @@ def test_crypto_misuse_flags_md5_not_sha256(capable_jar):
 def test_crypto_misuse_flags_random_only_next_to_crypto(capable_jar):
     result = _check("crypto_misuse", "crypto_misuse.apk")
     assert _evidence(result, "java.util.Random") == [("t.cry.WeakRandom", "new java.util.Random()")]
+
+
+@needs_capable_jar
+def test_pending_intent_flags_mutable_implicit_intents_only(capable_jar):
+    result = _check("pending_intent", "pending_intent.apk")
+    assert _evidence(result, "Mutable PendingIntent") == [
+        ("t.pi.Pi", "getActivity flags 0x0: no FLAG_IMMUTABLE (mutable by default, targetSdk 30), implicit intent"),
+        ("t.pi.Pi", "getBroadcast flags 0xa000000: FLAG_MUTABLE, implicit intent")]
+    details = result["details"]
+    assert (details["immutable"], details["mutable_explicit"], details["not_constant_total"], details["target_sdk"]) == \
+        (1, 2, 1, 30), "getService immutable; explicit class and setPackage; passedIn's flags are a parameter"
+
+
+def test_pending_intent_without_a_flag_on_target_31_is_a_crash_not_a_finding():
+    output = {"args": {"android.app.PendingIntent.getActivity": [
+        {"class": "a.B", "method": "m()V", "args": [{}, {}, {}, {"values": [{"kind": "int", "value": 0, "hex": "0x0"}]}]}]},
+        "by_method": {"a.B->m()V": ["Landroid/content/Intent;-><init>()V"]}, "scope": codechecks.SCOPE}
+    ctx = {"outputs": {"manifest": {"target_sdk": 31}}, "package": "t", "apk_path": "x", "sha256": "0" * 64}
+    result = codechecks.eval_pending_intent(_sweep(), ctx, output)
+    assert result["findings"] == [] and result["details"]["no_flag_throws"] == 1
+    ctx["outputs"]["manifest"]["target_sdk"] = 30
+    assert len(codechecks.eval_pending_intent(_sweep(), ctx, output)["findings"]) == 1

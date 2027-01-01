@@ -327,6 +327,14 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "pending_intent",
+        "title": "Mutable PendingIntents wrapping implicit intents (deep tier)",
+        "masvs": ["MASVS-PLATFORM-1"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1787,6 +1795,9 @@ class SweepHandler:
 
     def _eval_crypto_misuse(self, ctx: dict) -> dict:
         return self._code_check(ctx, "crypto_misuse", ("args",))
+
+    def _eval_pending_intent(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "pending_intent", ("args",))
 
     # ── public tool --------------------------------------------------------
 

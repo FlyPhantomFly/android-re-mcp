@@ -400,3 +400,80 @@ def eval_crypto_misuse(sweep, ctx: dict, output: dict) -> dict:
                       for s in weak_random[:25]]))
     return {"state": "checked", "findings": findings,
             "details": {"not_constant": not_constant[:50], "scope": output["scope"]}}
+
+
+# ── pending_intent ─────────────────────────────────────────────────────────
+
+_PENDING = "android.app.PendingIntent"
+_INTENT = "android.content.Intent"
+_PI_FACTORIES = ("getActivity", "getActivities", "getBroadcast", "getService", "getForegroundService")
+FLAG_IMMUTABLE = 0x04000000
+FLAG_MUTABLE = 0x02000000
+_EXPLICIT = ("Landroid/content/Intent;-><init>(Landroid/content/Context;Ljava/lang/Class;)V",
+             "Landroid/content/Intent;-><init>(Ljava/lang/String;Landroid/net/Uri;Landroid/content/Context;"
+             "Ljava/lang/Class;)V",
+             "Landroid/content/Intent;->setClass(", "Landroid/content/Intent;->setClassName(",
+             "Landroid/content/Intent;->setComponent(", "Landroid/content/Intent;->setPackage(",
+             "Landroid/content/Intent;->setSelector(")
+_INTENT_NEW = "Landroid/content/Intent;-><init>("
+need("pending_intent", classes=(_PENDING, _INTENT), args=tuple((_PENDING, m) for m in _PI_FACTORIES))
+
+
+def target_sdk(ctx: dict) -> int | None:
+    manifest = ctx.get("outputs", {}).get("manifest", {}) or {}
+    value = manifest.get("target_sdk") or manifest.get("min_sdk")
+    return value if isinstance(value, int) else None
+
+
+def intent_kind(output: dict, call: dict) -> str:
+    """'explicit', 'implicit' or 'elsewhere' for the intent built in the calling method (intra-method)."""
+    targets = method_targets(output, call["class"], call["method"])
+    if any(t.startswith(_EXPLICIT) for t in targets):
+        return "explicit"
+    if any(t.startswith(_INTENT_NEW) for t in targets):
+        return "implicit"
+    return "elsewhere"
+
+
+def eval_pending_intent(sweep, ctx: dict, output: dict) -> dict:
+    target = target_sdk(ctx)
+    risky: list[tuple[dict, str]] = []
+    counts = {"immutable": 0, "mutable_explicit": 0, "mutable_elsewhere": 0, "not_constant_total": 0,
+              "no_flag_throws": 0}
+    not_constant: list[dict] = []
+    for method in _PI_FACTORIES:
+        for call in output["args"].get(f"{_PENDING}.{method}", []):
+            values = arg_values(call, 3)
+            if not values or any(v.get("kind") != "int" for v in values):
+                counts["not_constant_total"] += 1
+                not_constant.append({"api": f"{_PENDING}.{method}", "at": location(call), "note": "flags not constant"})
+                continue
+            for value in values:
+                flags = value["value"]
+                if flags & FLAG_IMMUTABLE:
+                    counts["immutable"] += 1
+                    continue
+                if not flags & FLAG_MUTABLE and target is not None and target >= 31:
+                    counts["no_flag_throws"] += 1  # Android 12+ refuses it for targetSdk 31+: a crash, not a hole
+                    continue
+                kind = intent_kind(output, call)
+                if kind == "implicit":
+                    why = "FLAG_MUTABLE" if flags & FLAG_MUTABLE else f"no FLAG_IMMUTABLE (mutable by default, targetSdk {target})"
+                    risky.append((call, f"{method} flags {value['hex']}: {why}, implicit intent"))
+                else:
+                    counts["mutable_" + kind] += 1
+    findings = []
+    if risky:
+        findings.append(sweep._finding(
+            ctx, title="Mutable PendingIntent wrapping an implicit intent", severity="high", confidence="medium",
+            description="A PendingIntent that is mutable and wraps an intent with no component or package can "
+                        "be filled in by the app that receives it, which then acts with this app's identity.",
+            recommendation="Pass FLAG_IMMUTABLE, or make the inner intent explicit (setComponent/setPackage).",
+            masvs=["MASVS-PLATFORM-1"], maswe=[],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), why) for c, why in risky[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {**counts, "target_sdk": target, "not_constant": not_constant[:50],
+                        "intent_scope": "the intent counts as implicit when the calling method builds an Intent "
+                                        "and calls none of setClass, setClassName, setComponent, setPackage, "
+                                        "setSelector or the Context/Class constructors",
+                        "scope": output["scope"]}}
