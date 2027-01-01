@@ -282,6 +282,14 @@ For edits inside an existing dex, use the dex-only path instead of rebuilding re
 
 `apk_sign` reads keystore settings from `[signing]` in `~/.config/android-re-mcp/config.toml`. If you do not configure a keystore, it uses the debug keystore. `inject_gadget` combines decompilation, copying a Frida gadget for a chosen ABI, writing the gadget config, patching the library load into the app's entry point, rebuilding, and signing. It reports `signed: true` only when the signer produced exactly one existing output.
 
+To patch a split app (one Play installed as `base.apk` plus `split_config.*.apk`):
+
+1. `adb_app_pull` copies every part of the installed app into one directory.
+2. Patch the base: decompile and rebuild it as above, or give the whole directory to `inject_gadget`, which puts the gadget into the matching `split_config.<abi>.apk`, the library load into the base, and signs every part into `output_dir`.
+3. `apk_sign` with `apk_paths` signs the parts you patched by hand together with the untouched ones: every part of a split app must carry the same signer.
+4. The installed copy is signed with the store's key, so remove it first: `adb_uninstall` (in the `device-extra` group; `keep_data` keeps its data, which only a copy with the original signer can use).
+5. `adb_install` with `apk_paths` installs the base and its splits in one `install-multiple`. `INSTALL_FAILED_MISSING_SPLIT` means a part is missing; `INSTALL_FAILED_UPDATE_INCOMPATIBLE` means the old copy is still there.
+
 `zip_update` changes individual APK entries with add, replace, patch, rename, and delete operations. `patch` replaces equal-length bytes at `byte_offset`, guarded by `expected_hex`; a top-level `expected_sha256` aborts unless the input archive still matches. `zip_extract` extracts named entries to explicit paths and refuses path traversal.
 
 For native patches, see `native_patch_string` and `native_patch_instructions` in the native section above.

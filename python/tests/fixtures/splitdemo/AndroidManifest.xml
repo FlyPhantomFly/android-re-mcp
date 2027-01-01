@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Source manifest for splitdemo.apks (built by ../build_splitdemo.sh): a launcher activity that loads
+     libdemo.so, built as an app bundle and split by bundletool into base + per-ABI config splits. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.example.splitdemo"
+    android:versionCode="1"
+    android:versionName="1.0">
+
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>
+
+    <application android:label="Split Demo" android:extractNativeLibs="false">
+        <activity android:name="com.example.splitdemo.MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

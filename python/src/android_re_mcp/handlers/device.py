@@ -1071,6 +1071,41 @@ def _parse_window_attrs(win_el) -> dict:
     }
 
 
+_INSTALL_FAILURE = re.compile(r"Failure \[([A-Z0-9_]+)(?::\s*([^\]]*))?\]")
+_INSTALL_HINTS = {
+    "INSTALL_FAILED_UPDATE_INCOMPATIBLE": ("the installed copy is signed with another key: uninstall it first "
+                                           "(adb_uninstall, device-extra) or sign with the key it was installed with"),
+    "INSTALL_FAILED_MISSING_SPLIT": ("the base declares required splits: install the base with its splits in one "
+                                     "apk_paths call (split_config.<abi>.apk and the others adb_app_pull pulled)"),
+    "INSTALL_FAILED_VERSION_DOWNGRADE": "the installed copy has a higher versionCode: pass downgrade: true",
+    "INSTALL_PARSE_FAILED_NO_CERTIFICATES": "the APK is not signed: sign it with apk_sign first",
+    "INSTALL_FAILED_TEST_ONLY": "the APK is marked testOnly: keep allow_test true",
+    "INSTALL_FAILED_INVALID_APK": ("a part of the set does not belong with the others (package, versionCode or "
+                                   "signer differ); sign the whole set together with apk_sign apk_paths"),
+}
+
+
+def parse_install_result(proc) -> dict:
+    """Read adb install / install-multiple output (captured on emulator-5554 and f982678d).
+
+    Success is a ``Success`` line on stdout. A failure is ``Failure [CODE: text]`` on stderr after
+    ``adb: failed to install``, or on both streams when adb fell back to an incremental install; a
+    missing file is ``adb: failed to stat``.
+    """
+    stdout = proc.stdout or ""
+    stderr = proc.stderr or ""
+    if proc.returncode == 0 and any(line.strip() == "Success" for line in stdout.splitlines()):
+        return {"installed": True}
+    found = _INSTALL_FAILURE.search(stderr) or _INSTALL_FAILURE.search(stdout)
+    if found:
+        return {"installed": False, "code": found.group(1), "reason": found.group(1),
+                "error": found.group(0)}
+    text = "\n".join(line for line in (stderr + "\n" + stdout).splitlines() if line.strip())
+    if "failed to stat" in text:
+        return {"installed": False, "reason": "file_not_found", "error": text[:500]}
+    return {"installed": False, "reason": "install_failed", "error": text[:500] or f"adb exited {proc.returncode}"}
+
+
 class DeviceHandler:
     """Stateful ADB device handler.
 
@@ -1903,24 +1938,112 @@ class DeviceHandler:
     # ── adb_install ────────────────────────────────────────────────────────
 
     def adb_install(self, args: dict) -> dict:
+        """adb install (one APK) or install-multiple (a split set), with Success/Failure parsed (GAP-24)."""
         if not _check_adb():
             return _missing_adb()
-        apk_path = args.get("apk_path", "")
+        apk_path = args.get("apk_path") or ""
+        apk_paths = [str(p) for p in (args.get("apk_paths") or [])]
         serial = args.get("serial")
+        if bool(apk_path) == bool(apk_paths):
+            return {"status": "error", "tool": "adb", "reason": "bad_arguments",
+                    "error": "give apk_path (one APK) or apk_paths (a split set: base and its splits), not both"}
+        flags = []
+        if args.get("replace", True):
+            flags.append("-r")
+        if args.get("allow_test", True):
+            flags.append("-t")
+        if args.get("downgrade"):
+            flags.append("-d")
+        if args.get("grant_all"):
+            flags.append("-g")
+        files = apk_paths or [apk_path]
+        verb = "install-multiple" if apk_paths else "install"
+        shown = {"apk_paths": apk_paths} if apk_paths else {"apk_path": apk_path}
         try:
-            proc = _adb("install", "-r", "-t", apk_path, serial=serial, timeout=180)
-            success = "Success" in proc.stdout
-            return {
-                "status": "ok" if success else "error",
-                "tool": "adb",
-                "output": {"apk_path": apk_path, "installed": success},
-                "raw": proc.stdout,
-                "error": proc.stderr if not success else None,
-            }
+            proc = _adb(verb, *flags, *files, serial=serial, timeout=300 if apk_paths else 180)
         except subprocess.TimeoutExpired:
-            return {"status": "error", "tool": "adb", "error": "Timeout after 180s"}
+            return {"status": "error", "tool": "adb", "reason": "timeout",
+                    "error": f"Timeout after {300 if apk_paths else 180}s"}
         except Exception as exc:  # noqa: BLE001
             return {"status": "error", "tool": "adb", "error": str(exc)}
+        failure = _adb_device_failure("adb_install", proc, serial)
+        if failure:
+            return failure
+        result = parse_install_result(proc)
+        output = {**shown, "installed": result["installed"], "command": verb, "flags": flags}
+        if result["installed"]:
+            return {"status": "ok", "tool": "adb", "output": output, "raw": proc.stdout}
+        output["failure_code"] = result.get("code")
+        out = {"status": "error", "tool": "adb", "reason": result["reason"], "output": output,
+               "raw": proc.stdout, "error": result["error"]}
+        hint = _INSTALL_HINTS.get(result.get("code") or "")
+        if hint:
+            out["hint"] = hint
+        return out
+
+    # ── adb_uninstall (device-extra, GAP-24) ────────────────────────────────
+
+    def adb_uninstall(self, args: dict) -> dict:
+        """Uninstall a package through ``cmd package uninstall`` (``adb uninstall -k`` refuses to keep data).
+
+        A system package is refused unless ``user`` is given: then it is removed for that user only and the
+        system image keeps it. Outputs parsed here were captured on emulator-5554 (API 36).
+        """
+        if not _check_adb():
+            return _missing_adb()
+        package = args.get("package") or ""
+        serial = args.get("serial")
+        keep = bool(args.get("keep_data"))
+        user = args.get("user")
+        if not package:
+            return _ui_error("adb_uninstall", "'package' is required", reason="bad_arguments")
+        try:
+            path = _adb("shell", "pm", "path", package, serial=serial, timeout=20)
+            failure = _adb_device_failure("adb_uninstall", path, serial)
+            if failure:
+                return failure
+            installed = path.returncode == 0 and "package:" in (path.stdout or "")
+            kept = False
+            if not installed:
+                listed = _adb("shell", "pm", "list", "packages", "-u", package, serial=serial, timeout=20)
+                kept = f"package:{package}" in (listed.stdout or "").split()
+                if not kept:
+                    return _ui_error("adb_uninstall", f"{package} is not installed", reason="not_installed")
+            system = _adb("shell", "pm", "list", "packages", "-s", package, serial=serial, timeout=20)
+            is_system = f"package:{package}" in (system.stdout or "").split()
+            if is_system and user is None:
+                return _ui_error("adb_uninstall", f"{package} is a system package; nothing was removed",
+                                 reason="system_package",
+                                 hint=("pass user: 0 to remove it for user 0 only (cmd package uninstall --user 0); "
+                                       "the system image keeps it and `cmd package install-existing` brings it back"))
+            argv = ["shell", "cmd", "package", "uninstall"]
+            if keep:
+                argv.append("-k")
+            if user is not None:
+                argv += ["--user", str(int(user))]
+            argv.append(package)
+            proc = _adb(*argv, serial=serial, timeout=60)
+        except subprocess.TimeoutExpired:
+            return _ui_error("adb_uninstall", "adb timed out", reason="timeout")
+        failure = _adb_device_failure("adb_uninstall", proc, serial)
+        if failure:
+            return failure
+        stdout = proc.stdout or ""
+        output = {"package": package, "kept_data": keep, "user": user, "system": is_system,
+                  "was_data_only": kept}
+        if proc.returncode == 0 and any(line.strip() == "Success" for line in stdout.splitlines()):
+            output["uninstalled"] = True
+            if keep:
+                output["note"] = ("the data stays on the device (pm list packages -u still lists the package); "
+                                  "reinstall with the same signer to use it, or uninstall again without keep_data")
+            return {"status": "ok", "tool": "adb_uninstall", "output": output}
+        found = _INSTALL_FAILURE.search(stdout) or _INSTALL_FAILURE.search(proc.stderr or "")
+        output["uninstalled"] = False
+        return {"status": "error", "tool": "adb_uninstall",
+                "reason": found.group(1) if found else "uninstall_failed",
+                "error": found.group(0) if found else ((proc.stderr or stdout).strip()[:300] or
+                                                       f"adb exited {proc.returncode}"),
+                "output": output}
 
     # ── adb_pull ───────────────────────────────────────────────────────────
 

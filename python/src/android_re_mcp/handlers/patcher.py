@@ -19,6 +19,35 @@ logger = logging.getLogger(__name__)
 
 _TIMEOUT = 120
 _TIMEOUT_LONG = 300
+# split deliveries inject_gadget accepts besides a directory of module APKs (as apk_merge_splits does)
+_SPLIT_SUFFIXES = (".apks", ".xapk", ".apkm")
+# the split name of a native-library config split, as bundletool names it, and the lib/ directory it carries
+_CONFIG_SPLIT_ABIS = {"config.arm64_v8a": "arm64-v8a", "config.armeabi_v7a": "armeabi-v7a",
+                      "config.x86_64": "x86_64", "config.x86": "x86"}
+
+
+def gadget_storage(apk: Path, abi: str) -> Optional[dict]:
+    """How lib/<abi>/libgadget.so is stored in *apk*: compression and data offset (4 KB/16 KB alignment).
+
+    With extractNativeLibs="false" the package manager maps the library from the APK, so it must be
+    stored at a page boundary (16 KB pages: GAP-23).
+    """
+    import struct
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(apk) as z:
+            info = z.getinfo(f"lib/{abi}/libgadget.so")
+        with open(apk, "rb") as fh:
+            fh.seek(info.header_offset)
+            header = fh.read(30)
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return None
+    name_len, extra_len = struct.unpack("<HH", header[26:30])
+    offset = info.header_offset + 30 + name_len + extra_len
+    stored = info.compress_type == zipfile.ZIP_STORED
+    return {"entry": info.filename, "stored": stored, "offset": offset,
+            "page_aligned": stored and offset % 4096 == 0, "aligned_16k": stored and offset % 16384 == 0}
 from android_re_mcp.clitools import find_cli
 from android_re_mcp.config import load_config, signer_jar
 from android_re_mcp.handlers.signing import (
@@ -333,6 +362,8 @@ class PatcherHandler:
         if not apk_path.exists():
             return {"status": "error", "tool": "inject_gadget",
                     "error": f"APK not found: {apk_path}"}
+        if apk_path.is_dir() or apk_path.suffix.lower() in _SPLIT_SUFFIXES:
+            return self._inject_split(apk_path, args, prefix, args.get("output_dir") or "")
 
         # The gadget must match the ABI the app already runs as: a lib/arm64-v8a/ gadget in a 32-bit-only
         # app makes Android run it as 64-bit, and the app's own armeabi-v7a libraries then fail to load.
@@ -404,6 +435,11 @@ class PatcherHandler:
                 '{"interaction":{"type":"listen","address":"127.0.0.1","port":27042}}\n',
                 encoding="utf-8",
             )
+
+        # extractNativeLibs="false": the package manager maps libraries straight from the APK, so the
+        # gadget must be stored (the signer's zipalign -p then puts it on a 4 KB boundary)
+        stored_libs = self._keep_libs_stored(work_dir)
+        added_internet = self._ensure_internet(work_dir, config_dest.read_text(encoding="utf-8"))
 
         # 4. Inject System.loadLibrary("gadget") into the manifest's class
         try:
@@ -488,6 +524,10 @@ class PatcherHandler:
         else:
             sign_error = "uber-apk-signer not configured. Sign manually."
 
+        storage = gadget_storage(final_apk, abi) if signed_ok else None
+        if storage and stored_libs and not storage.get("page_aligned"):
+            warnings.append("extractNativeLibs is false but the signed gadget is not stored on a 4 KB boundary: "
+                            "the install fails; check the signer's zipalign")
         return {
             "status": "ok",
             "tool": "inject_gadget",
@@ -496,6 +536,9 @@ class PatcherHandler:
                 "abi": abi,
                 "abi_source": abi_source,
                 **({"warnings": warnings} if warnings else {}),
+                "extract_native_libs": not stored_libs,
+                "gadget_storage": storage,
+                **({"added_permission": "android.permission.INTERNET"} if added_internet else {}),
                 "work_dir": str(work_dir),
                 "patched_class": patched_class,
                 "unsigned_apk": str(out_apk_unsigned),
@@ -510,6 +553,299 @@ class PatcherHandler:
                 ),
             },
         }
+
+    @staticmethod
+    def _ensure_internet(work_dir: Path, gadget_config: str) -> bool:
+        """Add android.permission.INTERNET when the gadget opens a socket and the app lacks it.
+
+        Without it the gadget loads but logs "Failed to start: Unable to create socket: Operation not
+        permitted" (seen on f982678d, GAP-24). Returns True when the permission was added.
+        """
+        import json
+
+        try:
+            kind = ((json.loads(gadget_config) or {}).get("interaction") or {}).get("type", "listen")
+        except (ValueError, AttributeError):
+            return False
+        if kind not in ("listen", "connect"):
+            return False
+        manifest = work_dir / "AndroidManifest.xml"
+        try:
+            text = manifest.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        if re.search(r'<uses-permission[^>]*android:name="android\.permission\.INTERNET"', text):
+            return False
+        start = re.search(r"<manifest\b[^>]*>", text)
+        if start is None:
+            return False
+        line = '<uses-permission android:name="android.permission.INTERNET"/>'
+        manifest.write_text(text[:start.end()] + "\n    " + line + text[start.end():], encoding="utf-8")
+        return True
+
+    @staticmethod
+    def _keep_libs_stored(work_dir: Path) -> bool:
+        """When the decoded manifest says extractNativeLibs="false", make apktool store .so files.
+
+        Returns True when the manifest asks for that. apktool's doNotCompress lists extensions.
+        """
+        manifest = work_dir / "AndroidManifest.xml"
+        try:
+            text = manifest.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        if not re.search(r'android:extractNativeLibs="false"', text):
+            return False
+        yml = work_dir / "apktool.yml"
+        try:
+            lines = yml.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return True
+        if "doNotCompress:" in lines:
+            at = lines.index("doNotCompress:") + 1
+            listed = set()
+            while at < len(lines) and lines[at].startswith("- "):
+                listed.add(lines[at][2:].strip())
+                at += 1
+            if "so" not in listed:
+                lines.insert(lines.index("doNotCompress:") + 1, "- so")
+        else:
+            lines += ["doNotCompress:", "- so"]
+        yml.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return True
+
+    @staticmethod
+    def _split_parts(source: Path, dest: Path) -> "list[Path] | str":
+        """Copy the module APKs of a split delivery into *dest*; an error string when it is not one."""
+        import zipfile
+
+        dest.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            found = sorted(p for p in source.iterdir() if p.is_file() and p.suffix.lower() == ".apk")
+            for p in found:
+                shutil.copy2(p, dest / p.name)
+        else:
+            try:
+                with zipfile.ZipFile(source) as z:
+                    members = [i for i in z.infolist() if i.filename.lower().endswith(".apk") and not i.is_dir()]
+                    names = [Path(i.filename).name for i in members]
+                    if len(set(names)) != len(names):
+                        return "two module APKs in the bundle share a file name; unpack it by hand"
+                    for info, name in zip(members, names, strict=True):
+                        if info.file_size > 2 << 30:
+                            return f"{info.filename} is larger than 2 GiB"
+                        with z.open(info) as src, open(dest / name, "wb") as out:
+                            shutil.copyfileobj(src, out)
+            except (zipfile.BadZipFile, OSError, RuntimeError) as exc:
+                return f"not a readable bundle ({exc})"
+        return sorted(dest.glob("*.apk"))
+
+    @staticmethod
+    def _part_manifest(apk: Path) -> Optional[dict]:
+        import zipfile
+
+        from android_re_mcp.handlers.apkscan import entry_cap_mb, open_apk, read_entry_ex
+        from android_re_mcp.handlers.sweep import _parse_xml_bytes
+
+        try:
+            with open_apk(apk) as z:
+                data, _reason = read_entry_ex(z, z.getinfo("AndroidManifest.xml"), entry_cap_mb())
+        except (zipfile.BadZipFile, KeyError, OSError, RuntimeError):
+            return None
+        root = _parse_xml_bytes(data) if data is not None else None
+        if root is None:
+            return None
+        android = "{http://schemas.android.com/apk/res/android}"
+        app = root.find("application")
+        return {"split": root.get("split"), "package": root.get("package"),
+                "version_code": root.get(android + "versionCode"),
+                "extract_native_libs": None if app is None else app.get(android + "extractNativeLibs")}
+
+    def _inject_split(self, source: Path, args: dict, prefix: list, output_dir: str = "") -> dict:
+        """inject_gadget on a split delivery (GAP-24): the gadget goes into split_config.<abi>.apk, the
+        loadLibrary call into the base, and every part is signed with the same key."""
+        import tempfile
+        import zipfile
+
+        from android_re_mcp.handlers.signing import SigningHandler
+        from android_re_mcp.paths import scratch_dir
+
+        def fail(error: str, reason: str = "error", **extra) -> dict:
+            return {"status": "error", "tool": "inject_gadget", "reason": reason, "error": error, **extra}
+
+        out_dir = Path(output_dir or source.parent / f"{source.stem}_gadget")
+        if out_dir.exists() and any(out_dir.iterdir()):
+            return fail(f"output_dir '{out_dir}' exists and is not empty; choose a new one", "output_exists")
+        work = Path(tempfile.mkdtemp(prefix="gadget-split-", dir=scratch_dir("gadget")))
+        parts = self._split_parts(source, work / "parts")
+        if isinstance(parts, str):
+            return fail(parts, "not_a_bundle")
+        if len(parts) < 2:
+            return fail(f"'{source}' holds {len(parts)} module APK(s); a split delivery has a base and at least "
+                        "one split (pass a single APK as apk_path)", "not_a_bundle")
+        manifests = {p: self._part_manifest(p) for p in parts}
+        unreadable = [p.name for p, m in manifests.items() if m is None]
+        if unreadable:
+            return fail(f"no readable AndroidManifest.xml in {', '.join(unreadable)}", "not_a_bundle")
+        bases = [p for p, m in manifests.items() if not m["split"]]
+        if len(bases) != 1:
+            return fail(f"expected one base APK (no split attribute), found {len(bases)}: "
+                        + ", ".join(p.name for p in bases), "not_a_bundle")
+        base = bases[0]
+        packages = {m["package"] for m in manifests.values()}
+        if len(packages) != 1:
+            return fail(f"the parts name different packages: {', '.join(sorted(map(str, packages)))}", "not_a_bundle")
+        abi_splits = {_CONFIG_SPLIT_ABIS[m["split"]]: p for p, m in manifests.items()
+                      if m["split"] in _CONFIG_SPLIT_ABIS}
+        app_abis = set(abi_splits) | self._apk_abis(base)
+        chosen = self._choose_abi(args.get("abi"), app_abis)
+        if isinstance(chosen, dict):
+            return chosen
+        abi, abi_source, warnings = chosen
+        gadget_path_arg = args.get("gadget_path", "")
+        if gadget_path_arg and not Path(gadget_path_arg).is_file():
+            return fail(f"gadget_path '{gadget_path_arg}' not found")
+        gadget_so = self._find_gadget(gadget_path_arg, abi)
+        if gadget_so is None:
+            return {"status": "missing_tool", "tool": "inject_gadget",
+                    "error": f"frida-gadget .so for abi={abi} not found",
+                    "hint": f"Download from github.com/frida/frida/releases and place in {_gadgets_dir()}/"}
+        gadget_config = args.get("gadget_config") or \
+            '{"interaction":{"type":"listen","address":"127.0.0.1","port":27042}}\n'
+        target = abi_splits.get(abi, base)
+
+        # base: decode, load the gadget from the launcher/application class, rebuild
+        decoded = work / "base_decoded"
+        try:
+            proc = subprocess.run([*prefix, "d", str(base), "-o", str(decoded), "-f"], capture_output=True,
+                                  text=True, errors="replace", timeout=_TIMEOUT_LONG, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return fail("apktool timed out decoding the base", "timeout")
+        if proc.returncode != 0:
+            return fail(f"apktool decompile of {base.name} failed: {proc.stderr}")
+        if target == base:
+            lib_dir = decoded / "lib" / abi
+            lib_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(gadget_so, lib_dir / "libgadget.so")
+            (lib_dir / "libgadget.config.so").write_text(gadget_config, encoding="utf-8")
+            self._keep_libs_stored(decoded)
+            if abi_splits:
+                warnings.append(f"no split_config for {abi}: the gadget went into the base, beside config splits "
+                                f"for {', '.join(sorted(abi_splits))}")
+        added_internet = self._ensure_internet(decoded, gadget_config)
+        try:
+            patched_class = self._inject_loadlibrary(decoded)
+        except UnicodeDecodeError as exc:
+            return fail(f"gadget target smali is not valid UTF-8 ({exc})")
+        if patched_class is None:
+            return fail("no gadget target could be resolved from the base's AndroidManifest.xml (no application "
+                        "class and no launcher activity)")
+        rebuilt = work / "rebuilt" / base.name
+        rebuilt.parent.mkdir()
+        try:
+            proc = subprocess.run([*prefix, "b", str(decoded), "-o", str(rebuilt)], capture_output=True,
+                                  text=True, errors="replace", timeout=_TIMEOUT_LONG, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            return fail("apktool timed out rebuilding the base", "timeout")
+        if proc.returncode != 0 or not rebuilt.is_file():
+            return fail(f"apktool rebuild of {base.name} failed: {proc.stderr}")
+
+        to_sign = {base.name: rebuilt}
+        if target != base:
+            # the config split: copy every entry but the old signature, add the gadget beside the app's libs
+            from android_re_mcp.handlers.apkscan import entry_cap_mb, read_entry_ex, skip_reason_text
+
+            patched = work / "rebuilt" / target.name
+            cap = entry_cap_mb()
+            with zipfile.ZipFile(target) as src:
+                stored = manifests[target]["extract_native_libs"] == "false" or any(
+                    i.filename.endswith(".so") and i.compress_type == zipfile.ZIP_STORED for i in src.infolist())
+                mode = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+                with zipfile.ZipFile(patched, "w") as dst:
+                    for info in src.infolist():
+                        if info.filename.upper().startswith("META-INF/") and info.filename.upper().endswith(
+                                (".SF", ".RSA", ".DSA", ".EC", "MANIFEST.MF")):
+                            continue
+                        data, reason = read_entry_ex(src, info, cap)
+                        if data is None:
+                            return fail(f"{target.name}: {info.filename} is {skip_reason_text(reason, cap)}; "
+                                        "raise ANDROID_RE_MCP_MAX_ENTRY_MB for a larger library", "unreadable_entry")
+                        dst.writestr(info, data, compress_type=info.compress_type)
+                    dst.write(gadget_so, f"lib/{abi}/libgadget.so", compress_type=mode)
+                    dst.writestr(zipfile.ZipInfo(f"lib/{abi}/libgadget.config.so", (1981, 1, 1, 1, 1, 2)),
+                                 gadget_config, compress_type=mode)
+            to_sign[target.name] = patched
+        order = [base.name] + sorted(n for n in (p.name for p in parts) if n != base.name)
+        inputs = [str(to_sign.get(name, work / "parts" / name)) for name in order]
+        signed = SigningHandler().sign_set(inputs)
+        if signed.get("status") != "ok":
+            return {**signed, "tool": "inject_gadget",
+                    "error": f"signing the set failed: {signed.get('error')}",
+                    "output": {"work_dir": str(work), "unsigned": inputs}}
+        out_dir.mkdir(parents=True, exist_ok=True)
+        final = []
+        for name, one in zip(order, signed["output"]["signed"], strict=True):
+            dest = out_dir / name
+            shutil.move(one["signed_path"], dest)
+            final.append(str(dest))
+        storage = gadget_storage(out_dir / target.name, abi)
+        stores_libs = manifests[base]["extract_native_libs"] == "false"
+        if stores_libs and storage and not storage.get("page_aligned"):
+            warnings.append("extractNativeLibs is false but the signed gadget is not stored on a 4 KB boundary: "
+                            "the install fails; check the signer's zipalign")
+        return {
+            "status": "ok",
+            "tool": "inject_gadget",
+            "output": {
+                "input_kind": "directory" if source.is_dir() else "bundle",
+                "package": packages.pop(),
+                "parts": order,
+                "base": base.name,
+                "gadget_in": target.name,
+                "abi_splits": {k: v.name for k, v in sorted(abi_splits.items())},
+                "gadget_so": str(gadget_so),
+                "abi": abi,
+                "abi_source": abi_source,
+                **({"warnings": warnings} if warnings else {}),
+                "extract_native_libs": not stores_libs,
+                "gadget_storage": storage,
+                **({"added_permission": "android.permission.INTERNET"} if added_internet else {}),
+                "patched_class": patched_class,
+                "output_dir": str(out_dir),
+                "signed_apks": final,
+                "signed": True,
+                "signer": signed["output"]["signer"],
+                "install": {"tool": "adb_install", "apk_paths": final},
+                "note": ("install every part together (adb_install apk_paths); a part signed with another key "
+                         "fails with INSTALL_FAILED_INVALID_APK. Then connect with frida -H 127.0.0.1:27042 after "
+                         "adb forward tcp:27042 tcp:27042"),
+                "work_dir": str(work),
+            },
+        }
+
+    @staticmethod
+    def _choose_abi(abi_arg, app_abis: set) -> "tuple[str, str, list] | dict":
+        abi_dirs = {"arm64-v8a": "arm64-v8a", "arm64": "arm64-v8a", "armeabi-v7a": "armeabi-v7a",
+                    "arm": "armeabi-v7a", "x86_64": "x86_64", "x86": "x86"}
+        warnings: list[str] = []
+        if abi_arg is None:
+            abi = next((a for a in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if a in app_abis), "arm64-v8a")
+            if abi in app_abis:
+                source = "the app's own native libraries"
+            elif app_abis:
+                source = f"default fallback (the app has only non-gadget ABIs: {', '.join(sorted(app_abis))})"
+            else:
+                source = "default (the app has no native libraries)"
+        else:
+            abi = abi_dirs.get(str(abi_arg))
+            if abi is None:
+                return {"status": "error", "tool": "inject_gadget",
+                        "error": "abi must be one of " + ", ".join(sorted(abi_dirs))}
+            source = "the abi argument"
+        if app_abis and abi not in app_abis:
+            warnings.append(f"the app's native libraries are for {', '.join(sorted(app_abis))}, not {abi}: with the "
+                            f"gadget in lib/{abi}/ Android runs the app as {abi} and its own libraries no longer load")
+        return abi, source, warnings
 
     def _find_gadget(self, explicit_path: str, abi: str) -> Optional[Path]:
         """Find the frida-gadget .so for the given ABI."""

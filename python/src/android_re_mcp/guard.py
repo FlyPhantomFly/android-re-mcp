@@ -29,7 +29,7 @@ PATH_KEYS = {
 # Array-valued path arguments: every element is a host path (dex_merge's
 # dex_paths). The handler also checks per element; this is the server-side
 # pre-dispatch enforcement.
-PATH_LIST_KEYS = {"dex_paths"}
+PATH_LIST_KEYS = {"dex_paths", "apk_paths"}
 # Paths nested inside an array of operation objects (zip_update ops[].from_file).
 NESTED_PATH_KEYS = {"zip_update": {"ops": ("from_file",)}}
 # Which path keys each tool writes (host-side), for the /etc write ban. Keyed by
@@ -42,7 +42,7 @@ TOOL_WRITE_KEYS: dict[str, frozenset[str]] = {
     "dex_swap": frozenset({"apk_path", "output_apk"}),
     "zip_update": frozenset({"zip_path", "apk_path", "output_apk", "output_path"}),
     "apk_merge_splits": frozenset({"output_apk"}),
-    "inject_gadget": frozenset({"output_apk"}),
+    "inject_gadget": frozenset({"output_apk", "output_dir"}),
     "frida_memdump": frozenset({"output_dir"}),
     "il2cpp_dump": frozenset({"output_dir"}),
     "dex_extract": frozenset({"output_dir"}),
@@ -214,7 +214,7 @@ TOOL_GROUPS: dict[str, tuple[str, ...]] = {
                      "adb_apps", "ui_open_panel", "ui_dismiss_keyboard", "adb_power", "ui_batch",
                      "ui_screenshot_annotated", "ui_node_screenshot", "ui_node_action",
                      "ui_node_info", "ui_find", "adb_connect", "adb_disconnect", "adb_mdns_connect",
-                     "adb_switch_transport", "scrcpy_start", "frida_spawn_hluda"),
+                     "adb_switch_transport", "scrcpy_start", "frida_spawn_hluda", "adb_uninstall"),
     # OWASP MAS sweep, findings store, runtime confirmation (outputs run to
     # thousands of tokens; off by default).
     "vuln": ("vuln_sweep", "framework_strings", "findings_add", "findings_list",
@@ -246,7 +246,8 @@ GROUP_DESCRIPTIONS = {
                       "library and rebuild it as an ELF (module_dump, so_reconstruct)"),
     "device-extra": ("gestures, URIs, apps, panels, keyboard, power, ui_batch, paged/JSON and WebView-"
                      "collapsed dumps, annotated and element screenshots, node actions, ui_find, "
-                     "separate transport tools, scrcpy mirroring, the hluda Frida spawn (brings ui along)"),
+                     "separate transport tools, scrcpy mirroring, the hluda Frida spawn, uninstall "
+                     "(brings ui along)"),
 }
 # Set by the tool_groups tool: replaces the env/config choice for this server process.
 _SESSION_GROUPS: set[str] | None = None
@@ -468,8 +469,9 @@ def check_pem_path(value: Any, key: str, tool: str) -> None:
         raise GuardError(f"'{key}' points into a protected location ({label})")
 
 
-# Tools that read an archive as an archive, so a split bundle is a fair input for them.
-_BUNDLE_OK = frozenset({"zip_test", "zip_extract", "zip_update"})
+# Tools that read an archive as an archive, so a split bundle is a fair input for them; inject_gadget
+# patches a split delivery part by part (GAP-24).
+_BUNDLE_OK = frozenset({"zip_test", "zip_extract", "zip_update", "inject_gadget"})
 
 
 # These take any port and check it themselves; elsewhere the server listens on the port, so it stays above 1023.
@@ -791,6 +793,18 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
         if ".." in str(args.get("remote_path") or "").split("/"):
             raise GuardError("'remote_path' must not contain '..' segments")
+    if tool in ("adb_install", "apk_sign"):
+        for flag in ("replace", "allow_test", "downgrade", "grant_all"):
+            _bool_arg(args, flag)
+        if bool(args.get("apk_path")) == bool(args.get("apk_paths")):
+            raise GuardError("give 'apk_path' (one APK) or 'apk_paths' (a split set), not both and not neither")
+        if "apk_paths" in args and not 1 <= len(args["apk_paths"]) <= 64:
+            raise GuardError("'apk_paths' takes 1 to 64 APKs")
+    if tool == "adb_uninstall":
+        if not args.get("package"):
+            raise GuardError("'package' is required")
+        _bool_arg(args, "keep_data")
+        _int_arg(args, "user", 0, 1_000_000)
     if tool == "frida_server":
         if args.get("action") is not None and args.get("action") not in ("start", "stop", "status"):
             raise GuardError("'action' must be one of start, stop, status")
