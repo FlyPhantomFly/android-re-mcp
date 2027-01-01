@@ -1,0 +1,12 @@
+### adb shell su -c 'iptables -V'
+iptables v1.8.11 (legacy)
+rc=0
+### adb shell su -c 'iptables -t nat -C OUTPUT -p tcp -m owner --uid-owner 10999 --dport 443 -j DNAT --to-destination 127.0.0.1:8080'
+iptables: No chain/target/match by that name.
+rc=1
+### adb shell su -c 'ip6tables -C OUTPUT -p tcp -m owner --uid-owner 10999 -m multiport --dports 80,443 -j REJECT'
+ip6tables: No chain/target/match by that name.
+rc=1
+### adb shell su -c 'iptables -C OUTPUT -p udp -m owner --uid-owner 10999 --dport 443 -j REJECT'
+iptables: No chain/target/match by that name.
+rc=1

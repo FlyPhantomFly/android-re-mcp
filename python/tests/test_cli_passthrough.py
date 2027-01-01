@@ -71,6 +71,11 @@ CASES = [
     ("native_disasm", "mode", "graph", "agf @ sym.main"),
     ("native_disasm", "mode", "pseudocode", "pdg @ sym.main"),
     ("mitm_start", "port", 9999, ["-p", "9999"]),
+    ("mitm_start", "mode", "wireguard", "wireguard:"),
+    ("mitm_start", "ignore_hosts", ["^pinned\\.example$"], ["--ignore-hosts", "^pinned\\.example$"]),
+    ("mitm_start", "allow_hosts", ["^api\\.example$"], ["--allow-hosts", "^api\\.example$"]),
+    ("mitm_start", "modify_headers", ["/~q/X-Test/1"], ["--set", "modify_headers=/~q/X-Test/1"]),
+    ("mitm_start", "modify_body", ["/~s/false/true"], ["--set", "modify_body=/~s/false/true"]),
     ("mitm_install_ca", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("mitm_install_ca", "module_dir", "/data/adb/modules/other", "sha256sum /data/adb/modules/other/certs/"),
     ("mitm_install_ca", "reboot", True, "reboot"),
@@ -115,6 +120,7 @@ PROP_EXEMPT = {
     "x", "y", "x1", "y1", "x2", "y2", "text", "key", "resource_id",
     "nth", "timeout_s", "interval_ms",
     "desc", "class_name",  # ui match criteria: they select dumps, not argv
+    "wireguard_port",  # mitm_start: only with mode wireguard (this matrix sets one property at a time); test_gap30_mitm_modes.py::test_wireguard_argv pins "@<port>"
     "apk_paths",  # adb_install's split set replaces apk_path (the harness only adds to BASE): test_gap24_split_install.py pins install-multiple argv
 }
 
@@ -154,6 +160,12 @@ EXEMPT_ARGV = {
     "blutter_extract": "positional paths; requires a blutter install",
     "inject_gadget": "pure-Python zip surgery; paths select entries, not argv",
     "mitm_read_flows": "filters ride a generated mitmdump --script, not argv",
+    "mitm_replay": "fixed `mitmdump -n -C <scratch> -w <new>` argv; index/flow_id/edits ride a generated "
+                   "script's JSON argument, proven end to end by test_gap30_mitm_modes.py::"
+                   "test_replay_sends_the_edited_request against a local HTTP server",
+    "mitm_stop": "only transparent mode's undo reaches adb: `iptables -D` with the rules mitm_start recorded "
+                 "and `adb reverse --remove`; proven by test_gap30_mitm_modes.py::"
+                 "test_transparent_adds_and_removes_exactly_its_rules",
     "mitm_export_har": "capture/output positionals via the mitmproxy io library",
     "mitm_install_ca": "pem_path is the host PEM source; the push argv carrying it is proven by "
                        "test_mitm_install_ca.py::test_stages_the_cert_and_verifies_the_copy",
@@ -360,6 +372,8 @@ def _prepare(tool: str, monkeypatch, calls: dict) -> None:
         states = iter([False, True])  # free before the start, listening after it
         monkeypatch.setattr(network_mod, "_host_port_open", lambda *a, **k: (next(states), ""))
         monkeypatch.setattr(network_mod.time, "sleep", lambda seconds: None)
+        udp = iter([False, True])  # wireguard: UDP port free before the start, bound after it
+        monkeypatch.setattr(network_mod, "_udp_port_taken", lambda port: next(udp, True))
 
         def fake_mitm_popen(cmd, **kwargs):
             calls["argv"] = cmd

@@ -1,0 +1,9 @@
+[Interface]
+PrivateKey = lIcM8TBqnqR5mgZq2OuIwxST0qLAg0EvZ+RsSspeBK4=
+Address = 10.0.0.1/32
+DNS = 10.0.0.53
+
+[Peer]
+PublicKey = BlBuGvtVLFVb8TADk9x5g7c+6CFRoJyDE5QJDHkgwBU=
+AllowedIPs = 0.0.0.0/0
+Endpoint = 10.0.0.6:51997

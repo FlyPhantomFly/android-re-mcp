@@ -231,6 +231,7 @@ _WARNED_GROUPS: set[str] = set()
 GROUP_PROPERTIES: dict[str, tuple[str, tuple[str, ...]]] = {
     "adb_ui_dump": ("device-extra", ("format", "page_size", "cursor", "collapse_web")),
     "scrcpy_screenshot": ("device-extra", ("max_size", "quality", "annotate")),
+    "mitm_start": ("device-extra", ("package", "serial")),
 }
 # Groups that switch others on with them: device-extra builds on the UI tools
 # (ui_batch steps, adb_ui_dump paging), so it brings the ui group along.

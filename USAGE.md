@@ -257,7 +257,16 @@ The network tools start mitmproxy on the host and read its capture file.
 4. Use the app, then call `mitm_read_flows` to read structured flows. Use `filter_url`, `filter_method`, and `max_flows` to narrow large captures; `filtered_flows`/`total_flows` say when the cap cut the list.
 5. Call `mitm_export_har` if you want a HAR for Chrome DevTools or Burp (binary bodies are base64-encoded with `content.encoding: "base64"` and exact byte size). Call `mitm_stop` when finished and note the capture path it reports.
 
-Plain HTTP works as soon as the proxy is set. HTTPS needs the mitmproxy CA trusted by the app as a system CA. `mitm_start` creates the CA in `~/.mitmproxy` under the server's HOME. On a rooted KernelSU device with the system CA module installed, `mitm_install_ca` stages the PEM file into the module and verifies its hash. It refuses a missing module, an unparseable PEM file, and private key paths. Without `reboot: true` it reports `reboot_required`; with `reboot: true` it reboots, waits for boot, and verifies the merged store. See the HTTPS interception steps in [TOOLS.md](TOOLS.md#network-7) for the module setup. Certificate pinning in the app still needs `ssl_kill_switch` or a pinning bypass script.
+Plain HTTP works as soon as the proxy is set. HTTPS needs the mitmproxy CA trusted by the app as a system CA. `mitm_start` creates the CA in `~/.mitmproxy` under the server's HOME. On a rooted KernelSU device with the system CA module installed, `mitm_install_ca` stages the PEM file into the module and verifies its hash. It refuses a missing module, an unparseable PEM file, and private key paths. Without `reboot: true` it reports `reboot_required`; with `reboot: true` it reboots, waits for boot, and verifies the merged store. See the HTTPS interception steps in [TOOLS.md](TOOLS.md#network-8) for the module setup. Certificate pinning in the app still needs `ssl_kill_switch` or a pinning bypass script.
+
+### Proxy-unaware apps
+
+Flutter and Cronet apps ignore the device proxy, so regular mode sees nothing from them. Two ways round it:
+
+- `mitm_start` with `mode: "wireguard"` returns a client config; import it into the WireGuard app on the phone. The phone must reach the host over UDP (same Wi-Fi or USB tethering). Every app then goes through mitmproxy.
+- `mitm_start` with `mode: "transparent"` and `package` (device-extra group, root) redirects only that app with iptables over `adb reverse`, and `mitm_stop` removes the rules. It also drops the app's QUIC and IPv6 so it falls back to TCP over IPv4.
+
+Either way, a Flutter app still checks certificates inside its own BoringSSL copy: run the pinning bypass for it too. `ignore_hosts` lets hosts you cannot bypass pass through untouched, and `mitm_replay` resends a captured request with edits.
 
 On-device capture is available through [ProxyPin](https://github.com/wanghongenpin/proxypin) if the app is installed. `proxypin_connect` reaches its built-in MCP server through an adb forward, starting the app if needed. `proxypin_status` checks the endpoint and app state, `proxypin_tools` lists its live tools, and `proxypin_call` invokes one with a validated arguments object. The pinned build is ProxyPin 1.4.1 ([release](https://github.com/wanghongenpin/proxypin/releases/tag/v1.4.1), [APK](https://github.com/wanghongenpin/proxypin/releases/download/v1.4.1/proxypin-android-1.4.1.apk)). A running copy with a different version is reported as a pin mismatch.
 

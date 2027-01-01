@@ -1,0 +1,7 @@
+### adb shell cmd package list packages -U com.termux
+package:com.termux.x11 uid:10339
+package:com.termux uid:10336
+package:com.termux.api uid:10336
+rc=0
+### adb shell cmd package list packages -U no.such.package
+rc=0

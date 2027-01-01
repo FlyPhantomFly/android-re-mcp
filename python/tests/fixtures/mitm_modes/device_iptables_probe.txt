@@ -1,0 +1,128 @@
+### adb shell su -c 'iptables -C OUTPUT -p tcp --dport 443 -j ACCEPT'
+iptables: Bad rule (does a matching rule exist in that chain?).
+rc=1
+### adb shell su -c 'iptables -C OUTPUT -p tcp --dport 443 -j REJECT'
+iptables: No chain/target/match by that name.
+rc=1
+### adb shell su -c 'iptables -C OUTPUT -m owner --uid-owner 10999 -j ACCEPT'
+iptables: Bad rule (does a matching rule exist in that chain?).
+rc=1
+### adb shell su -c 'iptables -t nat -C OUTPUT -p tcp --dport 443 -j ACCEPT'
+iptables: Bad rule (does a matching rule exist in that chain?).
+rc=1
+### adb shell su -c 'iptables -t nat -C OUTPUT -p tcp --dport 443 -j DNAT --to-destination 127.0.0.1:8080'
+iptables: No chain/target/match by that name.
+rc=1
+### adb shell su -c 'iptables -C OUTPUT -p tcp -m multiport --dports 80,443 -j ACCEPT'
+iptables: Bad rule (does a matching rule exist in that chain?).
+rc=1
+### adb shell su -c 'iptables -t nat -S OUTPUT'
+-P OUTPUT ACCEPT
+rc=0
+### adb shell su -c 'ip6tables -t nat -S OUTPUT'
+-P OUTPUT ACCEPT
+rc=0
+### adb shell su -c 'cat /proc/sys/net/ipv4/conf/all/route_localnet'
+0
+rc=0
+### adb shell su -c 'ls /proc/net/ip_tables_targets /proc/net/ip_tables_matches'
+/proc/net/ip_tables_matches
+/proc/net/ip_tables_targets
+rc=0
+### adb shell su -c 'cat /proc/net/ip_tables_targets'
+IDLETIMER
+IDLETIMER
+TRACE
+SECMARK
+SECMARK
+NFQUEUE
+NFQUEUE
+NFQUEUE
+NFQUEUE
+NFLOG
+CT
+CT
+CT
+NOTRACK
+CONNSECMARK
+CLASSIFY
+DNAT
+SNAT
+DNAT
+SNAT
+CONNMARK
+CONNMARK
+MARK
+REJECT
+ERROR
+TEE
+TCPMSS
+TPROXY
+TPROXY
+MASQUERADE
+REDIRECT
+NETMAP
+LOG
+TTL
+TOS
+DSCP
+DNAT
+SNAT
+SET
+SET
+SET
+SET
+rc=0
+### adb shell su -c 'cat /proc/net/ip_tables_matches'
+u32
+time
+string
+statistic
+state
+quota
+pkttype
+owner
+mac
+limit
+helper
+conntrack
+conntrack
+conntrack
+connlimit
+comment
+bpf
+bpf
+addrtype
+connmark
+mark
+icmp
+socket
+socket
+socket
+socket
+recent
+recent
+quota2
+policy
+multiport
+length
+l2tp
+iprange
+ttl
+hashlimit
+hashlimit
+hashlimit
+esp
+ecn
+tos
+dscp
+addrtype
+set
+set
+set
+set
+set
+udplite
+udp
+tcp
+rc=0

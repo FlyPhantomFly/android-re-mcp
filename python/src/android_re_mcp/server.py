@@ -3567,11 +3567,31 @@ TOOL_SCHEMAS: list[dict] = [
     # ── Network ────────────────────────────────────────────────────────────
     {
         "name": "mitm_start",
-        "description": "Start mitmdump bound to 127.0.0.1 (a regular proxy — point the device's Wi-Fi proxy or an adb reverse at it).",
+        "description": (
+            "Start mitmdump. mode regular (default): a proxy on 127.0.0.1:port; point the device's proxy or an "
+            "adb reverse at it. mode wireguard: mitmproxy's WireGuard server on UDP wireguard_port (default "
+            "51820); returns the client config for the WireGuard app, so every app's traffic goes through the "
+            "proxy, proxy-unaware Flutter and Cronet apps included (the phone must reach the host over UDP). "
+            "mode transparent (device-extra group, needs package and root): su iptables send that app's TCP "
+            "80/443 to an adb reverse of the proxy port and drop its IPv6 and QUIC so it falls back; every rule "
+            "is listed and mitm_stop removes exactly those. ignore_hosts or allow_hosts (regex lists) let "
+            "pinned hosts pass untouched; modify_headers and modify_body take mitmproxy rewrite patterns "
+            "(/flow-filter/name/value) for tampering tests."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "port": {"type": "integer", "default": 8080},
+                "mode": {"type": "string", "enum": ["regular", "wireguard", "transparent"], "default": "regular"},
+                "wireguard_port": {"type": "integer", "default": 51820},
+                "ignore_hosts": {"type": "array", "items": {"type": "string"},
+                                 "description": "Regexes of hosts whose TLS passes through untouched"},
+                "allow_hosts": {"type": "array", "items": {"type": "string"},
+                                "description": "Regexes of the only hosts intercepted (not with ignore_hosts)"},
+                "modify_headers": {"type": "array", "items": {"type": "string"},
+                                   "description": "mitmproxy modify_headers patterns, e.g. /~q/User-Agent/test"},
+                "modify_body": {"type": "array", "items": {"type": "string"},
+                                "description": "mitmproxy modify_body patterns, e.g. /~s/false/true"},
             },
         },
         "annotations": {
@@ -3579,6 +3599,41 @@ TOOL_SCHEMAS: list[dict] = [
             "destructiveHint": False,
             "idempotentHint": False,
             "openWorldHint": False,
+        },
+    },
+    {
+        "name": "mitm_replay",
+        "description": (
+            "Resend one captured HTTP flow from this host with mitmdump's client replay and save the result as a "
+            "new capture: pick it by index (from mitm_read_flows) or flow_id, optionally edit method, url, "
+            "headers and query (name → value, null removes) and body. Returns the replayed request and its "
+            "response. The device is not involved; the request goes out from the host."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "capture_path": {"type": "string", "description": "Defaults to the running capture"},
+                "index": {"type": "integer", "description": "Position among the capture's HTTP flows"},
+                "flow_id": {"type": "string"},
+                "edits": {
+                    "type": "object",
+                    "properties": {
+                        "method": {"type": "string"},
+                        "url": {"type": "string"},
+                        "headers": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
+                        "query": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
+                        "body": {"type": "string"},
+                    },
+                    "additionalProperties": False,
+                },
+                "timeout": {"type": "integer", "default": 60},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": False,
+            "idempotentHint": False,
+            "openWorldHint": True,
         },
     },
     {
@@ -5166,6 +5221,16 @@ _BATCH_OUTPUT_MAX = 800
 # What a group adds to a default tool's schema (guard.GROUP_PROPERTIES lists
 # the keys and drops them while the group is off).
 GROUP_SCHEMA_EXTRAS: dict[str, dict] = {
+    "mitm_start": {
+        "description": (
+            " mode transparent takes `package` (the app to redirect) and `serial`; it changes the device's "
+            "iptables through su until mitm_stop."
+        ),
+        "properties": {
+            "package": {"type": "string", "description": "App whose traffic transparent mode redirects"},
+            "serial": {"type": "string"},
+        },
+    },
     "scrcpy_screenshot": {
         "description": (
             " `max_size` 320-4096 scales the longer side down (the answer gives the "
@@ -5469,6 +5534,7 @@ def create_server() -> Server:
         # network
         "mitm_start": network.mitm_start,
         "mitm_stop": network.mitm_stop,
+        "mitm_replay": network.mitm_replay,
         "mitm_install_ca": network.mitm_install_ca,
         "traffic_diagnose": network.traffic_diagnose,
         "ssl_kill_switch": network.ssl_kill_switch,
