@@ -68,11 +68,12 @@ The 13 Java-bridge scripts ship as pre-built bundles with `frida-java-bridge` co
 | --- | --- | --- |
 | `crypto_evidence` | check captured bytes against a claimed algorithm: each of up to 128 `observations` pairs input chunks with an output (plus a key for HMACs and `params` masks for `xor`/`add-xor`), every byte field gives one of hex/b64/utf8, `complete: true` or `expected_bytes`, and a `source`; `candidates` (md5, sha1, sha256, sha512, hmac-*, xor, add-xor, hex-lower, hex-upper, base64, identity) are computed over the input and reported `matched`, `mismatched` or `unavailable` (truncated, unpaired or missing bytes are never a mismatch); pairing needs a shared session and `call_id`, one `capture_id`, the same session/`tid`/`hook_id`/`seq`, or an analyst note; `loss` carries capture coverage into `capture_collection_complete`; parameter fingerprints group shared keys and equal bytes are linked across observations (content equality, not causality); `action` `algorithms` lists the candidates | nothing |
 
-### Anti-detection (1)
+### Anti-detection (2)
 
 | Tool | What it does | Needs |
 | --- | --- | --- |
 | `frida_server_push` | push a frida-server (or the `hluda`/StrongR fork) for `abi` (all six guard spellings accepted) matching your frida-tools version to the device, targeted with `serial`; the default is the stealth name `/data/local/tmp/msgsvc` and the returned start command binds 127.0.0.1 on the device with an `adb forward` line for the host (pass `remote_path` for a stock install); a saved `.xz` is decompressed with lzma before the push | adb, frida-tools, binary in `~/tools` |
+| `frida_server` | start, stop or check the device's frida-server with `action`: `start` runs the pushed server (`remote_path`, default the stealth `/data/local/tmp/msgsvc`) as root bound to `127.0.0.1:<port>` (default 31337), adds `adb forward tcp:<port> tcp:<port>` only when no forward serves the port, waits until Frida answers, and reports the server and host frida versions (`version_match`; a mismatch is flagged, not fatal); it refuses when something already listens on the port (`already_running`), the binary is missing (`server_missing`), there is no root (`no_root`) or the host port is forwarded to another device (`forward_conflict`); `stop` kills only the pid `start` recorded (after checking `/proc/<pid>/cmdline` still names the server) and removes only the forward `start` added, `force: true` stops the server found on the port instead; `status` changes nothing (listener with pid and program, versions, forwards, `started_here`); `serial` selects the device | adb, root on the device (su or adbd root), frida |
 
 ### Process memory (2)
 

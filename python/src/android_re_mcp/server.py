@@ -59,6 +59,7 @@ from android_re_mcp.config import config_permission_warning, config_problem
 from android_re_mcp.handlers.device import DeviceHandler, HermesHandler
 from android_re_mcp.handlers.device_extra import DeviceExtraHandler
 from android_re_mcp.handlers.dynamic import DynamicHandler
+from android_re_mcp.handlers.frida_server import FridaServerHandler
 from android_re_mcp.handlers.flutter import FlutterHandler
 from android_re_mcp.handlers.memory import MemoryHandler
 from android_re_mcp.handlers.native import NativeHandler
@@ -776,6 +777,54 @@ TOOL_SCHEMAS: list[dict] = [
                     "type": "string",
                     "description": "Device path (default: /data/local/tmp/msgsvc, or "
                                    "/data/local/tmp/hluda-server with hluda=true)",
+                },
+                "serial": {
+                    "type": "string",
+                    "description": "Target device serial (adb -s); required when several devices are attached",
+                },
+            },
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "frida_server",
+        "description": (
+            "Start, stop or check the device's frida-server. start runs the pushed server\n"
+            "(default the stealth /data/local/tmp/msgsvc) as root bound to 127.0.0.1:<port>\n"
+            "(default 31337), adds adb forward tcp:<port> only when none serves the port, waits\n"
+            "until Frida answers, and reports the server and host frida versions. It refuses when\n"
+            "something already listens on the port. stop kills only the pid start recorded (force\n"
+            "stops the server found on the port) and removes only the forward start added. status\n"
+            "changes nothing: listener, pid, versions, forwards."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["start", "stop", "status"],
+                    "default": "status",
+                },
+                "remote_path": {
+                    "type": "string",
+                    "description": "Server binary on the device (default /data/local/tmp/msgsvc, where frida_server_push puts it)",
+                },
+                "port": {
+                    "type": "integer",
+                    "minimum": 1024,
+                    "maximum": 65535,
+                    "default": 31337,
+                    "description": "Device port the server binds on 127.0.0.1, forwarded to the same host port",
+                },
+                "force": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "stop: stop the frida-server listening on the port even if this server did not start it",
                 },
                 "serial": {
                     "type": "string",
@@ -5106,6 +5155,7 @@ def create_server() -> Server:
     apiextractor = ApiExtractorHandler()
     googleservices = GoogleServicesHandler()
     dynamic = DynamicHandler()
+    frida_server = FridaServerHandler()
     rasp = RaspHandler()
     device = DeviceHandler()
     hermes = HermesHandler(device)
@@ -5175,6 +5225,7 @@ def create_server() -> Server:
         # dynamic — hluda / anti-detection
         "frida_spawn_hluda": dynamic.frida_spawn_hluda,
         "frida_server_push": dynamic.frida_server_push,
+        "frida_server": frida_server.frida_server,
         # dynamic — memory operations
         "frida_memdump": dynamic.frida_memdump,
         "frida_find_bytes": dynamic.frida_find_bytes,

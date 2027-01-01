@@ -787,8 +787,16 @@ def validate(tool: str, args: Any) -> dict:
         _match(args, "class_name", _CLASS_NAME, "a dotted Java class name (e.g. com.example.Foo)")
     if tool == "native_disasm":
         _match(args, "target", _SYMBOL, "a symbol name, an 0x virtual address (VA), or a symbol with an @plt suffix", required=True)
-    if tool == "frida_server_push":
+    if tool in ("frida_server_push", "frida_server"):
         _match(args, "remote_path", _REMOTE_PATH, "an absolute device path")
+        if ".." in str(args.get("remote_path") or "").split("/"):
+            raise GuardError("'remote_path' must not contain '..' segments")
+    if tool == "frida_server":
+        if args.get("action") is not None and args.get("action") not in ("start", "stop", "status"):
+            raise GuardError("'action' must be one of start, stop, status")
+        _bool_arg(args, "force")
+        if "force" in args and args.get("action") != "stop":
+            raise GuardError("'force' only applies to action 'stop'")
     if tool in ("adb_pull", "adb_push"):
         _match(args, "remote", _DEVICE_PATH, "a device path (must not start with '-')")
     if tool == "mitm_install_ca":

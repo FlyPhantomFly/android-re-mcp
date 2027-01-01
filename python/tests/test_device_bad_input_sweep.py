@@ -18,7 +18,7 @@ NEW_TOOLS = (
     "adb_transport", "ui_tap_selector", "ui_wait_idle",
     "adb_send_intent", "adb_app_launch", "adb_app_stop", "adb_app_clear", "adb_app_pull", "adb_app_data", "adb_crash_log",
     "adb_app_foreground", "ui_scroll_to", "adb_shell_start",
-    "adb_shell_output", "adb_shell_kill", "content_query",
+    "adb_shell_output", "adb_shell_kill", "content_query", "frida_server",
 )
 
 
