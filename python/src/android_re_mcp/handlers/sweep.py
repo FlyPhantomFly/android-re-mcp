@@ -319,6 +319,14 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "crypto_misuse",
+        "title": "ECB and legacy ciphers, hardcoded keys, static IVs, weak hashes and weak random (deep tier)",
+        "masvs": ["MASVS-CRYPTO-1", "MASVS-CRYPTO-2"],
+        "maswe": ["MASWE-0007", "MASWE-0004", "MASWE-0008", "MASWE-0012"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1776,6 +1784,9 @@ class SweepHandler:
 
     def _eval_trust_all_tls(self, ctx: dict) -> dict:
         return self._code_check(ctx, "trust_all_tls", ("hierarchy",))
+
+    def _eval_crypto_misuse(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "crypto_misuse", ("args",))
 
     # ── public tool --------------------------------------------------------
 

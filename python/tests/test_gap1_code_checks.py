@@ -205,3 +205,48 @@ def test_trust_all_tls_flags_the_apache_accept_all_verifiers(capable_jar):
         "t.tls.Legacy->allowAll()Ljava/lang/Object; (classes.dex)",
         "t.tls.Legacy->noop()Ljava/lang/Object; (classes.dex)",
         "t.tls.Legacy->noop()Ljava/lang/Object; (classes.dex)"]
+
+
+def _evidence(result: dict, fragment: str) -> list[tuple[str, str]]:
+    finding = next(f for f in result["findings"] if fragment in f["title"])
+    return sorted((e["location"].split("->")[0], e["snippet"]) for e in finding["evidence"])
+
+
+def test_cipher_problem_reads_the_transformation():
+    assert codechecks.cipher_problem("AES/ECB/PKCS5Padding")[0] == "ecb"
+    assert codechecks.cipher_problem("AES")[0] == "ecb", "no mode means the provider default, ECB"
+    assert codechecks.cipher_problem("DESede/CBC/PKCS5Padding")[0] == "weak"
+    assert codechecks.cipher_problem("RC4")[0] == "weak"
+    assert codechecks.cipher_problem("AES/GCM/NoPadding") is None
+    assert codechecks.cipher_problem("RSA/ECB/OAEPWithSHA-256AndMGF1Padding") is None, "ECB is a no-op name for RSA"
+
+
+@needs_capable_jar
+def test_crypto_misuse_flags_ecb_and_legacy_ciphers_only(capable_jar):
+    result = _check("crypto_misuse", "crypto_misuse.apk")
+    ecb = _evidence(result, "ECB mode")
+    assert [why.split('"')[1] for _, why in ecb] == ["AES", "AES/ECB/PKCS5Padding"]
+    assert [why for _, why in _evidence(result, "legacy cipher")] == [
+        "DES is a broken or legacy cipher", "RC4 is a broken or legacy cipher"]
+    assert result["details"]["not_constant"] == [
+        {"api": "javax.crypto.Cipher.getInstance", "at": "t.cry.Modes->all(Ljava/lang/String;)V (classes.dex)",
+         "note": "value not constant"}]
+
+
+@needs_capable_jar
+def test_crypto_misuse_flags_the_constant_key_and_iv_not_the_random_one(capable_jar):
+    result = _check("crypto_misuse", "crypto_misuse.apk")
+    assert _evidence(result, "Hardcoded encryption key") == [("t.cry.Keys", "7365637265746b657931323334353637")]
+    assert _evidence(result, "Static IV") == [("t.cry.Keys", "000102030405060708090a0b0c0d0e0f")]
+
+
+@needs_capable_jar
+def test_crypto_misuse_flags_md5_not_sha256(capable_jar):
+    result = _check("crypto_misuse", "crypto_misuse.apk")
+    assert _evidence(result, "Weak hash") == [("t.cry.Hashes", "MD5")]
+
+
+@needs_capable_jar
+def test_crypto_misuse_flags_random_only_next_to_crypto(capable_jar):
+    result = _check("crypto_misuse", "crypto_misuse.apk")
+    assert _evidence(result, "java.util.Random") == [("t.cry.WeakRandom", "new java.util.Random()")]

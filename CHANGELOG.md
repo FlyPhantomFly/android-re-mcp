@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `vuln_sweep` deep check `crypto_misuse` (GAP-1): `Cipher.getInstance` with ECB (or a block cipher with no mode, which defaults to ECB), DES, 3DES, RC4, RC2 or Blowfish; `SecretKeySpec` and `IvParameterSpec` built from a constant byte array (the hex is in the evidence); `MessageDigest` MD5 and SHA-1; and `java.util.Random` created in a method that also uses cipher, key or IV classes. RSA's `ECB` name is not reported.
 - `vuln_sweep` deep check `trust_all_tls` (GAP-1): `X509TrustManager` and `X509ExtendedTrustManager` implementations whose `checkServerTrusted` is empty, `HostnameVerifier`s whose `verify` returns `true`, and Apache's `ALLOW_ALL_HOSTNAME_VERIFIER`, `NoopHostnameVerifier` and `AllowAllHostnameVerifier`; a body that throws (rejects) or calls a helper is not reported.
 - `vuln_sweep` deep check `webview_config` (GAP-1): WebView settings called with the constant `true` (`setJavaScriptEnabled`, `setAllowFileAccess`, `setAllowFileAccessFromFileURLs`, `setAllowUniversalAccessFromFileURLs`, `setWebContentsDebuggingEnabled`), `addJavascriptInterface` bridges, and `WebViewClient.onReceivedSslError` overrides that call `SslErrorHandler.proceed()`; a value that is not a constant is listed in the details, not reported.
 - `dex_xrefs` `args` (GAP-1, DXF-1): with `class_name` and `method`, the constants that reach each argument of each call inside the calling method; needs a dexfile-cli jar with `xrefs --args` (dexfile-cli master, unreleased), found from the jar's classes, and answers `missing_tool` on an older jar.

@@ -299,3 +299,104 @@ def eval_trust_all_tls(sweep, ctx: dict, output: dict) -> dict:
                                                   .get("overrides", [])),
                "scope": output["scope"]}
     return {"state": "checked", "findings": findings, "details": details}
+
+
+# ── crypto_misuse ──────────────────────────────────────────────────────────
+
+_CIPHER = "javax.crypto.Cipher"
+_IV = "javax.crypto.spec.IvParameterSpec"
+_KEYSPEC = "javax.crypto.spec.SecretKeySpec"
+_DIGEST = "java.security.MessageDigest"
+_RANDOM = "java.util.Random"
+_WEAK_CIPHERS = ("DES", "DESEDE", "TRIPLEDES", "3DES", "RC4", "ARCFOUR", "RC2", "BLOWFISH")
+_BLOCK_CIPHERS = ("AES", "DES", "DESEDE", "TRIPLEDES", "BLOWFISH", "RC2")
+_WEAK_DIGESTS = ("MD2", "MD4", "MD5", "SHA1", "SHA-1", "SHA")
+_CRYPTO_TARGETS = tuple("L" + c.replace(".", "/") + ";" for c in
+                        (_CIPHER, _IV, _KEYSPEC, "javax.crypto.KeyGenerator", "javax.crypto.Mac"))
+need("crypto_misuse", classes=(_CIPHER, _IV, _KEYSPEC, _DIGEST, _RANDOM, "javax.crypto.KeyGenerator",
+                               "javax.crypto.Mac"),
+     args=((_CIPHER, "getInstance"), (_IV, "<init>"), (_KEYSPEC, "<init>"), (_DIGEST, "getInstance")))
+
+
+def _strings(values: list[dict]) -> list[str]:
+    return [v["value"] for v in values if v.get("kind") == "string"]
+
+
+def cipher_problem(transformation: str) -> tuple[str, str] | None:
+    """(kind, why) for a Cipher.getInstance transformation that is weak, else None."""
+    parts = transformation.split("/")
+    algorithm = parts[0].strip().upper()
+    if algorithm in _WEAK_CIPHERS:
+        return "weak", f"{parts[0]} is a broken or legacy cipher"
+    if algorithm in _BLOCK_CIPHERS:
+        if len(parts) == 1:
+            return "ecb", f"\"{transformation}\" with no mode uses the provider default, ECB"
+        if parts[1].strip().upper() == "ECB":
+            return "ecb", f"\"{transformation}\" uses ECB, which leaks patterns in the plaintext"
+    return None
+
+
+def eval_crypto_misuse(sweep, ctx: dict, output: dict) -> dict:
+    findings: list[dict] = []
+    not_constant: list[dict] = []
+    ecb: list[tuple[dict, str]] = []
+    weak: list[tuple[dict, str]] = []
+    for call in output["args"].get(f"{_CIPHER}.getInstance", []):
+        values = arg_values(call, 0)
+        names = _strings(values)
+        if not names:
+            not_constant.append({"api": f"{_CIPHER}.getInstance", "at": location(call), "note": "value not constant"})
+        for name in names:
+            problem = cipher_problem(name)
+            if problem:
+                (ecb if problem[0] == "ecb" else weak).append((call, problem[1]))
+    for group, title, severity, maswe in ((ecb, "Block cipher in ECB mode", "medium", "MASWE-0007"),
+                                          (weak, "Broken or legacy cipher (DES, 3DES, RC4, Blowfish)", "high",
+                                           "MASWE-0007")):
+        if group:
+            findings.append(sweep._finding(
+                ctx, title=title, severity=severity, confidence="high",
+                description=f"Cipher.getInstance is called with a weak transformation at {len(group)} site(s).",
+                recommendation="Use AES/GCM/NoPadding (or ChaCha20-Poly1305) with a fresh random nonce.",
+                masvs=["MASVS-CRYPTO-1"], maswe=[maswe],
+                evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), why) for c, why in group[:25]]))
+    for cls, title, severity, maswe, advice in (
+            (_KEYSPEC, "Hardcoded encryption key (SecretKeySpec from a constant array)", "high", ["MASWE-0004"],
+             "Generate keys at run time and keep them in the Android Keystore."),
+            (_IV, "Static IV (IvParameterSpec from a constant array)", "medium", [],
+             "Use a fresh random IV or nonce for every encryption.")):
+        fixed = [c for c in output["args"].get(f"{cls}.<init>", [])
+                 if any(v.get("kind") == "array" for v in arg_values(c, 1))]
+        if fixed:
+            findings.append(sweep._finding(
+                ctx, title=title, severity=severity, confidence="high",
+                description=f"{cls} is built from a byte array that is a constant in the calling method.",
+                recommendation=advice, masvs=["MASVS-CRYPTO-2" if cls == _KEYSPEC else "MASVS-CRYPTO-1"],
+                maswe=maswe,
+                evidence=[sweep._evidence(ctx, "dexfile-cli", location(c),
+                                          next(v["hex"] for v in arg_values(c, 1) if v.get("kind") == "array"))
+                          for c in fixed[:25]]))
+    digests = [(c, n) for c in output["args"].get(f"{_DIGEST}.getInstance", [])
+               for n in _strings(arg_values(c, 0)) if n.strip().upper() in _WEAK_DIGESTS]
+    if digests:
+        findings.append(sweep._finding(
+            ctx, title="Weak hash algorithm (MD5, SHA-1)", severity="low", confidence="medium",
+            description="MessageDigest.getInstance is called with MD5, SHA-1 or older; this matters where the "
+                        "hash protects integrity or passwords, not for checksums or cache keys.",
+            recommendation="Use SHA-256 or better; for passwords use a slow KDF (PBKDF2, scrypt, Argon2).",
+            masvs=["MASVS-CRYPTO-1"], maswe=["MASWE-0008"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), n) for c, n in digests[:25]]))
+    weak_random = [s for s in sites(output, _RANDOM, "<init>")
+                   if any(t.startswith(_CRYPTO_TARGETS)
+                          for t in method_targets(output, s["class"], s["method"]))]
+    if weak_random:
+        findings.append(sweep._finding(
+            ctx, title="java.util.Random used next to cryptography", severity="medium", confidence="medium",
+            description="java.util.Random is created in a method that also uses cipher, key or IV classes; "
+                        "its output is predictable.",
+            recommendation="Use SecureRandom for keys, IVs, nonces and tokens.",
+            masvs=["MASVS-CRYPTO-1"], maswe=["MASWE-0012"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(s), "new java.util.Random()")
+                      for s in weak_random[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {"not_constant": not_constant[:50], "scope": output["scope"]}}
