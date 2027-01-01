@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.prot" android:versionCode="1" android:versionName="1">
+<uses-sdk android:minSdkVersion="23" android:targetSdkVersion="34"/>
+<permission android:name="t.prot.SIG" android:protectionLevel="signature"/>
+<permission android:name="t.prot.PRIV" android:protectionLevel="signature|privileged"/>
+<permission android:name="t.prot.NORMAL" android:protectionLevel="normal"/>
+<permission android:name="t.prot.DANGER" android:protectionLevel="dangerous"/>
+<permission android:name="t.prot.IMPLICIT"/>
+<application android:label="x">
+<activity android:name=".SigActivity" android:exported="true" android:permission="t.prot.SIG"/>
+<activity android:name=".PrivActivity" android:exported="true" android:permission="t.prot.PRIV"/>
+<activity android:name=".NormalActivity" android:exported="true" android:permission="t.prot.NORMAL"/>
+<activity android:name=".DangerActivity" android:exported="true" android:permission="t.prot.DANGER"/>
+<activity android:name=".ImplicitLevelActivity" android:exported="true" android:permission="t.prot.IMPLICIT"/>
+<activity android:name=".UndefinedActivity" android:exported="true" android:permission="t.prot.UNDEFINED"/>
+<activity android:name=".OtherAppActivity" android:exported="true" android:permission="com.other.vendor.permission.USE"/>
+<service android:name=".JobSvc" android:exported="true" android:permission="android.permission.BIND_JOB_SERVICE"/>
+<receiver android:name=".BootReceiver" android:exported="true" android:permission="android.permission.RECEIVE_BOOT_COMPLETED"/>
+<provider android:name=".WeakReadProvider" android:authorities="t.prot.weakread" android:exported="true" android:readPermission="t.prot.NORMAL" android:writePermission="t.prot.SIG"/>
+<provider android:name=".StrongProvider" android:authorities="t.prot.strong" android:exported="true" android:permission="t.prot.SIG"/>
+<provider android:name=".UndefinedWriteProvider" android:authorities="t.prot.undefwrite" android:exported="true" android:readPermission="t.prot.SIG" android:writePermission="t.prot.NOPE"/>
+</application></manifest>
