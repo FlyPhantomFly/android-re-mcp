@@ -2375,7 +2375,9 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "mitm_read_flows",
         "description": (
             "Read captured mitmproxy flows as structured JSON.\n"
-            "Optionally filter by URL substring or HTTP method."
+            "Optionally filter by URL substring or HTTP method. Protobuf, gRPC and gRPC-Web bodies also come "
+            "decoded without a schema (request_decoded_protobuf / response_decoded_protobuf: field numbers, wire "
+            "types, nested-message guesses)."
         ),
         "inputSchema": {
             "type": "object",
@@ -2398,7 +2400,8 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "mitm_export_har",
         "description": (
             "Export mitmproxy capture to HAR format.\n"
-            "Open in Chrome DevTools, Burp Suite, or Fiddler."
+            "Open in Chrome DevTools, Burp Suite, or Fiddler. Protobuf and gRPC bodies keep their raw text and get "
+            "the schemaless decode in the body's comment."
         ),
         "inputSchema": {
             "type": "object",

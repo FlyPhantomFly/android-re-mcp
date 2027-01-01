@@ -1362,6 +1362,8 @@ class NetworkHandler:
         read_script = (
             "from mitmproxy import io as mio, http\n"
             "import sys, json\n"
+            "sys.path.insert(0, sys.argv[5])\n"
+            "from android_re_mcp.handlers.protodecode import decode_for_flow\n"
             "filter_url = sys.argv[2].lower()\n"
             "filter_method = sys.argv[3].upper()\n"
             "max_flows = int(sys.argv[4])\n"
@@ -1388,12 +1390,16 @@ class NetworkHandler:
             "                'response_headers': dict(f.response.headers) if f.response else {},\n"
             "                'response_body': (f.response.get_text(strict=False) or '')[:2000] if f.response else '',\n"
             "            })\n"
+            "            for side, msg in (('request', f.request), ('response', f.response)):\n"
+            "                dec = decode_for_flow(msg) if msg is not None else None\n"
+            "                if dec is not None: flows[-1][side + '_decoded_protobuf'] = dec\n"
             "print(json.dumps({'total': total, 'matched_total': matched_total, 'flows': flows, 'read_error': read_error}))\n"
         )
 
         try:
             proc = subprocess.run(
-                [sys.executable, "-c", read_script, capture_path, filter_url, filter_method, str(max_flows)],
+                [sys.executable, "-c", read_script, capture_path, filter_url, filter_method, str(max_flows),
+                 str(Path(__file__).resolve().parents[2])],
                 capture_output=True, text=True, errors="replace", timeout=30,
                 stdin=subprocess.DEVNULL,
             )
@@ -1483,6 +1489,12 @@ class NetworkHandler:
         har_script = (
             "from mitmproxy import io as mio, http\n"
             "import sys, json, datetime, base64\n"
+            "sys.path.insert(0, sys.argv[3])\n"
+            "from android_re_mcp.handlers.protodecode import decode_for_flow\n"
+            "def _with_proto(comment, msg):\n"
+            "    dec = decode_for_flow(msg)\n"
+            "    if dec is None: return comment\n"
+            "    return ((comment + '; ') if comment else '') + 'decoded_protobuf: ' + json.dumps(dec)\n"
             "entries = []\n"
             "no_response = 0\n"
             "truncated = 0\n"
@@ -1525,6 +1537,7 @@ class NetworkHandler:
             "            truncated += 1\n"
             "        content = {'size': resp_size, 'mimeType': resp_ct, 'text': resp_txt,\n"
             "                   'comment': 'binary body base64-encoded' if resp_b64 else ('body text truncated to 4000 chars' if resp_cut else '')}\n"
+            "        content['comment'] = _with_proto(content['comment'], f.response)\n"
             "        if resp_b64:\n"
             "            content['encoding'] = 'base64'\n"
             "        entries.append({\n"
@@ -1538,7 +1551,7 @@ class NetworkHandler:
             "                'cookies': [],\n"
             "                'headersSize': -1,\n"
             "                'bodySize': len(f.request.raw_content or b''),\n"
-            "                **({'postData': {'mimeType': req_ct, 'text': req_txt, 'comment': 'base64-encoded binary body' if req_b64 else ('body text truncated to 4000 chars' if req_cut else '')}} if f.request.raw_content else {}),\n"
+            "                **({'postData': {'mimeType': req_ct, 'text': req_txt, 'comment': _with_proto('base64-encoded binary body' if req_b64 else ('body text truncated to 4000 chars' if req_cut else ''), f.request)}} if f.request.raw_content else {}),\n"
             "            },\n"
             "            'response': {\n"
             "                'status': f.response.status_code,\n"
@@ -1562,7 +1575,8 @@ class NetworkHandler:
 
         try:
             proc2 = subprocess.run(
-                [sys.executable, "-c", har_script, capture_path, output_path],
+                [sys.executable, "-c", har_script, capture_path, output_path,
+                 str(Path(__file__).resolve().parents[2])],
                 capture_output=True, text=True, errors="replace", timeout=60,
                         stdin=subprocess.DEVNULL,
             )
