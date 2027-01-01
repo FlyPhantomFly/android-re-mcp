@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (164). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
+Every tool in `TOOL_SCHEMAS` at the time of writing (165). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
 
 Fixtures used below:
 
@@ -23,7 +23,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `adb_devices` | `{}` | `ok`, one device |
 | `adb_shell` | `{"command":"getprop ro.build.version.sdk","serial":"<serial>"}` | `ok` |
 | `adb_push` / `adb_pull` | a small file under `/data/local/tmp` | `ok`; pull it back and compare |
-| `adb_install` | a **valid signed** APK (a resource-only APK fails `INSTALL_PARSE_FAILED`) | `ok`; uninstall after |
+| `adb_install` | a **valid signed** APK (a resource-only APK fails `INSTALL_PARSE_FAILED`); then `{"apk_paths":[base, split_config.<abi>]}` from `tests/fixtures/splitdemo.apks` signed with `apk_sign` `apk_paths` | `ok`; the base alone gives `INSTALL_FAILED_MISSING_SPLIT`, the original signer over a re-signed copy `INSTALL_FAILED_UPDATE_INCOMPATIBLE`; uninstall after |
 | `adb_logcat_start`, `adb_logcat_read`, `adb_logcat_stop` | no filter, 5 lines | `ok` three times |
 | `adb_ui_dump` | `{}` | `ok` with a `report` (one line per element), `element_count`, `package` |
 | `ui_tap` | `{"x":1,"y":1,"serial":"<serial>"}` | `ok` (pick a harmless coordinate; an input tap is real) |
@@ -68,6 +68,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `ui_node_screenshot` | `{"bounds":"[0,0][100,100]","output_path":".../node.png"}` | `ok`; needs Pillow |
 | `ui_node_info` / `ui_node_action` | `{"text":"<label>"}` / add `"action":"focus"` | `resident_required` without `[ui] resident_service` |
 | `adb_apps` | `{"filter":"user","name_query":"settings"}` | `ok` |
+| `adb_uninstall` | `{"package":"com.example.splitdemo","keep_data":true}`, again without `keep_data`, then `{"package":"com.android.settings"}` | `ok` (kept data: `pm list packages -u` still lists it), `ok`, then `system_package` with nothing removed; a test package only |
 | `adb_open_uri` | `{"uri":"https://example.com"}` | `ok`; the browser opens; other schemes are `scheme_not_allowed` |
 | `adb_power` | `{"action":"wake"}` | `ok` with `keyguard` and `screen_on` |
 | `adb_connect` / `adb_disconnect` | `{"address":"192.0.2.1"}` | `adb_connect_failed` after about 15 s (test address); disconnect is `ok` |
@@ -139,8 +140,8 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `dex_read_class_outline` | `{"dex_path":...,"class_name":"com.example.notes.JniBridge"}` | `ok` |
 | `dex_read_pseudocode` | `{"apk_path":...,"class_name":"<real class>"}` | `ok`; a missing class is an honest error |
 | `smali_patch` | `{"smali_dir":...,"class_name":...,"search":"...","replace":"..."}` | `ok`; rebuild after |
-| `inject_gadget` | `{"apk_path":...,"output_apk":...,"abi":"arm64-v8a"}` | `ok`; needs a real gadget and a resolvable manifest class |
-| `apk_sign` | `{"apk_path":...}` | `ok`; signer command + output |
+| `inject_gadget` | `{"apk_path":...,"output_apk":...,"abi":"arm64-v8a"}`, then `{"apk_path":"tests/fixtures/splitdemo.apks","output_dir":...}` | `ok`; needs a real gadget and a resolvable manifest class; the split run puts the gadget in `split_config.arm64_v8a.apk` (`gadget_storage.page_aligned`), adds INTERNET, and its `install` parts install together; launching blocks until Frida attaches to 127.0.0.1:27042 (forward it, then remove the forward) |
+| `apk_sign` | `{"apk_path":...}`, then `{"apk_paths":[base, split]}` | `ok`; signer command + output; the set shares one certificate (`apksigner verify --print-certs`) |
 | `apk_rebuild_sign` | `{"smali_dir":...}` | `ok` on an apktool tree |
 
 ## Native, Flutter, Hermes, Unity, JNI

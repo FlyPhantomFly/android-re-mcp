@@ -41,6 +41,10 @@ _MIN_PNG = (
 CASES = [
     ("adb_shell", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("adb_install", "serial", "emulator-5", ["-s", "emulator-5"]),
+    ("adb_install", "replace", False, ["install", "-t", "/x/a.apk"]),
+    ("adb_install", "allow_test", False, ["install", "-r", "/x/a.apk"]),
+    ("adb_install", "downgrade", True, ["install", "-r", "-t", "-d", "/x/a.apk"]),
+    ("adb_install", "grant_all", True, ["install", "-r", "-t", "-g", "/x/a.apk"]),
     ("adb_pull", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("adb_push", "serial", "emulator-5", ["-s", "emulator-5"]),
     ("adb_ui_dump", "serial", "emulator-5", ["-s", "emulator-5"]),
@@ -111,6 +115,7 @@ PROP_EXEMPT = {
     "x", "y", "x1", "y1", "x2", "y2", "text", "key", "resource_id",
     "nth", "timeout_s", "interval_ms",
     "desc", "class_name",  # ui match criteria: they select dumps, not argv
+    "apk_paths",  # adb_install's split set replaces apk_path (the harness only adds to BASE): test_gap24_split_install.py pins install-multiple argv
 }
 
 # Other tools whose handler path reaches subprocess, each with the reason it
@@ -136,6 +141,7 @@ EXEMPT_ARGV = {
     "frida_status": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "ssl_kill_switch": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "frida_server_push": "abi/hluda select the binary, remote_path is an adb positional",
+    "adb_uninstall": "adb shell pm path/list and cmd package uninstall with the guarded package name, -k and an integer --user; argv and the system-package refusal are pinned by test_gap24_split_install.py with emulator captures",
     "frida_server": "adb shell strings built from the guarded remote_path (absolute path regex, no '..') and integer port and pid; serial goes through adb -s; covered by test_frida_server.py with the phone's and the emulator's captured output",
     "smali_patch": "the subprocess is the R7-14.3 regex worker, not a tool CLI",
     "native_strings": "strings binary with pure-Python fallback; covered by test_native_inventory",

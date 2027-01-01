@@ -1,0 +1,2 @@
+adb: failed to install base.apk: Failure [INSTALL_FAILED_MISSING_SPLIT: Missing split for com.example.splitdemo]
+

@@ -2266,12 +2266,17 @@ TOOL_SCHEMAS: list[dict] = [
         "name": "inject_gadget",
         "description": (
             "Embed frida-gadget into an APK and rebuild+sign it — full 6-step workflow:\n"
-            "decompile → copy SO → write config → inject System.loadLibrary → rebuild → sign."
+            "decompile → copy SO → write config → inject System.loadLibrary → rebuild → sign.\n"
+            "A split delivery (a directory of module APKs, or .apks/.xapk/.apkm) gets the gadget\n"
+            "in its split_config.<abi>.apk and the loadLibrary call in the base, and every part\n"
+            "is signed with one key into output_dir, ready for adb_install apk_paths. With\n"
+            "extractNativeLibs=\"false\" the gadget is stored and page-aligned (4 KB)."
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "apk_path": {"type": "string"},
+                "apk_path": {"type": "string",
+                             "description": "An APK, or a split delivery: a directory of module APKs (as adb_app_pull writes) or .apks/.xapk/.apkm"},
                 "abi": {"type": "string",
                         "enum": ["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
                         "description": ("Gadget ABI. Default: the ABI of the APK's own native libraries "
@@ -2281,6 +2286,8 @@ TOOL_SCHEMAS: list[dict] = [
                 "gadget_config": {"type": "string",
                                   "description": "Frida gadget config JSON (optional)"},
                 "output_apk": {"type": "string"},
+                "output_dir": {"type": "string",
+                               "description": "Split delivery only: where the signed parts go (default <input>_gadget next to the input; must be new or empty)"},
             },
             "required": ["apk_path"],
         },
@@ -2583,14 +2590,49 @@ TOOL_SCHEMAS: list[dict] = [
     },
     {
         "name": "adb_install",
-        "description": "Install an APK on device via ADB.",
+        "description": (
+            "Install an APK (apk_path), or a split set in one go (apk_paths: the base and its\n"
+            "splits, adb install-multiple). A failure returns adb's code as reason, e.g.\n"
+            "INSTALL_FAILED_UPDATE_INCOMPATIBLE (another signer is installed: adb_uninstall first)\n"
+            "or INSTALL_FAILED_MISSING_SPLIT (the base needs its splits)."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "apk_path": {"type": "string"},
+                "apk_path": {"type": "string", "description": "One APK (give this or apk_paths)"},
+                "apk_paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 64,
+                              "description": "A split set: base.apk and its split APKs, installed together with install-multiple"},
+                "replace": {"type": "boolean", "default": True, "description": "-r: replace an installed copy"},
+                "allow_test": {"type": "boolean", "default": True, "description": "-t: allow testOnly APKs"},
+                "downgrade": {"type": "boolean", "default": False, "description": "-d: allow a lower versionCode"},
+                "grant_all": {"type": "boolean", "default": False, "description": "-g: grant every runtime permission the manifest asks for"},
                 "serial": {"type": "string"},
             },
-            "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": False,
+            "destructiveHint": True,
+            "idempotentHint": False,
+            "openWorldHint": False,
+        },
+    },
+    {
+        "name": "adb_uninstall",
+        "description": (
+            "Uninstall a package (cmd package uninstall). keep_data keeps its data (the package stays\n"
+            "listed by pm list packages -u until a full uninstall). A system package is refused\n"
+            "unless user is given: then it is removed for that user only and the system image keeps it."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "package": {"type": "string"},
+                "keep_data": {"type": "boolean", "default": False, "description": "-k: keep the data and cache directories"},
+                "user": {"type": "integer", "minimum": 0, "maximum": 1000000,
+                         "description": "--user: remove for this Android user only; required for a system package"},
+                "serial": {"type": "string"},
+            },
+            "required": ["package"],
         },
         "annotations": {
             "readOnlyHint": False,
@@ -3672,13 +3714,18 @@ TOOL_SCHEMAS: list[dict] = [
     # ── Signing ────────────────────────────────────────────────────────────
     {
         "name": "apk_sign",
-        "description": "Sign an APK with uber-apk-signer using config.toml [signing] settings.",
+        "description": (
+            "Sign an APK with uber-apk-signer using config.toml [signing] settings. apk_paths signs\n"
+            "a split set (base and splits) with the same key, re-signing parts that are already\n"
+            "signed; one failure fails the call and names the file."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
-                "apk_path": {"type": "string"},
+                "apk_path": {"type": "string", "description": "One APK (give this or apk_paths)"},
+                "apk_paths": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 64,
+                              "description": "A split set to sign with one key"},
             },
-            "required": ["apk_path"],
         },
         "annotations": {
             "readOnlyHint": False,
@@ -5326,6 +5373,7 @@ def create_server() -> Server:
         "adb_mdns_connect": device_extra.adb_mdns_connect,
         "adb_switch_transport": device_extra.adb_switch_transport,
         "adb_install": device.adb_install,
+        "adb_uninstall": device.adb_uninstall,
         "adb_pull": device.adb_pull,
         "adb_push": device.adb_push,
         "adb_logcat_start": device.adb_logcat_start,

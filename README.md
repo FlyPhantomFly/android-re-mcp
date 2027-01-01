@@ -7,7 +7,7 @@
 
 android-re-mcp is an MCP server for Android reverse engineering. Point it at a device and a target app, then ask in plain language: *what is this app, what's protecting it, and how do I get past that?*
 
-The assistant picks from **164 tools** (122 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
+The assistant picks from **165 tools** (122 on a default install, the rest [opt-in](#tool-groups)) to decompile, hook, trace traffic, dump memory, patch smali, dex and native code, then sign and reinstall. It is Android only.
 
 [Install](#install) · [Connect it](#connect-it) · [A first session](#a-first-session) · [The tool set](#the-tool-set) · [Tool groups](#tool-groups) · [Settings](#settings) · [Staying safe](#staying-safe) · [Companion servers](#companion-servers)
 
@@ -110,7 +110,7 @@ The default tools cover a full workflow. Four groups add heavier extras and stay
 | Group | Tools | What it adds |
 | --- | --- | --- |
 | [`ui`](TOOLS.md#ui-automation-6) | 6 | taps by label, id or selector, waits, scroll-to |
-| [`device-extra`](TOOLS.md#device-extras-21) | 21 | gestures, app and panel shortcuts, screen mirroring, the hluda Frida spawn, batched UI steps, annotated screenshots, node actions; turns `ui` on too |
+| [`device-extra`](TOOLS.md#device-extras-22) | 22 | gestures, app and panel shortcuts, uninstall, screen mirroring, the hluda Frida spawn, batched UI steps, annotated screenshots, node actions; turns `ui` on too |
 | [`vuln`](TOOLS.md#sweep-findings-and-runtime-9) | 9 | OWASP MAS sweep, findings store with SARIF, CycloneDX and Markdown export, runtime monitor, content provider queries |
 | [`runtime-extra`](TOOLS.md#runtime-extras-5) | 5 | call the attached app's own Java methods and diff their output by input field, inspect and set Java state, dump the dex a packed app decrypts at runtime, dump a loaded library without Frida and rebuild it as an ELF |
 

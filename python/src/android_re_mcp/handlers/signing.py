@@ -49,7 +49,7 @@ def signing_config_error() -> dict | None:
     }
 
 
-def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
+def sign_command(apk_path: str, out_dir: str | None = None, allow_resign: bool = False) -> list[str]:
     """The uber-apk-signer argv, with the configured keystore (R7-9a).
 
     Shared by apk_sign and inject_gadget — 1.10.0's inject_gadget built
@@ -59,6 +59,10 @@ def sign_command(apk_path: str, out_dir: str | None = None) -> list[str]:
     cmd = [find_cli("java") or "java", "-jar", cfg.get("jar_path", "uber-apk-signer.jar"), "--apks", apk_path]
     if out_dir:
         cmd += ["--out", out_dir]
+    if allow_resign:
+        # uber-apk-signer skips an APK that is already signed ("already signed SKIP", exit 2); the untouched
+        # splits of a pulled app all are, and a set must end up under one signer (GAP-24)
+        cmd.append("--allowResign")
     ks = cfg.get("keystore_path", "")
     if ks:
         cmd += [
@@ -109,7 +113,51 @@ class SigningHandler:
     """APK signing handler using uber-apk-signer."""
 
     def apk_sign(self, args: dict) -> dict:
+        apk_paths = [str(p) for p in (args.get("apk_paths") or [])]
         apk_path = args.get("apk_path", "")
+        if bool(apk_path) == bool(apk_paths):
+            return {"status": "error", "tool": "uber-apk-signer", "reason": "bad_arguments",
+                    "error": "give apk_path (one APK) or apk_paths (a split set), not both"}
+        if not apk_paths:
+            return self._sign_one(apk_path)
+        return self.sign_set(apk_paths)
+
+    def sign_set(self, apk_paths: list[str]) -> dict:
+        """Sign every APK of a split set with the same key; one failure fails the whole call (GAP-24).
+
+        Splits must share the base's signer, so the untouched (already signed) parts are re-signed too.
+        """
+        if len(set(apk_paths)) != len(apk_paths):
+            return {"status": "error", "tool": "uber-apk-signer", "reason": "bad_arguments",
+                    "error": "apk_paths names the same file twice"}
+        missing = [p for p in apk_paths if not Path(p).is_file()]
+        if missing:
+            return {"status": "error", "tool": "uber-apk-signer", "reason": "file_not_found",
+                    "error": f"apk_paths: not found: {', '.join(missing)}"}
+        results = []
+        for path in apk_paths:
+            one = self._sign_one(path, allow_resign=True)
+            if one.get("status") != "ok":
+                return {"status": one.get("status", "error"), "tool": "uber-apk-signer",
+                        "reason": one.get("reason", "sign_failed"),
+                        "error": f"{path}: {one.get('error')}",
+                        "output": {"failed": path, "signed_before_failure": results},
+                        **({"hint": one["hint"]} if one.get("hint") else {})}
+            results.append(one["output"])
+        signed = [r["signed_path"] for r in results]
+        return {
+            "status": "ok",
+            "tool": "uber-apk-signer",
+            "output": {
+                "apk_paths": apk_paths,
+                "signed": results,
+                "signed_paths": signed,
+                "signer": "one key for every part ([signing] keystore, or uber-apk-signer's debug key)",
+                "install": {"tool": "adb_install", "apk_paths": signed},
+            },
+        }
+
+    def _sign_one(self, apk_path: str, allow_resign: bool = False) -> dict:
         refused = signing_config_error()
         if refused is not None:
             return refused
@@ -150,7 +198,7 @@ class SigningHandler:
 
             out_dir = scratch_dir("signing", artifact_key(apk_path))
             before = snapshot_dir(out_dir)
-            cmd = sign_command(str(sign_input), out_dir=str(out_dir))
+            cmd = sign_command(str(sign_input), out_dir=str(out_dir), allow_resign=allow_resign)
 
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=_TIMEOUT, stdin=subprocess.DEVNULL)
