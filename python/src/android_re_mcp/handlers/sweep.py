@@ -311,6 +311,14 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "trust_all_tls",
+        "title": "Trust managers and hostname verifiers that accept everything (deep tier)",
+        "masvs": ["MASVS-NETWORK-1"],
+        "maswe": ["MASWE-0027"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1765,6 +1773,9 @@ class SweepHandler:
 
     def _eval_webview_config(self, ctx: dict) -> dict:
         return self._code_check(ctx, "webview_config", ("args", "hierarchy"))
+
+    def _eval_trust_all_tls(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "trust_all_tls", ("hierarchy",))
 
     # ── public tool --------------------------------------------------------
 

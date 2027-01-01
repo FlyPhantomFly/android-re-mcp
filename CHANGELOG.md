@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `vuln_sweep` deep check `trust_all_tls` (GAP-1): `X509TrustManager` and `X509ExtendedTrustManager` implementations whose `checkServerTrusted` is empty, `HostnameVerifier`s whose `verify` returns `true`, and Apache's `ALLOW_ALL_HOSTNAME_VERIFIER`, `NoopHostnameVerifier` and `AllowAllHostnameVerifier`; a body that throws (rejects) or calls a helper is not reported.
 - `vuln_sweep` deep check `webview_config` (GAP-1): WebView settings called with the constant `true` (`setJavaScriptEnabled`, `setAllowFileAccess`, `setAllowFileAccessFromFileURLs`, `setAllowUniversalAccessFromFileURLs`, `setWebContentsDebuggingEnabled`), `addJavascriptInterface` bridges, and `WebViewClient.onReceivedSslError` overrides that call `SslErrorHandler.proceed()`; a value that is not a constant is listed in the details, not reported.
 - `dex_xrefs` `args` (GAP-1, DXF-1): with `class_name` and `method`, the constants that reach each argument of each call inside the calling method; needs a dexfile-cli jar with `xrefs --args` (dexfile-cli master, unreleased), found from the jar's classes, and answers `missing_tool` on an older jar.
 - `vuln_sweep` deep tier runs a `code_checks` stage (GAP-1): one dexfile-cli `xrefs` over every framework class the code checks name, `hierarchy` for trust managers, hostname verifiers and WebView clients, and `xrefs --args` only for the methods found. Without a jar that has `hierarchy` and `xrefs --args` the code checks say so and count as not assessed.

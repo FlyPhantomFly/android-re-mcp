@@ -180,3 +180,28 @@ def test_webview_config_flags_only_the_ssl_override_that_proceeds(capable_jar):
         "t.web.TrustingClient->onReceivedSslError(Landroid/webkit/WebView;Landroid/webkit/SslErrorHandler;"
         "Landroid/net/http/SslError;)V"]
     assert result["details"]["ssl_error_overrides"] == 2
+
+
+@needs_capable_jar
+def test_trust_all_tls_flags_empty_trust_managers_including_extended_ones(capable_jar):
+    result = _check("trust_all_tls", "trust_all_tls.apk")
+    assert _locations(result, "Trust manager accepts") == [
+        "t.tls.ExtTrust->checkServerTrusted([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljava/net/Socket;)V",
+        "t.tls.TrustAll->checkServerTrusted([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V"]
+    assert result["details"]["trust_manager_overrides"] == 4, "TrustAll, RejectAll, Pinned and ExtTrust"
+
+
+@needs_capable_jar
+def test_trust_all_tls_flags_a_verifier_that_returns_true_only(capable_jar):
+    result = _check("trust_all_tls", "trust_all_tls.apk")
+    assert _locations(result, "Hostname verifier accepts") == [
+        "t.tls.AnyHost->verify(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z"]
+
+
+@needs_capable_jar
+def test_trust_all_tls_flags_the_apache_accept_all_verifiers(capable_jar):
+    result = _check("trust_all_tls", "trust_all_tls.apk")
+    assert _locations(result, "Apache HTTP accept-all") == [
+        "t.tls.Legacy->allowAll()Ljava/lang/Object; (classes.dex)",
+        "t.tls.Legacy->noop()Ljava/lang/Object; (classes.dex)",
+        "t.tls.Legacy->noop()Ljava/lang/Object; (classes.dex)"]

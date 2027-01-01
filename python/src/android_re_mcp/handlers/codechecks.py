@@ -230,3 +230,72 @@ def eval_webview_config(sweep, ctx: dict, output: dict) -> dict:
     details = {"not_constant": not_constant[:50], "ssl_error_overrides": len(clients.get("overrides", [])),
                "scope": output["scope"]}
     return {"state": "checked", "findings": findings, "details": details}
+
+
+# ── trust_all_tls ──────────────────────────────────────────────────────────
+
+_TRUST_MANAGERS = ("javax.net.ssl.X509TrustManager", "javax.net.ssl.X509ExtendedTrustManager")
+_HOSTNAME_VERIFIER = "javax.net.ssl.HostnameVerifier"
+_ALLOW_ALL = ("Lorg/apache/http/conn/ssl/SSLSocketFactory;->ALLOW_ALL_HOSTNAME_VERIFIER:",
+              "Lorg/apache/http/conn/ssl/NoopHostnameVerifier;",
+              "Lorg/apache/http/conn/ssl/AllowAllHostnameVerifier;")
+need("trust_all_tls",
+     classes=("org.apache.http.conn.ssl.SSLSocketFactory", "org.apache.http.conn.ssl.NoopHostnameVerifier",
+              "org.apache.http.conn.ssl.AllowAllHostnameVerifier"),
+     # a throwing checkServerTrusted rejects everything, which is safe: --trivial-throw stays off
+     hierarchy=tuple((cls, "checkServerTrusted", False) for cls in _TRUST_MANAGERS)
+     + ((_HOSTNAME_VERIFIER, "verify", False),))
+
+
+def _trivial_overrides(output: dict, cls: str, method: str, reasons: tuple[str, ...]) -> list[dict]:
+    result = output["hierarchy"].get(f"{cls}.{method}", {})
+    return [o for o in result.get("overrides", []) if o.get("trivial") and o.get("trivial_reason") in reasons]
+
+
+def eval_trust_all_tls(sweep, ctx: dict, output: dict) -> dict:
+    findings: list[dict] = []
+    seen: set[str] = set()
+    trusting = []
+    for cls in _TRUST_MANAGERS:
+        for o in _trivial_overrides(output, cls, "checkServerTrusted", ("return-void",)):
+            key = o["class"] + o["descriptor"]
+            if key not in seen:
+                seen.add(key)
+                trusting.append(o)
+    if trusting:
+        findings.append(sweep._finding(
+            ctx, title="Trust manager accepts every certificate (empty checkServerTrusted)",
+            severity="high", confidence="high",
+            description="These X509TrustManager implementations return from checkServerTrusted without "
+                        "checking anything; a connection that uses one trusts any certificate.",
+            recommendation="Use the platform trust manager (or pin with a network security config).",
+            masvs=["MASVS-NETWORK-1"], maswe=["MASWE-0027"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", f"{o['class']}->checkServerTrusted{o['descriptor']}",
+                                      o["trivial_reason"]) for o in trusting[:25]]))
+    accepting = _trivial_overrides(output, _HOSTNAME_VERIFIER, "verify", ("returns 1",))
+    if accepting:
+        findings.append(sweep._finding(
+            ctx, title="Hostname verifier accepts every host (verify returns true)",
+            severity="high", confidence="high",
+            description="These HostnameVerifier implementations return true without looking at the host.",
+            recommendation="Use HttpsURLConnection.getDefaultHostnameVerifier() or OkHttp's default.",
+            masvs=["MASVS-NETWORK-1"], maswe=["MASWE-0027"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", f"{o['class']}->verify{o['descriptor']}",
+                                      "returns true") for o in accepting[:25]]))
+    legacy = [{**row, "target": target} for target, rows in output["by_target"].items()
+              if target.startswith(_ALLOW_ALL) for row in rows]
+    if legacy:
+        findings.append(sweep._finding(
+            ctx, title="Apache HTTP accept-all hostname verifier used",
+            severity="high", confidence="medium",
+            description="ALLOW_ALL_HOSTNAME_VERIFIER, NoopHostnameVerifier or AllowAllHostnameVerifier is "
+                        "referenced: connections that use it skip hostname checks.",
+            recommendation="Remove it and use a verifier that checks the host.",
+            masvs=["MASVS-NETWORK-1"], maswe=["MASWE-0027"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(r), r["target"]) for r in legacy[:25]]))
+    details = {"trust_manager_overrides": sum(len(output["hierarchy"].get(f"{c}.checkServerTrusted", {})
+                                                  .get("overrides", [])) for c in _TRUST_MANAGERS),
+               "hostname_verifier_overrides": len(output["hierarchy"].get(f"{_HOSTNAME_VERIFIER}.verify", {})
+                                                  .get("overrides", [])),
+               "scope": output["scope"]}
+    return {"state": "checked", "findings": findings, "details": details}
