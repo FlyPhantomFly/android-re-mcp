@@ -648,6 +648,8 @@ class StaticHandler:
             if args.get("include_nsc"):
                 from android_re_mcp.handlers.sweep import load_network_security_config
                 output["nsc"] = load_network_security_config(apk, apk_path)
+            if args.get("include_surface"):
+                output["surface"] = manifest_surface(apk)
             return {
                 "status": "ok",
                 "tool": "androguard",
@@ -1555,6 +1557,154 @@ def _resolve_component_name(name: object, package: str) -> str:
     if "." not in name:
         return f"{package}.{name}"
     return name
+
+
+# android:launchMode and android:foregroundServiceType values, from the platform's attr table
+# (aapt2 dump resources android-36/android.jar; tests/fixtures/platform_manifest_attrs.txt).
+_LAUNCH_MODES = {0: "standard", 1: "singleTop", 2: "singleTask", 3: "singleInstance", 4: "singleInstancePerTask"}
+_FOREGROUND_SERVICE_TYPES = {
+    0x1: "dataSync", 0x2: "mediaPlayback", 0x4: "phoneCall", 0x8: "location", 0x10: "connectedDevice",
+    0x20: "mediaProjection", 0x40: "camera", 0x80: "microphone", 0x100: "health", 0x200: "remoteMessaging",
+    0x400: "systemExempted", 0x800: "shortService", 0x2000: "mediaProcessing", 0x40000000: "specialUse",
+}
+_DATA_ATTRS = ("scheme", "host", "port", "path", "pathPrefix", "pathPattern", "pathAdvancedPattern",
+               "pathSuffix", "mimeType")
+
+
+def _manifest_text(apk, raw: object) -> str | None:
+    """A manifest string attribute, with a resource reference (@7F...) resolved to its default value."""
+    if raw is None:
+        return None
+    text = str(raw)
+    if not text.startswith("@"):
+        return text
+    try:
+        configs = apk.get_android_resources().get_resolved_res_configs(int(text[1:], 16))
+    except Exception:  # noqa: BLE001 — no resource table, or a framework reference
+        return text
+    values = [(config, value) for config, value in configs if isinstance(value, str)]
+    for config, value in values:  # the default configuration first
+        try:
+            if not config.get_qualifier():
+                return value
+        except Exception:  # noqa: BLE001
+            continue
+    return values[0][1] if values else text
+
+
+def _manifest_int(raw: object) -> int | None:
+    """An integer attribute as androguard prints it: decimal (launchMode) or 0x-hex (flags)."""
+    try:
+        return int(str(raw), 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _flag_names(value: int, names: dict[int, str]) -> list[str]:
+    out = [name for bit, name in names.items() if value & bit]
+    rest = value & ~sum(names)
+    if rest:
+        out.append(hex(rest))
+    return out
+
+
+def _intent_filters(apk, element) -> list[dict]:
+    """Each <intent-filter> of a component: actions, categories, <data> entries, BROWSABLE, autoVerify."""
+    out = []
+    for flt in element.findall("intent-filter"):
+        actions = [a.get(_ANDROID_NS + "name") for a in flt.findall("action") if a.get(_ANDROID_NS + "name")]
+        categories = [c.get(_ANDROID_NS + "name") for c in flt.findall("category")
+                      if c.get(_ANDROID_NS + "name")]
+        data = []
+        for d in flt.findall("data"):
+            entry = {attr: _manifest_text(apk, d.get(_ANDROID_NS + attr))
+                     for attr in _DATA_ATTRS if d.get(_ANDROID_NS + attr) is not None}
+            if entry:
+                data.append(entry)
+        browsable = "android.intent.category.BROWSABLE" in categories
+        row = {"actions": actions, "categories": categories, "data": data, "browsable": browsable,
+               "auto_verify": manifest_flag(apk, flt.get(_ANDROID_NS + "autoVerify")) or False}
+        schemes = sorted({d["scheme"] for d in data if d.get("scheme")})
+        # <data> elements of one filter combine: every scheme goes with every host and path
+        if browsable and schemes and "android.intent.action.VIEW" in actions:
+            row["deep_link"] = True
+            row["schemes"] = schemes
+            row["hosts"] = sorted({d["host"] for d in data if d.get("host")})
+        out.append(row)
+    return out
+
+
+def manifest_surface(apk) -> dict:
+    """The manifest's attack surface: deep links, custom permissions, <queries>, and the attributes
+    that widen exposure (sharedUserId, testOnly, requestLegacyExternalStorage, launchMode with
+    taskAffinity, foregroundServiceType, <profileable android:shell>, directBootAware)."""
+    from android_re_mcp.handlers.sweep import _protection_text, _protection_value
+
+    root = apk.get_android_manifest_xml()
+    package = str(apk.get_package() or "")
+    app = root.find("application")
+    permissions = []
+    for element in root.findall("permission"):
+        level = _protection_value(element.get(_ANDROID_NS + "protectionLevel"))
+        permissions.append({
+            "name": element.get(_ANDROID_NS + "name"),
+            "protection_level": _protection_text(level) if level is not None else None,
+            "group": element.get(_ANDROID_NS + "permissionGroup"),
+        })
+    queries: dict[str, list] = {"packages": [], "intents": [], "providers": []}
+    for q in root.findall("queries"):
+        queries["packages"] += [p.get(_ANDROID_NS + "name") for p in q.findall("package")]
+        queries["providers"] += [p.get(_ANDROID_NS + "authorities") for p in q.findall("provider")]
+        for intent in q.findall("intent"):
+            queries["intents"].append({
+                "actions": [a.get(_ANDROID_NS + "name") for a in intent.findall("action")],
+                "categories": [c.get(_ANDROID_NS + "name") for c in intent.findall("category")],
+                "data": [{attr: _manifest_text(apk, d.get(_ANDROID_NS + attr)) for attr in _DATA_ATTRS
+                          if d.get(_ANDROID_NS + attr) is not None} for d in intent.findall("data")],
+            })
+    out: dict = {
+        "shared_user_id": _manifest_text(apk, root.get(_ANDROID_NS + "sharedUserId")),
+        "test_only": None, "request_legacy_external_storage": None, "profileable": None,
+        "permissions_defined": permissions, "queries": queries, "components": [], "deep_links": [],
+    }
+    if app is None:
+        return out
+    out["test_only"] = manifest_flag(apk, app.get(_ANDROID_NS + "testOnly"))
+    out["request_legacy_external_storage"] = manifest_flag(apk, app.get(_ANDROID_NS + "requestLegacyExternalStorage"))
+    profileable = app.find("profileable")
+    if profileable is not None:
+        enabled = manifest_flag(apk, profileable.get(_ANDROID_NS + "enabled"))
+        out["profileable"] = {"shell": manifest_flag(apk, profileable.get(_ANDROID_NS + "shell")) or False,
+                              "enabled": True if enabled is None else enabled}
+    exported = {(c["type"], c["name"]): c["exported"] for c in _component_entries(apk)}
+    for tag in ("activity", "activity-alias", "service", "receiver", "provider"):
+        for element in app.findall(tag):
+            name = _resolve_component_name(element.get(_ANDROID_NS + "name"), package)
+            if not name:
+                continue
+            row: dict = {"name": name, "type": tag, "exported": exported.get((tag, name), False)}
+            launch = _manifest_int(element.get(_ANDROID_NS + "launchMode"))
+            if launch is not None:
+                row["launch_mode"] = _LAUNCH_MODES.get(launch, str(launch))
+            affinity = element.get(_ANDROID_NS + "taskAffinity")
+            if affinity is not None:
+                row["task_affinity"] = _manifest_text(apk, affinity)
+            fgs = _manifest_int(element.get(_ANDROID_NS + "foregroundServiceType"))
+            if fgs is not None:
+                row["foreground_service_type"] = _flag_names(fgs, _FOREGROUND_SERVICE_TYPES)
+            boot = manifest_flag(apk, element.get(_ANDROID_NS + "directBootAware"))
+            if boot is not None:
+                row["direct_boot_aware"] = boot
+            filters = _intent_filters(apk, element)
+            if filters:
+                row["intent_filters"] = filters
+            out["components"].append(row)
+            for flt in filters:
+                if flt.get("deep_link"):
+                    out["deep_links"].append({"component": name, "exported": row["exported"],
+                                              "schemes": flt["schemes"], "hosts": flt["hosts"],
+                                              "auto_verify": flt["auto_verify"]})
+    return out
 
 
 def _component_entries(apk) -> list[dict]:

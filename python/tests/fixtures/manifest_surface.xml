@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GAP-21 fixture: every attack-surface item manifest_parse include_surface reports. Built by build_manifest_surface.sh. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="t.surf"
+    android:sharedUserId="t.shared">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="29" />
+    <permission android:name="t.surf.SIG" android:protectionLevel="signature|privileged" android:permissionGroup="t.surf.GROUP" />
+    <permission android:name="t.surf.OPEN" android:protectionLevel="normal" />
+    <queries>
+        <package android:name="com.example.bank" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+        <provider android:authorities="com.example.auth" />
+    </queries>
+    <application android:testOnly="true" android:requestLegacyExternalStorage="true">
+        <profileable android:shell="true" />
+        <activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:taskAffinity="t.other">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="@string/deeplink_host" android:pathPrefix="/open" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Link" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="myapp" android:host="callback" android:port="8443" android:path="/done" />
+                <data android:pathPattern="/item/.*" android:pathAdvancedPattern="/a/[0-9]+" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".Plain" android:exported="false" />
+        <service android:name=".Sync" android:exported="false" android:foregroundServiceType="dataSync|location" android:directBootAware="true" />
+        <receiver android:name=".Boot" android:exported="true" android:directBootAware="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.PACKAGE_REPLACED" />
+                <data android:scheme="package" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

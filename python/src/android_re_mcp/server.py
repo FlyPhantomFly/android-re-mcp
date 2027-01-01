@@ -341,6 +341,15 @@ TOOL_SCHEMAS: list[dict] = [
                         "and expired pins"
                     ),
                 },
+                "include_surface": {
+                    "type": "boolean",
+                    "description": (
+                        "Also return the attack surface: deep links per component (intent filters with "
+                        "their <data>, BROWSABLE, autoVerify), custom <permission>s, <queries>, sharedUserId, "
+                        "testOnly, requestLegacyExternalStorage, launchMode and taskAffinity, "
+                        "foregroundServiceType, <profileable android:shell> and directBootAware"
+                    ),
+                },
             },
             "required": ["apk_path"],
         },

@@ -1,0 +1,23 @@
+    resource 0x0101001d attr/launchMode PUBLIC
+      () (attr) type=enum size=5
+        singleInstance(0x01020525)=0x00000003
+        singleInstancePerTask(0x01020526)=0x00000004
+        singleTask(0x01020527)=0x00000002
+        singleTop(0x01020528)=0x00000001
+        standard(0x0102054a)=0x00000000
+    resource 0x01010599 attr/foregroundServiceType PUBLIC
+      () (attr) type=flags size=14
+        camera(0x01020267)=0x00000040
+        connectedDevice(0x01020293)=0x00000010
+        dataSync(0x010202bf)=0x00000001
+        health(0x01020357)=0x00000100
+        location(0x010203cb)=0x00000008
+        mediaPlayback(0x010203dc)=0x00000002
+        mediaProcessing(0x010203dd)=0x00002000
+        mediaProjection(0x010203de)=0x00000020
+        microphone(0x010203f2)=0x00000080
+        phoneCall(0x01020477)=0x00000004
+        remoteMessaging(0x010204aa)=0x00000200
+        shortService(0x01020514)=0x00000800
+        specialUse(0x0102053e)=0x40000000
+        systemExempted(0x01020566)=0x00000400
