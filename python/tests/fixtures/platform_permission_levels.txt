@@ -1,0 +1,471 @@
+  + permission:android.permission.READ_SMS
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.READ_CALENDAR
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.POST_NOTIFICATIONS
+    package:android
+    protectionLevel:dangerous|instant
+  + permission:android.permission.ACCESS_FINE_LOCATION
+    package:android
+    protectionLevel:dangerous|instant
+  + permission:android.permission.RECEIVE_SMS
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.BLUETOOTH_CONNECT
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.READ_EXTERNAL_STORAGE
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.ACCESS_COARSE_LOCATION
+    package:android
+    protectionLevel:dangerous|instant
+  + permission:android.permission.READ_PHONE_STATE
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.SEND_SMS
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.CALL_PHONE
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.WRITE_CONTACTS
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.CAMERA
+    package:android
+    protectionLevel:dangerous|instant
+  + permission:android.permission.GET_ACCOUNTS
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.WRITE_EXTERNAL_STORAGE
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.RECORD_AUDIO
+    package:android
+    protectionLevel:dangerous|instant
+  + permission:android.permission.READ_CONTACTS
+    package:android
+    protectionLevel:dangerous
+  + permission:android.permission.USE_FINGERPRINT
+    package:android
+    protectionLevel:normal
+  + permission:android.permission.USE_BIOMETRIC
+    package:android
+    protectionLevel:normal
+  + permission:com.google.android.gms.auth.api.phone.permission.SEND
+    package:com.google.android.gms
+    protectionLevel:signature
+  + permission:android.permission.BIND_INCALL_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_GAME_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_TV_AD_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_ATTENTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_PRINT_RECOMMENDATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_KEYGUARD_APPWIDGET
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_DEVICE_ADMIN
+    package:android
+    protectionLevel:signature|role
+  + permission:android.permission.BIND_PRINT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_RUNTIME_PERMISSION_PRESENTER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_VR_LISTENER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:com.google.android.providers.gsf.permission.READ_GSERVICES
+    package:com.google.android.gms
+    protectionLevel:normal
+  + permission:android.permission.BIND_POPULATION_DENSITY_PROVIDER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_DREAM_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_APP_FUNCTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CARRIER_SERVICES
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_MUSIC_RECOGNITION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.START_TASKS_FROM_RECENTS
+    package:android
+    protectionLevel:signature|privileged|recents
+  + permission:android.permission.BIND_CALL_STREAMING_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.INSTALL_PACKAGES
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.SEND_RESPOND_VIA_MESSAGE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_CALL_DIAGNOSTIC_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.SHUTDOWN
+    package:android
+    protectionLevel:signature|privileged|role
+  + permission:android.permission.BIND_QUICK_SETTINGS_TILE
+    package:android
+    protectionLevel:signature|recents
+  + permission:android.permission.BIND_TV_INPUT
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.NFC
+    package:android
+    protectionLevel:normal
+  + permission:android.permission.BIND_AMBIENT_CONTEXT_DETECTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_TRANSLATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_ROTATION_RESOLVER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_AUTOFILL
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_WALLPAPER
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BROADCAST_SMS
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_INTENT_FILTER_VERIFIER
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.FOREGROUND_SERVICE
+    package:android
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_TELECOM_CONNECTION_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.ACCESS_CONTENT_PROVIDERS_EXTERNALLY
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.RECEIVE_BOOT_COMPLETED
+    package:android
+    protectionLevel:normal
+  + permission:android.permission.BIND_DOMAIN_SELECTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_FIELD_CLASSIFICATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.DEVICE_POWER
+    package:android
+    protectionLevel:signature|role
+  + permission:android.permission.BIND_WEARABLE_SENSING_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CALL_REDIRECTION_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_TV_INTERACTIVE_APP
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_TRACE_REPORT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_VOICE_INTERACTION
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BLUETOOTH
+    package:android
+    protectionLevel:normal
+  + permission:android.permission.BROADCAST_WAP_PUSH
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_DOMAIN_VERIFICATION_AGENT
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CACHE_QUOTA_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_REMOTE_LOCKSCREEN_VALIDATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.INTERNET
+    package:android
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_RESOLVER_RANKER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:com.android.vending.CHECK_LICENSE
+    package:com.android.vending
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_CARRIER_MESSAGING_CLIENT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:com.android.vending.BILLING
+    package:com.android.vending
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_HOTWORD_DETECTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CONNECTION_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_QUICK_ACCESS_WALLET_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:com.google.android.c2dm.permission.SEND
+    package:com.google.android.gms
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_VPN_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_SATELLITE_SERVICE
+    package:android
+    protectionLevel:signature|privileged|vendorPrivileged
+  + permission:android.permission.INTERACT_ACROSS_USERS_FULL
+    package:android
+    protectionLevel:signature|installer|role|module
+  + permission:android.permission.BIND_APPWIDGET
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.WRITE_SECURE_SETTINGS
+    package:android
+    protectionLevel:signature|privileged|development|installer|role
+  + permission:android.permission.BIND_NOTIFICATION_LISTENER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_SCREENING_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_MIDI_DEVICE_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_SATELLITE_GATEWAY_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.STATUS_BAR_SERVICE
+    package:android
+    protectionLevel:signature|recents
+  + permission:android.permission.BIND_TIME_ZONE_PROVIDER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_RKP_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_DISPLAY_HASHING_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BROADCAST_STICKY
+    package:android
+    protectionLevel:normal
+  + permission:android.permission.BIND_REMOTE_DISPLAY
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.NETWORK_STACK
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_AUTOFILL_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_JOB_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_COMPANION_DEVICE_MANAGER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_DEPENDENCY_INSTALLER
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_PACKAGE_VERIFIER
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_ROUTE_PROVIDER
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CARRIER_MESSAGING_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_EUICC_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_VISUAL_VOICEMAIL_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.MANAGE_USERS
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_TV_REMOTE_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.ACCESS_NETWORK_STATE
+    package:android
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_CONDITION_PROVIDER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_COMPANION_DEVICE_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_ON_DEVICE_INTELLIGENCE_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_AUTOFILL_FIELD_CLASSIFICATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.INTERACT_ACROSS_USERS
+    package:android
+    protectionLevel:signature|privileged|development|role
+  + permission:android.permission.BIND_CONTENT_SUGGESTIONS_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_NOTIFICATION_ASSISTANT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_SOUND_TRIGGER_DETECTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_ATTESTATION_VERIFICATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_PRINT_SPOOLER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_DIRECTORY_SEARCH
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_VISUAL_QUERY_DETECTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_INTRUSION_DETECTION_EVENT_TRANSPORT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_ON_DEVICE_SANDBOXED_INFERENCE_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_TELEPHONY_NETWORK_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.REBOOT
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_CONTROLS
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_SETTINGS_SUGGESTIONS_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_TRUST_AGENT
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.MANAGE_DOCUMENTS
+    package:android
+    protectionLevel:signature|role
+  + permission:android.permission.BIND_REMOTEVIEWS
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.GRANT_RUNTIME_PERMISSIONS
+    package:android
+    protectionLevel:signature|installer|verifier
+  + permission:android.permission.BIND_RESUME_ON_REBOOT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.CONNECTIVITY_INTERNAL
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.BIND_SELECTION_TOOLBAR_RENDER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_TELEPHONY_DATA_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BROADCAST_PACKAGE_REMOVED
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CELL_BROADCAST_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CREDENTIAL_PROVIDER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.VIBRATE
+    package:android
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_GBA_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_ACCESSIBILITY_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_INPUT_METHOD
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_EXTERNAL_STORAGE_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_TEXTCLASSIFIER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_WALLPAPER_EFFECTS_GENERATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_NFC_SERVICE
+    package:android
+    protectionLevel:signature|module
+  + permission:android.permission.ACCESS_WIFI_STATE
+    package:android
+    protectionLevel:normal
+  + permission:android.permission.BIND_PHONE_ACCOUNT_SUGGESTION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_IMS_SERVICE
+    package:android
+    protectionLevel:signature|privileged|vendorPrivileged
+  + permission:android.permission.BIND_TEXT_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.DUMP
+    package:android
+    protectionLevel:signature|privileged|development
+  + permission:android.permission.BIND_EXPLICIT_HEALTH_CHECK_SERVICE
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.WAKE_LOCK
+    package:android
+    protectionLevel:normal|instant
+  + permission:android.permission.BIND_NETWORK_RECOMMENDATION_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CHOOSER_TARGET_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_INLINE_SUGGESTION_RENDER_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_CONTENT_CAPTURE_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.BIND_AUGMENTED_AUTOFILL_SERVICE
+    package:android
+    protectionLevel:signature
+  + permission:android.permission.MEDIA_CONTENT_CONTROL
+    package:android
+    protectionLevel:signature|privileged
+  + permission:android.permission.DELETE_PACKAGES
+    package:android
+    protectionLevel:signature|privileged|role

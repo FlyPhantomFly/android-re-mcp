@@ -64,6 +64,138 @@ def _elide(value: str, limit: int) -> str:
     tag = " #" + _value_tag(value)
     return value[: limit - 1 - len(tag)].rstrip() + "…" + tag
 
+# android:protectionLevel: the low four bits are the base level, the rest are
+# flags. Names and values from the platform's attr/protectionLevel
+# (aapt2 dump resources android-36/android.jar).
+_PROTECTION_BASE = {0: "normal", 1: "dangerous", 2: "signature",
+                    3: "signatureOrSystem", 4: "internal"}
+_PROTECTION_FLAGS = {
+    0x10: "privileged", 0x20: "development", 0x40: "appop", 0x80: "pre23",
+    0x100: "installer", 0x200: "verifier", 0x400: "preinstalled", 0x800: "setup",
+    0x1000: "instant", 0x2000: "runtime", 0x4000: "oem", 0x8000: "vendorPrivileged",
+    0x10000: "textClassifier", 0x80000: "configurator", 0x100000: "incidentReportApprover",
+    0x200000: "appPredictor", 0x400000: "module", 0x800000: "companion",
+    0x1000000: "retailDemo", 0x2000000: "recents", 0x4000000: "role",
+    0x8000000: "knownSigner",
+}
+_PROTECTION_NAME_VALUES = {name: value for value, name in _PROTECTION_FLAGS.items()}
+_PROTECTION_NAME_VALUES.update({name: value for value, name in _PROTECTION_BASE.items()})
+_PROTECTION_NAME_VALUES["system"] = 0x10
+_KNOWN_SIGNER = 0x8000000
+
+# Permissions other packages define, with the levels Android 16 gives them
+# (read on f982678d with `pm list permissions -f -g`, 2026-12-31; the extract is
+# tests/fixtures/platform_permission_levels.txt). Every platform
+# android.permission.BIND_* is signature-level too (101 of 101), so that prefix
+# counts as protecting without a row here. appop-flagged permissions are left
+# out of both tables: a user can grant them to any app.
+_PLATFORM_STRONG = frozenset({
+    "android.permission.BROADCAST_SMS", "android.permission.BROADCAST_WAP_PUSH",
+    "android.permission.BROADCAST_PACKAGE_REMOVED", "android.permission.DUMP",
+    "android.permission.INSTALL_PACKAGES", "android.permission.DELETE_PACKAGES",
+    "android.permission.WRITE_SECURE_SETTINGS", "android.permission.STATUS_BAR_SERVICE",
+    "android.permission.MANAGE_DOCUMENTS", "android.permission.SEND_RESPOND_VIA_MESSAGE",
+    "android.permission.INTERACT_ACROSS_USERS", "android.permission.INTERACT_ACROSS_USERS_FULL",
+    "android.permission.MEDIA_CONTENT_CONTROL", "android.permission.REBOOT",
+    "android.permission.SHUTDOWN", "android.permission.CONNECTIVITY_INTERNAL",
+    "android.permission.NETWORK_STACK", "android.permission.MANAGE_USERS",
+    "android.permission.DEVICE_POWER", "android.permission.GRANT_RUNTIME_PERMISSIONS",
+    "android.permission.START_TASKS_FROM_RECENTS",
+    "android.permission.ACCESS_CONTENT_PROVIDERS_EXTERNALLY",
+    "com.google.android.c2dm.permission.SEND",
+    "com.google.android.gms.auth.api.phone.permission.SEND",
+})
+_PLATFORM_WEAK = {
+    **{f"android.permission.{name}": "normal" for name in (
+        "RECEIVE_BOOT_COMPLETED", "INTERNET", "WAKE_LOCK", "VIBRATE",
+        "ACCESS_NETWORK_STATE", "ACCESS_WIFI_STATE", "FOREGROUND_SERVICE",
+        "BROADCAST_STICKY", "BLUETOOTH", "NFC", "USE_BIOMETRIC", "USE_FINGERPRINT")},
+    **{f"android.permission.{name}": "dangerous" for name in (
+        "POST_NOTIFICATIONS", "CAMERA", "RECORD_AUDIO", "READ_CONTACTS",
+        "WRITE_CONTACTS", "GET_ACCOUNTS", "READ_SMS", "RECEIVE_SMS", "SEND_SMS",
+        "READ_PHONE_STATE", "CALL_PHONE", "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+        "READ_CALENDAR", "BLUETOOTH_CONNECT")},
+    "com.android.vending.CHECK_LICENSE": "normal",
+    "com.android.vending.BILLING": "normal",
+    "com.google.android.providers.gsf.permission.READ_GSERVICES": "normal",
+}
+
+
+def _protection_value(raw: object) -> int | None:
+    """android:protectionLevel as an int: absent is normal (Android's default); None when unreadable."""
+    if raw is None or raw == "":
+        return 0
+    if isinstance(raw, int):
+        return raw
+    text = str(raw).strip()
+    try:
+        return int(text, 0)
+    except ValueError:
+        pass
+    value = 0
+    for part in text.split("|"):
+        part = part.strip()
+        if part not in _PROTECTION_NAME_VALUES:
+            return None
+        value |= _PROTECTION_NAME_VALUES[part]
+    return value
+
+
+def _protection_text(value: int) -> str:
+    """The level the way the platform prints it (``signature|privileged``)."""
+    base = _PROTECTION_BASE.get(value & 0xF, f"base{value & 0xF}")
+    flags = [name for bit, name in sorted(_PROTECTION_FLAGS.items()) if value & bit]
+    return "|".join([base, *flags])
+
+
+def _protection_strength(value: int | None) -> str:
+    """strong (signature, signatureOrSystem, internal, knownSigner), weak (normal, dangerous) or unknown."""
+    if value is None:
+        return "unknown"
+    if value & _KNOWN_SIGNER or (value & 0xF) in (2, 3, 4):
+        return "strong"
+    if (value & 0xF) in (0, 1):
+        return "weak"
+    return "unknown"
+
+
+def _classify_guard(permission: str, defined: dict, package: str) -> dict:
+    """How well *permission* keeps other apps out of a component.
+
+    ``guard`` is ``strong`` (only apps signed like the definer or the platform
+    can hold it), ``weak`` (normal or dangerous: any app may request it),
+    ``undefined`` (a name in this app's own namespace that nothing defines: the
+    first app to define it gets it, at the level it chooses) or ``unknown``
+    (another package's permission whose level this APK cannot show).
+    """
+    record: dict = {"permission": permission}
+    if permission in defined:
+        value = defined[permission]
+        record["source"] = "apk"
+        record["protection_level"] = _protection_text(value) if value is not None else None
+        record["guard"] = _protection_strength(value)
+        if value is None:
+            record["note"] = "protectionLevel could not be read"
+        return record
+    if permission in _PLATFORM_STRONG or (
+            permission.startswith("android.permission.BIND_")):
+        record.update(source="platform", protection_level="signature", guard="strong")
+        return record
+    if permission in _PLATFORM_WEAK:
+        record.update(source="platform", protection_level=_PLATFORM_WEAK[permission], guard="weak")
+        return record
+    if package and permission.startswith(package + "."):
+        record.update(source="none", protection_level=None, guard="undefined",
+                      note="not defined by this APK although it is in the app's own namespace")
+        return record
+    record.update(source="other", protection_level=None, guard="unknown")
+    record["note"] = ("a platform permission outside the sweep's table"
+                      if permission.startswith(("android.", "com.android."))
+                      else "defined by another package, if any; its level depends on that package")
+    return record
+
+
 _CHECK_SPECS: list[dict] = [
     {
         "id": "manifest_debuggable",
@@ -408,6 +540,20 @@ def _manifest_extras(apk_path: str) -> dict:
 
     attrs: dict = {}
     components: list[dict] = []
+    # The app's own <permission> definitions: the first definition of a name wins.
+    defined: dict[str, int | None] = {}
+    definitions: list[dict] = []
+    for element in root.findall("permission"):
+        perm_name = element.get(_ANDROID_NS + "name") or ""
+        if not perm_name or perm_name in defined:
+            continue
+        value = _protection_value(element.get(_ANDROID_NS + "protectionLevel"))
+        defined[perm_name] = value
+        definitions.append({
+            "name": perm_name,
+            "protection_level": _protection_text(value) if value is not None else None,
+            "guard": _protection_strength(value),
+        })
     if app is not None:
         attrs = {str(key).split("}")[-1]: value for key, value in app.attrib.items()}
         for tag in ("activity", "activity-alias", "service", "receiver", "provider"):
@@ -446,17 +592,32 @@ def _manifest_extras(apk_path: str) -> dict:
                 # app (and the reverse). Any other component type is covered by a
                 # single permission.
                 open_directions: list[str] = []
+                guards = {p: _classify_guard(p, defined, package) for p in permissions}
+                # Per direction (a provider's read and write, everything else
+                # one "access"), the permission that guards it.
                 if tag == "provider":
                     blanket = (element.get(_ANDROID_NS + "permission")
                                or attrs.get("permission"))
-                    if not blanket:
-                        if not element.get(_ANDROID_NS + "readPermission"):
-                            open_directions.append("read")
-                        if not element.get(_ANDROID_NS + "writePermission"):
-                            open_directions.append("write")
-                    protected = not open_directions
+                    direction_perms = {
+                        "read": element.get(_ANDROID_NS + "readPermission") or blanket,
+                        "write": element.get(_ANDROID_NS + "writePermission") or blanket,
+                    }
                 else:
-                    protected = bool(permissions)
+                    direction_perms = {"access": permissions[0] if permissions else None}
+                weak_directions: list[dict] = []
+                for direction, perm in direction_perms.items():
+                    if not perm:
+                        if tag == "provider":
+                            open_directions.append(direction)
+                        continue
+                    guard = guards.get(perm) or _classify_guard(perm, defined, package)
+                    guards.setdefault(perm, guard)
+                    if guard["guard"] in ("weak", "undefined"):
+                        weak_directions.append({"direction": direction, "permission": perm,
+                                                "guard": guard["guard"],
+                                                "protection_level": guard.get("protection_level")})
+                protected = (bool(permissions) and not open_directions
+                             and not weak_directions)
                 components.append({
                     "name": name,
                     "type": tag,
@@ -465,7 +626,9 @@ def _manifest_extras(apk_path: str) -> dict:
                     "has_intent_filter": has_filter,
                     "permissions": permissions,
                     "protected": protected,
+                    "permission_guards": list(guards.values()),
                     "open_directions": open_directions,
+                    "weak_directions": weak_directions,
                     "authorities": element.get(_ANDROID_NS + "authorities"),
                     "grant_uri_permissions": manifest_flag(
                         apk, element.get(_ANDROID_NS + "grantUriPermissions")
@@ -531,6 +694,7 @@ def _manifest_extras(apk_path: str) -> dict:
             "dataExtractionRules": attrs.get("dataExtractionRules"),
         },
         "components": components,
+        "permission_definitions": definitions,
         "nsc_declared": declared,
         "nsc_parsed": nsc_parsed,
         "nsc_entry": nsc_entry,
@@ -719,16 +883,37 @@ class SweepHandler:
         findings: list[dict] = []
         unprotected = 0
         protected = 0
+        weak_guarded = 0
+        undefined_guarded = 0
+        unknown_guarded = 0
+        flagged = 0
         for component in components:
             if not component.get("exported"):
                 continue
+            guards = [g for g in (component.get("permission_guards") or []) if isinstance(g, dict)]
             if component.get("protected"):
                 protected += 1
+                if any(g.get("guard") == "unknown" for g in guards):
+                    unknown_guarded += 1
                 continue
-            unprotected += 1
+            open_directions = [d for d in (component.get("open_directions") or [])
+                               if isinstance(d, str)]
+            weak_directions = [w for w in (component.get("weak_directions") or [])
+                               if isinstance(w, dict)]
+            has_permission = bool(component.get("permissions"))
+            if not has_permission:
+                unprotected += 1
+            elif any(w.get("guard") == "undefined" for w in weak_directions):
+                undefined_guarded += 1
+            elif weak_directions:
+                weak_guarded += 1
+            else:
+                unprotected += 1
+            flagged += 1
             if len(findings) >= _MAX_COMPONENT_FINDINGS:
                 continue
             ctype = component.get("type", "component")
+            name = component.get("name")
             if ctype in ("activity", "activity-alias"):
                 tests = ["MASTG-TEST-0364"]
             elif ctype == "service":
@@ -737,48 +922,76 @@ class SweepHandler:
                 tests = ["MASTG-TEST-0366"]
             else:
                 tests = ["MASTG-TEST-0355", "MASTG-TEST-0357"]
-            # A provider with only one of readPermission/writePermission is open
-            # in the other direction: say which, instead of "unprotected".
-            open_directions = [d for d in (component.get("open_directions") or [])
-                               if isinstance(d, str)]
-            partly_guarded = bool(open_directions) and bool(component.get("permissions"))
-            if partly_guarded:
-                label = " and ".join(open_directions)
-                headline = (f"Exported {ctype} open to {label}: "
-                            f"{component.get('name')}")
-                gap = (f"guards only the other direction, leaving {label} open to "
-                       "any app that resolves its authority")
-            else:
-                headline = f"Unprotected exported {ctype}: {component.get('name')}"
+            # An open direction or a guard nobody defines is as open as no
+            # permission; a normal/dangerous guard is one step lower, since the
+            # caller must at least request it.
+            severity = "medium"
+            if has_permission and not open_directions and all(
+                    w.get("guard") == "weak" for w in weak_directions):
+                severity = "low"
+            weak_phrases = []
+            for w in weak_directions:
+                level = w.get("protection_level")
+                kind = ("an undefined permission" if w.get("guard") == "undefined"
+                        else f"a {str(level).split('|')[0]} permission" if level
+                        else "a weak permission")
+                where = "" if w.get("direction") == "access" else f"{w.get('direction')} "
+                weak_phrases.append(f"{where}guarded by {kind} ({w.get('permission')})")
+            if not has_permission:
+                headline = f"Unprotected exported {ctype}: {name}"
                 gap = "is exported without android:permission"
+                evidence_perm = "permission=absent"
+            else:
+                parts = []
+                if open_directions:
+                    parts.append("open to " + " and ".join(open_directions))
+                parts.extend(weak_phrases)
+                summary = "; ".join(parts)
+                headline = f"Exported {ctype} {summary}: {name}"
+                if open_directions and not weak_phrases:
+                    label = " and ".join(open_directions)
+                    gap = (f"guards only the other direction, leaving {label} open to "
+                           "any app that resolves its authority")
+                else:
+                    gap = summary
+                    if weak_phrases:
+                        gap += (". Any app may request a normal or dangerous permission, and the"
+                                " first app to define an undefined one owns it at the level it picks")
+                evidence_perm = "; ".join(
+                    f"{g.get('permission')} protectionLevel="
+                    f"{g.get('protection_level') or g.get('guard')}" for g in guards
+                ) or "permission=absent"
             finding = self._finding(
                 ctx,
                 title=headline,
                 masvs=["MASVS-AUTH-1", "MASVS-PLATFORM-1"],
                 maswe=["MASWE-0018"],
                 mastg_tests=tests,
-                severity="medium",
+                severity=severity,
                 confidence="medium",
                 description=(
-                    f"Component {component.get('name')} ({ctype}) is exported "
+                    f"Component {name} ({ctype}) is exported "
                     f"({component.get('exported_mode')}) and {gap}. "
                     "Exported components with sensitive functionality can be invoked by other apps."
                 ),
                 impact="A third-party app may reach functionality or data exposed by this component if it does not gate callers itself.",
-                recommendation="Verify the exposed functionality; set android:exported=\"false\" or require a signature/appropriate android:permission.",
+                recommendation="Verify the exposed functionality; set android:exported=\"false\" or require a permission defined with android:protectionLevel=\"signature\".",
                 evidence=[self._evidence(
                     ctx, "manifest_extras",
-                    f"AndroidManifest.xml <{ctype} android:name=\"{component.get('name')}\">",
-                    f"exported={component.get('exported_mode')}; permission=absent",
+                    f"AndroidManifest.xml <{ctype} android:name=\"{name}\">",
+                    f"exported={component.get('exported_mode')}; {evidence_perm}",
                 )],
             )
             findings.append(finding)
         details = {
             "total_components": len(components),
             "exported_unprotected": unprotected,
+            "exported_weak_guard": weak_guarded,
+            "exported_undefined_guard": undefined_guarded,
             "exported_protected": protected,
+            "exported_unknown_guard": unknown_guarded,
         }
-        if unprotected > len(findings):
+        if flagged > len(findings):
             details["findings_truncated"] = True
             details["findings_shown"] = len(findings)
         return {"state": "checked", "findings": findings, "details": details}

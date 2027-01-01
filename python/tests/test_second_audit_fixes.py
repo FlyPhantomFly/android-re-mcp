@@ -89,13 +89,17 @@ def test_a_missing_target_sdk_means_the_min_sdk(monkeypatch, tmp_path):
 
 def test_the_application_permission_protects_components(monkeypatch, tmp_path):
     class Guarded(_ManifestApk):
-        xml = (f'<manifest xmlns:android="{ANDROID}"><application android:permission="com.example.P">'
+        # GAP-19: the inherited permission must be signature-level to protect; an undefined one would not.
+        xml = (f'<manifest xmlns:android="{ANDROID}">'
+               '<permission android:name="com.example.P" android:protectionLevel="signature"/>'
+               '<application android:permission="com.example.P">'
                '<service android:name=".S" android:exported="true"/></application></manifest>')
 
     monkeypatch.setattr(static, "_load_androguard", lambda: (Guarded,))
     out = sweep._manifest_extras(str(_zip(tmp_path / "a.apk", {"x": "y"})))
     component = out["output"]["components"][0]
     assert component["protected"] is True and component["permissions"] == ["com.example.P"], component
+    assert component["permission_guards"][0]["guard"] == "strong", component
 
 
 def _cleartext_findings(nsc_xml, target_sdk):
