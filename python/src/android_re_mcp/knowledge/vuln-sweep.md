@@ -13,9 +13,25 @@ Each tool hit is a **lead**, not a finding. Map it to a MASVS control and a MASW
 3. `rasp_identify` — RASP/packer vendor fingerprint plus native library inventory: per-ABI ELF listing, known packer/RASP/framework/SDK/runtime labels, stripped/packed section-table signals.
 4. `apk_read_signature` — scheme matrix (v1/v2/v3/v3.1/v4/sourceStamp when apksigner is on PATH), signer digests, certificate subject/issuer/serial/ validity/keys.
 5. `zip_test` — CRC, duplicate entries, bad entries, trailing bytes, archive anomalies, fake encryption, `structural_ok`.
-6. Optional baseline (the sweep, findings, `framework_strings`, `runtime_monitor` and `supply_chain_audit` tools are the opt-in `vuln` tool group: if they are not listed, turn the group on with `tool_groups` (action enable, groups ["vuln"]) or `ANDROID_RE_MCP_TOOL_GROUPS=vuln`): `vuln_sweep` runs the MAS-mapped fast checks with stage statuses, a per-control coverage matrix and fused lead findings (add `tier: "deep"` for quark behaviour rules and androguard crypto API usage, `sbom_path` for a CycloneDX SBOM, or `record: true` to persist findings); `apk_analyze_full` remains the older single-call protection-tier baseline with apkid, `apk_scan_secrets`, `manifest_parse` and `quark_scan`. Both can report `degraded`; a degraded or `missing_tool` stage is unknown, not clean. Re-run `manifest_parse` with `categorize_permissions: true` for the permission split `apk_analyze_full` does not add.
+6. Optional baseline (the sweep, findings, `framework_strings`, `runtime_monitor` and `supply_chain_audit` tools are the opt-in `vuln` tool group: if they are not listed, turn the group on with `tool_groups` (action enable, groups ["vuln"]) or `ANDROID_RE_MCP_TOOL_GROUPS=vuln`): `vuln_sweep` runs the MAS-mapped fast checks with stage statuses, a per-control coverage matrix and fused lead findings (add `tier: "deep"` for quark behaviour rules, androguard crypto API usage and the dexfile-cli code checks below, `sbom_path` for a CycloneDX SBOM, or `record: true` to persist findings); `apk_analyze_full` remains the older single-call protection-tier baseline with apkid, `apk_scan_secrets`, `manifest_parse` and `quark_scan`. Both can report `degraded`; a degraded or `missing_tool` stage is unknown, not clean. Re-run `manifest_parse` with `categorize_permissions: true` for the permission split `apk_analyze_full` does not add.
 
 Split deliveries (.apks/.xapk/.apkm) merge with `apk_merge_splits` first; the merged APK is unsigned, so sign it with `apk_sign`. For a protected target read `rasp_identify` before attaching anything and follow `knowledge://bypass-playbooks`.
+
+## Code checks in the deep tier
+
+`vuln_sweep` with `tier: "deep"` runs one dexfile-cli `xrefs` over every framework class the code checks name, `hierarchy` for trust managers, hostname verifiers, WebView clients and the app's Context subclasses, and `xrefs --args` for the constants reaching each argument. All of it is intra-method: a value built in another method, a field set at run time or a flow across calls is not followed, so each finding is a lead to confirm with `dex_read_pseudocode`, and a clean result is not proof.
+
+- `webview_config`: WebSettings flags called with constant `true`, `addJavascriptInterface`, `onReceivedSslError` overrides calling `proceed()` (`MASWE-0033`, `MASWE-0034`, `MASWE-0027`).
+- `trust_all_tls`: empty `checkServerTrusted`, `verify` returning true, Apache accept-all verifiers (`MASWE-0027`).
+- `crypto_misuse`: ECB or no mode, DES/3DES/RC4/Blowfish, `SecretKeySpec`/`IvParameterSpec` from constant arrays, MD5/SHA-1, `java.util.Random` beside crypto (`MASWE-0007`, `MASWE-0004`, `MASWE-0008`, `MASWE-0012`).
+- `pending_intent`: constant flags without `FLAG_IMMUTABLE` around an implicit intent built in the same method (MASTG-TEST-0381's concern).
+- `intent_redirection`: exported, unprotected components that read a Parcelable extra and launch something in the same method (`MASWE-0032`, low confidence).
+- `dynamic_code_loading`: class loaders and `System.load`, high when the path is on shared storage (`MASWE-0049`).
+- `storage_modes`: world-readable or world-writable modes below targetSdk 24, including `this.openFileOutput` in the app's own subclasses (`MASWE-0002`).
+- `sql_injection`: SQL built with `StringBuilder`, `concat` or `format` in the same method.
+- `zip_traversal`: an entry name turned into a file with no canonical-path check in the same method.
+
+The fast tier adds manifest checks: `file_provider_paths`, `task_hijacking` (StrandHogg, below minSdkVersion 30), `deep_link_verification` (`MASWE-0029`, MASTG-TEST-0393) and `test_only` (`MASWE-0061`). The checks with no matching MASWE weakness leave `maswe` empty rather than guess one.
 
 ## Phase 2 — Decompile
 

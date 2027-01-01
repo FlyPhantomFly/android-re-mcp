@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.fp">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <application>
+        <provider android:name="androidx.core.content.FileProvider" android:authorities="t.fp.wide" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/wide" />
+        </provider>
+        <provider android:name="t.fp.NarrowProvider" android:authorities="t.fp.narrow" android:exported="false" android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/narrow" />
+        </provider>
+    </application>
+</manifest>

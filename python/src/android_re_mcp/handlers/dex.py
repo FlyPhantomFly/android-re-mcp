@@ -101,6 +101,28 @@ def jar_version(jar: str | Path | None = None) -> tuple[int, ...]:
     return tuple(int(part) for part in match.groups()) if match else (0,)
 
 
+# The hierarchy subcommand and xrefs --args (DXF-4, DXF-1) are in dexfile-cli master and not yet in a
+# release with its own version number, so they are found by the classes that implement them.
+_CAPABILITY_CLASSES = {
+    "hierarchy": "io/github/flyphantomfly/dexfilecli/HierarchyCommand.class",
+    "args": "io/github/flyphantomfly/dexfilecli/ArgsScan.class",
+}
+
+
+def jar_capabilities(jar: str | Path | None = None) -> set[str]:
+    """Which of ``hierarchy`` and ``args`` the dexfile-cli jar has; empty when the jar is absent.
+
+    Read from the jar's class list, which costs no JVM start.
+    """
+    path = Path(jar) if jar is not None else tools_dir() / _JAR_NAME
+    try:
+        with zipfile.ZipFile(path) as z:
+            names = set(z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return set()
+    return {name for name, cls in _CAPABILITY_CLASSES.items() if cls in names}
+
+
 def _flag(name: str, value: object) -> str:
     """``--flag=value``: a value that starts with '-' stays a value."""
     return f"{name}={value}"
@@ -851,6 +873,27 @@ class DexHandler:
             too_old = self._require_whole_apk(tool, "reflections", RECOVERY)
             if too_old:
                 return too_old
+            return self._capped(self._run(tool, ["xrefs", source, *flags]), "calls", "raise limit")
+        if args.get("args"):
+            if not class_name or not method:
+                return {"status": "error", "tool": tool, "error": "args needs class_name and method"}
+            if field or string:
+                return {"status": "error", "tool": tool, "error": "args does not go with field or string"}
+            source = self._input(tool, args.get("dex_path"), args.get("apk_path"))
+            if isinstance(source, dict):
+                return source
+            required = self._require(tool)
+            if isinstance(required, dict):
+                return required
+            if "args" not in jar_capabilities(required[0]):
+                return {"status": "missing_tool", "tool": tool,
+                        "error": "args needs a dexfile-cli jar with xrefs --args (dexfile-cli master after 0.10.1); "
+                                 "the installed jar does not have it.",
+                        "hint": "Build dexfile-cli from master, or wait for the release after 0.10.1."}
+            flags = [*self._pins(args.get("api"), args.get("era")), "--limit", self._limit(args.get("limit")),
+                     _flag("--class", class_name), _flag("--method", method), "--args"]
+            if descriptor:
+                flags.append(_flag("--descriptor", descriptor))
             return self._capped(self._run(tool, ["xrefs", source, *flags]), "calls", "raise limit")
         error = None
         if bool(class_name) == bool(string):

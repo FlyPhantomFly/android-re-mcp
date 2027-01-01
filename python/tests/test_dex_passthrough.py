@@ -93,6 +93,7 @@ EXEMPT = {
     "descriptor",
     "string",
     "reflections",
+    "args",  # only with class_name and method, on a jar with xrefs --args: test_gap1_code_checks.py
     "restored_path",
     "offset_lines",
     "max_lines",

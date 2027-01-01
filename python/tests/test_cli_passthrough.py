@@ -134,6 +134,7 @@ EXEMPT_ARGV = {
                      "test_open_items.py::test_objection_run_names_the_device_by_serial",
     "frida_attach": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "module_dump": "adb shell pidof/cat/dd with the package (guard: Android package name regex) and integer pid and page numbers; the module name only filters maps lines and never reaches argv; covered by test_module_dump.py",
+    "vuln_sweep": "deep tier's code_checks stage runs dexfile-cli xrefs/hierarchy on the guarded apk_path with class and method names from codechecks.NEEDS (fixed in code, never from the caller); covered by test_gap1_code_checks.py",
     "unpack_runtime": "dexfile-cli `info` on dump files it wrote itself under the data dir (no caller path reaches argv), plus the fixed stealth-forward read; covered by test_unpack_runtime.py",
     "frida_run_script": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "frida_spawn": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",

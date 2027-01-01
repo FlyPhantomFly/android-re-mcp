@@ -303,6 +303,110 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "webview_config",
+        "title": "WebView settings, JavaScript bridges and TLS error handling (deep tier)",
+        "masvs": ["MASVS-PLATFORM-2"],
+        "maswe": ["MASWE-0033", "MASWE-0034", "MASWE-0027"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "trust_all_tls",
+        "title": "Trust managers and hostname verifiers that accept everything (deep tier)",
+        "masvs": ["MASVS-NETWORK-1"],
+        "maswe": ["MASWE-0027"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "crypto_misuse",
+        "title": "ECB and legacy ciphers, hardcoded keys, static IVs, weak hashes and weak random (deep tier)",
+        "masvs": ["MASVS-CRYPTO-1", "MASVS-CRYPTO-2"],
+        "maswe": ["MASWE-0007", "MASWE-0004", "MASWE-0008", "MASWE-0012"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "pending_intent",
+        "title": "Mutable PendingIntents wrapping implicit intents (deep tier)",
+        "masvs": ["MASVS-PLATFORM-1"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "intent_redirection",
+        "title": "Exported components that launch an intent read from an extra (deep tier, intra-method)",
+        "masvs": ["MASVS-PLATFORM-1"],
+        "maswe": ["MASWE-0032"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "file_provider_paths",
+        "title": "FileProvider paths that share the device root or a whole storage area",
+        "masvs": ["MASVS-PLATFORM-1", "MASVS-STORAGE-2"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
+        "id": "dynamic_code_loading",
+        "title": "Class loaders and System.load, above all from external storage (deep tier)",
+        "masvs": ["MASVS-CODE-4"],
+        "maswe": ["MASWE-0049"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "storage_modes",
+        "title": "Files, preferences and databases opened world-readable or world-writable (deep tier)",
+        "masvs": ["MASVS-STORAGE-2"],
+        "maswe": ["MASWE-0002"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "sql_injection",
+        "title": "SQL statements built by string concatenation (deep tier, intra-method)",
+        "masvs": ["MASVS-CODE-4"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "zip_traversal",
+        "title": "Zip entry names used as paths without a canonical-path check (deep tier, intra-method)",
+        "masvs": ["MASVS-CODE-4"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "task_hijacking",
+        "title": "Task affinity and reparenting open to StrandHogg below minSdkVersion 30",
+        "masvs": ["MASVS-PLATFORM-3"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
+        "id": "deep_link_verification",
+        "title": "Exported http(s) deep links without android:autoVerify",
+        "masvs": ["MASVS-PLATFORM-1"],
+        "maswe": ["MASWE-0029"],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
+        "id": "test_only",
+        "title": "android:testOnly build shipped",
+        "masvs": ["MASVS-RESILIENCE-4"],
+        "maswe": ["MASWE-0061"],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -461,6 +565,34 @@ def _nsc_element(zf: zipfile.ZipFile, name: str, cap: int):
     if element is None or _local(element.tag) != "network-security-config":
         return None
     return element
+
+
+_FILE_PROVIDER_META = "android.support.FILE_PROVIDER_PATHS"  # androidx keeps the support-library name
+_PROVIDER_PATH_TAGS = ("root-path", "files-path", "cache-path", "external-path", "external-files-path",
+                       "external-cache-path", "external-media-path")
+
+
+def _provider_paths(apk, apk_path: str, element) -> dict | None:
+    """The <paths> a FileProvider's FILE_PROVIDER_PATHS meta-data names, or None when it names none."""
+    for meta in element.findall("meta-data"):
+        if meta.get(_ANDROID_NS + "name") != _FILE_PROVIDER_META:
+            continue
+        raw = meta.get(_ANDROID_NS + "resource")
+        entry = _resolved_xml_entry(apk, raw)
+        if entry is None:
+            return {"entry": None, "paths": [], "note": f"meta-data resource {raw!r} did not resolve"}
+        try:
+            with open_apk(apk_path) as zf:
+                data, why = read_entry_ex(zf, zf.getinfo(entry), entry_cap_mb())
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            return {"entry": entry, "paths": [], "note": f"could not read {entry}: {exc}"}
+        root = _parse_xml_bytes(data) if data is not None else None
+        if root is None or _local(root.tag) != "paths":
+            return {"entry": entry, "paths": [], "note": f"{entry} did not read as <paths>" + (f" ({why})" if why else "")}
+        paths = [{"tag": _local(child.tag), "name": _attr(child, "name"), "path": _attr(child, "path")}
+                 for child in root if _local(child.tag) in _PROVIDER_PATH_TAGS]
+        return {"entry": entry, "paths": paths}
+    return None
 
 
 def _res_xml_infos(zf: zipfile.ZipFile) -> list:
@@ -633,6 +765,8 @@ def _manifest_extras(apk_path: str) -> dict:
                     "grant_uri_permissions": manifest_flag(
                         apk, element.get(_ANDROID_NS + "grantUriPermissions")
                     ) is True,
+                    **({"file_provider_paths": paths}
+                       if tag == "provider" and (paths := _provider_paths(apk, apk_path, element)) is not None else {}),
                 })
 
     raw_nsc = attrs.get("networkSecurityConfig")
@@ -819,6 +953,23 @@ class SweepHandler:
             "snippet": snippet[:1000],
             "provenance": provenance,
         }
+
+    def _code_output(self, ctx: dict, needs: tuple[str, ...] = ()) -> tuple[dict | None, dict | None]:
+        """The code_checks stage output, or the not_assessed result a deep check returns without it.
+
+        A missing jar, a jar without the subcommands a check needs, or a failed run never counts as
+        coverage: the check says why it did not run.
+        """
+        from android_re_mcp.handlers import codechecks
+        if ctx.get("tier") != "deep":
+            return None, {"state": "not_assessed", "reason": "tier=fast (deep check not run)", "findings": []}
+        if not self._stage_ok(ctx, "code_checks"):
+            return None, {"state": "not_assessed", "reason": self._stage_reason(ctx, "code_checks"), "findings": []}
+        output = ctx["outputs"].get("code_checks", {}) or {}
+        reason = codechecks.not_assessed_reason(output, needs)
+        if reason:
+            return None, {"state": "not_assessed", "reason": reason, "findings": []}
+        return output, None
 
     # ── check evaluators ───────────────────────────────────────────────────
 
@@ -1729,6 +1880,156 @@ class SweepHandler:
         }
         return {"state": "checked", "findings": [], "details": details}
 
+    # ── code-level checks (GAP-1; the logic is in codechecks.py) ─────────────
+
+    def _code_check(self, ctx: dict, check: str, needs: tuple[str, ...]) -> dict:
+        from android_re_mcp.handlers import codechecks
+        output, skipped = self._code_output(ctx, needs)
+        if skipped:
+            return skipped
+        return getattr(codechecks, "eval_" + check)(self, ctx, output)
+
+    def _eval_webview_config(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "webview_config", ("args", "hierarchy"))
+
+    def _eval_trust_all_tls(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "trust_all_tls", ("hierarchy",))
+
+    def _eval_crypto_misuse(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "crypto_misuse", ("args",))
+
+    def _eval_pending_intent(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "pending_intent", ("args",))
+
+    def _eval_intent_redirection(self, ctx: dict) -> dict:
+        if not self._stage_ok(ctx, "manifest_extras"):
+            return {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest_extras"), "findings": []}
+        return self._code_check(ctx, "intent_redirection", ())
+
+    def _eval_file_provider_paths(self, ctx: dict) -> dict:
+        if not self._stage_ok(ctx, "manifest_extras"):
+            return {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest_extras"), "findings": []}
+        providers = [c for c in (ctx["outputs"].get("manifest_extras", {}) or {}).get("components") or []
+                     if c.get("file_provider_paths") is not None]
+        broad: list[tuple[dict, dict, str]] = []
+        for provider in providers:
+            for path in provider["file_provider_paths"].get("paths", []):
+                value = (path.get("path") or "").strip()
+                if path["tag"] == "root-path":
+                    broad.append((provider, path, "root-path shares the whole file system the app can read"))
+                elif value in ("", ".", "/", "./"):
+                    broad.append((provider, path, f"{path['tag']} with path {value or '(empty)'!r} shares all of it"))
+        findings = []
+        if broad:
+            high = any(p["tag"] == "root-path" for _, p, _ in broad)
+            findings.append(self._finding(
+                ctx, title="FileProvider shares a whole storage area (root-path or path \".\")",
+                severity="high" if high else "medium", confidence="high",
+                description="A FileProvider path entry covers a whole directory tree; any URI the app grants "
+                            "under it can reach every file there, and a path-traversal bug in the sharing code "
+                            "reaches all of them.",
+                recommendation="Share narrow subdirectories (path=\"shared/\") and never use root-path.",
+                masvs=["MASVS-PLATFORM-1", "MASVS-STORAGE-2"], maswe=[],
+                evidence=[self._evidence(ctx, "androguard", f"{prov['name']} ({prov['file_provider_paths']['entry']})",
+                                         f"<{p['tag']} name={p.get('name')!r} path={p.get('path')!r}>: {why}")
+                          for prov, p, why in broad[:25]]))
+        return {"state": "checked", "findings": findings,
+                "details": {"file_providers": len(providers),
+                            "notes": [p["file_provider_paths"]["note"] for p in providers
+                                      if p["file_provider_paths"].get("note")]}}
+
+    def _eval_dynamic_code_loading(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "dynamic_code_loading", ("args",))
+
+    def _eval_storage_modes(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "storage_modes", ("args", "hierarchy"))
+
+    def _eval_sql_injection(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "sql_injection", ("args",))
+
+    def _eval_zip_traversal(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "zip_traversal", ())
+
+    def _surface(self, ctx: dict) -> tuple[dict | None, dict | None]:
+        if not self._stage_ok(ctx, "manifest"):
+            return None, {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest"), "findings": []}
+        surface = (ctx["outputs"].get("manifest", {}) or {}).get("surface")
+        if not isinstance(surface, dict):
+            return None, {"state": "not_assessed", "reason": "manifest_parse returned no surface", "findings": []}
+        return surface, None
+
+    def _eval_task_hijacking(self, ctx: dict) -> dict:
+        surface, skipped = self._surface(ctx)
+        if skipped:
+            return skipped
+        manifest = ctx["outputs"]["manifest"]
+        min_sdk = manifest.get("min_sdk")
+        package = manifest.get("package_name") or ctx.get("package")
+        if isinstance(min_sdk, int) and min_sdk >= 30:
+            return {"state": "checked", "findings": [],
+                    "details": {"min_sdk": min_sdk, "note": "Android 11 (API 30) carries the StrandHogg OS patches"}}
+        app_reparent = surface.get("allow_task_reparenting") is True
+        app_affinity = surface.get("task_affinity")
+        risky: list[tuple[str, str]] = []
+        for component in surface.get("components", []):
+            if component.get("type") not in ("activity", "activity-alias"):
+                continue
+            affinity = component.get("task_affinity", app_affinity)
+            reasons = []
+            if component.get("allow_task_reparenting", app_reparent) is True:
+                reasons.append("allowTaskReparenting=true")
+            if affinity not in (None, "", package):
+                reasons.append(f"taskAffinity={affinity!r}")
+            if reasons:
+                risky.append((component["name"], ", ".join(reasons)))
+        findings = []
+        if risky:
+            findings.append(self._finding(
+                ctx, title="Activity task settings open to task hijacking (StrandHogg)", severity="low",
+                confidence="medium",
+                description=f"minSdkVersion is {min_sdk}: on devices before Android 11 an app can take over these "
+                            "activities' tasks through allowTaskReparenting and taskAffinity.",
+                recommendation="Raise minSdkVersion to 30, or drop allowTaskReparenting and custom task affinities.",
+                masvs=["MASVS-PLATFORM-3"], maswe=[],
+                evidence=[self._evidence(ctx, "androguard", name, why) for name, why in risky[:25]]))
+        return {"state": "checked", "findings": findings, "details": {"min_sdk": min_sdk}}
+
+    def _eval_deep_link_verification(self, ctx: dict) -> dict:
+        surface, skipped = self._surface(ctx)
+        if skipped:
+            return skipped
+        links = surface.get("deep_links", [])
+        unverified = [link for link in links if link.get("exported") and not link.get("auto_verify")
+                      and {str(x).lower() for x in link.get("schemes", [])} & {"http", "https"}]
+        findings = []
+        if unverified:
+            findings.append(self._finding(
+                ctx, title="http(s) deep links without android:autoVerify", severity="low", confidence="high",
+                description="These exported components take web links with no App Links verification, so another "
+                            "app can claim the same URLs and the user may be asked which app opens them.",
+                recommendation="Add android:autoVerify=\"true\" and publish assetlinks.json on each host.",
+                masvs=["MASVS-PLATFORM-1"], maswe=["MASWE-0029"],
+                evidence=[self._evidence(ctx, "androguard", link["component"],
+                                         f"schemes {link.get('schemes')} hosts {link.get('hosts')}")
+                          for link in unverified[:25]]))
+        return {"state": "checked", "findings": findings,
+                "details": {"deep_links": len(links), "unverified_web_links": len(unverified)}}
+
+    def _eval_test_only(self, ctx: dict) -> dict:
+        surface, skipped = self._surface(ctx)
+        if skipped:
+            return skipped
+        findings = []
+        if surface.get("test_only") is True:
+            findings.append(self._finding(
+                ctx, title="APK is built with android:testOnly=\"true\"", severity="medium", confidence="high",
+                description="A testOnly APK installs only with adb install -t and marks a debug or test build.",
+                recommendation="Ship a release build without android:testOnly.",
+                masvs=["MASVS-RESILIENCE-4"], maswe=["MASWE-0061"],
+                evidence=[self._evidence(ctx, "androguard", "AndroidManifest.xml <application>",
+                                         'android:testOnly="true"')]))
+        return {"state": "checked", "findings": findings, "details": {"test_only": surface.get("test_only")}}
+
     # ── public tool --------------------------------------------------------
 
     def vuln_sweep(self, args: dict) -> dict:
@@ -1761,7 +2062,7 @@ class SweepHandler:
                 outputs[name] = output
 
         run("manifest", self.static.manifest_parse,
-            {"apk_path": apk_path, "categorize_permissions": True})
+            {"apk_path": apk_path, "categorize_permissions": True, "include_surface": True})
         run("manifest_extras", lambda params: _manifest_extras(params["apk_path"]),
             {"apk_path": apk_path})
         run("apk_identify", self.static.apk_identify, {"apk_path": apk_path})
@@ -1780,6 +2081,8 @@ class SweepHandler:
         if tier == "deep":
             run("quark_scan", self.static.quark_scan, {"apk_path": apk_path})
             run("find_crypto_usage", self.static.find_crypto_usage, {"apk_path": apk_path})
+            from android_re_mcp.handlers import codechecks
+            run("code_checks", lambda params: codechecks.collect(params["apk_path"]), {"apk_path": apk_path})
 
         manifest_out = outputs.get("manifest", {}) if stages.get("manifest", {}).get("status") == "ok" else {}
         package = manifest_out.get("package_name") or "unknown"

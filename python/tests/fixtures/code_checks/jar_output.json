@@ -1,0 +1,5595 @@
+{
+ "runs": {
+  "[\"disassemble\", \"intent_redirection.apk\", \"--class=t.ir.Forward\", \"--method=onReceive\", \"--descriptor=(Landroid/content/Context;Landroid/content/Intent;)V\"]": {
+   "result": {
+    "class": "t.ir.Forward",
+    "dex": "classes.dex",
+    "dex_version": "DEX035",
+    "lines": 15,
+    "methods": [
+     "onReceive(Landroid/content/Context;Landroid/content/Intent;)V"
+    ],
+    "smali": ".method public onReceive(Landroid/content/Context;Landroid/content/Intent;)V\n    .registers 5\n\n    const-string v0, \"fwd\"\n\n    invoke-virtual {p2, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;\n\n    move-result-object v1\n\n    check-cast v1, Landroid/content/Intent;\n\n    invoke-virtual {p1, v1}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V\n\n    return-void\n.end method\n"
+   },
+   "status": "ok",
+   "tool": "dex_disassemble"
+  },
+  "[\"disassemble\", \"intent_redirection.apk\", \"--class=t.ir.Redirect\", \"--method=onCreate\", \"--descriptor=(Landroid/os/Bundle;)V\"]": {
+   "result": {
+    "class": "t.ir.Redirect",
+    "dex": "classes.dex",
+    "dex_version": "DEX035",
+    "lines": 21,
+    "methods": [
+     "onCreate(Landroid/os/Bundle;)V"
+    ],
+    "smali": ".method protected onCreate(Landroid/os/Bundle;)V\n    .registers 4\n\n    invoke-super {p0, p1}, Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V\n\n    invoke-virtual {p0}, Lt/ir/Redirect;->getIntent()Landroid/content/Intent;\n\n    move-result-object v0\n\n    const-string v1, \"next\"\n\n    invoke-virtual {v0, v1}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;\n\n    move-result-object v0\n\n    check-cast v0, Landroid/content/Intent;\n\n    invoke-virtual {p0, v0}, Lt/ir/Redirect;->startActivity(Landroid/content/Intent;)V\n\n    return-void\n.end method\n"
+   },
+   "status": "ok",
+   "tool": "dex_disassemble"
+  },
+  "[\"disassemble\", \"intent_redirection.apk\", \"--class=t.ir.Safe\", \"--method=onCreate\", \"--descriptor=(Landroid/os/Bundle;)V\"]": {
+   "result": {
+    "class": "t.ir.Safe",
+    "dex": "classes.dex",
+    "dex_version": "DEX035",
+    "lines": 19,
+    "methods": [
+     "onCreate(Landroid/os/Bundle;)V"
+    ],
+    "smali": ".method protected onCreate(Landroid/os/Bundle;)V\n    .registers 4\n\n    invoke-super {p0, p1}, Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V\n\n    invoke-virtual {p0}, Lt/ir/Safe;->getIntent()Landroid/content/Intent;\n\n    move-result-object v0\n\n    const-string v1, \"data\"\n\n    invoke-virtual {v0, v1}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;\n\n    move-result-object v0\n\n    invoke-virtual {v0}, Ljava/lang/Object;->toString()Ljava/lang/String;\n\n    return-void\n.end method\n"
+   },
+   "status": "ok",
+   "tool": "dex_disassemble"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"crypto_misuse.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "crypto_misuse.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"dynamic_code_loading.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "dynamic_code_loading.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": false,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "subclasses": [
+     {
+      "class": "t.ir.Guarded",
+      "depth": 1,
+      "dex": "classes.dex"
+     },
+     {
+      "class": "t.ir.Internal",
+      "depth": 1,
+      "dex": "classes.dex"
+     },
+     {
+      "class": "t.ir.Redirect",
+      "depth": 1,
+      "dex": "classes.dex"
+     },
+     {
+      "class": "t.ir.Safe",
+      "depth": 1,
+      "dex": "classes.dex"
+     }
+    ],
+    "subclasses_total": 4,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"intent_redirection.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 5,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "intent_redirection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"pending_intent.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "pending_intent.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"sql_injection.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "sql_injection.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": false,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "subclasses": [
+     {
+      "class": "t.sm.Main",
+      "depth": 1,
+      "dex": "classes.dex"
+     },
+     {
+      "class": "t.sm.Sub",
+      "depth": 2,
+      "dex": "classes.dex"
+     }
+    ],
+    "subclasses_total": 2,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": false,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "subclasses": [
+     {
+      "class": "t.sm.App",
+      "depth": 1,
+      "dex": "classes.dex"
+     }
+    ],
+    "subclasses_total": 1,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"storage_modes.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "storage_modes.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "implementers": [
+     {
+      "class": "t.tls.AnyHost",
+      "dex": "classes.dex",
+      "direct": true
+     },
+     {
+      "class": "t.tls.StrictHost",
+      "dex": "classes.dex",
+      "direct": true
+     }
+    ],
+    "implementers_total": 2,
+    "input": "trust_all_tls.apk",
+    "interface": true,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "overrides": [
+     {
+      "class": "t.tls.AnyHost",
+      "descriptor": "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "verify",
+      "trivial": true,
+      "trivial_reason": "returns 1"
+     },
+     {
+      "class": "t.tls.StrictHost",
+      "descriptor": "(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "verify",
+      "trivial": false
+     }
+    ],
+    "overrides_total": 2,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "trust_all_tls.apk",
+    "interface": false,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "overrides": [
+     {
+      "class": "t.tls.ExtTrust",
+      "descriptor": "([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljava/net/Socket;)V",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "checkServerTrusted",
+      "trivial": true,
+      "trivial_reason": "return-void"
+     }
+    ],
+    "overrides_total": 1,
+    "subclasses": [
+     {
+      "class": "t.tls.ExtTrust",
+      "depth": 1,
+      "dex": "classes.dex"
+     }
+    ],
+    "subclasses_total": 1,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"trust_all_tls.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 7,
+    "dexes_scanned": 1,
+    "external": true,
+    "implementers": [
+     {
+      "class": "t.tls.Pinned",
+      "dex": "classes.dex",
+      "direct": true
+     },
+     {
+      "class": "t.tls.RejectAll",
+      "dex": "classes.dex",
+      "direct": true
+     },
+     {
+      "class": "t.tls.TrustAll",
+      "dex": "classes.dex",
+      "direct": true
+     }
+    ],
+    "implementers_total": 3,
+    "input": "trust_all_tls.apk",
+    "interface": true,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "overrides": [
+     {
+      "class": "t.tls.Pinned",
+      "descriptor": "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "checkServerTrusted",
+      "trivial": false
+     },
+     {
+      "class": "t.tls.RejectAll",
+      "descriptor": "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "checkServerTrusted",
+      "trivial": false
+     },
+     {
+      "class": "t.tls.TrustAll",
+      "descriptor": "([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "checkServerTrusted",
+      "trivial": true,
+      "trivial_reason": "return-void"
+     }
+    ],
+    "overrides_total": 3,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": false,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input: its superclasses and interfaces are not known, the classes below it are",
+    "overrides": [
+     {
+      "class": "t.web.CarefulClient",
+      "descriptor": "(Landroid/webkit/WebView;Landroid/webkit/SslErrorHandler;Landroid/net/http/SslError;)V",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "onReceivedSslError",
+      "trivial": false
+     },
+     {
+      "class": "t.web.TrustingClient",
+      "descriptor": "(Landroid/webkit/WebView;Landroid/webkit/SslErrorHandler;Landroid/net/http/SslError;)V",
+      "dex": "classes.dex",
+      "flags": "public",
+      "method": "onReceivedSslError",
+      "trivial": false
+     }
+    ],
+    "overrides_total": 2,
+    "subclasses": [
+     {
+      "class": "t.web.CarefulClient",
+      "depth": 1,
+      "dex": "classes.dex"
+     },
+     {
+      "class": "t.web.TrustingClient",
+      "depth": 1,
+      "dex": "classes.dex"
+     }
+    ],
+    "subclasses_total": 2,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"webview_config.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 4,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "webview_config.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.app.Activity\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Activity",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.app.Application\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Application",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.app.IntentService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.IntentService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.app.Service\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.Service",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.app.backup.BackupAgent\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.backup.BackupAgent",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.app.job.JobService\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.app.job.JobService",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.content.Context\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.Context",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.content.ContextWrapper\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.content.ContextWrapper",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=android.webkit.WebViewClient\", \"--method=onReceivedSslError\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "android.webkit.WebViewClient",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=javax.net.ssl.HostnameVerifier\", \"--method=verify\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.HostnameVerifier",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=javax.net.ssl.X509ExtendedTrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509ExtendedTrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"hierarchy\", \"zip_traversal.apk\", \"--class=javax.net.ssl.X509TrustManager\", \"--method=checkServerTrusted\", \"--limit\", \"2000\"]": {
+   "result": {
+    "class": "javax.net.ssl.X509TrustManager",
+    "classes_scanned": 1,
+    "dexes_scanned": 1,
+    "external": true,
+    "input": "zip_traversal.apk",
+    "interface": null,
+    "interfaces": [],
+    "limit": 2000,
+    "note": "the class is not in the input and no class in it extends or implements it",
+    "overrides": [],
+    "overrides_total": 0,
+    "subclasses": [],
+    "subclasses_total": 0,
+    "superclasses": [],
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "refs": [
+     {
+      "class": "t.cry.Dice",
+      "dex": "classes.dex",
+      "method": "roll()V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Ljava/util/Random;"
+     },
+     {
+      "class": "t.cry.Dice",
+      "dex": "classes.dex",
+      "method": "roll()V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Ljava/util/Random;-><init>()V"
+     },
+     {
+      "class": "t.cry.Hashes",
+      "dex": "classes.dex",
+      "method": "both()V",
+      "offset": 2,
+      "op": "invoke-static",
+      "target": "Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+     },
+     {
+      "class": "t.cry.Hashes",
+      "dex": "classes.dex",
+      "method": "both()V",
+      "offset": 7,
+      "op": "invoke-static",
+      "target": "Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+     },
+     {
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "fixed()V",
+      "offset": 7,
+      "op": "new-instance",
+      "target": "Ljavax/crypto/spec/IvParameterSpec;"
+     },
+     {
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "fixed()V",
+      "offset": 9,
+      "op": "invoke-direct",
+      "target": "Ljavax/crypto/spec/IvParameterSpec;-><init>([B)V"
+     },
+     {
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "fixed()V",
+      "offset": 17,
+      "op": "new-instance",
+      "target": "Ljavax/crypto/spec/SecretKeySpec;"
+     },
+     {
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "fixed()V",
+      "offset": 21,
+      "op": "invoke-direct",
+      "target": "Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V"
+     },
+     {
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "random()V",
+      "offset": 12,
+      "op": "new-instance",
+      "target": "Ljavax/crypto/spec/IvParameterSpec;"
+     },
+     {
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "random()V",
+      "offset": 14,
+      "op": "invoke-direct",
+      "target": "Ljavax/crypto/spec/IvParameterSpec;-><init>([B)V"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 2,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 7,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 12,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 17,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 22,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 27,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 30,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "class": "t.cry.WeakRandom",
+      "dex": "classes.dex",
+      "method": "key()V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Ljava/util/Random;"
+     },
+     {
+      "class": "t.cry.WeakRandom",
+      "dex": "classes.dex",
+      "method": "key()V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Ljava/util/Random;-><init>()V"
+     },
+     {
+      "class": "t.cry.WeakRandom",
+      "dex": "classes.dex",
+      "method": "key()V",
+      "offset": 7,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     }
+    ],
+    "shown": 20,
+    "total": 20,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=java.security.MessageDigest\", \"--method=getInstance\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "MD5"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Hashes",
+      "dex": "classes.dex",
+      "method": "both()V",
+      "offset": 2,
+      "op": "invoke-static",
+      "target": "Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "SHA-256"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Hashes",
+      "dex": "classes.dex",
+      "method": "both()V",
+      "offset": 7,
+      "op": "invoke-static",
+      "target": "Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=javax.crypto.Cipher\", \"--method=getInstance\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "AES/ECB/PKCS5Padding"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 2,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "AES"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 7,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "DES/CBC/PKCS5Padding"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 12,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "RC4"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 17,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "AES/GCM/NoPadding"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 22,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 27,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Modes",
+      "dex": "classes.dex",
+      "method": "all(Ljava/lang/String;)V",
+      "offset": 30,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "AES/GCM/NoPadding"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.WeakRandom",
+      "dex": "classes.dex",
+      "method": "key()V",
+      "offset": 7,
+      "op": "invoke-static",
+      "target": "Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 8,
+    "total": 8,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=javax.crypto.spec.IvParameterSpec\", \"--method=<init>\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Ljavax/crypto/spec/IvParameterSpec;",
+        "values": [
+         {
+          "detail": "javax.crypto.spec.IvParameterSpec",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "[B",
+        "values": [
+         {
+          "count": 16,
+          "element_width": 1,
+          "hex": "000102030405060708090a0b0c0d0e0f",
+          "kind": "array",
+          "type": "[B"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "fixed()V",
+      "offset": 9,
+      "op": "invoke-direct",
+      "target": "Ljavax/crypto/spec/IvParameterSpec;-><init>([B)V"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Ljavax/crypto/spec/IvParameterSpec;",
+        "values": [
+         {
+          "detail": "javax.crypto.spec.IvParameterSpec",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "[B",
+        "values": [
+         {
+          "detail": "new-array [B not filled by fill-array-data in this method",
+          "kind": "unresolved",
+          "reason": "array"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "random()V",
+      "offset": 14,
+      "op": "invoke-direct",
+      "target": "Ljavax/crypto/spec/IvParameterSpec;-><init>([B)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"crypto_misuse.apk\", \"--class=javax.crypto.spec.SecretKeySpec\", \"--method=<init>\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Ljavax/crypto/spec/SecretKeySpec;",
+        "values": [
+         {
+          "detail": "javax.crypto.spec.SecretKeySpec",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "[B",
+        "values": [
+         {
+          "count": 16,
+          "element_width": 1,
+          "hex": "7365637265746b657931323334353637",
+          "kind": "array",
+          "type": "[B"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "AES"
+         }
+        ]
+       }
+      ],
+      "class": "t.cry.Keys",
+      "dex": "classes.dex",
+      "method": "fixed()V",
+      "offset": 21,
+      "op": "invoke-direct",
+      "target": "Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "crypto_misuse.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "refs": [
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromExternalDir(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 0,
+      "op": "invoke-static",
+      "target": "Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromExternalDir(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 3,
+      "op": "new-instance",
+      "target": "Ldalvik/system/PathClassLoader;"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromExternalDir(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 5,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/PathClassLoader;-><init>(Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromParameter(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Ldalvik/system/PathClassLoader;"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromParameter(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/PathClassLoader;-><init>(Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromSdcard(Ljava/lang/ClassLoader;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Ldalvik/system/DexClassLoader;"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromSdcard(Ljava/lang/ClassLoader;)V",
+      "offset": 7,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "library()V",
+      "offset": 2,
+      "op": "invoke-static",
+      "target": "Ljava/lang/System;->load(Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "memory(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Ldalvik/system/InMemoryDexClassLoader;"
+     },
+     {
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "memory(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/InMemoryDexClassLoader;-><init>(Ljava/nio/ByteBuffer;Ljava/lang/ClassLoader;)V"
+     }
+    ],
+    "shown": 10,
+    "total": 10,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=dalvik.system.DexClassLoader\", \"--method=<init>\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Ldalvik/system/DexClassLoader;",
+        "values": [
+         {
+          "detail": "dalvik.system.DexClassLoader",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "/sdcard/plugin.dex"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "/data/data/t.dcl/cache"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "null"
+         }
+        ]
+       },
+       {
+        "index": 4,
+        "type": "Ljava/lang/ClassLoader;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromSdcard(Ljava/lang/ClassLoader;)V",
+      "offset": 7,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=dalvik.system.PathClassLoader\", \"--method=<init>\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Ldalvik/system/PathClassLoader;",
+        "values": [
+         {
+          "detail": "dalvik.system.PathClassLoader",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Ljava/lang/ClassLoader;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromExternalDir(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 5,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/PathClassLoader;-><init>(Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Ldalvik/system/PathClassLoader;",
+        "values": [
+         {
+          "detail": "dalvik.system.PathClassLoader",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Ljava/lang/ClassLoader;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "fromParameter(Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Ldalvik/system/PathClassLoader;-><init>(Ljava/lang/String;Ljava/lang/ClassLoader;)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 2
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"dynamic_code_loading.apk\", \"--class=java.lang.System\", \"--method=load\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "/data/data/t.dcl/files/libx.so"
+         }
+        ]
+       }
+      ],
+      "class": "t.dcl.Loader",
+      "dex": "classes.dex",
+      "method": "library()V",
+      "offset": 2,
+      "op": "invoke-static",
+      "target": "Ljava/lang/System;->load(Ljava/lang/String;)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "dynamic_code_loading.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"infra.apk\", \"--class=android.webkit.WebSettings\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "infra.apk",
+    "refs": [
+     {
+      "class": "t.infra.Other",
+      "dex": "classes.dex",
+      "method": "off(Landroid/webkit/WebSettings;Z)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     },
+     {
+      "class": "t.infra.Web",
+      "dex": "classes.dex",
+      "method": "setup(Landroid/webkit/WebView;)V",
+      "offset": 5,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     }
+    ],
+    "shown": 2,
+    "total": 2,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"infra.apk\", \"--class=android.webkit.WebSettings\", \"--method=setJavaScriptEnabled\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.infra.Other",
+      "dex": "classes.dex",
+      "method": "off(Landroid/webkit/WebSettings;Z)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "detail": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.infra.Web",
+      "dex": "classes.dex",
+      "method": "setup(Landroid/webkit/WebView;)V",
+      "offset": 5,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "infra.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"infra.apk\", \"--limit\", \"100\", \"--class=android.webkit.WebSettings\", \"--method=setJavaScriptEnabled\", \"--args\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.infra.Other",
+      "dex": "classes.dex",
+      "method": "off(Landroid/webkit/WebSettings;Z)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "detail": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.infra.Web",
+      "dex": "classes.dex",
+      "method": "setup(Landroid/webkit/WebView;)V",
+      "offset": 5,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "infra.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "dex_xrefs"
+  },
+  "[\"xrefs\", \"intent_redirection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.ir.Guarded,t.ir.Internal,t.ir.Redirect,t.ir.Safe\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "intent_redirection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"intent_redirection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.ir.Guarded,t.ir.Internal,t.ir.Redirect,t.ir.Safe\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "intent_redirection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"intent_redirection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.ir.Guarded,t.ir.Internal,t.ir.Redirect,t.ir.Safe\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "intent_redirection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"intent_redirection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.ir.Guarded,t.ir.Internal,t.ir.Redirect,t.ir.Safe\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "intent_redirection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"intent_redirection.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "intent_redirection.apk",
+    "refs": [
+     {
+      "class": "t.ir.Forward",
+      "dex": "classes.dex",
+      "method": "onReceive(Landroid/content/Context;Landroid/content/Intent;)V",
+      "offset": 2,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;"
+     },
+     {
+      "class": "t.ir.Forward",
+      "dex": "classes.dex",
+      "method": "onReceive(Landroid/content/Context;Landroid/content/Intent;)V",
+      "offset": 6,
+      "op": "check-cast",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.ir.Guarded",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;"
+     },
+     {
+      "class": "t.ir.Guarded",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 13,
+      "op": "check-cast",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.ir.Internal",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;"
+     },
+     {
+      "class": "t.ir.Internal",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 13,
+      "op": "check-cast",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.ir.Redirect",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;"
+     },
+     {
+      "class": "t.ir.Redirect",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 13,
+      "op": "check-cast",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.ir.Safe",
+      "dex": "classes.dex",
+      "method": "onCreate(Landroid/os/Bundle;)V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;"
+     }
+    ],
+    "shown": 9,
+    "total": 9,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.app.PendingIntent\", \"--method=getActivity\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Landroid/content/Intent;",
+        "values": [
+         {
+          "detail": "android.content.Intent",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       }
+      ],
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "defaultImplicit(Landroid/content/Context;)V",
+      "offset": 6,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Landroid/content/Intent;",
+        "values": [
+         {
+          "detail": "android.content.Intent",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x2000000",
+          "kind": "int",
+          "value": 33554432
+         }
+        ]
+       }
+      ],
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableExplicit(Landroid/content/Context;)V",
+      "offset": 10,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 2
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.app.PendingIntent\", \"--method=getBroadcast\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Landroid/content/Intent;",
+        "values": [
+         {
+          "detail": "android.content.Intent",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0xa000000",
+          "kind": "int",
+          "value": 167772160
+         }
+        ]
+       }
+      ],
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableImplicit(Landroid/content/Context;)V",
+      "offset": 10,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Landroid/content/Intent;",
+        "values": [
+         {
+          "detail": "android.content.Intent",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x2000000",
+          "kind": "int",
+          "value": 33554432
+         }
+        ]
+       }
+      ],
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutablePackage(Landroid/content/Context;)V",
+      "offset": 13,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Landroid/content/Intent;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "I",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "passedIn(Landroid/content/Context;Landroid/content/Intent;I)V",
+      "offset": 1,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 3,
+    "total": 3,
+    "truncated": false,
+    "unresolved_total": 3
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.app.PendingIntent\", \"--method=getService\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "Landroid/content/Intent;",
+        "values": [
+         {
+          "detail": "android.content.Intent",
+          "kind": "unresolved",
+          "reason": "new object"
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x4000000",
+          "kind": "int",
+          "value": 67108864
+         }
+        ]
+       }
+      ],
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "immutableImplicit(Landroid/content/Context;)V",
+      "offset": 8,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getService(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"pending_intent.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "pending_intent.apk",
+    "refs": [
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "defaultImplicit(Landroid/content/Context;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "defaultImplicit(Landroid/content/Context;)V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Landroid/content/Intent;-><init>()V"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "defaultImplicit(Landroid/content/Context;)V",
+      "offset": 6,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "immutableImplicit(Landroid/content/Context;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "immutableImplicit(Landroid/content/Context;)V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Landroid/content/Intent;-><init>()V"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "immutableImplicit(Landroid/content/Context;)V",
+      "offset": 8,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getService(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableExplicit(Landroid/content/Context;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableExplicit(Landroid/content/Context;)V",
+      "offset": 4,
+      "op": "invoke-direct",
+      "target": "Landroid/content/Intent;-><init>(Landroid/content/Context;Ljava/lang/Class;)V"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableExplicit(Landroid/content/Context;)V",
+      "offset": 10,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableImplicit(Landroid/content/Context;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableImplicit(Landroid/content/Context;)V",
+      "offset": 4,
+      "op": "invoke-direct",
+      "target": "Landroid/content/Intent;-><init>(Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutableImplicit(Landroid/content/Context;)V",
+      "offset": 10,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutablePackage(Landroid/content/Context;)V",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Landroid/content/Intent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutablePackage(Landroid/content/Context;)V",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Landroid/content/Intent;-><init>()V"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutablePackage(Landroid/content/Context;)V",
+      "offset": 7,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Intent;->setPackage(Ljava/lang/String;)Landroid/content/Intent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "mutablePackage(Landroid/content/Context;)V",
+      "offset": 13,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     },
+     {
+      "class": "t.pi.Pi",
+      "dex": "classes.dex",
+      "method": "passedIn(Landroid/content/Context;Landroid/content/Intent;I)V",
+      "offset": 1,
+      "op": "invoke-static",
+      "target": "Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;"
+     }
+    ],
+    "shown": 17,
+    "total": 17,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.database.sqlite.SQLiteDatabase\", \"--method=execSQL\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/database/sqlite/SQLiteDatabase;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "detail": "Ljava/lang/String;->format(Ljava/lang/String;[Ljava/lang/Object;)Ljava/lang/String;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       }
+      ],
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "format(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 12,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->execSQL(Ljava/lang/String;)V"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/database/sqlite/SQLiteDatabase;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "passed(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->execSQL(Ljava/lang/String;)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 2
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.database.sqlite.SQLiteDatabase\", \"--method=rawQuery\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/database/sqlite/SQLiteDatabase;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "SELECT * FROM users WHERE name = ?"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "[Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "bound(Landroid/database/sqlite/SQLiteDatabase;[Ljava/lang/String;)V",
+      "offset": 2,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->rawQuery(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/database/sqlite/SQLiteDatabase;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "detail": "Ljava/lang/StringBuilder;->toString()Ljava/lang/String;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "[Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "null"
+         }
+        ]
+       }
+      ],
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "concat(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 23,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->rawQuery(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 2
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "refs": [
+     {
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "bound(Landroid/database/sqlite/SQLiteDatabase;[Ljava/lang/String;)V",
+      "offset": 2,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->rawQuery(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;"
+     },
+     {
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "concat(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 23,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->rawQuery(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;"
+     },
+     {
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "format(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 12,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->execSQL(Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "passed(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/database/sqlite/SQLiteDatabase;->execSQL(Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "room(Landroidx/sqlite/db/SupportSQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 6,
+      "op": "invoke-interface",
+      "target": "Landroidx/sqlite/db/SupportSQLiteDatabase;->execSQL(Ljava/lang/String;)V"
+     }
+    ],
+    "shown": 5,
+    "total": 5,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"sql_injection.apk\", \"--class=androidx.sqlite.db.SupportSQLiteDatabase\", \"--method=execSQL\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroidx/sqlite/db/SupportSQLiteDatabase;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "detail": "Ljava/lang/String;->concat(Ljava/lang/String;)Ljava/lang/String;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       }
+      ],
+      "class": "t.sql.Repo",
+      "dex": "classes.dex",
+      "method": "room(Landroidx/sqlite/db/SupportSQLiteDatabase;Ljava/lang/String;)V",
+      "offset": 6,
+      "op": "invoke-interface",
+      "target": "Landroidx/sqlite/db/SupportSQLiteDatabase;->execSQL(Ljava/lang/String;)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "sql_injection.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=android.content.Context\", \"--method=openOrCreateDatabase\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/content/Context;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "notes.db"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       },
+       {
+        "index": 3,
+        "type": "Landroid/database/sqlite/SQLiteDatabase$CursorFactory;",
+        "values": [
+         {
+          "kind": "null"
+         }
+        ]
+       }
+      ],
+      "class": "t.sm.Db",
+      "dex": "classes.dex",
+      "method": "open(Landroid/content/Context;)V",
+      "offset": 4,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Context;->openOrCreateDatabase(Ljava/lang/String;ILandroid/database/sqlite/SQLiteDatabase$CursorFactory;)Landroid/database/sqlite/SQLiteDatabase;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.sm.Main,t.sm.Sub,t.sm.App\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "refs": [
+     {
+      "class": "t.sm.Sub",
+      "dex": "classes.dex",
+      "method": "more()V",
+      "offset": 3,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Sub;->getDir(Ljava/lang/String;I)Ljava/io/File;"
+     }
+    ],
+    "shown": 1,
+    "total": 1,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.sm.Main,t.sm.Sub,t.sm.App\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "refs": [
+     {
+      "class": "t.sm.App",
+      "dex": "classes.dex",
+      "method": "onCreate()V",
+      "offset": 3,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/App;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;"
+     },
+     {
+      "class": "t.sm.Main",
+      "dex": "classes.dex",
+      "method": "save()V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Main;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;"
+     }
+    ],
+    "shown": 2,
+    "total": 2,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.sm.Main,t.sm.Sub,t.sm.App\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "refs": [
+     {
+      "class": "t.sm.Main",
+      "dex": "classes.dex",
+      "method": "save()V",
+      "offset": 3,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Main;->openFileOutput(Ljava/lang/String;I)Ljava/io/FileOutputStream;"
+     },
+     {
+      "class": "t.sm.Sub",
+      "dex": "classes.dex",
+      "method": "more()V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Sub;->openFileOutput(Ljava/lang/String;I)Ljava/io/FileOutputStream;"
+     }
+    ],
+    "shown": 2,
+    "total": 2,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent,t.sm.Main,t.sm.Sub,t.sm.App\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "refs": [
+     {
+      "class": "t.sm.Db",
+      "dex": "classes.dex",
+      "method": "open(Landroid/content/Context;)V",
+      "offset": 4,
+      "op": "invoke-virtual",
+      "target": "Landroid/content/Context;->openOrCreateDatabase(Ljava/lang/String;ILandroid/database/sqlite/SQLiteDatabase$CursorFactory;)Landroid/database/sqlite/SQLiteDatabase;"
+     }
+    ],
+    "shown": 1,
+    "total": 1,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=t.sm.App\", \"--method=getSharedPreferences\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Lt/sm/App;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "shared"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x2",
+          "kind": "int",
+          "value": 2
+         }
+        ]
+       }
+      ],
+      "class": "t.sm.App",
+      "dex": "classes.dex",
+      "method": "onCreate()V",
+      "offset": 3,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/App;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=t.sm.Main\", \"--method=getSharedPreferences\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Lt/sm/Main;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "prefs"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       }
+      ],
+      "class": "t.sm.Main",
+      "dex": "classes.dex",
+      "method": "save()V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Main;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=t.sm.Main\", \"--method=openFileOutput\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Lt/sm/Main;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "a.txt"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.sm.Main",
+      "dex": "classes.dex",
+      "method": "save()V",
+      "offset": 3,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Main;->openFileOutput(Ljava/lang/String;I)Ljava/io/FileOutputStream;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=t.sm.Sub\", \"--method=getDir\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Lt/sm/Sub;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "d"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       }
+      ],
+      "class": "t.sm.Sub",
+      "dex": "classes.dex",
+      "method": "more()V",
+      "offset": 3,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Sub;->getDir(Ljava/lang/String;I)Ljava/io/File;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"storage_modes.apk\", \"--class=t.sm.Sub\", \"--method=openFileOutput\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Lt/sm/Sub;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Ljava/lang/String;",
+        "values": [
+         {
+          "kind": "string",
+          "value": "b.txt"
+         }
+        ]
+       },
+       {
+        "index": 2,
+        "type": "I",
+        "values": [
+         {
+          "hex": "0x3",
+          "kind": "int",
+          "value": 3
+         }
+        ]
+       }
+      ],
+      "class": "t.sm.Sub",
+      "dex": "classes.dex",
+      "method": "more()V",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Lt/sm/Sub;->openFileOutput(Ljava/lang/String;I)Ljava/io/FileOutputStream;"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "storage_modes.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"trust_all_tls.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "trust_all_tls.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"trust_all_tls.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "trust_all_tls.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"trust_all_tls.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "trust_all_tls.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"trust_all_tls.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "trust_all_tls.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"trust_all_tls.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "trust_all_tls.apk",
+    "refs": [
+     {
+      "class": "t.tls.Legacy",
+      "dex": "classes.dex",
+      "method": "allowAll()Ljava/lang/Object;",
+      "offset": 0,
+      "op": "sget-object",
+      "target": "Lorg/apache/http/conn/ssl/SSLSocketFactory;->ALLOW_ALL_HOSTNAME_VERIFIER:Lorg/apache/http/conn/ssl/X509HostnameVerifier;"
+     },
+     {
+      "class": "t.tls.Legacy",
+      "dex": "classes.dex",
+      "method": "noop()Ljava/lang/Object;",
+      "offset": 0,
+      "op": "new-instance",
+      "target": "Lorg/apache/http/conn/ssl/NoopHostnameVerifier;"
+     },
+     {
+      "class": "t.tls.Legacy",
+      "dex": "classes.dex",
+      "method": "noop()Ljava/lang/Object;",
+      "offset": 2,
+      "op": "invoke-direct",
+      "target": "Lorg/apache/http/conn/ssl/NoopHostnameVerifier;-><init>()V"
+     }
+    ],
+    "shown": 3,
+    "total": 3,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.webkit.WebSettings\", \"--method=setAllowFileAccess\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "detail": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 8,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.webkit.WebSettings\", \"--method=setAllowFileAccessFromFileURLs\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "detail": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x0",
+          "kind": "int",
+          "value": 0
+         }
+        ]
+       }
+      ],
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 15,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.webkit.WebSettings\", \"--method=setAllowUniversalAccessFromFileURLs\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "detail": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 11,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.webkit.WebSettings\", \"--method=setJavaScriptEnabled\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "kind": "unresolved",
+          "reason": "parameter"
+         }
+        ]
+       }
+      ],
+      "class": "t.web.Passed",
+      "dex": "classes.dex",
+      "method": "apply(Landroid/webkit/WebSettings;Z)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     },
+     {
+      "args": [
+       {
+        "index": 0,
+        "receiver": true,
+        "type": "Landroid/webkit/WebSettings;",
+        "values": [
+         {
+          "detail": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;",
+          "kind": "unresolved",
+          "reason": "return value"
+         }
+        ]
+       },
+       {
+        "index": 1,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 5,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 2,
+    "total": 2,
+    "truncated": false,
+    "unresolved_total": 1
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "refs": [
+     {
+      "class": "t.web.CarefulClient",
+      "dex": "classes.dex",
+      "method": "onReceivedSslError(Landroid/webkit/WebView;Landroid/webkit/SslErrorHandler;Landroid/net/http/SslError;)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/SslErrorHandler;->cancel()V"
+     },
+     {
+      "class": "t.web.Passed",
+      "dex": "classes.dex",
+      "method": "apply(Landroid/webkit/WebSettings;Z)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebView;->getSettings()Landroid/webkit/WebSettings;"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 5,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 8,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setAllowFileAccess(Z)V"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 11,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 15,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 18,
+      "op": "invoke-static",
+      "target": "Landroid/webkit/WebView;->setWebContentsDebuggingEnabled(Z)V"
+     },
+     {
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 23,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.web.TrustingClient",
+      "dex": "classes.dex",
+      "method": "onReceivedSslError(Landroid/webkit/WebView;Landroid/webkit/SslErrorHandler;Landroid/net/http/SslError;)V",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Landroid/webkit/SslErrorHandler;->proceed()V"
+     }
+    ],
+    "shown": 10,
+    "total": 10,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"webview_config.apk\", \"--class=android.webkit.WebView\", \"--method=setWebContentsDebuggingEnabled\", \"--args\", \"--limit\", \"5000\"]": {
+   "result": {
+    "calls": [
+     {
+      "args": [
+       {
+        "index": 0,
+        "type": "Z",
+        "values": [
+         {
+          "hex": "0x1",
+          "kind": "int",
+          "value": 1
+         }
+        ]
+       }
+      ],
+      "class": "t.web.Setup",
+      "dex": "classes.dex",
+      "method": "open(Landroid/webkit/WebView;Ljava/lang/Object;)V",
+      "offset": 18,
+      "op": "invoke-static",
+      "target": "Landroid/webkit/WebView;->setWebContentsDebuggingEnabled(Z)V"
+     }
+    ],
+    "dexes_scanned": 1,
+    "input": "webview_config.apk",
+    "scope": "constants that reach an argument inside the calling method: no other method, no field written at run time, no string building",
+    "shown": 1,
+    "total": 1,
+    "truncated": false,
+    "unresolved_total": 0
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"zip_traversal.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getDir\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "zip_traversal.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"zip_traversal.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=getSharedPreferences\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "zip_traversal.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"zip_traversal.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openFileOutput\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "zip_traversal.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"zip_traversal.apk\", \"--class=android.content.Context,android.content.ContextWrapper,android.app.Activity,android.app.Service,android.app.Application,android.app.IntentService,android.app.job.JobService,android.app.backup.BackupAgent\", \"--method=openOrCreateDatabase\", \"--limit\", \"5000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "zip_traversal.apk",
+    "note": "matched by the class the instruction names: a call through a subclass names the subclass, and reflection is not seen (--reflections lists classes loaded by name)",
+    "refs": [],
+    "shown": 0,
+    "total": 0,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  },
+  "[\"xrefs\", \"zip_traversal.apk\", \"--class=android.webkit.WebSettings,android.webkit.WebView,android.webkit.SslErrorHandler,org.apache.http.conn.ssl.SSLSocketFactory,org.apache.http.conn.ssl.NoopHostnameVerifier,org.apache.http.conn.ssl.AllowAllHostnameVerifier,javax.crypto.Cipher,javax.crypto.spec.IvParameterSpec,javax.crypto.spec.SecretKeySpec,java.security.MessageDigest,java.util.Random,javax.crypto.KeyGenerator,javax.crypto.Mac,android.app.PendingIntent,android.content.Intent,android.os.Bundle,dalvik.system.DexClassLoader,dalvik.system.PathClassLoader,dalvik.system.DelegateLastClassLoader,dalvik.system.InMemoryDexClassLoader,dalvik.system.BaseDexClassLoader,java.lang.System,java.lang.Runtime,android.os.Environment,android.database.sqlite.SQLiteDatabase,androidx.sqlite.db.SupportSQLiteDatabase,java.util.zip.ZipEntry,org.apache.commons.compress.archivers.zip.ZipArchiveEntry,org.apache.commons.compress.archivers.ArchiveEntry,java.io.File,java.io.FileOutputStream,java.nio.file.Path,java.nio.file.Paths,java.nio.file.Files\", \"--limit\", \"200000\"]": {
+   "result": {
+    "dexes_scanned": 1,
+    "input": "zip_traversal.apk",
+    "refs": [
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "guarded(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/File;",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "guarded(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/File;",
+      "offset": 4,
+      "op": "new-instance",
+      "target": "Ljava/io/File;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "guarded(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/File;",
+      "offset": 6,
+      "op": "invoke-direct",
+      "target": "Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "guarded(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/File;",
+      "offset": 9,
+      "op": "invoke-virtual",
+      "target": "Ljava/io/File;->getCanonicalPath()Ljava/lang/String;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "listOnly(Ljava/util/zip/ZipEntry;)Ljava/lang/String;",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;",
+      "offset": 0,
+      "op": "invoke-virtual",
+      "target": "Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;",
+      "offset": 4,
+      "op": "new-instance",
+      "target": "Ljava/io/File;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;",
+      "offset": 6,
+      "op": "invoke-direct",
+      "target": "Ljava/io/File;-><init>(Ljava/io/File;Ljava/lang/String;)V"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;",
+      "offset": 9,
+      "op": "new-instance",
+      "target": "Ljava/io/FileOutputStream;"
+     },
+     {
+      "class": "t.zip.Unzip",
+      "dex": "classes.dex",
+      "method": "unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;",
+      "offset": 11,
+      "op": "invoke-direct",
+      "target": "Ljava/io/FileOutputStream;-><init>(Ljava/io/File;)V"
+     }
+    ],
+    "shown": 10,
+    "total": 10,
+    "truncated": false
+   },
+   "status": "ok",
+   "tool": "code_checks"
+  }
+ }
+}
