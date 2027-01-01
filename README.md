@@ -82,7 +82,7 @@ Ask in plain language, and the assistant picks the tools:
 - "Decode this React Native app's Hermes bundle and find the login request." (`apk_identify`, `hermes_decode`, `search_strings`)
 - "Open the app, sign in with the test account and wait for the home screen." (`adb_ui_dump`, `ui_tap`, `ui_text`)
 
-Eight guided prompts (`master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`) cover the common workflows, and per-app notes let a later session pick up where the last one stopped. An [agent skill](.agents/skills/android-re-mcp/SKILL.md) for routing work to the right tools ships in the repo.
+Eleven guided prompts (`master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`, `unpacking`, `native-re`, `repackaging`, each taking an optional `apk_path` and `package`) cover the common workflows, and per-app notes let a later session pick up where the last one stopped. An [agent skill](.agents/skills/android-re-mcp/SKILL.md) for routing work to the right tools ships in the repo.
 
 ## The tool set
 

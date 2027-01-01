@@ -28,6 +28,9 @@ After the sweep, classify:
 Based on protection tier:
 - none/standard: proceed with `frida_spawn` or `frida_attach` and `ssl_kill_switch`
 - enterprise: read `knowledge://bypass-playbooks`, use `rasp_bypass` before attempting hooks
+- packed (a shell `classes.dex`, a packer in `rasp_identify`, zeroed methods in `dex_coverage`): follow `knowledge://unpacking` before reading code
+- logic in native libraries (JNI, detection, crypto): follow `knowledge://native-re`
+- a modified build needed (gadget, patched check, changed config): follow `knowledge://repackaging`
 
 ## Phase 5 — Write initial memory
 

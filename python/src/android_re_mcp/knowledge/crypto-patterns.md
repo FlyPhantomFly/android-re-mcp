@@ -89,3 +89,8 @@ rg "ALLOW_ALL_HOSTNAME_VERIFIER|HostnameVerifier.*true" .
 # Shared preferences storing sensitive data
 rg "getSharedPreferences|putString|putInt" . -A 3
 ```
+
+## Confirming at runtime
+
+- Capture inputs, keys and outputs with the `crypto_monitor` script (`frida_run_script`), then check a claimed algorithm with `crypto_evidence`: it recomputes digests, HMACs and byte transforms over the paired bytes and reports `matched`, `mismatched` or `unavailable`. A matching primitive never proves the final signature.
+- For a signing or token routine, `oracle` (`runtime-extra` group) calls the app's own method with your arguments: `diff` names the inputs that change the output.
