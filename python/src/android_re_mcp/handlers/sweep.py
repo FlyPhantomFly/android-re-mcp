@@ -303,6 +303,14 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "webview_config",
+        "title": "WebView settings, JavaScript bridges and TLS error handling (deep tier)",
+        "masvs": ["MASVS-PLATFORM-2"],
+        "maswe": ["MASWE-0033", "MASWE-0034", "MASWE-0027"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1745,6 +1753,18 @@ class SweepHandler:
             "note": "quark rule matches are behaviour leads; keyword/rule coverage depends on the installed rule set",
         }
         return {"state": "checked", "findings": [], "details": details}
+
+    # ── code-level checks (GAP-1; the logic is in codechecks.py) ─────────────
+
+    def _code_check(self, ctx: dict, check: str, needs: tuple[str, ...]) -> dict:
+        from android_re_mcp.handlers import codechecks
+        output, skipped = self._code_output(ctx, needs)
+        if skipped:
+            return skipped
+        return getattr(codechecks, "eval_" + check)(self, ctx, output)
+
+    def _eval_webview_config(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "webview_config", ("args", "hierarchy"))
 
     # ── public tool --------------------------------------------------------
 

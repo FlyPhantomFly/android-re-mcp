@@ -118,3 +118,65 @@ def test_a_deep_check_without_the_stage_or_the_capability_is_not_assessed():
     new = {"capabilities": {"hierarchy": True, "args": True}}
     output, none = sweep._code_output(_ctx("deep", {"status": "ok"}, new), needs=("args", "hierarchy"))
     assert output is new and none is None
+
+
+# ── the checks, each on its own fixture ───────────────────────────────────
+
+def _sweep() -> SweepHandler:
+    return SweepHandler(static=object(), apkops=object(), rasp=object(), googleservices=object())
+
+
+def _check(check: str, apk: str, **ctx_extra) -> dict:
+    """One check on one fixture, through the real stage and the sweep's evaluator."""
+    path = str(FIXTURES / apk)
+    stage = codechecks.collect(path)
+    assert stage["status"] == "ok", stage
+    ctx = {"tier": "deep", "stages": {"code_checks": {"status": "ok"}}, "outputs": {"code_checks": stage["output"]},
+           "package": "t.fixture", "apk_path": path, "sha256": "0" * 64, **ctx_extra}
+    result = getattr(_sweep(), "_eval_" + check)(ctx)
+    assert result["state"] == "checked", result
+    return result
+
+
+def _titles(result: dict) -> list[str]:
+    return sorted(f["title"] for f in result["findings"])
+
+
+def _locations(result: dict, fragment: str) -> list[str]:
+    finding = next(f for f in result["findings"] if fragment in f["title"])
+    return sorted(e["location"] for e in finding["evidence"])
+
+
+@needs_capable_jar
+def test_webview_config_flags_constant_true_settings_only(capable_jar):
+    result = _check("webview_config", "webview_config.apk")
+    titles = _titles(result)
+    for method in ("setJavaScriptEnabled", "setAllowFileAccess", "setAllowUniversalAccessFromFileURLs",
+                   "setWebContentsDebuggingEnabled"):
+        assert any(f"({method}(true))" in t for t in titles), (method, titles)
+    assert not any("setAllowFileAccessFromFileURLs" in t for t in titles), "false is not a finding"
+    assert _locations(result, "setJavaScriptEnabled") == ["t.web.Setup->open(Landroid/webkit/WebView;Ljava/lang/Object;)V (classes.dex)"]
+
+
+@needs_capable_jar
+def test_webview_config_reports_a_non_constant_value_as_not_constant(capable_jar):
+    result = _check("webview_config", "webview_config.apk")
+    assert {"api": "android.webkit.WebSettings.setJavaScriptEnabled",
+            "at": "t.web.Passed->apply(Landroid/webkit/WebSettings;Z)V (classes.dex)",
+            "note": "value not constant"} in result["details"]["not_constant"]
+
+
+@needs_capable_jar
+def test_webview_config_flags_the_javascript_bridge(capable_jar):
+    result = _check("webview_config", "webview_config.apk")
+    assert _locations(result, "addJavascriptInterface") == [
+        "t.web.Setup->open(Landroid/webkit/WebView;Ljava/lang/Object;)V (classes.dex)"]
+
+
+@needs_capable_jar
+def test_webview_config_flags_only_the_ssl_override_that_proceeds(capable_jar):
+    result = _check("webview_config", "webview_config.apk")
+    assert _locations(result, "onReceivedSslError calls proceed") == [
+        "t.web.TrustingClient->onReceivedSslError(Landroid/webkit/WebView;Landroid/webkit/SslErrorHandler;"
+        "Landroid/net/http/SslError;)V"]
+    assert result["details"]["ssl_error_overrides"] == 2

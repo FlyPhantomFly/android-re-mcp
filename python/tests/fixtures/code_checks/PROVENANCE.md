@@ -7,3 +7,4 @@ The expected values in `test_gap1_code_checks.py` are what the dexfile-cli maste
 | APK | sha256 | what it holds |
 | --- | --- | --- |
 | `infra.apk` | `84c6163e3f43cf8ec4c32dca8fea8a63052dab8be30578e96980238cb880c654` | `setJavaScriptEnabled` with a constant `true` and with a parameter |
+| `webview_config.apk` | `7a2c4344f41f306b3af9029e0fb29f2cbe17cd8b1b8e00422d267238a7a30b28` | `setJavaScriptEnabled`, `setAllowFileAccess`, `setAllowUniversalAccessFromFileURLs` and `setWebContentsDebuggingEnabled` with constant true, `setAllowFileAccessFromFileURLs(false)`, a non-constant `setJavaScriptEnabled`, `addJavascriptInterface`, and two `WebViewClient`s whose `onReceivedSslError` calls `proceed()` and `cancel()` |

@@ -151,3 +151,82 @@ def not_assessed_reason(output: dict | None, needs: tuple[str, ...]) -> str | No
         return (f"the installed dexfile-cli jar has no {what} (dexfile-cli master after 0.10.1); "
                 "the check did not run")
     return None
+
+
+def constant_truth(values: list[dict]) -> str:
+    """'true' when some reaching value is a non-zero int, 'false' when every one is zero, else 'not_constant'."""
+    if any(v.get("kind") == "int" and v.get("value") for v in values):
+        return "true"
+    if values and all(v.get("kind") == "int" and v.get("value") == 0 for v in values):
+        return "false"
+    return "not_constant"
+
+
+def evidence_for(sweep, ctx: dict, calls: list[dict], snippet) -> list[dict]:
+    return [sweep._evidence(ctx, "dexfile-cli", location(c), snippet(c)) for c in calls[:25]]
+
+
+# ── webview_config ─────────────────────────────────────────────────────────
+
+_WEBSETTINGS = "android.webkit.WebSettings"
+_WEBVIEW = "android.webkit.WebView"
+# (class, method, argument index, what true means, severity, MASWE)
+_WEB_FLAGS = [
+    (_WEBSETTINGS, "setJavaScriptEnabled", 1, "JavaScript enabled in a WebView", "low", "MASWE-0033"),
+    (_WEBSETTINGS, "setAllowFileAccess", 1, "WebView allows file:// access", "medium", "MASWE-0034"),
+    (_WEBSETTINGS, "setAllowFileAccessFromFileURLs", 1,
+     "WebView lets file:// pages read other files", "high", "MASWE-0034"),
+    (_WEBSETTINGS, "setAllowUniversalAccessFromFileURLs", 1,
+     "WebView lets file:// pages reach any origin", "high", "MASWE-0034"),
+    (_WEBVIEW, "setWebContentsDebuggingEnabled", 0, "WebView remote debugging enabled", "medium", None),
+]
+_SSL_PROCEED = "Landroid/webkit/SslErrorHandler;->proceed()V"
+need("webview_config", classes=(_WEBSETTINGS, _WEBVIEW, "android.webkit.SslErrorHandler"),
+     args=tuple((c, m) for c, m, *_ in _WEB_FLAGS),
+     hierarchy=(("android.webkit.WebViewClient", "onReceivedSslError", False),))
+
+
+def eval_webview_config(sweep, ctx: dict, output: dict) -> dict:
+    findings: list[dict] = []
+    not_constant: list[dict] = []
+    for cls, method, index, what, severity, maswe in _WEB_FLAGS:
+        on = []
+        for call in output["args"].get(f"{cls}.{method}", []):
+            state = constant_truth(arg_values(call, index))
+            if state == "true":
+                on.append(call)
+            elif state == "not_constant":
+                not_constant.append({"api": f"{cls}.{method}", "at": location(call), "note": "value not constant"})
+        if on:
+            findings.append(sweep._finding(
+                ctx, title=f"{what} ({method}(true))", severity=severity, confidence="high",
+                description=f"{cls}.{method} is called with the constant true at {len(on)} call site(s).",
+                recommendation="Leave it off unless the WebView loads only trusted, local content.",
+                masvs=["MASVS-PLATFORM-2"], maswe=[maswe] if maswe else [],
+                evidence=evidence_for(sweep, ctx, on, lambda c, m=method: f"{m}(true)")))
+    bridges = sites(output, _WEBVIEW, "addJavascriptInterface")
+    if bridges:
+        findings.append(sweep._finding(
+            ctx, title="JavaScript bridge exposed to WebView content (addJavascriptInterface)",
+            severity="medium", confidence="medium",
+            description=f"addJavascriptInterface is called at {len(bridges)} site(s); any page the WebView loads "
+                        "can call the bridged object's @JavascriptInterface methods.",
+            recommendation="Expose the bridge only to trusted origins and keep its methods narrow.",
+            masvs=["MASVS-PLATFORM-2"], maswe=["MASWE-0033"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(s), s["target"]) for s in bridges[:25]]))
+    clients = output["hierarchy"].get("android.webkit.WebViewClient.onReceivedSslError", {})
+    proceeding = [o for o in clients.get("overrides", [])
+                  if _SSL_PROCEED in method_targets(output, o["class"], o["method"] + o["descriptor"])]
+    if proceeding:
+        findings.append(sweep._finding(
+            ctx, title="WebView ignores TLS errors (onReceivedSslError calls proceed)",
+            severity="high", confidence="high",
+            description="These WebViewClient overrides call SslErrorHandler.proceed(), which loads the page "
+                        "despite the certificate error.",
+            recommendation="Call handler.cancel() (the default) and fix the server certificate instead.",
+            masvs=["MASVS-PLATFORM-2", "MASVS-NETWORK-1"], maswe=["MASWE-0027"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", f"{o['class']}->{o['method']}{o['descriptor']}",
+                                      "SslErrorHandler.proceed()") for o in proceeding[:25]]))
+    details = {"not_constant": not_constant[:50], "ssl_error_overrides": len(clients.get("overrides", [])),
+               "scope": output["scope"]}
+    return {"state": "checked", "findings": findings, "details": details}
