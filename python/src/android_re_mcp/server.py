@@ -1575,8 +1575,10 @@ TOOL_SCHEMAS: list[dict] = [
             "names, so a call through a subclass needs the subclass. "
             "reflections=true instead lists the classes loaded by name "
             "(Class.forName, loadClass) from a constant string in the same "
-            "method; computed names count as unresolved. Needs dexfile-cli 0.8.0 "
-            "or newer (reflections 0.9.0)."
+            "method; computed names count as unresolved. args=true with "
+            "class_name and method lists the constants reaching each call's "
+            "arguments. Needs dexfile-cli 0.8.0 or newer (reflections 0.9.0, "
+            "args a build with xrefs --args)."
         ),
         "inputSchema": {
             "type": "object",
@@ -1590,6 +1592,10 @@ TOOL_SCHEMAS: list[dict] = [
                 "descriptor": {"type": "string", "description": "One overload, e.g. (I)V, or the field's type"},
                 "string": {"type": "string", "description": "Instead of class_name: the exact string"},
                 "reflections": {"type": "boolean", "description": "Instead: classes loaded by name"},
+                "args": {"type": "boolean",
+                         "description": ("With class_name and method: the constants that reach each argument of "
+                                         "each call, from the calling method alone (needs a dexfile-cli jar with "
+                                         "xrefs --args)")},
                 "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 5000},
                 "api": {"type": "integer", "minimum": 1, "description": "Pin the target-API interpretation for the read"},
                 "era": {"type": "string", "enum": ["dalvik", "art"], "description": "Pin the runtime era on read"},

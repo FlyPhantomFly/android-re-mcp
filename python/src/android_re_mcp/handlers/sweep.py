@@ -820,6 +820,23 @@ class SweepHandler:
             "provenance": provenance,
         }
 
+    def _code_output(self, ctx: dict, needs: tuple[str, ...] = ()) -> tuple[dict | None, dict | None]:
+        """The code_checks stage output, or the not_assessed result a deep check returns without it.
+
+        A missing jar, a jar without the subcommands a check needs, or a failed run never counts as
+        coverage: the check says why it did not run.
+        """
+        from android_re_mcp.handlers import codechecks
+        if ctx.get("tier") != "deep":
+            return None, {"state": "not_assessed", "reason": "tier=fast (deep check not run)", "findings": []}
+        if not self._stage_ok(ctx, "code_checks"):
+            return None, {"state": "not_assessed", "reason": self._stage_reason(ctx, "code_checks"), "findings": []}
+        output = ctx["outputs"].get("code_checks", {}) or {}
+        reason = codechecks.not_assessed_reason(output, needs)
+        if reason:
+            return None, {"state": "not_assessed", "reason": reason, "findings": []}
+        return output, None
+
     # ── check evaluators ───────────────────────────────────────────────────
 
     def _eval_manifest_debuggable(self, ctx: dict) -> dict:
@@ -1780,6 +1797,8 @@ class SweepHandler:
         if tier == "deep":
             run("quark_scan", self.static.quark_scan, {"apk_path": apk_path})
             run("find_crypto_usage", self.static.find_crypto_usage, {"apk_path": apk_path})
+            from android_re_mcp.handlers import codechecks
+            run("code_checks", lambda params: codechecks.collect(params["apk_path"]), {"apk_path": apk_path})
 
         manifest_out = outputs.get("manifest", {}) if stages.get("manifest", {}).get("status") == "ok" else {}
         package = manifest_out.get("package_name") or "unknown"

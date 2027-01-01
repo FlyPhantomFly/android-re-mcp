@@ -29,6 +29,8 @@ node_modules/
 !python/tests/fixtures/protection_levels.apk
 # ...and the GAP-21 manifest-surface fixture (tests/fixtures/build_manifest_surface.sh)
 !python/tests/fixtures/manifest_surface.apk
+# ...and the GAP-1 code-check fixtures (tests/fixtures/code_checks/build_code_check_fixtures.sh)
+!python/tests/fixtures/code_checks/*.apk
 
 # apktool / decompiled output folders
 *_decompiled/

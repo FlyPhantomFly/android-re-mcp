@@ -1,0 +1,153 @@
+"""GAP-1: the code-level evidence vuln_sweep's deep checks read, gathered with few dexfile-cli runs.
+
+One ``xrefs`` run over every framework class the checks name gives each call site, grouped by the
+calling method. ``hierarchy`` runs answer who implements an interface (trust managers, hostname
+verifiers, WebView clients) and whether the override is trivial. ``xrefs --args`` runs give the
+constants reaching a call's arguments; they run only for methods the first run found. Everything is
+intra-method: no flow across methods, fields written at run time or string building is followed.
+
+A check registers what it needs in ``NEEDS``; ``collect`` runs the union once per APK.
+"""
+from __future__ import annotations
+
+import time
+
+from android_re_mcp.handlers.dex import DexHandler, jar_capabilities
+from android_re_mcp.paths import tools_dir
+
+TOOL = "code_checks"
+_REF_LIMIT = 200000
+_ARG_LIMIT = 5000
+_HIERARCHY_LIMIT = 2000
+SCOPE = ("intra-method: constants and calls are read inside one method; flows across methods, fields "
+         "written at run time and string building are not followed, and a call named through an app "
+         "subclass of a framework class is not matched unless the check says so")
+
+# check id -> {"classes": [...], "args": [(class, method)], "hierarchy": [(class, method, trivial_throw)]}
+NEEDS: dict[str, dict] = {}
+
+
+def need(check: str, classes: tuple[str, ...] = (), args: tuple[tuple[str, str], ...] = (),
+         hierarchy: tuple[tuple[str, str, bool], ...] = ()) -> None:
+    NEEDS[check] = {"classes": list(classes), "args": list(args), "hierarchy": list(hierarchy)}
+
+
+def descriptor_of(dotted: str) -> str:
+    return "L" + dotted.replace(".", "/") + ";"
+
+
+def _union(key: str) -> list:
+    out: list = []
+    for spec in NEEDS.values():
+        for item in spec[key]:
+            if item not in out:
+                out.append(item)
+    return out
+
+
+def collect(apk_path: str, dex: DexHandler | None = None) -> dict:
+    """The stage: {status, tool, output} with refs, hierarchy and args results."""
+    dex = dex or DexHandler()
+    required = dex._require(TOOL)
+    if isinstance(required, dict):
+        return required
+    caps = jar_capabilities(required[0])
+    runs: list[dict] = []
+
+    def jar(what: str, cli: list[str]) -> dict | None:
+        started = time.monotonic()
+        result = dex._run(TOOL, cli)
+        runs.append({"run": what, "status": result.get("status"),
+                     "ms": int((time.monotonic() - started) * 1000),
+                     **({"error": str(result.get("error"))[:300]} if result.get("status") != "ok" else {})})
+        return result.get("result") if result.get("status") == "ok" else None
+
+    classes = _union("classes")
+    refs = jar("xrefs classes", ["xrefs", apk_path, "--class=" + ",".join(classes), "--limit", str(_REF_LIMIT)]) \
+        if classes else {"refs": [], "truncated": False}
+    if refs is None:
+        return {"status": "error", "tool": TOOL, "error": runs[-1].get("error", "xrefs failed"),
+                "output": {"runs": runs}}
+    by_target: dict[str, list[dict]] = {}
+    by_method: dict[tuple[str, str], set[str]] = {}
+    for row in refs.get("refs", []):
+        target = row.get("target")
+        if not isinstance(target, str) or "method" not in row:
+            continue
+        site = {"class": row["class"], "method": row["method"], **({"dex": row["dex"]} if row.get("dex") else {})}
+        by_target.setdefault(target, []).append(site)
+        by_method.setdefault((row["class"], row["method"]), set()).add(target)
+
+    hierarchy: dict[str, dict] = {}
+    if "hierarchy" in caps:
+        for cls, method, trivial_throw in _union("hierarchy"):
+            cli = ["hierarchy", apk_path, "--class=" + cls, "--method=" + method, "--limit", str(_HIERARCHY_LIMIT)]
+            if trivial_throw:
+                cli.append("--trivial-throw")
+            result = jar(f"hierarchy {cls}", cli)
+            if result is not None:
+                hierarchy[f"{cls}.{method}"] = result
+
+    args: dict[str, list[dict]] = {}
+    if "args" in caps:
+        for cls, method in _union("args"):
+            prefix = f"{descriptor_of(cls)}->{method}("
+            if not any(t.startswith(prefix) for t in by_target):
+                continue
+            result = jar(f"args {cls}.{method}", ["xrefs", apk_path, "--class=" + cls, "--method=" + method,
+                                                   "--args", "--limit", str(_ARG_LIMIT)])
+            if result is not None:
+                args[f"{cls}.{method}"] = result.get("calls", [])
+
+    output = {
+        "capabilities": {"hierarchy": "hierarchy" in caps, "args": "args" in caps},
+        "jar": str(tools_dir() / "dexfile-cli.jar"),
+        "refs_total": refs.get("total", 0),
+        "refs_truncated": bool(refs.get("truncated")),
+        "by_target": by_target,
+        "by_method": {f"{c}->{m}": sorted(t) for (c, m), t in by_method.items()},
+        "hierarchy": hierarchy,
+        "args": args,
+        "runs": runs,
+        "scope": SCOPE,
+    }
+    return {"status": "ok", "tool": TOOL, "output": output}
+
+
+# ── helpers the evaluators share ──────────────────────────────────────────
+
+def sites(output: dict, cls: str, method: str) -> list[dict]:
+    """Call sites of cls.method (any overload) from the xrefs run."""
+    prefix = f"{descriptor_of(cls)}->{method}("
+    out: list[dict] = []
+    for target, rows in output.get("by_target", {}).items():
+        if target.startswith(prefix):
+            out += [{**row, "target": target} for row in rows]
+    return out
+
+
+def method_targets(output: dict, cls: str, method: str) -> list[str]:
+    """Every framework target the calling method cls->method refers to."""
+    return output.get("by_method", {}).get(f"{cls}->{method}", [])
+
+
+def arg_values(call: dict, index: int) -> list[dict]:
+    args = call.get("args") or []
+    return args[index].get("values", []) if index < len(args) else []
+
+
+def location(call: dict) -> str:
+    return f"{call['class']}->{call['method']}" + (f" ({call['dex']})" if call.get("dex") else "")
+
+
+def not_assessed_reason(output: dict | None, needs: tuple[str, ...]) -> str | None:
+    """Why a check cannot run on this jar, or None."""
+    if output is None:
+        return None
+    caps = output.get("capabilities", {})
+    missing = [n for n in needs if not caps.get(n)]
+    if missing:
+        what = " and ".join("hierarchy" if n == "hierarchy" else "xrefs --args" for n in missing)
+        return (f"the installed dexfile-cli jar has no {what} (dexfile-cli master after 0.10.1); "
+                "the check did not run")
+    return None
