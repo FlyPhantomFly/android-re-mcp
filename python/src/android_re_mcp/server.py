@@ -1088,6 +1088,32 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "native_initializers",
+        "description": (
+            "What a native library runs when it is loaded and unloaded, read from the "
+            "dynamic segment as the loader reads it: DT_INIT, DT_PREINIT_ARRAY, "
+            "DT_INIT_ARRAY, DT_FINI_ARRAY and DT_FINI, each entry as address, file "
+            "offset and nearest symbol. Array slots that are zero on disk are resolved "
+            "through the relocation that fills them (REL, RELA, RELR and Android's "
+            "APS2 packed relocations), so packed loaders are read correctly. Also "
+            "JNI_OnLoad/JNI_OnUnload presence and address. Pure Python."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "so_path": {"type": "string", "description": "Absolute path to a .so file"},
+                "apk_path": {"type": "string", "description": "Absolute path to the APK (uses the largest lib/<abi>/*.so)"},
+                "abi": {"type": "string", "default": "arm64-v8a"},
+            },
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "native_crypto_constants",
         "description": (
             "Locate known crypto constant tables inside a .so (or an APK's "
@@ -5449,6 +5475,7 @@ def create_server() -> Server:
         "so_xrefs": sosec.so_xrefs,
         "rop_gadgets": sosec.rop_gadgets,
         "elf_checksec": sosec.elf_checksec,
+        "native_initializers": sosec.native_initializers,
         "native_crypto_constants": sosec.native_crypto_constants,
         "syscall_lookup": sosec.syscall_lookup,
         "native_svc_scan": sosec.native_svc_scan,

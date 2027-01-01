@@ -1083,6 +1083,22 @@ class SoSecHandler:
             return {"status": "error", "tool": "elf_checksec", "error": str(exc)}
         return {"status": "ok", "tool": "elf_checksec", "output": output}
 
+    def native_initializers(self, args: dict) -> dict:
+        """[TOOL] DT_INIT/INIT_ARRAY/FINI entries resolved through relocations, plus JNI_OnLoad (GAP-6)."""
+        from struct import error as struct_error
+
+        from android_re_mcp.handlers.elfinit import ElfError, native_initializers_data
+
+        loaded = _load_so(args, "native_initializers")
+        if isinstance(loaded, dict):
+            return loaded
+        name, data = loaded[:2]
+        try:
+            output = native_initializers_data(name, data)
+        except (ElfError, struct_error) as exc:
+            return {"status": "error", "tool": "native_initializers", "error": f"not a readable ELF: {exc}"}
+        return {"status": "ok", "tool": "native_initializers", "output": output}
+
     # ── native_crypto_constants ───────────────────────────────────────────
 
     _CONSTANTS = [
