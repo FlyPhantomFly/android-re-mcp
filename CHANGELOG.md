@@ -5,6 +5,9 @@
 ### Added
 - `rasp_identify` now scans the primary `classes*.dex` for packer and RASP loader stub classes (Tencent Legu, NetEase Yidun, Alibaba Mobisec, KiwiSec, AppSealing), a second signal that does not need apkid and still fires when the packer's native library is renamed or stripped. The descriptors are APKiD 3.2.0's own packer-rule class strings; labels match the native-library inventory so a DEX hit and a .so hit for one product merge. (reverse-skill evaluation RSK-1; see `reports/reverse-skill-eval-2026-12-31.md`.)
 
+### Changed
+- Pins (GAP-36): jadx 1.5.6 → 1.5.7 and scrcpy 5.1 → 5.2 (Windows) in `install_tool`, each sha256 checked against the GitHub asset digest (and scrcpy's `SHA256SUMS.txt`); apktool stays at 2.12.1.
+
 ### Docs
 - Knowledge packs: the `crypto-patterns` ripgrep recipes and the `stuck` logcat filter used `\|`, which ripgrep and the phone's toybox `grep` read as a literal pipe, so they matched nothing; they now use `|` (with `grep -E`).
 - Knowledge packs: the `/proc/maps` Frida bypass advice in `detection-patterns`, `bypass-playbooks` and `bypass-frida` redirected `fopen` by path, which never touches the maps file; it now says to filter the read side and points at the shipped `frida_detection_bypass` script.
