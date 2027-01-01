@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (163). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
+Every tool in `TOOL_SCHEMAS` at the time of writing (164). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
 
 Fixtures used below:
 
@@ -174,6 +174,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | --- | --- | --- |
 | `frida_status` | `{}` | `ok`; `frida_server_responsive` true |
 | `frida_server_push` | `{"abi":"arm64-v8a"}` | `ok` when a matching server exists; otherwise `missing_tool` with the release URL |
+| `frida_server` | `{"action":"status","serial":"<serial>"}`, then `start`, a short `frida_run_script`, `stop`, `status` | `status` changes nothing; `start` `ok` with `frida_answers` true, the pid in `started` and `version_match`; `already_running` when a server listens; `stop` kills only that pid and removes only the forward it added (other forwards stay); final `status` shows `listening` false |
 | `frida_spawn` | `{"package":"<pkg>","script":"console.log('x')","serial":"<serial>"}` | `ok` only on an attachable server; a jailed server honestly fails; a Java-array script (e.g. `Throwable.getStackTrace()` or `Java.array`) must leave the target alive |
 | `frida_attach` | same, app already running | `ok` |
 | `frida_inject` | `{"script":"send('x');"}` | `ok` after attach |

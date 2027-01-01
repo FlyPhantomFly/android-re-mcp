@@ -115,7 +115,7 @@ Say you have `/home/me/apks/shop.apk` and a rooted test phone. A session on it m
 
 1. "Read the notes for com.example.shop, then give me a first look at /home/me/apks/shop.apk." The assistant calls `memory_read`, then `apk_analyze_full`. Read the stage list before the findings: a `degraded` result means part of the picture is missing.
 2. "Which protection is it, and what should I expect?" `rasp_identify` names the product. Do this before attaching anything, because some products kill the app or flag the device on the first hook.
-3. "Get frida-server running." `adb_devices` confirms the phone; after you put a matching frida-server binary in `~/tools` or `/opt/frida`, `frida_server_push` copies it over and returns a root start command plus an `adb forward` command. Run both, then `frida_status` confirms the connection.
+3. "Get frida-server running." `adb_devices` confirms the phone; after you put a matching frida-server binary in `~/tools` or `/opt/frida`, `frida_server_push` copies it over, and `frida_server` with `action: start` starts it as root, adds the `adb forward` and waits until Frida answers. `frida_server` with `action: stop` undoes exactly that at the end of the session.
 4. "Bypass pinning and capture the login traffic." `mitm_start`, then `adb reverse tcp:8080 tcp:8080` and the device proxy, then `frida_run_script` with `ssl_pinning_universal`. Log in on the phone and ask for `mitm_read_flows` filtered to the login host.
 5. If the app closes on spawn, ask for the `stuck` prompt. If it detects Frida itself, `frida_spawn_hluda` (in the `device-extra` group) can use a locally built StrongR-Frida server on port 27043 (see Frida and runtime hooks); otherwise it falls back and reports that the hluda bypass is not active.
 6. "Find where the auth header is built." `apk_decompile_java` and `search_strings` find the class; `dex_read_pseudocode` with `method` shows just that method.
@@ -217,7 +217,7 @@ If you want faster UI dumps, enable the resident UI Automator service with `[ui]
 
 The Frida tools are stealth-first. They try the server at `127.0.0.1:31337` first and fall back to normal USB discovery on port 27042 when it is not answering. `frida_status` is a cheap check of server state and the current session.
 
-To get a server onto a test device, call `frida_server_push`. Setup does not download frida-server: put the release binary for the device ABI and your installed frida-tools version in `~/tools` or `/opt/frida` first (a saved `.xz` is decompressed automatically). The tool pushes it under a stealth name and returns a root start command for port 31337 plus the `adb forward` line. Pushing does not start the server. Run both returned commands and keep the server alive.
+To get a server onto a test device, call `frida_server_push`. Setup does not download frida-server: put the release binary for the device ABI and your installed frida-tools version in `~/tools` or `/opt/frida` first (a saved `.xz` is decompressed automatically). The tool pushes it under a stealth name and returns a root start command for port 31337 plus the `adb forward` line. Pushing does not start the server: `frida_server` does (`action: start`), checks the server's version against host frida, and remembers the pid and forward it added so `action: stop` removes only those; `action: status` shows what is running without changing it.
 
 For a normal session:
 

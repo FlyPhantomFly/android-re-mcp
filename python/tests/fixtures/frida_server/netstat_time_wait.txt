@@ -1,0 +1,9 @@
+Active Internet connections (only servers)
+Proto Recv-Q Send-Q Local Address           Foreign Address         State       PID/Program Name
+tcp        0      0 127.0.0.1:10156         0.0.0.0:*               LISTEN      8680/com.heytap.accessory
+tcp        0      0 127.0.0.1:10157         0.0.0.0:*               LISTEN      8680/com.heytap.accessory
+tcp        0      0 127.0.0.1:31337         127.0.0.1:46793         TIME_WAIT   -
+tcp6       0      0 [::]:10162              [::]:*                  LISTEN      8680/com.heytap.accessory
+tcp6       0      0 [::]:10150              [::]:*                  LISTEN      8680/com.heytap.accessory
+tcp6       0      0 [::]:10152              [::]:*                  LISTEN      8680/com.heytap.accessory
+tcp6       0      0 [::]:46888              [::]:*                  LISTEN      8680/com.heytap.accessory

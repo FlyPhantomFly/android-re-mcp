@@ -136,6 +136,7 @@ EXEMPT_ARGV = {
     "frida_status": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "ssl_kill_switch": "the only subprocess is the fixed `adb forward --list` read of the stealth forward's owner; proven by test_open_items.py::test_frida_serial_skips_a_stealth_forward_owned_by_another_device",
     "frida_server_push": "abi/hluda select the binary, remote_path is an adb positional",
+    "frida_server": "adb shell strings built from the guarded remote_path (absolute path regex, no '..') and integer port and pid; serial goes through adb -s; covered by test_frida_server.py with the phone's and the emulator's captured output",
     "smali_patch": "the subprocess is the R7-14.3 regex worker, not a tool CLI",
     "native_strings": "strings binary with pure-Python fallback; covered by test_native_inventory",
     "native_exports": "readelf/nm positionals; covered by test_native_inventory",
