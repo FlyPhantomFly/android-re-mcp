@@ -668,3 +668,91 @@ def eval_storage_modes(sweep, ctx: dict, output: dict) -> dict:
             evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), t) for c, t in world[:25]]))
     return {"state": "checked", "findings": findings,
             "details": {"target_sdk": target, "refused_by_platform": refused, "scope": output["scope"]}}
+
+
+# ── sql_injection ──────────────────────────────────────────────────────────
+
+_SQLITE = "android.database.sqlite.SQLiteDatabase"
+_SUPPORT_SQLITE = "androidx.sqlite.db.SupportSQLiteDatabase"
+# (class, method, index of the SQL argument counting the receiver)
+_SQL_SINKS = ((_SQLITE, "rawQuery", 1), (_SQLITE, "execSQL", 1), (_SQLITE, "rawQueryWithFactory", 2),
+              (_SQLITE, "compileStatement", 1), (_SUPPORT_SQLITE, "execSQL", 1), (_SUPPORT_SQLITE, "query", 1),
+              (_SUPPORT_SQLITE, "compileStatement", 1))
+_STRING_BUILDERS = ("Ljava/lang/StringBuilder;->toString(", "Ljava/lang/StringBuffer;->toString(",
+                    "Ljava/lang/String;->format(", "Ljava/lang/String;->concat(", "Ljava/lang/String;->join(",
+                    "Landroid/text/TextUtils;->join(", "Ljava/lang/String;->replace(")
+need("sql_injection", classes=(_SQLITE, _SUPPORT_SQLITE), args=tuple((c, m) for c, m, _ in _SQL_SINKS))
+
+
+def eval_sql_injection(sweep, ctx: dict, output: dict) -> dict:
+    built: list[tuple[dict, str]] = []
+    unknown: list[dict] = []
+    for cls, method, index in _SQL_SINKS:
+        for call in output["args"].get(f"{cls}.{method}", []):
+            if method == "query" and "->query(Ljava/lang/String;" not in call.get("target", ""):
+                continue  # the SupportSQLiteQuery overloads take no SQL text
+            for value in arg_values(call, index):
+                if value.get("kind") == "string":
+                    continue
+                detail = value.get("detail", "")
+                if value.get("reason") == "return value" and detail.startswith(_STRING_BUILDERS):
+                    built.append((call, f"{method}(<{detail.split(';->')[0][1:].replace('/', '.')}."
+                                        f"{detail.split(';->')[1].split('(')[0]}()>)"))
+                else:
+                    unknown.append({"api": f"{cls}.{method}", "at": location(call),
+                                    "note": "SQL not constant (" + str(value.get("reason", value.get("kind"))) + ")"})
+    findings = []
+    if built:
+        findings.append(sweep._finding(
+            ctx, title="SQL built by string concatenation", severity="medium", confidence="low",
+            description="A SQL statement passed to SQLite is assembled with StringBuilder, concat or format in the "
+                        "same method. If any part comes from input, it can change the statement.",
+            recommendation="Use ? placeholders with selectionArgs/bindArgs instead of building SQL text.",
+            masvs=["MASVS-CODE-4"], maswe=[],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), t) for c, t in built[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {"not_constant": unknown[:50], "not_constant_total": len(unknown), "scope": output["scope"]}}
+
+
+# ── zip_traversal ──────────────────────────────────────────────────────────
+
+_ENTRY_NAMES = ("Ljava/util/zip/ZipEntry;->getName(",
+                "Lorg/apache/commons/compress/archivers/zip/ZipArchiveEntry;->getName(",
+                "Lorg/apache/commons/compress/archivers/ArchiveEntry;->getName(")
+_FILE_SINKS = ("Ljava/io/File;-><init>(", "Ljava/io/FileOutputStream;-><init>(", "Ljava/nio/file/Path;->resolve(",
+               "Ljava/nio/file/Paths;->get(", "Ljava/nio/file/Files;->copy(", "Ljava/nio/file/Files;->newOutputStream(")
+_SANITIZERS = ("Ljava/io/File;->getCanonicalPath(", "Ljava/io/File;->getCanonicalFile(",
+               "Ljava/nio/file/Path;->normalize(", "Ljava/nio/file/Path;->toRealPath(")
+need("zip_traversal", classes=("java.util.zip.ZipEntry", "org.apache.commons.compress.archivers.zip.ZipArchiveEntry",
+                               "org.apache.commons.compress.archivers.ArchiveEntry", "java.io.File",
+                               "java.io.FileOutputStream", "java.nio.file.Path", "java.nio.file.Paths",
+                               "java.nio.file.Files"))
+
+
+def eval_zip_traversal(sweep, ctx: dict, output: dict) -> dict:
+    unsafe: list[str] = []
+    guarded = 0
+    for key, targets in output["by_method"].items():
+        if not any(t.startswith(_ENTRY_NAMES) for t in targets):
+            continue
+        if not any(t.startswith(_FILE_SINKS) for t in targets):
+            continue
+        if any(t.startswith(_SANITIZERS) for t in targets):
+            guarded += 1
+            continue
+        unsafe.append(key)
+    findings = []
+    if unsafe:
+        findings.append(sweep._finding(
+            ctx, title="Zip entry names used as file paths without a canonical-path check", severity="medium",
+            confidence="low",
+            description="These methods read an archive entry's name and create a file in the same method, with no "
+                        "getCanonicalPath/normalize call there. An entry named ../../x can write outside the target "
+                        "directory (checks in another method are not seen).",
+            recommendation="Resolve each entry against the target directory and refuse it unless its canonical "
+                           "path stays inside.",
+            masvs=["MASVS-CODE-4"], maswe=[],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", key, "ZipEntry.getName + file creation, no canonical check")
+                      for key in sorted(unsafe)[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {"guarded_methods": guarded, "label": "intra-method", "scope": output["scope"]}}

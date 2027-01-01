@@ -367,6 +367,22 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "sql_injection",
+        "title": "SQL statements built by string concatenation (deep tier, intra-method)",
+        "masvs": ["MASVS-CODE-4"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "zip_traversal",
+        "title": "Zip entry names used as paths without a canonical-path check (deep tier, intra-method)",
+        "masvs": ["MASVS-CODE-4"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1903,6 +1919,12 @@ class SweepHandler:
 
     def _eval_storage_modes(self, ctx: dict) -> dict:
         return self._code_check(ctx, "storage_modes", ("args", "hierarchy"))
+
+    def _eval_sql_injection(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "sql_injection", ("args",))
+
+    def _eval_zip_traversal(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "zip_traversal", ())
 
     # ── public tool --------------------------------------------------------
 

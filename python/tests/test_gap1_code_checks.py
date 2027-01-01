@@ -357,3 +357,24 @@ def test_storage_modes_at_target_24_are_refused_by_the_platform():
     assert result["findings"] == [] and result["details"]["refused_by_platform"] == 1
     ctx["outputs"]["manifest"]["target_sdk"] = 23
     assert len(codechecks.eval_storage_modes(_sweep(), ctx, output)["findings"]) == 1
+
+
+@needs_capable_jar
+def test_sql_injection_flags_built_sql_not_constants_or_parameters(capable_jar):
+    result = _check("sql_injection", "sql_injection.apk")
+    assert _evidence(result, "SQL built") == [
+        ("t.sql.Repo", "execSQL(<java.lang.String.concat()>)"),
+        ("t.sql.Repo", "execSQL(<java.lang.String.format()>)"),
+        ("t.sql.Repo", "rawQuery(<java.lang.StringBuilder.toString()>)")]
+    assert result["details"]["not_constant"] == [
+        {"api": "android.database.sqlite.SQLiteDatabase.execSQL",
+         "at": "t.sql.Repo->passed(Landroid/database/sqlite/SQLiteDatabase;Ljava/lang/String;)V (classes.dex)",
+         "note": "SQL not constant (parameter)"}]
+
+
+@needs_capable_jar
+def test_zip_traversal_flags_the_unchecked_extraction_only(capable_jar):
+    result = _check("zip_traversal", "zip_traversal.apk")
+    assert _locations(result, "Zip entry names") == [
+        "t.zip.Unzip->unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;"]
+    assert result["details"]["guarded_methods"] == 1
