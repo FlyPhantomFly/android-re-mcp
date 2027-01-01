@@ -1,6 +1,6 @@
 # Live tool matrix
 
-Every tool in `TOOL_SCHEMAS` at the time of writing (165). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
+Every tool in `TOOL_SCHEMAS` at the time of writing (166). `install_tool` is hidden without `ANDROID_RE_MCP_ALLOW_INSTALL=1`, and the `ui`, `vuln` and `device-extra` tools are hidden until the group is on: run the matrix with `ANDROID_RE_MCP_TOOL_GROUPS=all`. The "call" column is a representative safe input, not the only valid one. Work by family: later calls reuse earlier artifacts.
 
 Fixtures used below:
 
@@ -152,6 +152,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `native_exports` | `{"so_path":...}` | `ok` |
 | `native_disasm` | `{"so_path":...,"target":"<export or 0x...>"}` | `ok`; radare2 |
 | `elf_checksec` | `{"so_path":...}` | `ok`; canary/fortify read from dynamic symbol names |
+| `native_initializers` | `{"so_path":...}` or `{"apk_path":...,"abi":"arm64-v8a"}` | `ok`; `init_array`/`fini_array` entries with `target`, `via` (relative, absolute, file) and `symbol`; `-1`/`0` slots are `sentinel`; `jni.JNI_OnLoad.present` |
 | `native_crypto_constants` | `{"so_path":...}` | `ok`, may be empty |
 | `native_map_address` | `{"so_path":...,"address":"0x1ae0","address_kind":"va"}` | `ok` for file-backed bytes; a BSS/zero-fill VA answers `bss_zero_fill` |
 | `native_patch_string` | same-length replacement + `output_path` | `ok`; expected text must exist in the file (every byte occurrence is replaced; `sites` is capped with `truncated`) |
