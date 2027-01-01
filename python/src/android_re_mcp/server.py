@@ -180,6 +180,35 @@ TOOL_SCHEMAS: list[dict] = [
         },
     },
     {
+        "name": "asset_scan",
+        "description": (
+            "Inventory the payload-shaped entries of an APK: everything under assets/ "
+            "and res/raw/ and odd top-level files. Per entry: size, compression, "
+            "Shannon entropy over the first 1 MiB of its content, the type from its "
+            "magic (dex, cdex, ELF, zip, SQLite, archives, Hermes and Lua bytecode, "
+            "media and fonts), and other formats' magics found inside it. Lists "
+            "code_payloads, disguised entries (code or an archive behind a media, font "
+            "or text extension) and likely_encrypted_payload (entropy > 7.9 bits/byte, "
+            "over 64 KiB, no known magic; compressed media looks the same). Reads from "
+            "the zip, never extracts."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "apk_path": {"type": "string"},
+                "prefix": {"type": "string",
+                           "description": "Only entries whose path starts with this (e.g. assets/)"},
+            },
+            "required": ["apk_path"],
+        },
+        "annotations": {
+            "readOnlyHint": True,
+            "destructiveHint": False,
+            "idempotentHint": True,
+            "openWorldHint": False,
+        },
+    },
+    {
         "name": "apk_analyze_full",
         "description": (
             "Orchestrate all static tools: returns framework detected, "
@@ -581,7 +610,8 @@ TOOL_SCHEMAS: list[dict] = [
             "with dexfile-cli (version, classes, methods) and flags packer carriers (no classes, or more "
             "than 1 MiB per class). Reports real_count, carrier_count, truncated dumps (max_dex_bytes, "
             "default 128 MiB) and the limits of the method. Needs a Frida server that can spawn (root). "
-            "After AndroidDecryptHub's unpack."
+            "After AndroidDecryptHub's unpack. Run asset_scan first to see the encrypted "
+            "payloads the APK ships."
         ),
         "inputSchema": {
             "type": "object",
@@ -2503,7 +2533,8 @@ TOOL_SCHEMAS: list[dict] = [
             "Identify RASP/packer protection in the APK (Guardsquare, Arxan, "
             "Promon, Zimperium, custom) and inventory its native libraries: "
             "per-ABI ELF listing, known packer/RASP/framework/SDK/runtime "
-            "identification, stripped/packed section-table signals."
+            "identification, stripped/packed section-table signals. asset_scan "
+            "lists the payloads a packer keeps in assets/ (encrypted blobs, hidden dex and ELF)."
         ),
         "inputSchema": {
             "type": "object",
@@ -5345,6 +5376,7 @@ def create_server() -> Server:
         "apk_decompile_java": static.apk_decompile_java,
         "apk_identify": static.apk_identify,
         "apk_scan_secrets": static.apk_scan_secrets,
+        "asset_scan": static.asset_scan,
         "apk_analyze_full": static.apk_analyze_full,
         "apk_diff": apkdiff.apk_diff,
         "android_api_extractor": apiextractor.android_api_extractor,

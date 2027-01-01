@@ -357,6 +357,26 @@ class StaticHandler:
 
     # ── apk_scan_secrets ───────────────────────────────────────────────────
 
+    def asset_scan(self, args: dict) -> dict:
+        """[TOOL] Entropy, magic and embedded formats of assets/, res/raw/ and odd top-level files (GAP-17)."""
+        import zipfile
+
+        from android_re_mcp.handlers.apkscan import PayloadTooLarge, _open_zip
+        from android_re_mcp.handlers.assetscan import scan
+
+        apk_path = args.get("apk_path", "")
+        if not apk_path or not Path(apk_path).is_file():
+            return _not_found("asset_scan", apk_path)
+        prefix = args.get("prefix")
+        if prefix is not None and not isinstance(prefix, str):
+            return {"status": "error", "tool": "asset_scan", "error": "'prefix' must be a string"}
+        try:
+            with _open_zip(apk_path) as zf:
+                output = scan(zf, prefix or None)
+        except (zipfile.BadZipFile, PayloadTooLarge, OSError) as exc:
+            return {"status": "error", "tool": "asset_scan", "error": str(exc)}
+        return {"status": "ok", "tool": "asset_scan", "output": output}
+
     def apk_scan_secrets(self, args: dict) -> dict:
         """[TOOL] apkleaks — scan for hardcoded secrets."""
         apkleaks_cli = _find_cli("apkleaks")
