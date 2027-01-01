@@ -497,6 +497,8 @@ def test_native_strings_falls_back_on_strings_failure_and_validates_min_len(tmp_
 
 # ── DYN17: native_exports symbol dict shape consistent across all 3 backends ──
 
+@pytest.mark.skipif(__import__("shutil").which("readelf") is None or __import__("shutil").which("nm") is None,
+                    reason="needs GNU readelf and nm (Linux binutils)")
 def test_native_exports_consistent_shape_across_readelf_nm_and_fallback(monkeypatch):
     fixture = Path(__file__).parent / "fixtures" / "libjni_fixture.so"
     h = NativeHandler()
@@ -607,7 +609,8 @@ def test_elf_checksec_ignores_rodata_decoy_strings(tmp_path):
     assert out["features"]["fortify"]["value"] is False, out["features"]["fortify"]
 
 
-@pytest.mark.skipif(__import__("shutil").which("gcc") is None, reason="gcc not installed")
+@pytest.mark.skipif(__import__("shutil").which("gcc") is None or not __import__("sys").platform.startswith("linux"),
+                    reason="needs a gcc that builds ELF (on macOS gcc is clang and builds Mach-O)")
 def test_elf_checksec_real_gcc_canary_fortify_and_string_decoy(tmp_path):
     src = tmp_path / "p.c"
     src.write_text(

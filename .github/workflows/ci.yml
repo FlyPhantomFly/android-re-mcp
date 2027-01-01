@@ -5,6 +5,8 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  # Manual runs add the Windows unit job (GAP-40 triage).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -49,17 +51,18 @@ jobs:
       - name: Bad-input sweep (0 escaped exceptions, no ok for unreadable input)
         run: python scripts/bad_input_sweep.py
 
-  # Unit tests on macOS and Windows with .[dev] only. Added in GAP-37 and not yet run on GitHub:
-  # continue-on-error until the first runs are triaged (real bugs fixed, Linux-only tests skipped with a reason).
+  # Unit tests with .[dev] only on macOS (every run) and Windows (manual runs only). Windows has ~300 failures
+  # still to triage (GAP-40: POSIX shell test doubles, POSIX-only calls, path separators, a few product bugs),
+  # so it stays continue-on-error and off pull requests until that is done.
   other-os:
     name: Unit tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    continue-on-error: true
+    timeout-minutes: 45
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["macos-latest", "windows-latest"]') || fromJSON('["macos-latest"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -254,6 +254,10 @@ def test_f06_both_parsers_agree_on_the_same_library():
     elf_names = {e["name"] for e in handler._parse_elf_exports(VARIANT_PCS_SO)}
     assert {"vecfn", "ifn", "plain"} <= elf_names, elf_names
 
+    import shutil
+
+    if shutil.which("readelf") is None:  # macOS and Windows runners have no GNU readelf
+        return
     proc = subprocess.run(["readelf", "--dyn-syms", "--wide", str(VARIANT_PCS_SO)],
                           capture_output=True, text=True, check=False)
     if proc.returncode == 0 and proc.stdout:

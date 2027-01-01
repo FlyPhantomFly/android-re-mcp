@@ -341,7 +341,7 @@ def _kill_process_group(proc) -> None:
     if getattr(proc, "returncode", None) is not None:
         return
     pid = getattr(proc, "pid", None)
-    if pid:
+    if pid and hasattr(os, "killpg"):  # POSIX only: Windows has neither killpg nor SIGKILL
         try:
             os.killpg(pid, signal.SIGKILL)
             return
