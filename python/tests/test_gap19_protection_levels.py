@@ -34,7 +34,9 @@ def components():
 def sweep_findings():
     _androguard_or_skip()
     out = SweepHandler().vuln_sweep({"apk_path": str(APK)})
-    assert out["status"] == "ok", out
+    # "degraded" only means an optional scanner (apkleaks, …) is missing, as on CI's .[dev]-only runner;
+    # the exported-component findings do not depend on it.
+    assert out["status"] in ("ok", "degraded"), out
     return {f["title"].rsplit(": t.prot.", 1)[-1]: f for f in out["output"]["findings"]
             if "xported" in f["title"]}
 
