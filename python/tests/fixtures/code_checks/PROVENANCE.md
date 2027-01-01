@@ -18,3 +18,7 @@ The expected values in `test_gap1_code_checks.py` are what the dexfile-cli maste
 | `sql_injection.apk` | `d7b4af506c9b0619739c43506fd5661029ac26548031034ee2a0c52f1eb8c42e` | `rawQuery`/`execSQL` on SQL from `StringBuilder`, `String.format` and Room's `SupportSQLiteDatabase` with `concat`, a bound constant query and SQL from a parameter |
 | `zip_traversal.apk` | `941837c7a12198d8a1456ddabea25acc74068e22102b6c9a92f86109ff2ffd17` | `ZipEntry.getName` into `File`/`FileOutputStream` unchecked, the same with `getCanonicalPath`, and a name that is only returned |
 | `manifest_checks.apk` | `55646c36e2271b544e35b2107053b822e82a5ade2069e80357ff6028d37cfb7f` | minSdk 24, `testOnly`; activities with `allowTaskReparenting`, a foreign, own and empty `taskAffinity`; an https deep link without and with `autoVerify` and a custom-scheme link |
+
+## jar_output.json
+
+Every dexfile-cli run `test_gap1_code_checks.py` makes, as the dexfile-cli master build answered it (commit `2fb027d`, built with JDK 17 `gradlew shadowJar`, jar sha256 `86be3ae21c643548ec49602ed0477b2bcb0a1aaf7467a57793c84ca4ece437b8`, reporting version 0.10.1), recorded on 2027-01-01 by running the tests with `CODE_CHECKS_RECORD=1 ANDROID_RE_MCP_TEST_DEXFILE_JAR=<that jar>`. Keys are the argv with the input reduced to its file name; this machine's fixture directory is stripped from the values. The tests replay it when no capable jar is present and compare against it when one is.

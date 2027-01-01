@@ -2,12 +2,14 @@
 
 The fixtures are real builds (tests/fixtures/code_checks/build_code_check_fixtures.sh; provenance in
 code_checks/PROVENANCE.md). The checks need a dexfile-cli jar with ``hierarchy`` and ``xrefs --args``,
-which no release has yet: those tests run against ANDROID_RE_MCP_TEST_DEXFILE_JAR, or the tools dir's
-jar when it has both, and skip otherwise. They are not jar_gated: CI's jar job pins a release without
-them, and a jar_gated skip fails that job.
+which no release has yet, so every jar run these tests make was recorded from the dexfile-cli master
+build into code_checks/jar_output.json and is replayed by default. With a capable jar at
+ANDROID_RE_MCP_TEST_DEXFILE_JAR (or in the tools dir) the runs are real and each must equal its
+recording; CODE_CHECKS_RECORD=1 rewrites the recording from that jar. Nothing here skips.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import zipfile
@@ -24,17 +26,53 @@ from android_re_mcp.paths import tools_dir as _tools_dir_fn
 FIXTURES = Path(__file__).parent / "fixtures" / "code_checks"
 _REAL_JAR = Path(os.environ.get("ANDROID_RE_MCP_TEST_DEXFILE_JAR") or _tools_dir_fn() / "dexfile-cli.jar")
 CAPABLE = {"hierarchy", "args"} <= jar_capabilities(_REAL_JAR) and shutil.which("java") is not None
-needs_capable_jar = pytest.mark.skipif(
-    not CAPABLE, reason="needs a dexfile-cli jar with hierarchy and xrefs --args (ANDROID_RE_MCP_TEST_DEXFILE_JAR)")
+RECORDING = FIXTURES / "jar_output.json"
+RECORD = os.environ.get("CODE_CHECKS_RECORD") == "1"
+
+
+def _key(cli: list[str]) -> str:
+    """A jar run's argv with the input reduced to its file name."""
+    return json.dumps([Path(a).name if i == 1 else a for i, a in enumerate(cli)])
+
+
+def _portable(result: dict) -> dict:
+    """The result without this machine's fixture directory in it."""
+    return json.loads(json.dumps(result).replace(str(FIXTURES) + os.sep, ""))
 
 
 @pytest.fixture
 def capable_jar(tmp_path, monkeypatch):
-    tools = tmp_path / "tools"
-    tools.mkdir()
-    shutil.copy(_REAL_JAR, tools / "dexfile-cli.jar")
-    monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(tools))
-    return tools / "dexfile-cli.jar"
+    """dexfile-cli runs: replayed from the recording, or real and compared with it (or recorded)."""
+    recorded = json.loads(RECORDING.read_text(encoding="utf-8")) if RECORDING.is_file() else {"runs": {}}
+    if CAPABLE:
+        tools = tmp_path / "tools"
+        tools.mkdir()
+        shutil.copy(_REAL_JAR, tools / "dexfile-cli.jar")
+        monkeypatch.setenv("ANDROID_RE_MCP_TOOLS_DIR", str(tools))
+        real_run = DexHandler._run
+
+        def live(self, tool, cli):
+            result = _portable(real_run(self, tool, cli))
+            if RECORD:
+                recorded["runs"][_key(cli)] = json.loads(json.dumps(result))  # handlers edit results in place
+                RECORDING.write_text(json.dumps(recorded, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+            else:
+                assert result == recorded["runs"].get(_key(cli)), f"the jar's answer to {_key(cli)} left the recording"
+            return result
+        monkeypatch.setattr(DexHandler, "_run", live)
+        return "live"
+    from android_re_mcp.handlers import dex as dex_mod
+
+    def replay(self, tool, cli):
+        key = _key(cli)
+        assert key in recorded["runs"], f"no recorded run for {key}: re-record with CODE_CHECKS_RECORD=1"
+        return json.loads(json.dumps(recorded["runs"][key]))  # handlers edit results in place
+    monkeypatch.setattr(DexHandler, "_run", replay)
+    monkeypatch.setattr(DexHandler, "_require", lambda self, tool: ("dexfile-cli.jar", "java"))
+    monkeypatch.setattr(DexHandler, "_require_whole_apk", lambda self, *args, **kwargs: None)
+    monkeypatch.setattr(dex_mod, "jar_capabilities", lambda jar=None: {"hierarchy", "args"})
+    monkeypatch.setattr(codechecks, "jar_capabilities", lambda jar=None: {"hierarchy", "args"})
+    return "replay"
 
 
 def _fake_jar(path: Path, classes: list[str]) -> Path:
@@ -76,7 +114,6 @@ def test_dex_xrefs_args_on_a_jar_without_it_is_missing_tool(tmp_path, monkeypatc
     assert "xrefs --args" in result["error"]
 
 
-@needs_capable_jar
 def test_dex_xrefs_args_reports_the_constant_and_the_parameter(capable_jar):
     result = DexHandler().dex_xrefs({"apk_path": str(FIXTURES / "infra.apk"), "args": True,
                                      "class_name": "android.webkit.WebSettings", "method": "setJavaScriptEnabled"})
@@ -86,7 +123,6 @@ def test_dex_xrefs_args_reports_the_constant_and_the_parameter(capable_jar):
     assert calls["t.infra.Other"]["args"][1]["values"] == [{"kind": "unresolved", "reason": "parameter"}]
 
 
-@needs_capable_jar
 def test_collect_runs_xrefs_once_and_args_only_for_methods_it_found(capable_jar, monkeypatch):
     monkeypatch.setattr(codechecks, "NEEDS", {})
     codechecks.need("probe", classes=("android.webkit.WebSettings",),
@@ -154,7 +190,6 @@ def _locations(result: dict, fragment: str) -> list[str]:
     return sorted(e["location"] for e in finding["evidence"])
 
 
-@needs_capable_jar
 def test_webview_config_flags_constant_true_settings_only(capable_jar):
     result = _check("webview_config", "webview_config.apk")
     titles = _titles(result)
@@ -165,7 +200,6 @@ def test_webview_config_flags_constant_true_settings_only(capable_jar):
     assert _locations(result, "setJavaScriptEnabled") == ["t.web.Setup->open(Landroid/webkit/WebView;Ljava/lang/Object;)V (classes.dex)"]
 
 
-@needs_capable_jar
 def test_webview_config_reports_a_non_constant_value_as_not_constant(capable_jar):
     result = _check("webview_config", "webview_config.apk")
     assert {"api": "android.webkit.WebSettings.setJavaScriptEnabled",
@@ -173,14 +207,12 @@ def test_webview_config_reports_a_non_constant_value_as_not_constant(capable_jar
             "note": "value not constant"} in result["details"]["not_constant"]
 
 
-@needs_capable_jar
 def test_webview_config_flags_the_javascript_bridge(capable_jar):
     result = _check("webview_config", "webview_config.apk")
     assert _locations(result, "addJavascriptInterface") == [
         "t.web.Setup->open(Landroid/webkit/WebView;Ljava/lang/Object;)V (classes.dex)"]
 
 
-@needs_capable_jar
 def test_webview_config_flags_only_the_ssl_override_that_proceeds(capable_jar):
     result = _check("webview_config", "webview_config.apk")
     assert _locations(result, "onReceivedSslError calls proceed") == [
@@ -189,7 +221,6 @@ def test_webview_config_flags_only_the_ssl_override_that_proceeds(capable_jar):
     assert result["details"]["ssl_error_overrides"] == 2
 
 
-@needs_capable_jar
 def test_trust_all_tls_flags_empty_trust_managers_including_extended_ones(capable_jar):
     result = _check("trust_all_tls", "trust_all_tls.apk")
     assert _locations(result, "Trust manager accepts") == [
@@ -198,14 +229,12 @@ def test_trust_all_tls_flags_empty_trust_managers_including_extended_ones(capabl
     assert result["details"]["trust_manager_overrides"] == 4, "TrustAll, RejectAll, Pinned and ExtTrust"
 
 
-@needs_capable_jar
 def test_trust_all_tls_flags_a_verifier_that_returns_true_only(capable_jar):
     result = _check("trust_all_tls", "trust_all_tls.apk")
     assert _locations(result, "Hostname verifier accepts") == [
         "t.tls.AnyHost->verify(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z"]
 
 
-@needs_capable_jar
 def test_trust_all_tls_flags_the_apache_accept_all_verifiers(capable_jar):
     result = _check("trust_all_tls", "trust_all_tls.apk")
     assert _locations(result, "Apache HTTP accept-all") == [
@@ -228,7 +257,6 @@ def test_cipher_problem_reads_the_transformation():
     assert codechecks.cipher_problem("RSA/ECB/OAEPWithSHA-256AndMGF1Padding") is None, "ECB is a no-op name for RSA"
 
 
-@needs_capable_jar
 def test_crypto_misuse_flags_ecb_and_legacy_ciphers_only(capable_jar):
     result = _check("crypto_misuse", "crypto_misuse.apk")
     ecb = _evidence(result, "ECB mode")
@@ -240,26 +268,22 @@ def test_crypto_misuse_flags_ecb_and_legacy_ciphers_only(capable_jar):
          "note": "value not constant"}]
 
 
-@needs_capable_jar
 def test_crypto_misuse_flags_the_constant_key_and_iv_not_the_random_one(capable_jar):
     result = _check("crypto_misuse", "crypto_misuse.apk")
     assert _evidence(result, "Hardcoded encryption key") == [("t.cry.Keys", "7365637265746b657931323334353637")]
     assert _evidence(result, "Static IV") == [("t.cry.Keys", "000102030405060708090a0b0c0d0e0f")]
 
 
-@needs_capable_jar
 def test_crypto_misuse_flags_md5_not_sha256(capable_jar):
     result = _check("crypto_misuse", "crypto_misuse.apk")
     assert _evidence(result, "Weak hash") == [("t.cry.Hashes", "MD5")]
 
 
-@needs_capable_jar
 def test_crypto_misuse_flags_random_only_next_to_crypto(capable_jar):
     result = _check("crypto_misuse", "crypto_misuse.apk")
     assert _evidence(result, "java.util.Random") == [("t.cry.WeakRandom", "new java.util.Random()")]
 
 
-@needs_capable_jar
 def test_pending_intent_flags_mutable_implicit_intents_only(capable_jar):
     result = _check("pending_intent", "pending_intent.apk")
     assert _evidence(result, "Mutable PendingIntent") == [
@@ -281,7 +305,6 @@ def test_pending_intent_without_a_flag_on_target_31_is_a_crash_not_a_finding():
     assert len(codechecks.eval_pending_intent(_sweep(), ctx, output)["findings"]) == 1
 
 
-@needs_capable_jar
 def test_intent_redirection_flags_exported_unprotected_launchers_only(capable_jar):
     result = _check("intent_redirection", "intent_redirection.apk")
     assert _evidence(result, "intent redirection") == [
@@ -324,7 +347,6 @@ def test_file_provider_paths_flags_root_path_and_dot_not_narrow_paths():
     assert result["details"] == {"file_providers": 2, "notes": []}
 
 
-@needs_capable_jar
 def test_dynamic_code_loading_separates_external_storage_from_other_loads(capable_jar):
     result = _check("dynamic_code_loading", "dynamic_code_loading.apk")
     assert _evidence(result, "external storage") == [
@@ -338,7 +360,6 @@ def test_dynamic_code_loading_separates_external_storage_from_other_loads(capabl
     assert {e["location"].split("->")[1].split("(")[0] for e in external["evidence"]} == {"fromSdcard", "fromExternalDir"}
 
 
-@needs_capable_jar
 def test_storage_modes_finds_world_modes_through_app_subclasses(capable_jar):
     result = _check("storage_modes", "storage_modes.apk")
     assert _evidence(result, "world-readable") == [
@@ -359,7 +380,6 @@ def test_storage_modes_at_target_24_are_refused_by_the_platform():
     assert len(codechecks.eval_storage_modes(_sweep(), ctx, output)["findings"]) == 1
 
 
-@needs_capable_jar
 def test_sql_injection_flags_built_sql_not_constants_or_parameters(capable_jar):
     result = _check("sql_injection", "sql_injection.apk")
     assert _evidence(result, "SQL built") == [
@@ -372,7 +392,6 @@ def test_sql_injection_flags_built_sql_not_constants_or_parameters(capable_jar):
          "note": "SQL not constant (parameter)"}]
 
 
-@needs_capable_jar
 def test_zip_traversal_flags_the_unchecked_extraction_only(capable_jar):
     result = _check("zip_traversal", "zip_traversal.apk")
     assert _locations(result, "Zip entry names") == [
