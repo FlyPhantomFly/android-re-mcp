@@ -335,6 +335,14 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "intent_redirection",
+        "title": "Exported components that launch an intent read from an extra (deep tier, intra-method)",
+        "masvs": ["MASVS-PLATFORM-1"],
+        "maswe": ["MASWE-0032"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1798,6 +1806,11 @@ class SweepHandler:
 
     def _eval_pending_intent(self, ctx: dict) -> dict:
         return self._code_check(ctx, "pending_intent", ("args",))
+
+    def _eval_intent_redirection(self, ctx: dict) -> dict:
+        if not self._stage_ok(ctx, "manifest_extras"):
+            return {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest_extras"), "findings": []}
+        return self._code_check(ctx, "intent_redirection", ())
 
     # ── public tool --------------------------------------------------------
 

@@ -18,7 +18,7 @@ import pytest
 from android_re_mcp.handlers import codechecks
 from android_re_mcp.handlers.dex import DexHandler, jar_capabilities
 from android_re_mcp.handlers.static import StaticHandler
-from android_re_mcp.handlers.sweep import SweepHandler
+from android_re_mcp.handlers.sweep import SweepHandler, _manifest_extras
 from android_re_mcp.paths import tools_dir as _tools_dir_fn
 
 FIXTURES = Path(__file__).parent / "fixtures" / "code_checks"
@@ -134,8 +134,11 @@ def _check(check: str, apk: str, **ctx_extra) -> dict:
     assert stage["status"] == "ok", stage
     manifest = StaticHandler().manifest_parse({"apk_path": path, "include_surface": True})
     assert manifest["status"] == "ok", manifest
-    ctx = {"tier": "deep", "stages": {"code_checks": {"status": "ok"}, "manifest": {"status": "ok"}},
-           "outputs": {"code_checks": stage["output"], "manifest": manifest["output"]},
+    extras = _manifest_extras(path)
+    assert extras["status"] == "ok", extras
+    ctx = {"tier": "deep",
+           "stages": {"code_checks": {"status": "ok"}, "manifest": {"status": "ok"}, "manifest_extras": {"status": "ok"}},
+           "outputs": {"code_checks": stage["output"], "manifest": manifest["output"], "manifest_extras": extras["output"]},
            "package": "t.fixture", "apk_path": path, "sha256": "0" * 64, **ctx_extra}
     result = getattr(_sweep(), "_eval_" + check)(ctx)
     assert result["state"] == "checked", result
@@ -276,3 +279,21 @@ def test_pending_intent_without_a_flag_on_target_31_is_a_crash_not_a_finding():
     assert result["findings"] == [] and result["details"]["no_flag_throws"] == 1
     ctx["outputs"]["manifest"]["target_sdk"] = 30
     assert len(codechecks.eval_pending_intent(_sweep(), ctx, output)["findings"]) == 1
+
+
+@needs_capable_jar
+def test_intent_redirection_flags_exported_unprotected_launchers_only(capable_jar):
+    result = _check("intent_redirection", "intent_redirection.apk")
+    assert _evidence(result, "intent redirection") == [
+        ("t.ir.Forward", "t.ir.Forward: getParcelableExtra + sendBroadcast"),
+        ("t.ir.Redirect", "t.ir.Redirect: getParcelableExtra + startActivity")]
+    details = result["details"]
+    assert (details["exported_components"], details["candidate_methods"], details["bodies_read"]) == (3, 3, 3), \
+        "Redirect, Safe and Forward; Internal is not exported and Guarded needs a signature permission"
+
+
+def test_launches_are_read_from_invoke_lines_only():
+    smali = ('    const-string v0, "startActivity"\n'
+             '    invoke-virtual {p0, v0}, Lt/A;->startActivity(Landroid/content/Intent;)V\n'
+             '    invoke-virtual {p0}, Lt/A;->setResultCode()V\n')
+    assert codechecks._launches_in(smali) == ["startActivity"]

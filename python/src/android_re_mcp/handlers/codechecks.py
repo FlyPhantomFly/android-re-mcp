@@ -477,3 +477,66 @@ def eval_pending_intent(sweep, ctx: dict, output: dict) -> dict:
                                         "and calls none of setClass, setClassName, setComponent, setPackage, "
                                         "setSelector or the Context/Class constructors",
                         "scope": output["scope"]}}
+
+
+# ── intent_redirection ─────────────────────────────────────────────────────
+
+_EXTRA_READS = ("Landroid/content/Intent;->getParcelableExtra(", "Landroid/os/Bundle;->getParcelable(")
+# the call names the caller's own class (this.startActivity), so the body is read instead of xrefs
+_LAUNCHES = ("startActivity", "startActivityForResult", "startActivities", "startService",
+             "startForegroundService", "bindService", "sendBroadcast", "sendOrderedBroadcast", "setResult")
+_MAX_BODIES = 200
+need("intent_redirection", classes=(_INTENT, "android.os.Bundle"))
+
+
+def _launches_in(smali: str) -> list[str]:
+    found = []
+    for line in smali.splitlines():
+        line = line.strip()
+        if line.startswith("invoke-") and "->" in line:
+            name = line.split("->", 1)[1].split("(", 1)[0]
+            if name in _LAUNCHES and name not in found:
+                found.append(name)
+    return found
+
+
+def eval_intent_redirection(sweep, ctx: dict, output: dict, dex: DexHandler | None = None) -> dict:
+    components = {c["name"]: c for c in (ctx["outputs"].get("manifest_extras", {}) or {}).get("components") or []
+                  if c.get("exported") and not c.get("protected") and c.get("type") != "provider"}
+    candidates: dict[tuple[str, str], str] = {}
+    for target, rows in output["by_target"].items():
+        if target.startswith(_EXTRA_READS):
+            for row in rows:
+                owner = row["class"].split("$", 1)[0]
+                if owner in components:
+                    candidates.setdefault((row["class"], row["method"]), owner)
+    dex = dex or DexHandler()
+    redirects: list[tuple[str, str, list[str]]] = []
+    unread: list[str] = []
+    for (cls, method), owner in list(candidates.items())[:_MAX_BODIES]:
+        name, _, rest = method.partition("(")
+        body = dex.dex_disassemble({"apk_path": ctx["apk_path"], "class_name": cls, "method": name,
+                                    "descriptor": "(" + rest, "max_lines": 2000})
+        if body.get("status") != "ok":
+            unread.append(f"{cls}->{method}")
+            continue
+        launches = _launches_in(body["result"].get("smali", ""))
+        if launches:
+            redirects.append((f"{cls}->{method}", owner, launches))
+    findings = []
+    if redirects:
+        findings.append(sweep._finding(
+            ctx, title="Possible intent redirection in an exported component", severity="high", confidence="low",
+            description="An exported, unprotected component reads a Parcelable extra and, in the same method, "
+                        "starts an activity or service, sends a broadcast or sets a result. If the extra is the "
+                        "Intent being launched, any app can reach this app's private components through it "
+                        "(intra-method: the data flow itself is not traced).",
+            recommendation="Do not launch intents taken from extras; if needed, check the target component and "
+                           "drop URI grant flags first.",
+            masvs=["MASVS-PLATFORM-1"], maswe=["MASWE-0032"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", where, f"{owner}: getParcelableExtra + {', '.join(l)}")
+                      for where, owner, l in redirects[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {"exported_components": len(components), "candidate_methods": len(candidates),
+                        "bodies_read": min(len(candidates), _MAX_BODIES) - len(unread),
+                        "unread": unread[:25], "label": "intra-method", "scope": output["scope"]}}

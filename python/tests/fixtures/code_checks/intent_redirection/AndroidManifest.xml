@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.ir">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <permission android:name="t.ir.GUARD" android:protectionLevel="signature" />
+    <application>
+        <activity android:name=".Redirect" android:exported="true" />
+        <activity android:name=".Safe" android:exported="true" />
+        <activity android:name=".Internal" android:exported="false" />
+        <activity android:name=".Guarded" android:exported="true" android:permission="t.ir.GUARD" />
+        <receiver android:name=".Forward" android:exported="true" />
+    </application>
+</manifest>

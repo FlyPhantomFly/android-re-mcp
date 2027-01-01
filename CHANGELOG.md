@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `vuln_sweep` deep check `intent_redirection` (GAP-1, intra-method, low confidence): exported components without a permission that read a Parcelable extra and, in the same method, start an activity or service, send a broadcast or set a result; the method bodies are read with `dex_disassemble` because `this.startActivity` names the app's own class.
 - `vuln_sweep` deep check `pending_intent` (GAP-1): `PendingIntent` factories whose flags are a constant without `FLAG_IMMUTABLE` (either `FLAG_MUTABLE`, or no flag below targetSdk 31) around an intent the calling method builds with no component or package; an explicit intent, a missing flag at targetSdk 31+ (Android refuses it) and non-constant flags are counted in the details.
 - `vuln_sweep` deep check `crypto_misuse` (GAP-1): `Cipher.getInstance` with ECB (or a block cipher with no mode, which defaults to ECB), DES, 3DES, RC4, RC2 or Blowfish; `SecretKeySpec` and `IvParameterSpec` built from a constant byte array (the hex is in the evidence); `MessageDigest` MD5 and SHA-1; and `java.util.Random` created in a method that also uses cipher, key or IV classes. RSA's `ECB` name is not reported.
 - `vuln_sweep` deep check `trust_all_tls` (GAP-1): `X509TrustManager` and `X509ExtendedTrustManager` implementations whose `checkServerTrusted` is empty, `HostnameVerifier`s whose `verify` returns `true`, and Apache's `ALLOW_ALL_HOSTNAME_VERIFIER`, `NoopHostnameVerifier` and `AllowAllHostnameVerifier`; a body that throws (rejects) or calls a helper is not reported.
