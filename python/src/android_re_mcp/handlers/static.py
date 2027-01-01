@@ -167,7 +167,7 @@ class StaticHandler:
         Falls back to apktool when jadx is unavailable: the call still
         succeeds, the result carries ``engine: "apktool"`` and a note that
         the output is smali — not Java source — so the caller can react
-        (run ``android-re-mcp --setup`` to install jadx 1.5.6).
+        (run ``android-re-mcp --setup`` to install jadx 1.5.7).
         """
         apk_path = args.get("apk_path", "")
         jadx_cli = _check_tool("jadx") and (_find_cli("jadx") or "jadx")
@@ -261,7 +261,7 @@ class StaticHandler:
                 "tool": "jadx",
                 "error": "neither jadx nor apktool is available "
                          f"({resolved['error']}).",
-                "hint": "Run android-re-mcp --setup to install both (jadx 1.5.6, apktool 2.12.1).",
+                "hint": "Run android-re-mcp --setup to install both (jadx 1.5.7, apktool 2.12.1).",
             }
         result = self.apk_decompile({"apk_path": apk_path})
         if result.get("status") != "ok":
@@ -276,7 +276,7 @@ class StaticHandler:
                 "note": (
                     "jadx is not installed, so the decompile ran with apktool: "
                     "the out_dir contains smali + resources, not Java source. "
-                    "Run android-re-mcp --setup to install jadx 1.5.6 for Java output."
+                    "Run android-re-mcp --setup to install jadx 1.5.7 for Java output."
                 ),
             },
         }
@@ -402,7 +402,7 @@ class StaticHandler:
                 "status": "error",
                 "tool": "apkleaks",
                 "error": error,
-                "hint": ("Run android-re-mcp --setup to install jadx 1.5.6 "
+                "hint": ("Run android-re-mcp --setup to install jadx 1.5.7 "
                          "(apkleaks decompiles the APK with it)."),
                 "detail": detail,
             }

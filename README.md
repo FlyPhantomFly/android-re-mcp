@@ -34,7 +34,7 @@ It needs Python 3.11 or newer. The base install is just the MCP server; the extr
 
 If Frida is already pinned in your environment, leave out the `[frida]` extra and the server will not touch it.
 
-`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.6, uber-apk-signer 1.3.0, Il2CppDumper v108.0 (needs .NET 8+), dexfile-cli 0.10.1 and APKEditor 1.4.9 into `~/tools`, plus scrcpy 5.1 on Windows. `android-re-mcp --setup --plan` shows every download and path without touching anything. Install Java and adb yourself, and on Linux and macOS scrcpy and radare2 too, from your package manager.
+`--setup` downloads pinned, checksum-verified copies of apktool 2.12.1, jadx 1.5.7, uber-apk-signer 1.3.0, Il2CppDumper v108.0 (needs .NET 8+), dexfile-cli 0.10.1 and APKEditor 1.4.9 into `~/tools`, plus scrcpy 5.1 on Windows. `android-re-mcp --setup --plan` shows every download and path without touching anything. Install Java and adb yourself, and on Linux and macOS scrcpy and radare2 too, from your package manager.
 
 ## Connect it
 
@@ -82,7 +82,7 @@ Ask in plain language, and the assistant picks the tools:
 - "Decode this React Native app's Hermes bundle and find the login request." (`apk_identify`, `hermes_decode`, `search_strings`)
 - "Open the app, sign in with the test account and wait for the home screen." (`adb_ui_dump`, `ui_tap`, `ui_text`)
 
-Eight guided prompts (`master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`) cover the common workflows, and per-app notes let a later session pick up where the last one stopped. An [agent skill](.agents/skills/android-re-mcp/SKILL.md) for routing work to the right tools ships in the repo.
+Eleven guided prompts (`master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, `stuck`, `unpacking`, `native-re`, `repackaging`, each taking an optional `apk_path` and `package`) cover the common workflows, and per-app notes let a later session pick up where the last one stopped. An [agent skill](.agents/skills/android-re-mcp/SKILL.md) for routing work to the right tools ships in the repo.
 
 ## The tool set
 

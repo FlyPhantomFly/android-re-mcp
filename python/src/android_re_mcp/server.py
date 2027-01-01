@@ -42,6 +42,7 @@ from mcp.types import (
     ListToolsResult,
     PaginatedRequestParams,
     Prompt,
+    PromptArgument,
     PromptMessage,
     ReadResourceRequestParams,
     ReadResourceResult,
@@ -4591,6 +4592,21 @@ RESOURCE_DEFS = [
         "evidence-hygiene.md",
         "Reasoning rules that keep a correct observation from becoming a wrong conclusion: byte sensitivity, execution controls, exhaustive counts, module offsets, loss",
     ),
+    (
+        "knowledge://unpacking",
+        "unpacking.md",
+        "Packed apps: rasp_identify, unpack_runtime, dex_repair, dex_coverage, dex_recover, and module_dump + so_reconstruct for native loaders, with worked cases",
+    ),
+    (
+        "knowledge://native-re",
+        "native-re.md",
+        "Native libraries: inventory, JNI linking, detection imports and direct syscalls, crypto constants, xrefs, disassembly, runtime confirmation and patching",
+    ),
+    (
+        "knowledge://repackaging",
+        "repackaging.md",
+        "Patch, rebuild, re-sign and install a modified build, split deliveries, and the signature and installer checks a re-signed app runs",
+    ),
 ]
 
 # ---------------------------------------------------------------------------
@@ -4638,7 +4654,49 @@ PROMPT_DEFS = [
         "Protocol for when a bypass attempt fails and you are blocked",
         "stuck.md",
     ),
+    (
+        "unpacking",
+        "Unpacking protocol for packed apps: runtime dex dumps, header repair, method coverage and recovery, native loader dumps",
+        "unpacking.md",
+    ),
+    (
+        "native-re",
+        "Native library reverse-engineering protocol: JNI links, detection code, crypto, xrefs, runtime confirmation",
+        "native-re.md",
+    ),
+    (
+        "repackaging",
+        "Repackaging protocol: patch, re-sign, install, and defeat the signature checks a re-signed app runs",
+        "repackaging.md",
+    ),
 ]
+
+# Optional arguments every prompt takes. A pack names them as {{apk_path}} and {{package}}; without a
+# value the placeholder reads <apk_path>, and a value the pack has no placeholder for goes in a
+# "Target" line above the text.
+PROMPT_ARGUMENTS = (
+    ("apk_path", "Absolute path of the APK under assessment (optional)"),
+    ("package", "Package name of the target app (optional)"),
+)
+_PROMPT_ARGUMENT_MAX = 1024
+
+
+def render_pack(text: str, values: dict | None = None) -> str:
+    """Fill a knowledge pack's {{apk_path}}/{{package}} placeholders from prompt arguments."""
+    values = values or {}
+    target: list[str] = []
+    for name, _desc in PROMPT_ARGUMENTS:
+        raw = values.get(name)
+        # one line, bounded: a prompt argument is caller text, not markdown structure
+        value = " ".join(str(raw).split())[:_PROMPT_ARGUMENT_MAX] if raw else ""
+        token = "{{" + name + "}}"
+        if token in text:
+            text = text.replace(token, value or f"<{name}>")
+        elif value:
+            target.append(f"{name}: `{value}`")
+    if target:
+        text = "Target — " + ", ".join(target) + "\n\n" + text
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -5491,14 +5549,16 @@ def create_server() -> Server:
         if not path.exists():
             text = f"# {filename}\n\n_Content not yet available._\n"
         else:
-            text = path.read_text(encoding="utf-8")
+            text = render_pack(path.read_text(encoding="utf-8"))
         return ReadResourceResult(contents=[TextResourceContents(uri=uri, mime_type="text/markdown", text=text)])
 
     # ── List prompts ───────────────────────────────────────────────────────
 
     async def list_prompts(_ctx: ServerRequestContext, _params: PaginatedRequestParams | None) -> ListPromptsResult:
+        arguments = [PromptArgument(name=arg, description=arg_desc, required=False)
+                     for arg, arg_desc in PROMPT_ARGUMENTS]
         prompts = [
-            Prompt(name=name, description=desc)
+            Prompt(name=name, description=desc, arguments=arguments)
             for name, desc, _file in PROMPT_DEFS
         ]
         return ListPromptsResult(prompts=prompts)
@@ -5511,9 +5571,14 @@ def create_server() -> Server:
         if match is None:
             raise MCPError(INVALID_PARAMS, f"Unknown prompt: {name}")
         _name, desc, filename = match
+        values = dict(params.arguments or {})
+        unknown = sorted(set(values) - {arg for arg, _desc in PROMPT_ARGUMENTS})
+        if unknown:
+            raise MCPError(INVALID_PARAMS, f"Unknown prompt argument(s) for {name}: {', '.join(unknown)}; "
+                           f"prompts take {', '.join(arg for arg, _desc in PROMPT_ARGUMENTS)}")
         path = KNOWLEDGE_DIR / filename
         if path.exists():
-            text = path.read_text(encoding="utf-8")
+            text = render_pack(path.read_text(encoding="utf-8"), values)
         else:
             text = f"# {name}\n\n_Prompt not yet implemented._\n"
 
