@@ -220,7 +220,9 @@ def test_vuln_sweep_a_control_whose_only_check_raised_is_not_assessed(monkeypatc
     def boom(_self, _ctx):
         raise ValueError("boom")
 
-    monkeypatch.setattr(sweep_mod.SweepHandler, "_eval_manifest_debuggable", boom)  # MASVS-RESILIENCE-4's only check
+    # MASVS-RESILIENCE-4's checks: manifest_debuggable and (since GAP-1) test_only
+    monkeypatch.setattr(sweep_mod.SweepHandler, "_eval_manifest_debuggable", boom)
+    monkeypatch.setattr(sweep_mod.SweepHandler, "_eval_test_only", boom)
     apk = Path(__file__).parent / "fixtures" / "exported_components.apk"
 
     out = sweep_mod.SweepHandler().vuln_sweep({"apk_path": str(apk)})["output"]

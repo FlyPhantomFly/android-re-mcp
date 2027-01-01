@@ -59,6 +59,8 @@ WRAPPER_FLAGS = {
     "regex", "string", "usage",
     # 0.9.0 and newer
     "reflections",
+    # xrefs --args: dexfile-cli master after 0.10.1, found from the jar's classes (jar_capabilities)
+    "args",
 }
 
 

@@ -50,7 +50,8 @@ def test_every_tool_name_in_a_pack_exists():
     for schema in TOOL_SCHEMAS:
         properties |= set(schema["inputSchema"].get("properties", {}))
     prefixes = tuple(sorted({name.split("_")[0] + "_" for name in tools}))
-    known = tools | scripts | properties | OUTPUT_FIELDS
+    from android_re_mcp.handlers.sweep import _CHECK_SPECS
+    known = tools | scripts | properties | OUTPUT_FIELDS | {spec["id"] for spec in _CHECK_SPECS}
     unknown = []
     for pack in sorted(KNOWLEDGE_DIR.glob("*.md")):
         for match in re.finditer(r"`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?:\(|`)", pack.read_text(encoding="utf-8")):
