@@ -127,7 +127,7 @@ Start with the packaged tool that gives you an overview, then open up the parts 
 
 - `apk_identify` checks for packers, obfuscators, compilers, and anti-tamper products using apkid.
 - `apk_analyze_full` runs apkid, `apk_scan_secrets`, `manifest_parse`, and `quark_scan` in one call, then reports the framework guess, protection tier, top findings, and the status of each stage. If a stage that ran fails, the result is `degraded` and says which; missing optional tools are listed in `tool_statuses` without degrading the result.
-- `manifest_parse` with `categorize_permissions: true` splits permissions into dangerous and normal, with reasons and a risk summary; `include_nsc: true` reads the network security config the manifest points at (cleartext, user CAs, pins).
+- `manifest_parse` with `categorize_permissions: true` splits permissions into dangerous and normal, with reasons and a risk summary; `include_nsc: true` reads the network security config the manifest points at (cleartext, user CAs, pins); `include_surface: true` lists deep links (with the hosts a `@string` names resolved), custom permissions, `<queries>` and the attributes that widen exposure, such as `launchMode` with `taskAffinity`, `testOnly` and `sharedUserId`.
 - `apk_read_signature` shows the signing scheme matrix when apksigner is available, along with signer digests and certificate details read from the META-INF certificate files. It reports facts about the signature; it is not a trust verdict.
 - `zip_test` checks every zip entry, duplicate names, archive anomalies, fake encryption, and structural problems.
 - `apk_build_check` is useful before rebuilding a decompiled app. It checks the manifest, resources, dex files, pending edits, and signing notes.

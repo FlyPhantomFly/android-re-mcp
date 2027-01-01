@@ -22,6 +22,7 @@ After the sweep, classify:
 - [FIND:HIGH] Debuggable=true, backup=true, exported components, hardcoded secrets
 - [FIND:MED] Weak crypto, overly broad permissions, missing NSC (`manifest_parse(apk_path, include_nsc=true)` reads the config the manifest names)
 - [FIND:LOW] Missing certificate transparency, version exposure
+- [MAP] Deep links and other entry points: `manifest_parse(apk_path, include_surface=true)` lists them per component, with autoVerify, custom permissions, `<queries>`, `launchMode`/`taskAffinity` and `testOnly`
 
 ## Phase 4 — Plan dynamic analysis
 

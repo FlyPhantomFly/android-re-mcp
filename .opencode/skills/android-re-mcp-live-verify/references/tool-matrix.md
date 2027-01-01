@@ -100,7 +100,7 @@ adb -s <serial> pull <base.apk> "$work/app.apk"
 | `zip_update` | `ops:[{"op":"add","entry_path":"x.txt","content":"x"}]` + `output_apk` | `ok`; untouched entries byte-identical |
 | `apk_merge_splits` | `{"input_path":".../notesdemo_split.apks","output_apk":".../merged.apk"}` | `ok`; output unsigned, must not exist |
 | `apk_build_check` | `{"apk_path":...}` or `{"smali_dir":...}` | `ok`; warnings for pending edits |
-| `manifest_parse` | `{"apk_path":...,"categorize_permissions":true,"include_nsc":true}` | `ok`; `nsc.declared` false for notesdemo; an APK with a config shows `source: resources` |
+| `manifest_parse` | `{"apk_path":...,"categorize_permissions":true,"include_nsc":true,"include_surface":true}` | `ok`; `nsc.declared` false for notesdemo; an APK with a config shows `source: resources`; `surface.deep_links` lists the launcher-free VIEW+BROWSABLE filters |
 | `resource_table_list` | `{"apk_path":...,"limit":10}` | `ok` (assembled apps with a real `resources.arsc`) |
 | `resource_read` | `{"apk_path":...,"ids":["string/app_name"]}` | `ok` |
 | `resource_xref` | `{"apk_path":...,"resource_id":"string/app_name","smali_dir":...}` | `ok` after `apk_decompile` |
