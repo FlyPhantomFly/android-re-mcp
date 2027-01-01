@@ -53,8 +53,9 @@ def test_a_missing_optional_row_does_not_degrade_check_tools():
 
 
 def test_medusa_is_the_optional_row():
+    # zipalign (GAP-23) is optional too: without a -P zipalign, signing aligns libraries in Python
     rows = check_tools.check_all_tools(read_only=True)["tools"]
-    assert [name for name, row in rows.items() if row["optional"]] == ["medusa"]
+    assert sorted(name for name, row in rows.items() if row["optional"]) == ["medusa", "zipalign"]
 
 
 # ── 5: ui_key refuses a numeric code no KeyEvent constant has ────────────────

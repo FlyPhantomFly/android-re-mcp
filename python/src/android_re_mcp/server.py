@@ -1069,7 +1069,8 @@ TOOL_SCHEMAS: list[dict] = [
         "description": (
             "checksec for an ELF binary: PIE, NX (PT_GNU_STACK), RELRO "
             "(PT_GNU_RELRO + BIND_NOW), stack canary and fortify symbols, "
-            "RUNPATH/RPATH — pure Python, no capstone needed."
+            "RUNPATH/RPATH — pure Python, no capstone needed. page_size lists each "
+            "PT_LOAD p_align and page_size_16k (64-bit libraries; 32-bit are exempt)."
         ),
         "inputSchema": {
             "type": "object",

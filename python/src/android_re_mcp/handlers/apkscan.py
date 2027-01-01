@@ -301,3 +301,85 @@ def scan_zip(
                 continue
             absorb(scan_text(data.decode("utf-8", "ignore"), patterns))
     return merged
+
+
+# ── 16 KB page alignment of native libraries in the zip (GAP-23) ─────────
+
+PAGE_16K = 16384
+_ABIS_64 = ("arm64-v8a", "x86_64")
+_ALIGN_EXTRA_ID = b"\x35\xd9"  # the extra-field id zipalign uses for its padding
+
+
+def is_native_lib(name: str) -> bool:
+    parts = name.split("/")
+    return len(parts) == 3 and parts[0] == "lib" and parts[2].endswith(".so")
+
+
+def native_lib_alignment(zf: zipfile.ZipFile) -> dict:
+    """Where each lib/<abi>/*.so entry's data starts, and whether a stored 64-bit one is 16 KB-aligned.
+
+    Android maps a stored (uncompressed) library straight out of the APK, so on a 16 KB-page device its data
+    must start on a 16 KB boundary; a compressed library is extracted at install instead (extractNativeLibs).
+    32-bit ABIs are listed but exempt: 16 KB-page devices run 64-bit code only.
+    """
+    rows: list[dict] = []
+    fp = zf.fp
+    for info in zf.infolist():
+        if not is_native_lib(info.filename):
+            continue
+        abi = info.filename.split("/")[1]
+        row: dict = {"entry": info.filename, "abi": abi, "stored": info.compress_type == zipfile.ZIP_STORED}
+        if row["stored"] and fp is not None:
+            try:
+                fp.seek(info.header_offset)
+                header = fp.read(30)
+                if len(header) == 30 and header[:4] == b"PK\x03\x04":
+                    name_len, extra_len = struct.unpack("<HH", header[26:30])
+                    offset = info.header_offset + 30 + name_len + extra_len
+                    row["data_offset"] = offset
+                    row["aligned_16k"] = offset % PAGE_16K == 0
+            except (OSError, ValueError):
+                row["note"] = "local header unreadable"
+        if abi not in _ABIS_64:
+            row["exempt"] = True
+        rows.append(row)
+    misaligned = [r["entry"] for r in rows if r.get("aligned_16k") is False and not r.get("exempt")]
+    return {"libraries": rows, "stored_64bit": sum(1 for r in rows if r["stored"] and not r.get("exempt")),
+            "misaligned_16k": misaligned}
+
+
+def alignment_extra(header_offset: int, name: str, align: int, extra: bytes = b"") -> bytes:
+    """The extra field that puts a stored entry's data on an *align* boundary when its local header starts
+    at *header_offset* (zipfile writes the extra into the local header as given)."""
+    start = header_offset + 30 + len(name.encode("utf-8")) + len(extra)
+    pad = (-start) % align
+    if pad == 0:
+        return extra
+    while pad < 4:
+        pad += align  # the padding field needs its own 4-byte header
+    return extra + _ALIGN_EXTRA_ID + (pad - 4).to_bytes(2, "little") + b"\0" * (pad - 4)
+
+
+def so_alignment_extra(header_offset: int, name: str, extra: bytes = b"") -> bytes:
+    """alignment_extra at 16 KB for a lib/<abi>/*.so entry; other entries keep *extra*."""
+    return alignment_extra(header_offset, name, PAGE_16K, extra) if is_native_lib(name) else extra
+
+
+def align_zip_16k(src: str, dst: str) -> None:
+    """What zipalign -P 16 4 does, in Python: every stored entry's data on a 4-byte boundary and every stored
+    lib/<abi>/*.so on a 16 KB one, entry order and contents unchanged (compressed entries are re-deflated)."""
+    cap = entry_cap_mb()
+    with open_apk(src) as zin, zipfile.ZipFile(dst, "w") as zout:
+        for info in zin.infolist():
+            data, why = read_entry_ex(zin, info, cap)
+            if data is None:
+                raise ValueError(f"{info.filename} is {skip_reason_text(why, cap)}")
+            out = zipfile.ZipInfo(info.filename, date_time=info.date_time)
+            out.compress_type = info.compress_type
+            out.external_attr = info.external_attr
+            out.create_system = info.create_system
+            if info.compress_type == zipfile.ZIP_STORED:
+                offset = zout.fp.tell()
+                out.extra = (so_alignment_extra(offset, info.filename) if is_native_lib(info.filename)
+                             else alignment_extra(offset, info.filename, 4))
+            zout.writestr(out, data)

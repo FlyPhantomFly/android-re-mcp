@@ -638,10 +638,14 @@ def checksec_data(name: str, data: bytes) -> dict:
     gnu_stack_flags = None
     has_relro = False
     dyn_bytes = b""
+    load_aligns: list[int] = []
     if phoff and phnum and phoff + phnum * phentsize <= len(data):
         for i in range(phnum):
             base = phoff + i * phentsize
             p_type = int.from_bytes(data[base:base + 4], "little")
+            if p_type == _PT_LOAD:
+                align_field = 0x30 if is64 else 0x1C
+                load_aligns.append(int.from_bytes(data[base + align_field:base + align_field + (8 if is64 else 4)], "little"))
             if p_type == _PT_GNU_STACK:
                 flags_field = 0x4 if is64 else 0x18
                 gnu_stack_flags = int.from_bytes(data[base + flags_field:base + flags_field + 4], "little")
@@ -849,8 +853,28 @@ def checksec_data(name: str, data: bytes) -> dict:
                f"{'DYN' if e_type == 3 else 'EXEC' if e_type == 2 else e_type}",
         "features": features,
         "hardened": f"{hardened}/5",
+        "page_size": page_size_facts(is64, load_aligns),
         "notes": notes,
     }
+
+
+PAGE_16K = 16384
+
+
+def page_size_facts(is64: bool, load_aligns: list[int]) -> dict:
+    """PT_LOAD p_align values and whether the library loads on a 16 KB-page device.
+
+    Android's 16 KB devices are 64-bit only, so a 32-bit library is exempt (``page_size_16k`` None).
+    A 64-bit library needs every PT_LOAD aligned to a multiple of 16 KB.
+    """
+    facts: dict = {"load_alignments": [hex(a) for a in load_aligns]}
+    if not is64:
+        facts.update(page_size_16k=None, note="32-bit library: exempt, 16 KB-page devices run 64-bit code only")
+    elif not load_aligns:
+        facts.update(page_size_16k=None, note="no PT_LOAD segment read")
+    else:
+        facts["page_size_16k"] = all(a and a % PAGE_16K == 0 for a in load_aligns)
+    return facts
 
 
 class SoSecHandler:

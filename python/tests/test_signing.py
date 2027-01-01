@@ -211,6 +211,11 @@ def _distinct_apks(tmp_path):
     return paths
 
 
+def _entries(apk: Path) -> dict[str, bytes]:
+    with zipfile.ZipFile(apk) as zf:
+        return {name: zf.read(name) for name in zf.namelist()}
+
+
 def test_apk_sign_same_named_inputs_do_not_overwrite_each_other(tmp_path, monkeypatch):
     """pass-2 F-26: every input signed into one shared dir, so a/base.apk and
     b/base.apk got the same signed_path and the second run replaced the first
@@ -225,8 +230,10 @@ def test_apk_sign_same_named_inputs_do_not_overwrite_each_other(tmp_path, monkey
     assert r1["status"] == "ok" and r2["status"] == "ok", (r1, r2)
     p1, p2 = Path(r1["output"]["signed_path"]), Path(r2["output"]["signed_path"])
     assert p1 != p2
-    assert p1.read_bytes() == first.read_bytes()
-    assert p2.read_bytes() == second.read_bytes()
+    # the signer is handed a 16 KB-aligned copy (GAP-23), so compare entries, not archive bytes
+    assert _entries(p1) == _entries(first)
+    assert _entries(p2) == _entries(second)
+    assert _entries(first) != _entries(second)
 
 
 def test_apk_sign_same_input_twice_still_signs(tmp_path, monkeypatch):

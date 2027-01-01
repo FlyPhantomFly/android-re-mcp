@@ -18,6 +18,7 @@ EXPECTED = {
     "keystone-engine": {"native_patch_instructions"},
     "aapt2": {"resource_table_list", "apk_build_check", "apk_merge_splits"},
     "apksigner": {"apk_read_signature"},
+    "zipalign": {"apk_sign", "inject_gadget", "apk_rebuild_sign"},
     "openssl": {"apk_read_signature", "mitm_install_ca", "traffic_diagnose"},
     "hermes decoder": {"hermes_decode"},
     "blutter": {"blutter_extract"},

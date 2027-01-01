@@ -33,6 +33,7 @@ node_modules/
 !python/tests/fixtures/code_checks/*.apk
 # ...and the GAP-20 backup-rule fixtures (tests/fixtures/backup_rules/build_backup_rules.sh)
 !python/tests/fixtures/backup_rules/*.apk
+!python/tests/fixtures/page_size/*.apk
 
 # apktool / decompiled output folders
 *_decompiled/
