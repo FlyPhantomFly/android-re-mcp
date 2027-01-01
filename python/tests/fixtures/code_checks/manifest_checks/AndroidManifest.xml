@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="t.mc">
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <application android:testOnly="true">
+        <activity android:name=".Reparent" android:exported="false" android:allowTaskReparenting="true" />
+        <activity android:name=".Foreign" android:exported="false" android:taskAffinity="com.other.app" />
+        <activity android:name=".Own" android:exported="false" android:taskAffinity="t.mc" />
+        <activity android:name=".Empty" android:exported="false" android:taskAffinity="" />
+        <activity android:name=".WebLink" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="shop.example.com" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".VerifiedLink" android:exported="true">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="www.example.com" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".AppScheme" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tmc" android:host="open" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

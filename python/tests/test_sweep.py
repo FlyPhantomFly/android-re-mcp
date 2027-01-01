@@ -85,7 +85,14 @@ class FakeStatic:
         self.secrets_status = secrets_status
 
     def manifest_parse(self, args):
-        return self.manifest
+        self.manifest_args = args
+        if not args.get("include_surface") or "surface" in (self.manifest.get("output") or {}):
+            return self.manifest
+        # what manifest_surface gives for a manifest with no surface attributes
+        surface = {"shared_user_id": None, "test_only": None, "request_legacy_external_storage": None,
+                   "profileable": None, "permissions_defined": [],
+                   "queries": {"packages": [], "intents": [], "providers": []}, "components": [], "deep_links": []}
+        return {**self.manifest, "output": {**self.manifest["output"], "surface": surface}}
 
     def apk_identify(self, args):
         return {"status": "ok", "tool": "apkid", "output": {"files": [{"name": "sample.apk"}]}}
@@ -227,6 +234,8 @@ def test_fast_sweep_fuses_findings_and_reports_coverage(tmp_path, monkeypatch):
     assert out["tier"] == "fast"
     assert out["stages"]["manifest"]["status"] == "ok"
     assert out["missing_tools"] == [] and out["errors"] == {}
+    for check in ("task_hijacking", "deep_link_verification", "test_only", "file_provider_paths"):
+        assert out["checks"][check]["state"] == "checked", check  # the manifest stage asks for include_surface
     assert out["target"]["package_name"] == "com.example.notes"
     assert len(out["coverage"]) == 24
     assert set(out["coverage"]) == {control_id for control_id, _cat, _s in MASVS_CONTROLS}

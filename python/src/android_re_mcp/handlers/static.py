@@ -1670,6 +1670,12 @@ def manifest_surface(apk) -> dict:
     if app is None:
         return out
     out["test_only"] = manifest_flag(apk, app.get(_ANDROID_NS + "testOnly"))
+    app_affinity = app.get(_ANDROID_NS + "taskAffinity")
+    if app_affinity is not None:
+        out["task_affinity"] = _manifest_text(apk, app_affinity)
+    app_reparent = manifest_flag(apk, app.get(_ANDROID_NS + "allowTaskReparenting"))
+    if app_reparent is not None:
+        out["allow_task_reparenting"] = app_reparent
     out["request_legacy_external_storage"] = manifest_flag(apk, app.get(_ANDROID_NS + "requestLegacyExternalStorage"))
     profileable = app.find("profileable")
     if profileable is not None:
@@ -1689,6 +1695,9 @@ def manifest_surface(apk) -> dict:
             affinity = element.get(_ANDROID_NS + "taskAffinity")
             if affinity is not None:
                 row["task_affinity"] = _manifest_text(apk, affinity)
+            reparent = manifest_flag(apk, element.get(_ANDROID_NS + "allowTaskReparenting"))
+            if reparent is not None:
+                row["allow_task_reparenting"] = reparent
             fgs = _manifest_int(element.get(_ANDROID_NS + "foregroundServiceType"))
             if fgs is not None:
                 row["foreground_service_type"] = _flag_names(fgs, _FOREGROUND_SERVICE_TYPES)

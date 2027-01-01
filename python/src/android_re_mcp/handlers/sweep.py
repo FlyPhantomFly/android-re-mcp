@@ -383,6 +383,30 @@ _CHECK_SPECS: list[dict] = [
         "tier": "deep",
     },
     {
+        "id": "task_hijacking",
+        "title": "Task affinity and reparenting open to StrandHogg below minSdkVersion 30",
+        "masvs": ["MASVS-PLATFORM-3"],
+        "maswe": [],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
+        "id": "deep_link_verification",
+        "title": "Exported http(s) deep links without android:autoVerify",
+        "masvs": ["MASVS-PLATFORM-1"],
+        "maswe": ["MASWE-0029"],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
+        "id": "test_only",
+        "title": "android:testOnly build shipped",
+        "masvs": ["MASVS-RESILIENCE-4"],
+        "maswe": ["MASWE-0061"],
+        "mastg_tests": [],
+        "tier": "fast",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1926,6 +1950,86 @@ class SweepHandler:
     def _eval_zip_traversal(self, ctx: dict) -> dict:
         return self._code_check(ctx, "zip_traversal", ())
 
+    def _surface(self, ctx: dict) -> tuple[dict | None, dict | None]:
+        if not self._stage_ok(ctx, "manifest"):
+            return None, {"state": "not_assessed", "reason": self._stage_reason(ctx, "manifest"), "findings": []}
+        surface = (ctx["outputs"].get("manifest", {}) or {}).get("surface")
+        if not isinstance(surface, dict):
+            return None, {"state": "not_assessed", "reason": "manifest_parse returned no surface", "findings": []}
+        return surface, None
+
+    def _eval_task_hijacking(self, ctx: dict) -> dict:
+        surface, skipped = self._surface(ctx)
+        if skipped:
+            return skipped
+        manifest = ctx["outputs"]["manifest"]
+        min_sdk = manifest.get("min_sdk")
+        package = manifest.get("package_name") or ctx.get("package")
+        if isinstance(min_sdk, int) and min_sdk >= 30:
+            return {"state": "checked", "findings": [],
+                    "details": {"min_sdk": min_sdk, "note": "Android 11 (API 30) carries the StrandHogg OS patches"}}
+        app_reparent = surface.get("allow_task_reparenting") is True
+        app_affinity = surface.get("task_affinity")
+        risky: list[tuple[str, str]] = []
+        for component in surface.get("components", []):
+            if component.get("type") not in ("activity", "activity-alias"):
+                continue
+            affinity = component.get("task_affinity", app_affinity)
+            reasons = []
+            if component.get("allow_task_reparenting", app_reparent) is True:
+                reasons.append("allowTaskReparenting=true")
+            if affinity not in (None, "", package):
+                reasons.append(f"taskAffinity={affinity!r}")
+            if reasons:
+                risky.append((component["name"], ", ".join(reasons)))
+        findings = []
+        if risky:
+            findings.append(self._finding(
+                ctx, title="Activity task settings open to task hijacking (StrandHogg)", severity="low",
+                confidence="medium",
+                description=f"minSdkVersion is {min_sdk}: on devices before Android 11 an app can take over these "
+                            "activities' tasks through allowTaskReparenting and taskAffinity.",
+                recommendation="Raise minSdkVersion to 30, or drop allowTaskReparenting and custom task affinities.",
+                masvs=["MASVS-PLATFORM-3"], maswe=[],
+                evidence=[self._evidence(ctx, "androguard", name, why) for name, why in risky[:25]]))
+        return {"state": "checked", "findings": findings, "details": {"min_sdk": min_sdk}}
+
+    def _eval_deep_link_verification(self, ctx: dict) -> dict:
+        surface, skipped = self._surface(ctx)
+        if skipped:
+            return skipped
+        links = surface.get("deep_links", [])
+        unverified = [link for link in links if link.get("exported") and not link.get("auto_verify")
+                      and {str(x).lower() for x in link.get("schemes", [])} & {"http", "https"}]
+        findings = []
+        if unverified:
+            findings.append(self._finding(
+                ctx, title="http(s) deep links without android:autoVerify", severity="low", confidence="high",
+                description="These exported components take web links with no App Links verification, so another "
+                            "app can claim the same URLs and the user may be asked which app opens them.",
+                recommendation="Add android:autoVerify=\"true\" and publish assetlinks.json on each host.",
+                masvs=["MASVS-PLATFORM-1"], maswe=["MASWE-0029"],
+                evidence=[self._evidence(ctx, "androguard", link["component"],
+                                         f"schemes {link.get('schemes')} hosts {link.get('hosts')}")
+                          for link in unverified[:25]]))
+        return {"state": "checked", "findings": findings,
+                "details": {"deep_links": len(links), "unverified_web_links": len(unverified)}}
+
+    def _eval_test_only(self, ctx: dict) -> dict:
+        surface, skipped = self._surface(ctx)
+        if skipped:
+            return skipped
+        findings = []
+        if surface.get("test_only") is True:
+            findings.append(self._finding(
+                ctx, title="APK is built with android:testOnly=\"true\"", severity="medium", confidence="high",
+                description="A testOnly APK installs only with adb install -t and marks a debug or test build.",
+                recommendation="Ship a release build without android:testOnly.",
+                masvs=["MASVS-RESILIENCE-4"], maswe=["MASWE-0061"],
+                evidence=[self._evidence(ctx, "androguard", "AndroidManifest.xml <application>",
+                                         'android:testOnly="true"')]))
+        return {"state": "checked", "findings": findings, "details": {"test_only": surface.get("test_only")}}
+
     # ── public tool --------------------------------------------------------
 
     def vuln_sweep(self, args: dict) -> dict:
@@ -1958,7 +2062,7 @@ class SweepHandler:
                 outputs[name] = output
 
         run("manifest", self.static.manifest_parse,
-            {"apk_path": apk_path, "categorize_permissions": True})
+            {"apk_path": apk_path, "categorize_permissions": True, "include_surface": True})
         run("manifest_extras", lambda params: _manifest_extras(params["apk_path"]),
             {"apk_path": apk_path})
         run("apk_identify", self.static.apk_identify, {"apk_path": apk_path})

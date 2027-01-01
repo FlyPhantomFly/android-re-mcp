@@ -378,3 +378,44 @@ def test_zip_traversal_flags_the_unchecked_extraction_only(capable_jar):
     assert _locations(result, "Zip entry names") == [
         "t.zip.Unzip->unsafe(Ljava/io/File;Ljava/util/zip/ZipEntry;)Ljava/io/FileOutputStream;"]
     assert result["details"]["guarded_methods"] == 1
+
+
+def test_task_hijacking_flags_reparenting_and_foreign_affinity_below_min_sdk_30():
+    result = _fast_check("task_hijacking", "manifest_checks.apk")
+    assert _evidence(result, "task hijacking") == [
+        ("t.mc.Foreign", "taskAffinity='com.other.app'"), ("t.mc.Reparent", "allowTaskReparenting=true")]
+    assert result["details"]["min_sdk"] == 24
+
+
+def test_task_hijacking_is_clean_from_min_sdk_30():
+    ctx = {"stages": {"manifest": {"status": "ok"}}, "package": "t", "apk_path": "x", "sha256": "0" * 64,
+           "outputs": {"manifest": {"min_sdk": 30, "package_name": "t", "surface": {"components": [
+               {"name": "t.A", "type": "activity", "allow_task_reparenting": True}]}}}}
+    result = _sweep()._eval_task_hijacking(ctx)
+    assert result["state"] == "checked" and result["findings"] == []
+
+
+def test_deep_link_verification_flags_unverified_web_links_only():
+    result = _fast_check("deep_link_verification", "manifest_checks.apk")
+    assert _evidence(result, "autoVerify") == [("t.mc.WebLink", "schemes ['https'] hosts ['shop.example.com']")]
+    assert result["details"] == {"deep_links": 3, "unverified_web_links": 1}
+
+
+def test_test_only_is_reported():
+    result = _fast_check("test_only", "manifest_checks.apk")
+    assert [f["title"] for f in result["findings"]] == ['APK is built with android:testOnly="true"']
+    assert _fast_check("test_only", "pending_intent.apk")["findings"] == []
+
+
+def test_manifest_surface_reports_task_reparenting():
+    manifest = StaticHandler().manifest_parse({"apk_path": str(FIXTURES / "manifest_checks.apk"), "include_surface": True})
+    rows = {c["name"]: c for c in manifest["output"]["surface"]["components"]}
+    assert rows["t.mc.Reparent"]["allow_task_reparenting"] is True
+    assert "allow_task_reparenting" not in rows["t.mc.Foreign"]
+    assert rows["t.mc.Empty"]["task_affinity"] == ""
+
+
+def test_test_only_false_is_not_reported():
+    ctx = {"stages": {"manifest": {"status": "ok"}}, "package": "t", "apk_path": "x", "sha256": "0" * 64,
+           "outputs": {"manifest": {"surface": {"test_only": False}}}}
+    assert _sweep()._eval_test_only(ctx)["findings"] == []

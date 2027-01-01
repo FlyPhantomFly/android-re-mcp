@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- `vuln_sweep` fast checks from the manifest surface (GAP-1): `task_hijacking` (activities with `allowTaskReparenting` or a foreign `taskAffinity` below minSdkVersion 30, following Android's StrandHogg guidance), `deep_link_verification` (exported http(s) deep links without `android:autoVerify`) and `test_only`; the sweep's manifest stage now asks for `include_surface`, and `manifest_parse`'s surface reports `allow_task_reparenting` and the application's `task_affinity`.
 - `vuln_sweep` deep check `sql_injection` (GAP-1, intra-method, low confidence): `SQLiteDatabase` and Room `SupportSQLiteDatabase` `rawQuery`/`execSQL`/`compileStatement` calls whose SQL comes from `StringBuilder`, `String.concat`, `String.format` or `join` in the same method; SQL from a parameter or field is listed in the details.
 - `vuln_sweep` deep check `zip_traversal` (GAP-1, intra-method, low confidence): methods that read a `ZipEntry` (or commons-compress entry) name and create a `File`, `FileOutputStream` or nio path with no `getCanonicalPath`, `getCanonicalFile`, `normalize` or `toRealPath` call in the same method.
 - `vuln_sweep` deep check `storage_modes` (GAP-1): `openFileOutput`, `getSharedPreferences`, `openOrCreateDatabase` and `getDir` with `MODE_WORLD_READABLE` or `MODE_WORLD_WRITEABLE` below targetSdk 24 (above it Android throws, counted in the details), including calls named through the app's own Activity, Service or Application subclasses, found with `hierarchy`. MASVS-STORAGE-2 is `partial` in a fast sweep.
