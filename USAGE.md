@@ -298,7 +298,7 @@ Before installing, run `zip_test` on the archive, `apk_read_signature` on the si
 
 ## Knowledge packs and prompts
 
-The server exposes seven knowledge resources that your client can read by URI:
+The server exposes ten knowledge resources that your client can read by URI:
 
 - `knowledge://detection-patterns` covers root, Frida, emulator, and integrity detection checks and their counters.
 - `knowledge://bypass-playbooks` contains escalation ladders for SSL pinning, root detection, Frida detection, and RASP products.
@@ -307,8 +307,11 @@ The server exposes seven knowledge resources that your client can read by URI:
 - `knowledge://common-mistakes` collects traps that show up on Android assessments.
 - `knowledge://vuln-sweep` is an OWASP MAS checklist: MASVS controls, MASWE weaknesses and MASTG tests mapped to the tools that check them.
 - `knowledge://evidence-hygiene` lists the reasoning mistakes that turn a correct observation into a wrong conclusion, and how to label verified, inferred and disproven findings.
+- `knowledge://unpacking` walks a packed app from `rasp_identify` through `unpack_runtime`, `dex_repair`, `dex_coverage` and `dex_recover`, and native loaders through `module_dump` and `so_reconstruct`, with worked cases.
+- `knowledge://native-re` covers native libraries: inventory, JNI links, detection imports and direct syscalls, crypto constants, xrefs, disassembly and runtime confirmation.
+- `knowledge://repackaging` covers patching, re-signing and installing a modified build, split deliveries, and the signature and installer checks a re-signed app runs.
 
-Eight guided prompts wrap the same material: `master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida`, and `stuck`. If your client has a prompt picker, these show up there. You can also ask the assistant to read the relevant resource or prompt by name when you start work on an unfamiliar target.
+Eleven guided prompts wrap the same material: `master-workflow`, `first-look`, `vuln-sweep`, `rasp-assess`, `bypass-ssl`, `bypass-root`, `bypass-frida` (with an anti-debug section), `stuck`, `unpacking`, `native-re` and `repackaging`. Each takes two optional arguments, `apk_path` and `package`, which fill the pack's placeholders or head it with a target line. If your client has a prompt picker, these show up there. You can also ask the assistant to read the relevant resource or prompt by name when you start work on an unfamiliar target.
 
 ## Useful settings and files
 

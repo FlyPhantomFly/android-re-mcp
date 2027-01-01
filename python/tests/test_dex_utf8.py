@@ -113,6 +113,7 @@ def test_prepare_run_hands_utf8_locale_to_the_child(monkeypatch):
 
 
 def test_prepare_run_without_locale_routes_nonascii_args(monkeypatch):
+    monkeypatch.delenv("LC_ALL", raising=False)  # the macOS runner exports one; the handler must not add one
     monkeypatch.setattr(DexHandler, "_detect_utf8_locale", lambda self: None)
     env, argv, route = DexHandler()._prepare_run(["outline", "/x/a.dex", "--class", "com.t.Ünï"])
     assert "LC_ALL" not in env, "no UTF-8 locale on the system — nothing to set"
@@ -127,6 +128,7 @@ def test_prepare_run_locale_probe_failure_is_not_fatal(monkeypatch):
     def broken(self):
         raise RuntimeError("no locale binary")
 
+    monkeypatch.delenv("LC_ALL", raising=False)  # the macOS runner exports one; the handler must not add one
     monkeypatch.setattr(DexHandler, "_detect_utf8_locale", broken)
     env, argv, route = DexHandler()._prepare_run(["outline", "/x/a.dex", "--class", "com.t.Ünï"])
     assert route is True

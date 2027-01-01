@@ -408,7 +408,6 @@ def test_parse_readelf_on_real_output_fixture():
 def test_get_exports_uses_readelf_when_present():
     """Real readelf + a real ELF: non-empty exports with the readelf shape."""
     import shutil
-    import sys
 
     from android_re_mcp.handlers import native as native_mod
 
@@ -434,6 +433,7 @@ def test_get_exports_falls_back_when_readelf_yields_nothing(tmp_path, monkeypatc
         monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
 
         elf = tmp_path / "lib.so"
-        elf.write_bytes(Path(sys.executable).read_bytes())
+        # a real ELF with a dynamic symbol table (sys.executable is Mach-O on macOS and PE on Windows)
+        elf.write_bytes((Path(__file__).parent / "fixtures" / "libjni_fixture.so").read_bytes())
         exports = native_mod.NativeHandler()._get_exports(elf)
         assert exports, f"the fallback chain produced nothing (readelf script: {fake_output!r})"

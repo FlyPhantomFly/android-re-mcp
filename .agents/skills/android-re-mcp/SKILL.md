@@ -36,7 +36,7 @@ Choose the first tool from what the user supplied:
 - **Traffic**: `mitm_start`/`mitm_read_flows`/`mitm_stop` (laptop-side, needs `adb reverse` + device proxy; HTTPS needs the mitmproxy CA staged with `mitm_install_ca`; when no flows arrive, `traffic_diagnose` checks proxy, reverse, listener, CA and VPN read-only and lists fixes), or the on-device ProxyPin bridge (`proxypin_connect`/`proxypin_status`/`proxypin_tools`/`proxypin_call`). Pinned apps still need `ssl_kill_switch`.
 - **A target from an earlier session**: `memory_read`/`memory_write` keep per-app notes so a later session resumes instead of redoing recon.
 
-The server also carries short playbooks as MCP prompts (`first-look`, `vuln-sweep`, `bypass-ssl`, `rasp-assess`, `stuck`, …) and a master workflow prompt; ask for them when a session starts on an unfamiliar target.
+The server also carries short playbooks as MCP prompts (`first-look`, `vuln-sweep`, `bypass-ssl`, `rasp-assess`, `stuck`, `unpacking`, `native-re`, `repackaging`, …) and a master workflow prompt, each taking an optional `apk_path` and `package`; ask for them when a session starts on an unfamiliar target. The same packs are readable as `knowledge://` resources.
 
 ## State what the evidence does not show
 
