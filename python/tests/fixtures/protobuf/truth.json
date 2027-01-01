@@ -1,0 +1,113 @@
+{
+ "grpc_trailers": {
+  "grpc_gzip": {
+   "grpc-message": "",
+   "grpc-status": "0"
+  },
+  "grpc_plain": {
+   "grpc-message": "",
+   "grpc-status": "0"
+  }
+ },
+ "truth": {
+  "grpc_gzip_request": {
+   "frame_flag": 1,
+   "grpc_encoding": "gzip",
+   "message": {
+    "limit": 150,
+    "ratio": 0.25,
+    "tags": [
+     1,
+     2,
+     300
+    ],
+    "user": "bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test bob@example.test ",
+    "where": {
+     "x": -1,
+     "y": 2
+    }
+   }
+  },
+  "grpc_gzip_response": {
+   "frame_flag": 0,
+   "grpc_encoding": null,
+   "message": {
+    "ok": true,
+    "points": [
+     {
+      "x": -3,
+      "y": 4
+     },
+     {
+      "x": 7,
+      "y": -8
+     }
+    ],
+    "score": 0.5,
+    "token": "ABEiM0RVZneImaq7zN3u/w=="
+   }
+  },
+  "grpc_plain_request": {
+   "frame_flag": 0,
+   "grpc_encoding": null,
+   "message": {
+    "limit": 150,
+    "ratio": 0.25,
+    "tags": [
+     1,
+     2,
+     300
+    ],
+    "user": "alice@example.test",
+    "where": {
+     "x": -1,
+     "y": 2
+    }
+   }
+  },
+  "grpc_plain_response": {
+   "frame_flag": 0,
+   "grpc_encoding": null,
+   "message": {
+    "ok": true,
+    "points": [
+     {
+      "x": -3,
+      "y": 4
+     },
+     {
+      "x": 7,
+      "y": -8
+     }
+    ],
+    "score": 0.5,
+    "token": "ABEiM0RVZneImaq7zN3u/w=="
+   }
+  },
+  "xprotobuf_request": {
+   "message": {
+    "limit": 3,
+    "ratio": -2.0,
+    "tags": [
+     7
+    ],
+    "user": "carol",
+    "where": {
+     "y": -5
+    }
+   }
+  },
+  "xprotobuf_response": {
+   "message": {
+    "points": [
+     {
+      "x": 100000,
+      "y": -100000
+     }
+    ],
+    "score": -1.5,
+    "token": "AP8="
+   }
+  }
+ }
+}
