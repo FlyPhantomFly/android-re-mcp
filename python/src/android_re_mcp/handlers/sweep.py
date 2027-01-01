@@ -595,6 +595,120 @@ def _provider_paths(apk, apk_path: str, element) -> dict | None:
     return None
 
 
+_BACKUP_DOMAINS = ("root", "file", "database", "sharedpref", "external",
+                   "device_root", "device_file", "device_database", "device_sharedpref")
+_WHOLE_DOMAIN = ("", ".", "./", "/")
+
+
+def _backup_rule_list(section) -> dict:
+    """The <include>/<exclude> rules of a <full-backup-content>, <cloud-backup> or <device-transfer>."""
+    rules: dict = {"include": [], "exclude": []}
+    for child in section:
+        kind = _local(child.tag)
+        if kind in rules:
+            rule = {"domain": _attr(child, "domain"), "path": _attr(child, "path")}
+            if kind == "include" and _attr(child, "requireFlags"):
+                rule["require_flags"] = _attr(child, "requireFlags")
+            rules[kind].append(rule)
+    return rules
+
+
+def _backs_up(rules: dict | None) -> list[dict]:
+    """What a rule set backs up, per domain (developer.android.com Auto Backup: no <include> means
+    everything; with <include> only what is named; <exclude> wins)."""
+    if rules is None:
+        return [{"domain": d, "scope": "all"} for d in _BACKUP_DOMAINS]
+    scope: dict[str, dict] = {}
+    if not rules["include"]:
+        scope = {d: {"domain": d, "scope": "all"} for d in _BACKUP_DOMAINS}
+    for rule in rules["include"]:
+        domain, path = rule.get("domain"), (rule.get("path") or "").strip()
+        if domain not in _BACKUP_DOMAINS:
+            continue
+        if path in _WHOLE_DOMAIN:
+            scope[domain] = {"domain": domain, "scope": "all"}
+        elif scope.get(domain, {}).get("scope") != "all":
+            scope.setdefault(domain, {"domain": domain, "scope": "paths", "paths": []})["paths"].append(path)
+    for rule in rules["exclude"]:
+        domain, path = rule.get("domain"), (rule.get("path") or "").strip()
+        if domain not in scope:
+            continue
+        if path in _WHOLE_DOMAIN:
+            del scope[domain]
+        else:
+            scope[domain].setdefault("except", []).append(path)
+    return [scope[d] for d in _BACKUP_DOMAINS if d in scope]
+
+
+def _backup_rules(apk, zf: zipfile.ZipFile, attrs: dict, target_sdk: int, cap: int) -> dict:
+    """Both rule files read through resources.arsc, and what backs up in each mode for this targetSdk."""
+    from android_re_mcp.handlers.static import manifest_flag
+    out: dict = {"target_sdk": target_sdk, "full_backup_content": None, "data_extraction_rules": None, "notes": []}
+
+    def load(attr: str, root_tag: str):
+        raw = attrs.get(attr)
+        if raw is None:
+            return None
+        if not str(raw).startswith("@"):
+            flag = manifest_flag(apk, raw)
+            return {"disabled": True} if flag is False else {"note": f"{attr}={raw!r} is not a resource reference"}
+        entry = _resolved_xml_entry(apk, raw)
+        if entry is None:
+            return {"note": f"{attr} {raw!r} did not resolve"}
+        try:
+            data, why = read_entry_ex(zf, zf.getinfo(entry), cap)
+        except KeyError:
+            return {"entry": entry, "note": f"{entry} is not in the APK"}
+        root = _parse_xml_bytes(data) if data is not None else None
+        if root is None or _local(root.tag) != root_tag:
+            return {"entry": entry, "note": f"{entry} did not read as <{root_tag}>" + (f" ({why})" if why else "")}
+        return {"entry": entry, "root": root}
+
+    fbc = load("fullBackupContent", "full-backup-content")
+    fbc_rules = None
+    if fbc is not None:
+        if fbc.get("root") is not None:
+            fbc_rules = _backup_rule_list(fbc.pop("root"))
+            fbc["rules"] = fbc_rules
+        out["full_backup_content"] = fbc
+    der = load("dataExtractionRules", "data-extraction-rules")
+    sections: dict = {}
+    if der is not None:
+        root = der.pop("root", None)
+        if root is not None:
+            for child in root:
+                kind = _local(child.tag)
+                if kind in ("cloud-backup", "device-transfer"):
+                    section = {"rules": _backup_rule_list(child)}
+                    if kind == "cloud-backup" and _attr(child, "disableIfNoEncryptionCapabilities") is not None:
+                        section["disable_if_no_encryption"] = str(
+                            _attr(child, "disableIfNoEncryptionCapabilities")).lower() == "true"
+                    sections[kind] = section
+            der.update({k.replace("-", "_"): v for k, v in sections.items()})
+        out["data_extraction_rules"] = der
+    fbc_off = bool(fbc and fbc.get("disabled"))
+    legacy = [] if fbc_off else _backs_up(fbc_rules)
+    if target_sdk >= 31 and der is not None and der.get("entry") and "note" not in der:
+        # Android 12+: fullBackupContent is ignored once dataExtractionRules is given; a missing section is fully on
+        cloud = _backs_up(sections["cloud-backup"]["rules"]) if "cloud-backup" in sections else _backs_up(None)
+        transfer = _backs_up(sections["device-transfer"]["rules"]) if "device-transfer" in sections else _backs_up(None)
+        source = "dataExtractionRules"
+    elif target_sdk >= 31:
+        # no new rules: the old ones still shape cloud backup, and device-to-device transfer ignores them
+        cloud, transfer, source = legacy, _backs_up(None), "fullBackupContent (cloud only)"
+        if fbc_rules is not None:
+            out["notes"].append("targetSdk 31+ without dataExtractionRules: fullBackupContent's rules do not apply to "
+                                "device-to-device transfer on Android 12+")
+    else:
+        cloud, transfer, source = legacy, legacy, "fullBackupContent"
+        if der is not None:
+            out["notes"].append(f"dataExtractionRules is ignored at targetSdk {target_sdk} (it applies from 31)")
+    out["modes"] = {"android_12_cloud_backup": cloud, "android_12_device_transfer": transfer,
+                    "android_11_and_lower": legacy}
+    out["android_12_rules_from"] = source
+    return out
+
+
 def _res_xml_infos(zf: zipfile.ZipFile) -> list:
     return sorted(
         (info for info in zf.infolist()
@@ -818,6 +932,11 @@ def _manifest_extras(apk_path: str) -> dict:
             nsc_note = f"resource XML scan failed: {exc}"
     if declared and not nsc_parsed and nsc_note is None:
         nsc_note = "declared network security config was not found or could not be parsed"
+    try:
+        with open_apk(apk_path) as zf:
+            backup_rules = _backup_rules(apk, zf, attrs, target_sdk, entry_cap_mb())
+    except (OSError, zipfile.BadZipFile) as exc:
+        backup_rules = {"note": f"backup rules not read: {exc}"}
     output = {
         "attrs": {
             "debuggable": manifest_flag(apk, attrs.get("debuggable")),
@@ -837,6 +956,7 @@ def _manifest_extras(apk_path: str) -> dict:
         "network_security_config": nsc_summary,
         "backup_declared": backup_declared,
         "backup_rule_entries": backup_entries[:20],
+        "backup_rules": backup_rules,
         "resource_xml_entries_scanned": scanned_xml,
     }
     return {"status": "ok", "tool": tool, "output": output}
@@ -845,6 +965,31 @@ def _manifest_extras(apk_path: str) -> dict:
 # ---------------------------------------------------------------------------
 # Sweep evaluation helpers
 # ---------------------------------------------------------------------------
+
+_MODE_NAMES = {"android_12_cloud_backup": "cloud backup on Android 12+",
+               "android_12_device_transfer": "device-to-device transfer on Android 12+",
+               "android_11_and_lower": "backup on Android 11 and lower"}
+
+
+def _backup_summary(modes: dict | None) -> tuple[str, bool]:
+    """One sentence per backup mode naming the domains that still back up, and whether any is sensitive."""
+    if not modes:
+        return "", True
+    parts, sensitive = [], False
+    for mode, label in _MODE_NAMES.items():
+        domains = modes.get(mode) or []
+        if not domains:
+            parts.append(f"{label}: nothing")
+            continue
+        sensitive = True
+        names = []
+        for d in domains:
+            text = d["domain"] if d["scope"] == "all" else f"{d['domain']} ({', '.join(d['paths'])})"
+            if d.get("except"):
+                text += f" except {', '.join(d['except'])}"
+            names.append(text)
+        parts.append(f"{label}: {', '.join(names)}")
+    return "; ".join(parts) + ".", sensitive
 
 def _mask(value: str) -> str:
     """The value's first four and last two characters, plus a short hash so two secrets never share a mask."""
@@ -1002,21 +1147,37 @@ class SweepHandler:
                     "findings": []}
         manifest = ctx["outputs"].get("manifest", {})
         extras = ctx["outputs"].get("manifest_extras", {}) if self._stage_ok(ctx, "manifest_extras") else {}
+        rules = extras.get("backup_rules") or {}
         output = {"allow_backup": manifest.get("allow_backup"),
-                  "backup_rule_entries": extras.get("backup_rule_entries", [])}
+                  "backup_rule_entries": extras.get("backup_rule_entries", []),
+                  "backup_rules": rules}
         # absent means true: Android backs an app up unless the manifest says otherwise
         declared = manifest.get("allow_backup")
+        modes = rules.get("modes")
+        if declared is False and modes and (rules.get("target_sdk") or 0) >= 31:
+            output["note"] = ("allowBackup=false stops cloud backup, but on some manufacturers' devices Android 12+ "
+                              "still does device-to-device transfer for apps targeting 31+")
         if declared is not False:
             state = "=true" if declared else " not set, true by default"
+            what, sensitive = _backup_summary(modes)
+            if modes and not sensitive:
+                severity = "low"
+                description = ("AndroidManifest allows backups, and the backup rules leave no sharedpref, database, "
+                               "file, root or external data in any mode. " + what)
+            else:
+                severity = "medium"
+                description = ("AndroidManifest allows application data in backups. What still backs up: " + what
+                               if modes else "AndroidManifest allows application data in device backups; the backup "
+                                             "rules could not be read, so check they exclude secrets and tokens.")
             finding = self._finding(
                 ctx,
                 title=f"Application backup is allowed (allowBackup{state})",
                 masvs=["MASVS-STORAGE-2"],
                 maswe=["MASWE-0006"],
                 mastg_tests=["MASTG-TEST-0262"],
-                severity="medium",
+                severity=severity,
                 confidence="medium",
-                description="AndroidManifest allows application data in device backups; verify backup rules exclude secrets, tokens and other sensitive data.",
+                description=description,
                 impact="Sensitive local data may be extractable from backups or transferred to another device unless excluded by backup rules.",
                 recommendation="Set android:allowBackup=\"false\" or provide restrictive fullBackupContent/dataExtractionRules rules.",
                 evidence=[self._evidence(ctx, "manifest_parse", "AndroidManifest.xml <application>",

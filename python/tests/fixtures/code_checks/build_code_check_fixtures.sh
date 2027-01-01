@@ -6,10 +6,10 @@
 # gives the same bytes. The .apk files are committed so the tests run without an SDK.
 #
 # Needs: Android build-tools (aapt2), a platform android.jar, java 17+ and the dexfile-cli jar.
-# Usage: build_code_check_fixtures.sh [check...]   (default: every directory)
+# Usage: build_code_check_fixtures.sh [check...]   (default: every directory; FIXTURE_DIR picks another fixture folder)
 set -euo pipefail
 
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+here="${FIXTURE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
 sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 build_tools="${BUILD_TOOLS:-$sdk/build-tools/37.0.0}"
 platform="${PLATFORM:-$sdk/platforms/android-36}"

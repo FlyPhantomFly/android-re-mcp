@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="file" path="docs/" />
+    <include domain="sharedpref" path="settings.xml" requireFlags="clientSideEncryption" />
+    <exclude domain="file" path="docs/private/" />
+</full-backup-content>

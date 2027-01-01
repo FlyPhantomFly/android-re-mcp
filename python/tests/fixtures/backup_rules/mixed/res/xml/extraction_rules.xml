@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <exclude domain="sharedpref" path="secrets.xml" />
+        <exclude domain="database" path="." />
+    </cloud-backup>
+</data-extraction-rules>

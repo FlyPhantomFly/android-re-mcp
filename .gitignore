@@ -31,6 +31,8 @@ node_modules/
 !python/tests/fixtures/manifest_surface.apk
 # ...and the GAP-1 code-check fixtures (tests/fixtures/code_checks/build_code_check_fixtures.sh)
 !python/tests/fixtures/code_checks/*.apk
+# ...and the GAP-20 backup-rule fixtures (tests/fixtures/backup_rules/build_backup_rules.sh)
+!python/tests/fixtures/backup_rules/*.apk
 
 # apktool / decompiled output folders
 *_decompiled/
