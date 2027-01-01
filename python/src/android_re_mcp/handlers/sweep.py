@@ -351,6 +351,22 @@ _CHECK_SPECS: list[dict] = [
         "tier": "fast",
     },
     {
+        "id": "dynamic_code_loading",
+        "title": "Class loaders and System.load, above all from external storage (deep tier)",
+        "masvs": ["MASVS-CODE-4"],
+        "maswe": ["MASWE-0049"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
+        "id": "storage_modes",
+        "title": "Files, preferences and databases opened world-readable or world-writable (deep tier)",
+        "masvs": ["MASVS-STORAGE-2"],
+        "maswe": ["MASWE-0002"],
+        "mastg_tests": [],
+        "tier": "deep",
+    },
+    {
         "id": "quark_behaviour_scan",
         "title": "Quark behaviour rules (deep tier)",
         "masvs": ["MASVS-CODE-4"],
@@ -1881,6 +1897,12 @@ class SweepHandler:
                 "details": {"file_providers": len(providers),
                             "notes": [p["file_provider_paths"]["note"] for p in providers
                                       if p["file_provider_paths"].get("note")]}}
+
+    def _eval_dynamic_code_loading(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "dynamic_code_loading", ("args",))
+
+    def _eval_storage_modes(self, ctx: dict) -> dict:
+        return self._code_check(ctx, "storage_modes", ("args", "hierarchy"))
 
     # ── public tool --------------------------------------------------------
 

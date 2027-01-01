@@ -232,7 +232,7 @@ def test_fast_sweep_fuses_findings_and_reports_coverage(tmp_path, monkeypatch):
     assert set(out["coverage"]) == {control_id for control_id, _cat, _s in MASVS_CONTROLS}
     states = {cid: entry["state"] for cid, entry in out["coverage"].items()}
     assert states["MASVS-STORAGE-1"] == "checked"
-    assert states["MASVS-STORAGE-2"] == "checked"
+    assert states["MASVS-STORAGE-2"] == "partial"  # storage_modes is a deep check (GAP-1)
     assert states["MASVS-CRYPTO-1"] == "partial"  # deep crypto inventory not run in fast tier
     assert states["MASVS-CRYPTO-2"] == "not_assessed"
     assert states["MASVS-NETWORK-1"] == "partial"  # trust_all_tls and webview_config are deep checks (GAP-1)

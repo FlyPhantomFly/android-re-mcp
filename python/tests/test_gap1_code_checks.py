@@ -322,3 +322,38 @@ def test_file_provider_paths_flags_root_path_and_dot_not_narrow_paths():
         "<root-path name='root' path=''>: root-path shares the whole file system the app can read"]
     assert {e["location"] for e in finding["evidence"]} == {"androidx.core.content.FileProvider (res/xml/wide.xml)"}
     assert result["details"] == {"file_providers": 2, "notes": []}
+
+
+@needs_capable_jar
+def test_dynamic_code_loading_separates_external_storage_from_other_loads(capable_jar):
+    result = _check("dynamic_code_loading", "dynamic_code_loading.apk")
+    assert _evidence(result, "external storage") == [
+        ("t.dcl.Loader", "Ldalvik/system/DexClassLoader;-><init>: /sdcard/plugin.dex"),
+        ("t.dcl.Loader", "Ldalvik/system/PathClassLoader;-><init>: path not constant (parameter)")]
+    assert _evidence(result, "Dynamic code loading") == [
+        ("t.dcl.Loader", "InMemoryDexClassLoader: dex from a buffer"),
+        ("t.dcl.Loader", "Ldalvik/system/PathClassLoader;-><init>: path not constant (parameter)"),
+        ("t.dcl.Loader", "Ljava/lang/System;->load: /data/data/t.dcl/files/libx.so")]
+    external = next(f for f in result["findings"] if "external storage" in f["title"])
+    assert {e["location"].split("->")[1].split("(")[0] for e in external["evidence"]} == {"fromSdcard", "fromExternalDir"}
+
+
+@needs_capable_jar
+def test_storage_modes_finds_world_modes_through_app_subclasses(capable_jar):
+    result = _check("storage_modes", "storage_modes.apk")
+    assert _evidence(result, "world-readable") == [
+        ("t.sm.App", "getSharedPreferences(..., MODE_WORLD_WRITEABLE)"),
+        ("t.sm.Db", "openOrCreateDatabase(..., MODE_WORLD_READABLE)"),
+        ("t.sm.Main", "openFileOutput(..., MODE_WORLD_READABLE)"),
+        ("t.sm.Sub", "openFileOutput(..., MODE_WORLD_READABLE|MODE_WORLD_WRITEABLE)")]
+    assert result["details"]["target_sdk"] == 23
+
+
+def test_storage_modes_at_target_24_are_refused_by_the_platform():
+    call = {"class": "a.B", "method": "m()V", "args": [{}, {}, {"values": [{"kind": "int", "value": 1, "hex": "0x1"}]}]}
+    output = {"subclass_args": {"openFileOutput": [call]}, "scope": codechecks.SCOPE}
+    ctx = {"outputs": {"manifest": {"target_sdk": 24}}, "package": "t", "apk_path": "x", "sha256": "0" * 64}
+    result = codechecks.eval_storage_modes(_sweep(), ctx, output)
+    assert result["findings"] == [] and result["details"]["refused_by_platform"] == 1
+    ctx["outputs"]["manifest"]["target_sdk"] = 23
+    assert len(codechecks.eval_storage_modes(_sweep(), ctx, output)["findings"]) == 1

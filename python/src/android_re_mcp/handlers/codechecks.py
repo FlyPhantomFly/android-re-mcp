@@ -23,13 +23,18 @@ SCOPE = ("intra-method: constants and calls are read inside one method; flows ac
          "written at run time and string building are not followed, and a call named through an app "
          "subclass of a framework class is not matched unless the check says so")
 
-# check id -> {"classes": [...], "args": [(class, method)], "hierarchy": [(class, method, trivial_throw)]}
+# check id -> {"classes": [...], "args": [(class, method)], "hierarchy": [(class, method, trivial_throw)],
+#              "subclass_args": [(roots, method)]}
 NEEDS: dict[str, dict] = {}
 
 
 def need(check: str, classes: tuple[str, ...] = (), args: tuple[tuple[str, str], ...] = (),
-         hierarchy: tuple[tuple[str, str, bool], ...] = ()) -> None:
-    NEEDS[check] = {"classes": list(classes), "args": list(args), "hierarchy": list(hierarchy)}
+         hierarchy: tuple[tuple[str, str, bool], ...] = (),
+         subclass_args: tuple[tuple[tuple[str, ...], str], ...] = ()) -> None:
+    """subclass_args: calls to a method named through the roots or any app subclass of them
+    (this.openFileOutput names the app's own Activity), with their argument constants."""
+    NEEDS[check] = {"classes": list(classes), "args": list(args), "hierarchy": list(hierarchy),
+                    "subclass_args": list(subclass_args)}
 
 
 def descriptor_of(dotted: str) -> str:
@@ -99,6 +104,30 @@ def collect(apk_path: str, dex: DexHandler | None = None) -> dict:
             if result is not None:
                 args[f"{cls}.{method}"] = result.get("calls", [])
 
+    # calls named through an app subclass of a framework class: hierarchy for the subclasses, one xrefs per
+    # method over all of them, then --args only for the classes the calls name
+    subclass_args: dict[str, list[dict]] = {}
+    if {"hierarchy", "args"} <= caps:
+        subclasses: dict[str, list[str]] = {}
+        for roots, method in _union("subclass_args"):
+            names: list[str] = list(roots)
+            for root in roots:
+                if root not in subclasses:
+                    result = jar(f"hierarchy {root}", ["hierarchy", apk_path, "--class=" + root,
+                                                       "--limit", str(_HIERARCHY_LIMIT)])
+                    subclasses[root] = [row["class"] for row in (result or {}).get("subclasses", [])]
+                names += [n for n in subclasses[root] if n not in names]
+            found = jar(f"xrefs {method}", ["xrefs", apk_path, "--class=" + ",".join(names), "--method=" + method,
+                                             "--limit", str(_ARG_LIMIT)])
+            owners = sorted({row["target"].split(";->", 1)[0][1:].replace("/", ".")
+                             for row in (found or {}).get("refs", []) if isinstance(row.get("target"), str)})
+            calls: list[dict] = []
+            for owner in owners:
+                result = jar(f"args {owner}.{method}", ["xrefs", apk_path, "--class=" + owner, "--method=" + method,
+                                                        "--args", "--limit", str(_ARG_LIMIT)])
+                calls += (result or {}).get("calls", [])
+            subclass_args[method] = calls
+
     output = {
         "capabilities": {"hierarchy": "hierarchy" in caps, "args": "args" in caps},
         "jar": str(tools_dir() / "dexfile-cli.jar"),
@@ -108,6 +137,7 @@ def collect(apk_path: str, dex: DexHandler | None = None) -> dict:
         "by_method": {f"{c}->{m}": sorted(t) for (c, m), t in by_method.items()},
         "hierarchy": hierarchy,
         "args": args,
+        "subclass_args": subclass_args,
         "runs": runs,
         "scope": SCOPE,
     }
@@ -540,3 +570,101 @@ def eval_intent_redirection(sweep, ctx: dict, output: dict, dex: DexHandler | No
             "details": {"exported_components": len(components), "candidate_methods": len(candidates),
                         "bodies_read": min(len(candidates), _MAX_BODIES) - len(unread),
                         "unread": unread[:25], "label": "intra-method", "scope": output["scope"]}}
+
+
+# ── dynamic_code_loading ───────────────────────────────────────────────────
+
+_LOADERS = ("dalvik.system.DexClassLoader", "dalvik.system.PathClassLoader", "dalvik.system.DelegateLastClassLoader",
+            "dalvik.system.InMemoryDexClassLoader", "dalvik.system.BaseDexClassLoader")
+_EXTERNAL_MARKS = ("/sdcard", "/storage/", "/mnt/", "Android/data", "Download")
+_EXTERNAL_TARGETS = ("Landroid/os/Environment;->getExternalStorage", "Landroid/os/Environment;->getExternalStoragePublic",
+                     "Landroid/content/Context;->getExternalFilesDir", "Landroid/content/Context;->getExternalCacheDir")
+need("dynamic_code_loading", classes=(*_LOADERS, "java.lang.System", "java.lang.Runtime", "android.os.Environment"),
+     args=(*((c, "<init>") for c in _LOADERS[:3]), ("java.lang.System", "load"), ("java.lang.Runtime", "load")))
+
+
+def _path_of(call: dict) -> tuple[str | None, str]:
+    """The dex or library path argument as (constant or None, text for the evidence)."""
+    target = call.get("target", "")
+    index = 0 if target.startswith("Ljava/lang/System;") else 1
+    values = arg_values(call, index)
+    strings = [v["value"] for v in values if v.get("kind") == "string"]
+    if strings:
+        return strings[0], strings[0]
+    reasons = sorted({v.get("reason", v.get("kind", "?")) for v in values})
+    return None, "path not constant (" + ", ".join(reasons) + ")"
+
+
+def eval_dynamic_code_loading(sweep, ctx: dict, output: dict) -> dict:
+    external: list[tuple[dict, str]] = []
+    other: list[tuple[dict, str]] = []
+    for key, calls in output["args"].items():
+        cls = key.rsplit(".", 1)[0]
+        if cls not in _LOADERS and cls not in ("java.lang.System", "java.lang.Runtime"):
+            continue
+        for call in calls:
+            constant, text = _path_of(call)
+            in_method = method_targets(output, call["class"], call["method"])
+            outside = (constant is not None and any(m in constant for m in _EXTERNAL_MARKS)) or \
+                any(t.startswith(_EXTERNAL_TARGETS) for t in in_method)
+            (external if outside else other).append((call, f"{call['target'].split('(')[0]}: {text}"))
+    memory = sites(output, "dalvik.system.InMemoryDexClassLoader", "<init>")
+    other += [(s, "InMemoryDexClassLoader: dex from a buffer") for s in memory]
+    findings = []
+    if external:
+        findings.append(sweep._finding(
+            ctx, title="Code loaded from external storage", severity="high", confidence="medium",
+            description="A class loader or System.load takes a path on shared storage (a constant path, or the "
+                        "method also asks for an external storage directory). Other apps can replace the file.",
+            recommendation="Load code only from the APK or app-private storage, and verify it before loading.",
+            masvs=["MASVS-CODE-4"], maswe=["MASWE-0049"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), t) for c, t in external[:25]]))
+    if other:
+        findings.append(sweep._finding(
+            ctx, title="Dynamic code loading", severity="low", confidence="medium",
+            description="The app builds class loaders or loads native libraries from a path at run time; check "
+                        "where the file comes from.",
+            recommendation="Keep loaded code in the APK or app-private storage and verify its integrity.",
+            masvs=["MASVS-CODE-4"], maswe=["MASWE-0049"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), t) for c, t in other[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {"external": len(external), "other": len(other), "scope": output["scope"]}}
+
+
+# ── storage_modes ──────────────────────────────────────────────────────────
+
+MODE_WORLD_READABLE = 1
+MODE_WORLD_WRITEABLE = 2
+_CONTEXT_ROOTS = ("android.content.Context", "android.content.ContextWrapper", "android.app.Activity",
+                  "android.app.Service", "android.app.Application", "android.app.IntentService",
+                  "android.app.job.JobService", "android.app.backup.BackupAgent")
+_MODE_APIS = ("openFileOutput", "getSharedPreferences", "openOrCreateDatabase", "getDir")
+need("storage_modes", subclass_args=tuple((_CONTEXT_ROOTS, m) for m in _MODE_APIS))
+
+
+def eval_storage_modes(sweep, ctx: dict, output: dict) -> dict:
+    target = target_sdk(ctx)
+    world: list[tuple[dict, str]] = []
+    refused = 0
+    for method in _MODE_APIS:
+        for call in output.get("subclass_args", {}).get(method, []):
+            for value in arg_values(call, 2):
+                if value.get("kind") != "int" or not value["value"] & (MODE_WORLD_READABLE | MODE_WORLD_WRITEABLE):
+                    continue
+                if target is not None and target >= 24:
+                    refused += 1  # Android 7+ throws SecurityException for these modes at targetSdk 24+
+                    continue
+                names = [n for bit, n in ((MODE_WORLD_READABLE, "MODE_WORLD_READABLE"),
+                                          (MODE_WORLD_WRITEABLE, "MODE_WORLD_WRITEABLE")) if value["value"] & bit]
+                world.append((call, f"{method}(..., {'|'.join(names)})"))
+    findings = []
+    if world:
+        findings.append(sweep._finding(
+            ctx, title="File created world-readable or world-writable", severity="high", confidence="high",
+            description=f"Files, preferences or databases are opened with MODE_WORLD_READABLE or "
+                        f"MODE_WORLD_WRITEABLE (targetSdk {target}): any app on the device can read or change them.",
+            recommendation="Use MODE_PRIVATE and share data through a FileProvider or a ContentProvider.",
+            masvs=["MASVS-STORAGE-2"], maswe=["MASWE-0002"],
+            evidence=[sweep._evidence(ctx, "dexfile-cli", location(c), t) for c, t in world[:25]]))
+    return {"state": "checked", "findings": findings,
+            "details": {"target_sdk": target, "refused_by_platform": refused, "scope": output["scope"]}}
